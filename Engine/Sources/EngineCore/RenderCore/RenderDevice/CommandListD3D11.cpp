@@ -2,7 +2,6 @@
 #include "DeviceD3D11.h"
 #include "PipelineStateD3D11.h"
 #include "D3D11Native.h"
-#include <RenderResource.h>
 #include <Editor/EditorLogManager.h>
 #include <Development/GPUProfiler.h>
 
@@ -159,7 +158,7 @@ namespace PigeonEngine
 		CurrentSampleMask = 0xffffffffu;
 		CurrentStencilRef = 0u;
 		BoundPipelineState = nullptr;
-		bProfilerPassOpen = FALSE;
+		bPassEventOpen = FALSE;
 	}
 
 	void RCommandListD3D11::Close()
@@ -187,10 +186,8 @@ namespace PigeonEngine
 			return;
 		}
 
-		// GPU profiler: open event + first timestamp for this pass. No-op
-		// when PassName is null or ENGINE_ENABLE_GPU_PROFILER is off.
-		PE_GPU_PROFILER_PASS_BEGIN(this, InDesc.PassName);
-		bProfilerPassOpen = ((InDesc.PassName != nullptr) ? TRUE : FALSE);
+		// Pass event: a profiler record when it is recording, a debug marker otherwise.
+		bPassEventOpen = EGPUProfiler::OpenPassEvent(this, InDesc.PassName);
 
 		// Collect RTVs. OMSetRenderTargets binds at most
 		// D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT views, while the RHI desc allows
@@ -240,33 +237,34 @@ namespace PigeonEngine
 		// implicit. Phase 3 (D3D12) will use this to insert resource state
 		// transitions back to whatever the next pass declared.
 
-		// GPU profiler: close event + second timestamp, but only for a pass whose begin
-		// opened a record. A pass with a null PassName must not pop the parent's record.
-		if (bProfilerPassOpen != FALSE)
+		// Pass event: closes the profiler record or the debug marker this list opened. A pass
+		// with a null PassName must not close the parent's record.
+		if (bPassEventOpen != FALSE)
 		{
-			PE_GPU_PROFILER_PASS_END(this);
-			bProfilerPassOpen = FALSE;
+			EGPUProfiler::ClosePassEvent(this, bPassEventOpen);
+			bPassEventOpen = FALSE;
 		}
 	}
 
 	// --------------------------------------------------------
-	// Barriers (no state transition; releases the write binding)
+	// Resource state (no transition; releases the write binding)
 	// --------------------------------------------------------
 
-	void RCommandListD3D11::ResourceBarrier(IRRHIResource* InResource, ERHIResourceState /*InBefore*/, ERHIResourceState InAfter)
+	void RCommandListD3D11::SetResourceState(IRRHIResource* InResource, const ERHIResourceState InState)
 	{
 		if ((!ImmediateContext) || (!InResource))
 		{
 			return;
 		}
+		InResource->SetCurrentState(InState);
 		// D3D11 tracks hazards for the caller, but not this one: it never lets a resource be bound
 		// for write and for read at the same time, and the binding that loses is the read one. While
 		// the unordered access view still stands, binding the read view of the same resource leaves
 		// the slot holding nothing, with no error and no warning once the debug layer is off - which
-		// is how a resource the engine published and bound reads as absent. A barrier naming any
+		// is how a resource the engine published and bound reads as absent. A state naming any
 		// state but unordered access is the transition out of that write binding, so the binding is
 		// released here, before whatever reads the resource is recorded.
-		if (InAfter == ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS)
+		if (InState == ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS)
 		{
 			return;
 		}

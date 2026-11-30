@@ -1,11 +1,12 @@
 #include "RenderSingletonObject.h"
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <RHI/IRRHIDevice.h>
 #include <RHI/IRCommandList.h>
 #include <Pipeline/RPipelineStateCache.h>
 #include <Renderer/ScenePass.h>
 #include <Renderer/SceneRenderer.h>
 #include <Main/MainManager.h>
+#include <RenderResourceLifetime.h>
 // The full screen triangle asks the program's reflection for its input slot in every
 // configuration, so the shader binding bridge is not editor-only.
 #include <Shader/ShaderAssetBinding.h>
@@ -31,12 +32,12 @@ namespace PigeonEngine
 	};
 	PE_REGISTER_SHADER_BINDING_CLAIMS(GDebugWireframeBindingClaims, EName(SHADER_BINDING_SCOPE_DEBUG_WIREFRAME));
 
-	static RBufferResource _GFullScreenTriangleVertexBuffer;
-	static RBufferResource _GFullScreenTriangleIndexBuffer;
+	static RRHIBufferResource GFullScreenTriangleVertexBuffer;
+	static RRHIBufferResource GFullScreenTriangleIndexBuffer;
 
 	static void CreateFullScreenTriangleVertexBuffer()
 	{
-		if (!(_GFullScreenTriangleVertexBuffer.IsRenderResourceValid()))
+		if (!(GFullScreenTriangleVertexBuffer.IsRenderResourceValid()))
 		{
 			// The four corners of the quad in UV space, origin top left: (0,1) (1,1) (0,0) (1,0).
 			// The index buffer below decides which way the triangles wind.
@@ -48,7 +49,7 @@ namespace PigeonEngine
 				1.f, 0.f
 			};
 			RRHISubresourceData SubData(reinterpret_cast<const UINT8*>(FullScreenTriangleVertex), sizeof(FLOAT) * 2u * 4u, 0u, 0u);
-			const BOOL8 Result = _GFullScreenTriangleVertexBuffer.InitFromRHI(
+			const BOOL8 Result = GFullScreenTriangleVertexBuffer.Create(
 				EMainManager::GetManagerSingleton()->GetRenderDevice(),
 				RBufferDesc((sizeof(FLOAT) * 2u * 4u), RBindFlagType::BIND_VERTEX_BUFFER, 4u),
 				&SubData);
@@ -64,7 +65,7 @@ namespace PigeonEngine
 	}
 	static void CreateFullScreenTriangleIndexBuffer()
 	{
-		if (!(_GFullScreenTriangleIndexBuffer.IsRenderResourceValid()))
+		if (!(GFullScreenTriangleIndexBuffer.IsRenderResourceValid()))
 		{
 			// Clockwise on the render target, which is what a front face is on a back-end with
 			// FrontCounterClockwise = FALSE (both of them are). The quad's clip space mapping
@@ -78,7 +79,7 @@ namespace PigeonEngine
 				2, 3, 1
 			};
 			RRHISubresourceData SubData(reinterpret_cast<const UINT8*>(FullScreenTriangleIndex), 2u * 6u, 0u, 0u);
-			const BOOL8 Result = _GFullScreenTriangleIndexBuffer.InitFromRHI(
+			const BOOL8 Result = GFullScreenTriangleIndexBuffer.Create(
 				EMainManager::GetManagerSingleton()->GetRenderDevice(),
 				RBufferDesc((2u * 6u), RBindFlagType::BIND_INDEX_BUFFER, 2u),
 				&SubData);
@@ -129,8 +130,8 @@ namespace PigeonEngine
 			return;
 		}
 #if ENGINE_DEBUG_MODE
-		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Check full screen triangle vertex buffer is invalid.")), (_GFullScreenTriangleVertexBuffer.IsRenderResourceValid()));
-		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Check full screen triangle index buffer is invalid.")), (_GFullScreenTriangleIndexBuffer.IsRenderResourceValid()));
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Check full screen triangle vertex buffer is invalid.")), (GFullScreenTriangleVertexBuffer.IsRenderResourceValid()));
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Check full screen triangle index buffer is invalid.")), (GFullScreenTriangleIndexBuffer.IsRenderResourceValid()));
 #endif
 		// Where the stream goes is the shader's answer, read from the reflection the pipeline's
 		// input layout is built from: the factory declares one input and its slot, so binding
@@ -149,8 +150,8 @@ namespace PigeonEngine
 			}
 		}
 
-		IRRHIBuffer* VB = _GFullScreenTriangleVertexBuffer.GetResolvedRHIBuffer();
-		IRRHIBuffer* IB = _GFullScreenTriangleIndexBuffer.GetResolvedRHIBuffer();
+		IRRHIBuffer* VB = GFullScreenTriangleVertexBuffer.Buffer;
+		IRRHIBuffer* IB = GFullScreenTriangleIndexBuffer.Buffer;
 		// The triangle's own layout: four float2 coordinates. It is this class's data, so its
 		// stride is stated here rather than derived from the input element.
 		const UINT32 Stride = sizeof(FLOAT) * 2u;
@@ -230,8 +231,11 @@ namespace PigeonEngine
 			{
 				return TRUE;
 			}
-			VertexBuffer.ReleaseRenderResource();
-			IndexBuffer.ReleaseRenderResource();
+			// The previous line set is handed back through the device; the primitive itself is
+			// editor-only and lives for the session.
+			IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+			VertexBuffer.ReleaseGPU(RenderDevice);
+			IndexBuffer.ReleaseGPU(RenderDevice);
 		}
 
 		UseShortIndex = (InVertexNum <= 65536u) ? TRUE : FALSE;
@@ -267,14 +271,14 @@ namespace PigeonEngine
 		RRHISubresourceData VertexSubData(reinterpret_cast<const UINT8*>(InVertexDatas), sizeof(Vector3) * InVertexNum, 0u, 0u);
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 
-		BOOL32 Result = VertexBuffer.InitFromRHI(RenderDevice,
+		BOOL32 Result = VertexBuffer.Create(RenderDevice,
 			RBufferDesc((sizeof(Vector3) * InVertexNum), RBindFlagType::BIND_VERTEX_BUFFER, 4u),
 			&VertexSubData);
 
 		const void* IndexBytes = UseShortIndex ? ((const void*)UshortIndices) : ((const void*)UintIndices);
 		RRHISubresourceData IndexSubData(static_cast<const UINT8*>(IndexBytes), (UseShortIndex ? 2u : 4u) * IndexCount, 0u, 0u);
 
-		Result = Result && IndexBuffer.InitFromRHI(RenderDevice,
+		Result = Result && IndexBuffer.Create(RenderDevice,
 			RBufferDesc(((UseShortIndex ? 2u : 4u) * IndexCount), RBindFlagType::BIND_INDEX_BUFFER, (UseShortIndex ? 2u : 4u)),
 			&IndexSubData);
 
@@ -312,8 +316,11 @@ namespace PigeonEngine
 			{
 				return TRUE;
 			}
-			VertexBuffer.ReleaseRenderResource();
-			IndexBuffer.ReleaseRenderResource();
+			// The previous line set is handed back through the device; the primitive itself is
+			// editor-only and lives for the session.
+			IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+			VertexBuffer.ReleaseGPU(RenderDevice);
+			IndexBuffer.ReleaseGPU(RenderDevice);
 		}
 
 		UseShortIndex = (InVertexNum <= 65536u) ? TRUE : FALSE;
@@ -332,14 +339,14 @@ namespace PigeonEngine
 		RRHISubresourceData VertexSubData(reinterpret_cast<const UINT8*>(InVertexDatas), sizeof(Vector3) * InVertexNum, 0u, 0u);
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 
-		BOOL32 Result = VertexBuffer.InitFromRHI(RenderDevice,
+		BOOL32 Result = VertexBuffer.Create(RenderDevice,
 			RBufferDesc((sizeof(Vector3) * InVertexNum), RBindFlagType::BIND_VERTEX_BUFFER, 4u),
 			&VertexSubData);
 
 		const void* IndexBytes = UseShortIndex ? ((const void*)UshortIndices) : ((const void*)InIndexDatas);
 		RRHISubresourceData IndexSubData(static_cast<const UINT8*>(IndexBytes), (UseShortIndex ? 2u : 4u) * IndexCount, 0u, 0u);
 
-		Result = Result && IndexBuffer.InitFromRHI(RenderDevice,
+		Result = Result && IndexBuffer.Create(RenderDevice,
 			RBufferDesc(((UseShortIndex ? 2u : 4u) * IndexCount), RBindFlagType::BIND_INDEX_BUFFER, (UseShortIndex ? 2u : 4u)),
 			&IndexSubData);
 
@@ -372,11 +379,11 @@ namespace PigeonEngine
 	{
 		return Bound;
 	}
-	const RBufferResource& RDebugWireframePrimitive::GetPrimitiveVertexBuffer() const
+	const RRHIBufferResource& RDebugWireframePrimitive::GetPrimitiveVertexBuffer() const
 	{
 		return VertexBuffer;
 	}
-	const RBufferResource& RDebugWireframePrimitive::GetPrimitiveIndexBuffer() const
+	const RRHIBufferResource& RDebugWireframePrimitive::GetPrimitiveIndexBuffer() const
 	{
 		return IndexBuffer;
 	}
@@ -435,7 +442,7 @@ namespace PigeonEngine
 		}
 		// The draw block had its layout read from the previous program's reflection, so it is
 		// dropped and rebuilt from the current one by its next user.
-		DrawParameterBlock.ReleaseRenderResources();
+		DrawParameterBlock.ReleaseRenderResources(RRenderResourceManager::GetReleaseDevice());
 	}
 	void RDebugWireframePrimitiveManager::ShutDown()
 	{
@@ -482,14 +489,14 @@ namespace PigeonEngine
 	// The instance data of the debug wireframe pass: one structured buffer of transforms and
 	// one of colors per primitive shape. Both are read only, which is what the element stride
 	// plus the structured misc flag describes on either back-end.
-	static void CreateDebugStructuredBuffer(RStructuredBuffer& OutBuffer, const UINT32 InStride, const UINT32 InElementNum)
+	static void CreateDebugStructuredBuffer(RRHIStructuredBuffer& OutBuffer, const UINT32 InStride, const UINT32 InElementNum)
 	{
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (!RenderDevice)
 		{
 			return;
 		}
-		OutBuffer.InitFromRHI(RenderDevice,
+		OutBuffer.Create(RenderDevice,
 			RBufferDesc(static_cast<UINT64>(InStride) * InElementNum
 				, RBindFlagType::BIND_SHADER_RESOURCE
 				, InStride
@@ -524,12 +531,12 @@ namespace PigeonEngine
 	// wrote down t0 and t1 would then feed the wrong buffer into a lookup that indexes it.
 	static void DrawDebugPrimitive(IRCommandList* InCommandList
 		, const RDebugWireframePrimitive& InPrimitive
-		, RStructuredBuffer& InTransformsBuffer, RStructuredBuffer& InColorsBuffer
+		, RRHIStructuredBuffer& InTransformsBuffer, RRHIStructuredBuffer& InColorsBuffer
 		, const UINT32 InInstanceNum
 		, const EShaderBindingPlan& InVertexPlan)
 	{
-		IRRHIBuffer* VertexBuffer = const_cast<RBufferResource&>(InPrimitive.GetPrimitiveVertexBuffer()).GetResolvedRHIBuffer();
-		IRRHIBuffer* IndexBuffer = const_cast<RBufferResource&>(InPrimitive.GetPrimitiveIndexBuffer()).GetResolvedRHIBuffer();
+		IRRHIBuffer* VertexBuffer = const_cast<RRHIBufferResource&>(InPrimitive.GetPrimitiveVertexBuffer()).Buffer;
+		IRRHIBuffer* IndexBuffer = const_cast<RRHIBufferResource&>(InPrimitive.GetPrimitiveIndexBuffer()).Buffer;
 		if ((!VertexBuffer) || (!IndexBuffer))
 		{
 			return;
@@ -678,8 +685,8 @@ namespace PigeonEngine
 						TempDataColor4s[Index] = TempColors[Index];
 					}
 
-					PrimitiveTransformsBuffer[i].UploadDataViaRHI(RenderDevice, TempDataTransforms, TransformSize, 0u);
-					PrimitiveColorsBuffer[i].UploadDataViaRHI(RenderDevice, TempDataColor4s, ColorSize, 0u);
+					PrimitiveTransformsBuffer[i].Upload(RenderDevice, TempDataTransforms, TransformSize, 0u);
+					PrimitiveColorsBuffer[i].Upload(RenderDevice, TempDataColor4s, ColorSize, 0u);
 
 					delete[]TempDataTransforms;
 					delete[]TempDataColor4s;
@@ -699,14 +706,14 @@ namespace PigeonEngine
 
 				if (!(CustomPrimitiveTransformsBuffer.ContainsKey(Name)))
 				{
-					CustomPrimitiveTransformsBuffer.Add(Name, RStructuredBuffer());
+					CustomPrimitiveTransformsBuffer.Add(Name, RRHIStructuredBuffer());
 				}
 				if (!(CustomPrimitiveColorsBuffer.ContainsKey(Name)))
 				{
-					CustomPrimitiveColorsBuffer.Add(Name, RStructuredBuffer());
+					CustomPrimitiveColorsBuffer.Add(Name, RRHIStructuredBuffer());
 				}
-				RStructuredBuffer* TransformsBuffer = CustomPrimitiveTransformsBuffer.FindValueAsPtr(Name);
-				RStructuredBuffer* ColorsBuffer = CustomPrimitiveColorsBuffer.FindValueAsPtr(Name);
+				RRHIStructuredBuffer* TransformsBuffer = CustomPrimitiveTransformsBuffer.FindValueAsPtr(Name);
+				RRHIStructuredBuffer* ColorsBuffer = CustomPrimitiveColorsBuffer.FindValueAsPtr(Name);
 				if ((!TransformsBuffer) || (!ColorsBuffer))
 				{
 					continue;
@@ -731,8 +738,8 @@ namespace PigeonEngine
 						TempDataColor4s[Index] = (*CustomColors)[Index];
 					}
 
-					TransformsBuffer->UploadDataViaRHI(RenderDevice, TempDataTransforms, TransformSize, 0u);
-					ColorsBuffer->UploadDataViaRHI(RenderDevice, TempDataColor4s, ColorSize, 0u);
+					TransformsBuffer->Upload(RenderDevice, TempDataTransforms, TransformSize, 0u);
+					ColorsBuffer->Upload(RenderDevice, TempDataColor4s, ColorSize, 0u);
 
 					delete[]TempDataTransforms;
 					delete[]TempDataColor4s;

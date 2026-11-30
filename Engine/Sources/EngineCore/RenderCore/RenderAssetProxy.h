@@ -3,6 +3,7 @@
 #include <CoreMinimal.h>
 #include <EngineCommon.h>
 #include <RenderCommon.h>
+#include <RenderResourceLifetime.h>
 #include <Base/DataStructure/Container/Map.h>
 
 namespace PigeonEngine
@@ -148,12 +149,13 @@ namespace PigeonEngine
 		// render thread is already stopped and nothing can still be referring to them.
 		void	ReleaseAll()
 		{
+			IRRHIDevice* RenderDevice = RRenderResourceManager::GetReleaseDevice();
 			for (TMap<TKeyType, TProxyType*>::TIterator It = Proxies.Begin(); It != Proxies.End(); It++)
 			{
 				TProxyType* Proxy = It->second;
 				if (Proxy)
 				{
-					Proxy->ReleaseRenderResource();
+					Proxy->ReleaseGPU(RenderDevice);
 					delete Proxy;
 				}
 			}

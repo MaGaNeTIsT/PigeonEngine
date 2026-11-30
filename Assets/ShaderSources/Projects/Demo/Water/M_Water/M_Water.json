@@ -1,0 +1,11 @@
+{
+	"Name": "M_Water",
+	"Template": "Projects/Demo/Water/M_Water/M_Water.hlsl",
+	"PEMaterial": {
+		"Domain": "DefaultLit",
+		"SurfaceMode": "Translucent",
+		"VertexOps": true,
+		"TwoSided": true,
+		"VariantDefines": []
+	}
+}

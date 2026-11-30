@@ -2,7 +2,7 @@
 
 #include <CoreMinimal.h>
 #include <Core/Base/DataStructure/Text/Name.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 
 namespace PigeonEngine
 {
@@ -53,8 +53,8 @@ namespace PigeonEngine
 		virtual void				CreateBuffer() noexcept;
 		virtual void				UploadBuffer() noexcept;
 		virtual void				ReleaseBuffer() noexcept;
-		RBufferResource&			GetBuffer() noexcept;
-		const RBufferResource&		GetBuffer() const noexcept;
+		RRHIBufferResource&			GetBuffer() noexcept;
+		const RRHIBufferResource&		GetBuffer() const noexcept;
 		BOOL8						IsHasPaddings() const noexcept;
 		// Writes one field by name. The value type has to match the format the field was
 		// declared with, which is the same contract AddStructVariable already has; the
@@ -74,7 +74,7 @@ namespace PigeonEngine
 		virtual void				BeginSetupCBuffer() noexcept;
 		virtual void				EndSetupCBuffer() noexcept;
 	protected:
-		RBufferResource				Buffer{};
+		RRHIBufferResource				Buffer{};
 		BOOL8						bHasPaddings = FALSE;
 	public:
 
@@ -91,13 +91,13 @@ namespace PigeonEngine
 		virtual void					UploadBuffer() noexcept;
 		virtual void					ReleaseBuffer() noexcept;
 		void							ResizeElement(const UINT32 InNumElements) noexcept;
-		RStructuredBuffer&				GetBuffer() noexcept;
-		const RStructuredBuffer&		GetBuffer() const noexcept;
+		RRHIStructuredBuffer&				GetBuffer() noexcept;
+		const RRHIStructuredBuffer&		GetBuffer() const noexcept;
 	protected:
 		virtual void					BeginSetupStructuredBuffer() noexcept;
 		virtual void					EndSetupStructuredBuffer() noexcept;
 	protected:
-		RStructuredBuffer				Buffer;
+		RRHIStructuredBuffer				Buffer;
 	public:
 		EStructuredBufferParameter(UINT32 InNumElements) noexcept;
 

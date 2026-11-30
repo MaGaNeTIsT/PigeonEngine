@@ -26,7 +26,7 @@
 [numthreads(SHADER_THREAD_GROUP_X, SHADER_THREAD_GROUP_Y, 1)]
 void CSMain(uint3 InDispatchThreadID : SV_DispatchThreadID)
 {
-	int2 Coord = int2( InDispatchThreadID.xy ) + PixelAnchor;
+	int2 Coord = int2( InDispatchThreadID.xy );
 	int2 Resolution = int2( (int)(ResolutionX), (int)(ResolutionZ) );
 	if (any( Coord >= Resolution ))
 	{

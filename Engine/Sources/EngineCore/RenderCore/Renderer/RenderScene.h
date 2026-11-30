@@ -4,11 +4,13 @@
 #include <Base/RegisterBase.h>
 #include "RenderInterface.h"
 #include <RenderOctree.h>
+#include <Renderer/Water/RWaterSimulationSystem.h>
 
 namespace PigeonEngine
 {
 
 	class PCameraComponent;
+	class PCaptureComponent;
 	class PSkyLightComponent;
 	class PDirectionalLightComponent;
 	class PLocalLightComponent;
@@ -129,6 +131,10 @@ namespace PigeonEngine
 		virtual void	RemoveCamera(PCameraComponent* InComponent) override;
 		virtual void	UpdateCamera(PCameraComponent* InComponent) override;
 
+		virtual void	AddCaptureView(PCaptureComponent* InComponent) override;
+		virtual void	RemoveCaptureView(PCaptureComponent* InComponent) override;
+		virtual void	UpdateCaptureView(PCaptureComponent* InComponent) override;
+
 		virtual void	AddSkyLight(PSkyLightComponent* InComponent) override;
 		virtual void	RemoveSkyLight(PSkyLightComponent* InComponent) override;
 		virtual void	UpdateSkyLight(PSkyLightComponent* InComponent) override;
@@ -202,6 +208,10 @@ namespace PigeonEngine
 
 		RSceneProxyMapping<RViewProxy>&							GetViewProxies();
 		const RSceneProxyMapping<RViewProxy>&					GetViewProxies() const;
+		// The world level water manager: body and modifier registries plus the bound
+		// association. RenderThread only.
+		PE_NODISCARD RWaterSimulationSystem&					GetWaterSimulationSystem() { return WaterSimulationSystem; }
+		PE_NODISCARD const RWaterSimulationSystem&				GetWaterSimulationSystem() const { return WaterSimulationSystem; }
 		RSceneProxyMapping<RSkyLightSceneProxy>&				GetSkyLightProxies();
 		const RSceneProxyMapping<RSkyLightSceneProxy>&			GetSkyLightProxies() const;
 		RSceneProxyMapping<RDirectionalLightSceneProxy>&		GetDirectionalLightSceneProxies();
@@ -226,6 +236,7 @@ namespace PigeonEngine
 		TArray<RPrimitiveSceneProxy*>					Primitives;
 	protected:
 		RSceneProxyMapping<RViewProxy>					ViewProxies;
+		RWaterSimulationSystem							WaterSimulationSystem;
 		RSceneProxyMapping<RSkyLightSceneProxy>			SkyLightProxies;
 		RSceneProxyMapping<RDirectionalLightSceneProxy>	DirectionalLightSceneProxies;
 		RSceneProxyMapping<RLocalLightSceneProxy>		LocalLightSceneProxies;
@@ -257,6 +268,10 @@ namespace PigeonEngine
 		virtual void	AddCamera(PCameraComponent* InComponent) override {}
 		virtual void	RemoveCamera(PCameraComponent* InComponent) override {}
 		virtual void	UpdateCamera(PCameraComponent* InComponent) override {}
+
+		virtual void	AddCaptureView(PCaptureComponent* InComponent) override {}
+		virtual void	RemoveCaptureView(PCaptureComponent* InComponent) override {}
+		virtual void	UpdateCaptureView(PCaptureComponent* InComponent) override {}
 
 		virtual void	AddSkyLight(PSkyLightComponent* InComponent) override {}
 		virtual void	RemoveSkyLight(PSkyLightComponent* InComponent) override {}

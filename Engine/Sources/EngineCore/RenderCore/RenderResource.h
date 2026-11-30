@@ -7,6 +7,7 @@
 #pragma comment (lib, "xaudio2.lib")
 #include <RenderConfig/RenderConfig.h>
 #include <RenderCommon.h>
+#include <RHI/IRRHIDevice.h>
 #include <RHI/IRRHIResource.h>
 #include <RHI/RFormatTraits.h>
 #include <RenderDevice/D3D11Native.h>
@@ -48,7 +49,7 @@ namespace PigeonEngine
 			, BindlessSRVIndex(Other.BindlessSRVIndex), BindlessUAVIndex(Other.BindlessUAVIndex)
 			, RHIBuffer(Other.RHIBuffer) {
 		}
-		virtual ~RStructuredBuffer() { ReleaseRenderResource(); }
+		virtual ~RStructuredBuffer() { ReleaseGPU(nullptr); }
 		RStructuredBuffer& operator=(const RStructuredBuffer& Other)
 		{
 			AccessMapRead			= Other.AccessMapRead;
@@ -79,8 +80,12 @@ namespace PigeonEngine
 			// We do not want raw render resource init.
 			return TRUE;
 		}
-		virtual void ReleaseRenderResource() noexcept override
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override
 		{
+			if ((InDevice) && (RHIBuffer))
+			{
+				InDevice->DestroyResource(RHIBuffer);
+			}
 			AccessMapRead		= FALSE;
 			AccessMapWrite		= FALSE;
 			Buffer				= nullptr;
@@ -155,7 +160,7 @@ namespace PigeonEngine
 			, BindlessSRVIndex(Other.BindlessSRVIndex), BindlessUAVIndex(Other.BindlessUAVIndex)
 			, RHITexture(Other.RHITexture) {
 		}
-		virtual ~RRenderTexture2D() { ReleaseRenderResource(); }
+		virtual ~RRenderTexture2D() { ReleaseGPU(nullptr); }
 		RRenderTexture2D& operator=(const RRenderTexture2D& Other)
 		{
 			Buffer				= Other.Buffer;
@@ -190,8 +195,12 @@ namespace PigeonEngine
 			// We do not want raw render resource init.
 			return TRUE;
 		}
-		virtual void ReleaseRenderResource() noexcept override
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override
 		{
+			if ((InDevice) && (RHITexture))
+			{
+				InDevice->DestroyResource(RHITexture);
+			}
 			Buffer				= nullptr;
 			RenderTargetView	= nullptr;
 			UnorderedAccessView	= nullptr;
@@ -289,7 +298,7 @@ namespace PigeonEngine
 			, BindlessSRVIndex(Other.BindlessSRVIndex), BindlessUAVIndex(Other.BindlessUAVIndex)
 			, RHITexture(Other.RHITexture) {
 		}
-		virtual ~RTexture2DResource() { ReleaseRenderResource(); }
+		virtual ~RTexture2DResource() { ReleaseGPU(nullptr); }
 		RTexture2DResource& operator=(const RTexture2DResource& Other)
 		{
 			Buffer				= Other.Buffer;
@@ -320,8 +329,12 @@ namespace PigeonEngine
 			// We do not want raw render resource init.
 			return TRUE;
 		}
-		virtual void ReleaseRenderResource() noexcept override
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override
 		{
+			if ((InDevice) && (RHITexture))
+			{
+				InDevice->DestroyResource(RHITexture);
+			}
 			Buffer				= nullptr;
 			ShaderResourceView	= nullptr;
 			Width				= 0u;
@@ -393,7 +406,7 @@ namespace PigeonEngine
 			, BindlessSRVIndex(Other.BindlessSRVIndex), BindlessUAVIndex(Other.BindlessUAVIndex)
 			, RHITexture(Other.RHITexture) {
 		}
-		virtual ~RTextureCubeResource() { ReleaseRenderResource(); }
+		virtual ~RTextureCubeResource() { ReleaseGPU(nullptr); }
 		RTextureCubeResource& operator=(const RTextureCubeResource& Other)
 		{
 			Buffer				= Other.Buffer;
@@ -423,8 +436,12 @@ namespace PigeonEngine
 			// We do not want raw render resource init.
 			return TRUE;
 		}
-		virtual void ReleaseRenderResource() noexcept override
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override
 		{
+			if ((InDevice) && (RHITexture))
+			{
+				InDevice->DestroyResource(RHITexture);
+			}
 			Buffer				= nullptr;
 			ShaderResourceView	= nullptr;
 			Width				= 0u;
@@ -491,7 +508,7 @@ namespace PigeonEngine
 			, BindlessSRVIndex(Other.BindlessSRVIndex), BindlessUAVIndex(Other.BindlessUAVIndex)
 			, RHIBuffer(Other.RHIBuffer) {
 		}
-		virtual ~RBufferResource() { ReleaseRenderResource(); }
+		virtual ~RBufferResource() { ReleaseGPU(nullptr); }
 		RBufferResource& operator=(const RBufferResource& Other)
 		{
 			Buffer				= Other.Buffer;
@@ -518,8 +535,12 @@ namespace PigeonEngine
 			// We do not want raw render resource init.
 			return TRUE;
 		}
-		virtual void ReleaseRenderResource() noexcept override
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override
 		{
+			if ((InDevice) && (RHIBuffer))
+			{
+				InDevice->DestroyResource(RHIBuffer);
+			}
 			Buffer				= nullptr;
 			ByteSize			= 0u;
 			StructureByteStride	= 0u;
@@ -585,9 +606,9 @@ namespace PigeonEngine
 			PE_CHECK((ENGINE_RENDER_CORE_ERROR), ("Check index buffer short index failed."), (UseShort ? (IndexCount <= 65536u) : TRUE));
 			return (RBufferResource::IsRenderResourceValid() && (IndexCount != 0u));
 		}
-		virtual void ReleaseRenderResource() noexcept override
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override
 		{
-			RBufferResource::ReleaseRenderResource();
+			RBufferResource::ReleaseGPU(InDevice);
 			UseShort	= FALSE;
 			IndexCount	= 0u;
 		}
@@ -611,9 +632,9 @@ namespace PigeonEngine
 		{
 			return (RBufferResource::IsRenderResourceValid() && (Stride != 0u));
 		}
-		virtual void ReleaseRenderResource() noexcept override
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override
 		{
-			RBufferResource::ReleaseRenderResource();
+			RBufferResource::ReleaseGPU(InDevice);
 			Stride = 0u;
 		}
 
@@ -624,7 +645,7 @@ namespace PigeonEngine
 	public:
 		RSamplerResource() : SamplerState(nullptr), RHISampler(nullptr) {}
 		RSamplerResource(const RSamplerResource& Other) : SamplerState(Other.SamplerState), RHISampler(Other.RHISampler) {}
-		virtual ~RSamplerResource() { ReleaseRenderResource(); }
+		virtual ~RSamplerResource() { ReleaseGPU(nullptr); }
 		RSamplerResource& operator=(const RSamplerResource& Other)
 		{
 			SamplerState = Other.SamplerState;
@@ -646,8 +667,12 @@ namespace PigeonEngine
 			// We do not want raw render resource init.
 			return TRUE;
 		}
-		virtual void ReleaseRenderResource() noexcept override
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override
 		{
+			if ((InDevice) && (RHISampler))
+			{
+				InDevice->DestroyResource(RHISampler);
+			}
 			SamplerState = nullptr;
 			RHISampler = nullptr;
 		}

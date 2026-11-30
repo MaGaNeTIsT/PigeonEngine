@@ -2,7 +2,7 @@
 
 #include <CoreMinimal.h>
 #include <EngineCommon.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <RHI/IRRHIDevice.h>
 #include <RenderConfig/ShadowConfig.h>
 #include <RenderProxy/ShadowViewProxy.h>
@@ -93,7 +93,7 @@ namespace PigeonEngine
 		// One element per slot, index 0 is the sentinel. The shading side addresses it with the
 		// shadow map index the light list carries.
 		TArray<EShadowSlotGPU>		SlotStaging;
-		RStructuredBuffer			SlotBuffer;
+		RRHIStructuredBuffer			SlotBuffer;
 		// The shadow views of this frame, one per allocated slot. Only the ones marked used are
 		// recorded; PruneShadowViews removes the rest.
 		TArray<RShadowViewProxy*>	ShadowViews;

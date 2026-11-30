@@ -79,13 +79,13 @@ namespace PigeonEngine
 		virtual BOOL32	CollectShadowViews(const RViewProxy& InView, TArray<FShadowViewRequest>& OutRequests) const override;
 		virtual BOOL32	BuildShadowViewDomain(const RViewProxy& InView, const FShadowViewRequest& InRequest
 			, const UINT32 InResolution, const EBoundAABB& InCasterBounds, const BOOL32 InAreCasterBoundsComplete
-			, EViewDomainInfo& OutDomain, Vector3& OutAnchor, Quaternion& OutRotation) const override;
+			, FRenderViewDescription& OutDescription) const override;
 		// A cascade is orthographic, so the drawn casters' light space x and y bound every
 		// shadow they can cast. This is the one proxy kind whose projection the renderer re-fits
 		// after the cull has said what it actually draws.
 		virtual BOOL32	RefitShadowViewDomain(const RViewProxy& InView, const FShadowViewRequest& InRequest
 			, const UINT32 InResolution, const EBoundAABB& InDrawnBounds
-			, EViewDomainInfo& InOutDomain) const override;
+			, FRenderViewDescription& InOutDescription) const override;
 	public:
 		const ELightData&					GetLightData() const;
 		const ECascadeShadowData*			GetCascadeShadowData() const;
@@ -125,7 +125,7 @@ namespace PigeonEngine
 		virtual BOOL32	CollectShadowViews(const RViewProxy& InView, TArray<FShadowViewRequest>& OutRequests) const override;
 		virtual BOOL32	BuildShadowViewDomain(const RViewProxy& InView, const FShadowViewRequest& InRequest
 			, const UINT32 InResolution, const EBoundAABB& InCasterBounds, const BOOL32 InAreCasterBoundsComplete
-			, EViewDomainInfo& OutDomain, Vector3& OutAnchor, Quaternion& OutRotation) const override;
+			, FRenderViewDescription& OutDescription) const override;
 	public:
 		const ELightData&	GetLightData() const;
 		// How much of the given view this light covers, as the approximate pixel radius of its

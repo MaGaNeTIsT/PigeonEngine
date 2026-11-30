@@ -23,6 +23,26 @@ namespace PigeonEngine
 		return Result;
 	}
 
+	// One shot 80% warning for a fixed descriptor budget. A pool that grows does not need one:
+	// its capacity is only the chunks it happens to hold, and the next allocation adds a chunk.
+	static void WarnDescriptorBudget(const CHAR* InPoolName, const UINT32 InUsed, const UINT32 InCapacity, BOOL32& bInOutWarned)
+	{
+		if ((bInOutWarned != FALSE) || (InCapacity == 0u))
+		{
+			return;
+		}
+		if ((static_cast<UINT64>(InUsed) * 5ull) < (static_cast<UINT64>(InCapacity) * 4ull))
+		{
+			return;
+		}
+		bInOutWarned = TRUE;
+		EString Message(PE_TEXT("[DeviceD3D12] Descriptor budget '"));
+		Message += InPoolName;
+		Message += EString(PE_TEXT("' is at ")) + ToString(InUsed)
+			+ EString(PE_TEXT("/")) + ToString(InCapacity) + EString(PE_TEXT(" (>= 80%)."));
+		PE_LOG_WARN(Message);
+	}
+
 	// =========================================================================
 	// Static translation helpers
 	// =========================================================================
@@ -1015,13 +1035,59 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
+	void RDeviceD3D12::BuildDescriptorLayout() noexcept
+	{
+		// A shader indexes one heap, so the heap is a fixed layout and its capacities come from
+		// the device's descriptor pool configuration. A value that cannot describe a usable
+		// heap is raised to the smallest one that can, and reported: the engine layer only
+		// passes these numbers through, so a zero here is a configuration bug rather than a
+		// runtime condition.
+		BindlessSRVCapacity = DescriptorPoolConfig.BindlessSrvCapacity;
+		if (BindlessSRVCapacity == 0u)
+		{
+			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: the configured bindless SRV capacity is zero; using one descriptor.")));
+			BindlessSRVCapacity = 1u;
+		}
+		BindlessUAVCapacity = DescriptorPoolConfig.BindlessUavCapacity;
+		if (BindlessUAVCapacity == 0u)
+		{
+			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: the configured bindless UAV capacity is zero; using one descriptor.")));
+			BindlessUAVCapacity = 1u;
+		}
+		SlotTableStridePerFrame = DescriptorPoolConfig.SlotSetArenaStride;
+		if (SlotTableStridePerFrame <= SLOT_SET_ARENA_OFFSET)
+		{
+			// The arena keeps its first SLOT_SET_ARENA_OFFSET descriptors out of reach so a stray
+			// index lands in front of the sets; a stride that does not leave room for at least
+			// one set is not an arena.
+			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: the configured descriptor set arena stride is too small; using the smallest usable one.")));
+			SlotTableStridePerFrame = SLOT_SET_ARENA_OFFSET + 1u;
+		}
+
+		// The regions tile the heap exactly: a gap is capacity nobody can use, and an overlap
+		// hands one descriptor to two owners.
+		BindlessSRVBaseIndex   = NULL_SENTINEL_CAPACITY;
+		BindlessUAVBaseIndex   = BindlessSRVBaseIndex + BindlessSRVCapacity;
+		SlotSetArenaRegionBase = BindlessUAVBaseIndex + BindlessUAVCapacity;
+		CBVSRVUAVHeapSize      = SlotSetArenaRegionBase + (SlotTableStridePerFrame * FRAME_IN_FLIGHT * MAX_RECORDERS);
+
+		SamplerHeapSize = DescriptorPoolConfig.SamplerHeapCapacity;
+		const UINT32 MinimumSamplerHeapSize = SLOT_SAMPLER_STRIDE_PER_FRAME * FRAME_IN_FLIGHT;
+		if (SamplerHeapSize < MinimumSamplerHeapSize)
+		{
+			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: the configured sampler heap cannot hold both frame tables; using the smallest usable one.")));
+			SamplerHeapSize = MinimumSamplerHeapSize;
+		}
+	}
+
 	BOOL8 RDeviceD3D12::CreateDescriptorHeaps()
 	{
-		// RTV heap
+		// RTV heap: the swap chain's back buffers take fixed slots [0, BackBufferCount). Every
+		// other render target descriptor comes from the RTV chunk pool.
 		{
 			D3D12_DESCRIPTOR_HEAP_DESC HeapDesc = {};
 			HeapDesc.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-			HeapDesc.NumDescriptors = RTV_HEAP_SIZE;
+			HeapDesc.NumDescriptors = EMath::Max(BackBufferCount, 1u);
 			HeapDesc.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
 			if (FAILED(Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(RTVHeap.ReleaseAndGetAddressOf()))))
 			{
@@ -1030,24 +1096,11 @@ namespace PigeonEngine
 			RTVDescriptorSize = Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 		}
 
-		// DSV heap
-		{
-			D3D12_DESCRIPTOR_HEAP_DESC HeapDesc = {};
-			HeapDesc.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-			HeapDesc.NumDescriptors = DSV_HEAP_SIZE;
-			HeapDesc.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-			if (FAILED(Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(DSVHeap.ReleaseAndGetAddressOf()))))
-			{
-				return FALSE;
-			}
-			DSVDescriptorSize = Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-		}
-
 		// CBV_SRV_UAV heap (shader-visible for bindless)
 		{
 			D3D12_DESCRIPTOR_HEAP_DESC HeapDesc = {};
 			HeapDesc.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-			HeapDesc.NumDescriptors = CBVSRVUAV_HEAP_SIZE;
+			HeapDesc.NumDescriptors = CBVSRVUAVHeapSize;
 			HeapDesc.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 			if (FAILED(Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(CBVSRVUAVHeap.ReleaseAndGetAddressOf()))))
 			{
@@ -1056,27 +1109,13 @@ namespace PigeonEngine
 			CBVSRVUAVDescriptorSize = Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		}
 
-		// CBV_SRV_UAV staging heap (CPU-only). Descriptors are first created here
-		// so CopyDescriptorsSimple can later read from them (shader-visible heaps
-		// are CPU-write-only, so reading back fails with error #654). The two
-		// heaps share the same slot layout - index N on staging maps to index N
-		// on the shader-visible heap.
-		{
-			D3D12_DESCRIPTOR_HEAP_DESC HeapDesc = {};
-			HeapDesc.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-			HeapDesc.NumDescriptors = CBVSRVUAV_HEAP_SIZE;
-			HeapDesc.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-			if (FAILED(Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(CBVSRVUAVStagingHeap.ReleaseAndGetAddressOf()))))
-			{
-				return FALSE;
-			}
-		}
-
-		// Sampler heap (shader-visible)
+		// Sampler heap (shader-visible). Only the per-frame sampler tables live here; a sampler a
+		// resource owns is a CPU-only staging descriptor that the command list copies into the
+		// frame table when a draw binds it.
 		{
 			D3D12_DESCRIPTOR_HEAP_DESC HeapDesc = {};
 			HeapDesc.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-			HeapDesc.NumDescriptors = SAMPLER_HEAP_SIZE;
+			HeapDesc.NumDescriptors = SamplerHeapSize;
 			HeapDesc.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 			if (FAILED(Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(SamplerHeap.ReleaseAndGetAddressOf()))))
 			{
@@ -1085,32 +1124,20 @@ namespace PigeonEngine
 			SamplerDescriptorSize = Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
 		}
 
-		// Sampler staging heap (CPU-only). Same staging pattern as CBV/SRV/UAV.
-		{
-			D3D12_DESCRIPTOR_HEAP_DESC HeapDesc = {};
-			HeapDesc.Type           = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
-			HeapDesc.NumDescriptors = SAMPLER_HEAP_SIZE;
-			HeapDesc.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-			if (FAILED(Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(SamplerStagingHeap.ReleaseAndGetAddressOf()))))
-			{
-				return FALSE;
-			}
-		}
-
-		// Prime the two per-frame set arenas with null views. Every SRV a frame binds is copied
-		// in on top of one of these, so a slot a pass reads without having bound anything reads
-		// zero instead of whatever an earlier frame left in that descriptor - descriptors are
-		// not cleared between frames, and a stale one can point at a resource that has since
-		// been released. A set's UAV table is expected to be filled by the pass that binds it:
-		// a UAV read from an unwritten slot is a pass bug, and the descriptor kind mismatch
-		// surfaces it instead of quietly reading an old resource.
+		// Prime the set arenas with null views. Every SRV a frame binds is copied in on top of
+		// one of these, so a slot a pass reads without having bound anything reads zero instead
+		// of whatever an earlier frame left in that descriptor - descriptors are not cleared
+		// between frames, and a stale one can point at a resource that has since been released.
+		// A set's UAV table is expected to be filled by the pass that binds it: a UAV read from
+		// an unwritten slot is a pass bug, and the descriptor kind mismatch surfaces it instead
+		// of quietly reading an old resource.
 		{
 			// The arenas live at the top of the heap, so what is primed here is that region. The
 			// bottom of the heap is the separate null sentinel region primed just below.
-			const UINT32 ArenaSlotNum = SLOT_TABLE_STRIDE_PER_FRAME * FRAME_IN_FLIGHT * MAX_RECORDERS;
+			const UINT32 ArenaSlotNum = SlotTableStridePerFrame * FRAME_IN_FLIGHT * MAX_RECORDERS;
 			for (UINT32 SlotIndex = 0u; SlotIndex < ArenaSlotNum; SlotIndex++)
 			{
-				WriteNullShaderResourceView(SLOT_SET_ARENA_REGION_BASE + SlotIndex);
+				WriteNullShaderResourceView(SlotSetArenaRegionBase + SlotIndex);
 			}
 		}
 
@@ -1466,6 +1493,14 @@ namespace PigeonEngine
 		{
 			FrameFenceValues[i] = 0ull;
 		}
+		// The fence value space belongs to the fence object: a re-initialized device gets a new
+		// fence that starts at zero. Every value the previous generation handed out has to be
+		// forgotten with the old fence - the pending upload batch value in particular, because
+		// the next UploadTexture waits for it before it may reuse the upload list. Waiting on an
+		// old value against a new fence blocks until a submission that never happens, and the
+		// render thread is the only one that would submit.
+		GlobalFenceCounter = 0ull;
+		LastUploadFenceValue = 0ull;
 		CurrentFrameIndex = 0u;
 		FrameInFlightCount = FRAME_IN_FLIGHT;
 		return TRUE;
@@ -1526,8 +1561,9 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::CreateBackBufferViews()
 	{
-		// Back buffers occupy fixed RTV heap slots [0, BackBufferCount). The
-		// persistent RTV allocator skips these via the offset bump in Initialize.
+		// Back buffers occupy fixed slots [0, BackBufferCount) of their own heap. Render targets
+		// created through CreateTexture take descriptors from the RTV chunk pool instead, so the
+		// two never share a heap.
 		for (UINT32 i = 0u; i < BackBufferCount; i++)
 		{
 			RD3D12Texture* Buffer = new RD3D12Texture();
@@ -1570,8 +1606,75 @@ namespace PigeonEngine
 		BackBuffers.Empty();
 	}
 
+	void RDeviceD3D12::MarkDeviceLost(const CHAR* InContext, const HRESULT InReason) noexcept
+	{
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
+		bDeviceLost.Store(TRUE);
+		HRESULT RemovedReason = InReason;
+		if (Device)
+		{
+			const HRESULT DeviceReason = Device->GetDeviceRemovedReason();
+			if (FAILED(DeviceReason))
+			{
+				RemovedReason = DeviceReason;
+			}
+		}
+		// Everything that could still say why is part of the line: the call that observed it,
+		// the removed reason the device reports, and the frame the engine was on.
+		PE_LOG_ERROR(EString(PE_TEXT("[DeviceD3D12] Device lost during '")) + EString(InContext)
+			+ EString(PE_TEXT("'. HRESULT=")) + ToString(static_cast<INT32>(InReason))
+			+ EString(PE_TEXT(", removed reason=")) + ToString(static_cast<INT32>(RemovedReason))
+			+ EString(PE_TEXT(", frame=")) + ToString(CurrentFrameIndex)
+			+ EString(PE_TEXT(". The engine will shut down.")));
+	}
+
+	void RDeviceD3D12::CheckDeviceLost(const CHAR* InContext) noexcept
+	{
+		if ((bDeviceLost.Load() != FALSE) || (!Device))
+		{
+			return;
+		}
+		const HRESULT RemovedReason = Device->GetDeviceRemovedReason();
+		if (FAILED(RemovedReason))
+		{
+			MarkDeviceLost(InContext, RemovedReason);
+		}
+	}
+
+#if ENGINE_EDITOR_ONLY
+	void RDeviceD3D12::SimulateDeviceLost() noexcept
+	{
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
+		if (Device)
+		{
+			// RemoveDevice is on ID3D12Device5, not on the base interface the device is
+			// created as. A device without that interface still takes the marked-loss path
+			// below; only the API-side removal is skipped.
+			Microsoft::WRL::ComPtr<ID3D12Device5> Device5;
+			if (SUCCEEDED(Device.As(&Device5)) && (Device5))
+			{
+				Device5->RemoveDevice();
+			}
+		}
+		MarkDeviceLost(PE_TEXT("SimulateDeviceLost"), DXGI_ERROR_DEVICE_REMOVED);
+	}
+#endif	// ENGINE_EDITOR_ONLY
+
 	void RDeviceD3D12::WaitForFrameFence(UINT32 InFrameIndex)
 	{
+		// A removed device never signals its fences, so the wait below has to be skipped
+		// rather than entered: the frame that is being joined would never end.
+		CheckDeviceLost(PE_TEXT("WaitForFrameFence"));
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
 		if (FrameFence->GetCompletedValue() < FrameFenceValues[InFrameIndex])
 		{
 			FrameFence->SetEventOnCompletion(FrameFenceValues[InFrameIndex], FrameFenceEvent);
@@ -1598,6 +1701,9 @@ namespace PigeonEngine
 		bIsWindowed          = InDesc.bIsWindowed;
 		bEnableDebugLayer    = InDesc.bEnableDebugLayer;
 		bEnableGPUValidation = InDesc.bEnableGPUValidation;
+		// A controlled re-initialization starts a new device generation; a previous loss
+		// belongs to the device that is gone.
+		bDeviceLost.Store(FALSE);
 
 		if (BackBufferCount < 2u)
 		{
@@ -1624,17 +1730,56 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
-		// A device that comes up after a shutdown gets fresh heaps, so every allocator starts at
-		// the bottom of its region again and the bindless tables hold no index from the previous
-		// session. The RTV offset is set after the back buffer views below.
-		DSVDescriptorOffset = 0u;
-		PersistentDescriptorOffset = 0u;
-		PersistentSamplerOffset = 0u;
+		// A device that comes up after a shutdown gets fresh heaps, so every pool starts empty
+		// and the bindless tables hold no index from the previous session. The chunk sizes are
+		// render-layer budgets carried in the init desc; a zero there is a configuration error
+		// and falls back to one descriptor per chunk.
+		DescriptorPoolConfig = InDesc.DescriptorPools;
+		DescriptorPoolConfig.RTVChunkSize = EMath::Max(DescriptorPoolConfig.RTVChunkSize, 1u);
+		DescriptorPoolConfig.DSVChunkSize = EMath::Max(DescriptorPoolConfig.DSVChunkSize, 1u);
+		DescriptorPoolConfig.PersistentSrvUavChunkSize = EMath::Max(DescriptorPoolConfig.PersistentSrvUavChunkSize, 1u);
+		DescriptorPoolConfig.PersistentSamplerChunkSize = EMath::Max(DescriptorPoolConfig.PersistentSamplerChunkSize, 1u);
+		BuildDescriptorLayout();
+		if (!RTVPool.Initialize(Device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV
+			, DescriptorPoolConfig.RTVChunkSize, DescriptorPoolConfig.InitialRTVChunkNum))
+		{
+			return FALSE;
+		}
+		if (!DSVPool.Initialize(Device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV
+			, DescriptorPoolConfig.DSVChunkSize, DescriptorPoolConfig.InitialDSVChunkNum))
+		{
+			return FALSE;
+		}
+		if (!PersistentSRVUAVStagingPool.Initialize(Device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV
+			, DescriptorPoolConfig.PersistentSrvUavChunkSize, DescriptorPoolConfig.InitialPersistentSrvUavChunkNum))
+		{
+			return FALSE;
+		}
+		if (!PersistentSamplerStagingPool.Initialize(Device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+			, DescriptorPoolConfig.PersistentSamplerChunkSize, DescriptorPoolConfig.InitialPersistentSamplerChunkNum))
+		{
+			return FALSE;
+		}
+		DescriptorRetireQueue.Empty();
 		BindlessSRVTable.Empty();
 		BindlessUAVTable.Empty();
 		BindlessSRVFreeIndices.Empty();
 		BindlessUAVFreeIndices.Empty();
 		SlotSetArenaHighWater = 0u;
+		bWarnedBindlessSRV = FALSE;
+		bWarnedBindlessUAV = FALSE;
+		bWarnedSlotSetArena = FALSE;
+
+		// The budgets a session runs under, once per device generation. A resize or a soft
+		// restart has no earlier line to compare against otherwise, and the shutdown report
+		// alone cannot say what the heaps were sized for.
+		PE_LOG_LOG(EString(PE_TEXT("[DeviceD3D12] Descriptor layout: CBV_SRV_UAV heap "))
+			+ ToString(CBVSRVUAVHeapSize)
+			+ EString(PE_TEXT(" (bindless SRV ")) + ToString(BindlessSRVCapacity)
+			+ EString(PE_TEXT(", bindless UAV ")) + ToString(BindlessUAVCapacity)
+			+ EString(PE_TEXT(", arena ")) + ToString(SlotTableStridePerFrame * FRAME_IN_FLIGHT * MAX_RECORDERS)
+			+ EString(PE_TEXT("), sampler heap ")) + ToString(SamplerHeapSize)
+			+ EString(PE_TEXT(".")));
 
 		if (!CreateDescriptorHeaps())
 		{
@@ -1647,9 +1792,6 @@ namespace PigeonEngine
 		}
 
 		CreateBackBufferViews();
-
-		// Reserve the first BackBufferCount RTV slots for swapchain back buffers.
-		RTVDescriptorOffset = BackBufferCount;
 
 		if (!CreateFrameFence())
 		{
@@ -1684,7 +1826,12 @@ namespace PigeonEngine
 			return;
 		}
 
-		WaitForGPUIdle();
+		// A removed device never signals a fence: nothing waits on it during this teardown,
+		// and the release paths below are CPU-side (COM refs, descriptor tables).
+		if (bDeviceLost.Load() == FALSE)
+		{
+			WaitForGPUIdle();
+		}
 
 		// One line, once per device, so a later budget decision reads what the session actually
 		// used instead of a guess. The pools report their ever allocated slot count, which is
@@ -1692,13 +1839,19 @@ namespace PigeonEngine
 		// A log macro is a no-op in a shipping build, which is where these numbers are not read
 		// either.
 		PE_LOG_LOG(EString(PE_TEXT("[DeviceD3D12] Descriptor high water: bindless SRV "))
-			+ ToString(static_cast<UINT32>(BindlessSRVTable.Num())) + EString(PE_TEXT("/")) + ToString(BINDLESS_SRV_CAPACITY)
-			+ EString(PE_TEXT(", bindless UAV ")) + ToString(static_cast<UINT32>(BindlessUAVTable.Num())) + EString(PE_TEXT("/")) + ToString(BINDLESS_UAV_CAPACITY)
-			+ EString(PE_TEXT(", persistent ")) + ToString(PersistentDescriptorOffset) + EString(PE_TEXT("/")) + ToString(PERSISTENT_DESC_CAPACITY)
+			+ ToString(static_cast<UINT32>(BindlessSRVTable.Num())) + EString(PE_TEXT("/")) + ToString(BindlessSRVCapacity)
+			+ EString(PE_TEXT(", bindless UAV ")) + ToString(static_cast<UINT32>(BindlessUAVTable.Num())) + EString(PE_TEXT("/")) + ToString(BindlessUAVCapacity)
+			+ EString(PE_TEXT(", persistent ")) + ToString(PersistentSRVUAVStagingPool.GetAllocatedNum())
+			+ EString(PE_TEXT(" live, ")) + ToString(PersistentSRVUAVStagingPool.GetPeakAllocatedNum())
+			+ EString(PE_TEXT(" peak/")) + ToString(PersistentSRVUAVStagingPool.GetChunkNum() * PersistentSRVUAVStagingPool.GetChunkSize())
 			+ EString(PE_TEXT(", frame set arena ")) + ToString(SlotSetArenaHighWater) + EString(PE_TEXT("/")) + ToString(GetSlotSetArenaCapacity())
-			+ EString(PE_TEXT(", RTV ")) + ToString(RTVDescriptorOffset) + EString(PE_TEXT("/")) + ToString(RTV_HEAP_SIZE)
-			+ EString(PE_TEXT(", DSV ")) + ToString(DSVDescriptorOffset) + EString(PE_TEXT("/")) + ToString(DSV_HEAP_SIZE)
-			+ EString(PE_TEXT(", persistent sampler ")) + ToString(PersistentSamplerOffset) + EString(PE_TEXT("/")) + ToString(PERSISTENT_SAMPLER_CAPACITY)
+			+ EString(PE_TEXT(", RTV ")) + ToString(RTVPool.GetAllocatedNum())
+			+ EString(PE_TEXT(" live, ")) + ToString(RTVPool.GetPeakAllocatedNum()) + EString(PE_TEXT(" peak/")) + ToString(RTVPool.GetChunkNum() * RTVPool.GetChunkSize())
+			+ EString(PE_TEXT(", DSV ")) + ToString(DSVPool.GetAllocatedNum())
+			+ EString(PE_TEXT(" live, ")) + ToString(DSVPool.GetPeakAllocatedNum()) + EString(PE_TEXT(" peak/")) + ToString(DSVPool.GetChunkNum() * DSVPool.GetChunkSize())
+			+ EString(PE_TEXT(", persistent sampler ")) + ToString(PersistentSamplerStagingPool.GetAllocatedNum())
+			+ EString(PE_TEXT(" live, ")) + ToString(PersistentSamplerStagingPool.GetPeakAllocatedNum())
+			+ EString(PE_TEXT(" peak/")) + ToString(PersistentSamplerStagingPool.GetChunkNum() * PersistentSamplerStagingPool.GetChunkSize())
 			+ EString(PE_TEXT(".")));
 
 		// The engine defaults are owned by the base class rather than by the render tier, so they
@@ -1723,20 +1876,36 @@ namespace PigeonEngine
 		}
 		PipelineStateCache.Empty();
 
-		// Clear command list pool
-		CommandListFreeList->Empty();
-		CommandListPool->Empty();
+		// Clear command list pool. Both are per-recorder arrays, so every recorder's entries go:
+		// an old list holds the native list and allocator of the device being torn down, and a
+		// soft restart would otherwise carry them into the next generation.
+		for (UINT32 RecorderIndex = 0u; RecorderIndex < MAX_RECORDERS; RecorderIndex++)
+		{
+			CommandListFreeList[RecorderIndex].Empty();
+			CommandListPool[RecorderIndex].Empty();
+		}
 
 		// Release back buffers
 		ReleaseBackBufferViews();
 
+		// Every remaining retire entry belongs to a resource that is already gone and a device
+		// that is about to be; the pools own their heaps, so resetting them is the teardown.
+		DescriptorRetireQueue.Empty();
+		RTVPool.Reset();
+		DSVPool.Reset();
+		PersistentSRVUAVStagingPool.Reset();
+		PersistentSamplerStagingPool.Reset();
+		// The bindless tables name resources the heaps above are gone with. Clearing them here
+		// keeps a soft restart from inheriting a pointer into the previous session.
+		BindlessSRVTable.Empty();
+		BindlessUAVTable.Empty();
+		BindlessSRVFreeIndices.Empty();
+		BindlessUAVFreeIndices.Empty();
+
 		// Release descriptor heaps (COM)
 		RTVHeap.Reset();
-		DSVHeap.Reset();
 		CBVSRVUAVHeap.Reset();
 		SamplerHeap.Reset();
-		CBVSRVUAVStagingHeap.Reset();
-		SamplerStagingHeap.Reset();
 
 		// Release root signatures. Every PSO that was still alive had already been
 		// released above and held its own reference to the native object, so the
@@ -1787,6 +1956,11 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::BeginFrame() noexcept
 	{
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
+
 		// Flush any upload commands that were queued during engine init or by
 		// the previous frame but never submitted. Without this, the upload-heap
 		// offset reset below would recycle memory the GPU has not yet read,
@@ -1807,6 +1981,10 @@ namespace PigeonEngine
 		// Upload ring resets per frame; slot tables rotate by frame index so
 		// no per-frame CBV/SRV/UAV bump reset is needed.
 		UploadHeapOffset = 0u;
+
+		// Descriptor slots are returned on the same schedule as the resources that owned them:
+		// the fence wait above is what makes a slot safe to hand to another resource.
+		ReleaseRetiredDescriptors();
 
 		// Process deferred deletions whose retire frame now matches us.
 		for (INT32 i = static_cast<INT32>(DeferredDeleteQueue.Num()) - 1; i >= 0; i--)
@@ -1837,14 +2015,23 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::EndFrame() noexcept
 	{
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
 		CurrentFrameIndex = (CurrentFrameIndex + 1u) % FRAME_IN_FLIGHT;
 	}
 
 	void RDeviceD3D12::Present(UINT32 InSyncInterval) noexcept
 	{
-		if (SwapChain)
+		if ((!SwapChain) || (bDeviceLost.Load() != FALSE))
 		{
-			SwapChain->Present(InSyncInterval, 0u);
+			return;
+		}
+		const HRESULT Result = SwapChain->Present(InSyncInterval, 0u);
+		if (FAILED(Result))
+		{
+			MarkDeviceLost(PE_TEXT("Present"), Result);
 		}
 	}
 
@@ -1859,6 +2046,12 @@ namespace PigeonEngine
 			return TRUE;
 		}
 
+		CheckDeviceLost(PE_TEXT("ResizeSwapChain"));
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return FALSE;
+		}
+
 		WaitForGPUIdle();
 
 		ReleaseBackBufferViews();
@@ -1868,6 +2061,7 @@ namespace PigeonEngine
 
 		if (FAILED(SwapChain->ResizeBuffers(BackBufferCount, BackBufferWidth, BackBufferHeight, DXGI_FORMAT_UNKNOWN, 0u)))
 		{
+			CheckDeviceLost(PE_TEXT("ResizeBuffers"));
 			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: ResizeBuffers failed.")));
 			return FALSE;
 		}
@@ -1879,7 +2073,16 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::WaitForGPUIdle() noexcept
 	{
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
 		if (!CommandQueue || !FrameFence)
+		{
+			return;
+		}
+		CheckDeviceLost(PE_TEXT("WaitForGPUIdle"));
+		if (bDeviceLost.Load() != FALSE)
 		{
 			return;
 		}
@@ -2185,11 +2388,18 @@ namespace PigeonEngine
 		// Create SRV if needed
 		if (!!(InDesc.BindFlags & static_cast<UINT8>(RBindFlagType::BIND_SHADER_RESOURCE)))
 		{
-			UINT32 HeapIndex = AllocatePersistentSRVUAV();
-			// Phase 4.1: write descriptor to staging heap first (CPU-readable),
-			// then mirror to shader-visible heap for GPU bindless access.
-			D3D12_CPU_DESCRIPTOR_HANDLE StagingStart = CBVSRVUAVStagingHeap->GetCPUDescriptorHandleForHeapStart();
-			Buffer->SRVHandle = OffsetCPUHandle(StagingStart, static_cast<INT32>(HeapIndex), static_cast<INT32>(CBVSRVUAVDescriptorSize));
+			FDescriptorSlot Slot;
+			if (AllocatePersistentSRVUAVSlot(Slot) == FALSE)
+			{
+				RetireDescriptorOwner(Buffer->DescriptorOwner);
+				delete (Buffer);
+				return FALSE;
+			}
+			Buffer->DescriptorOwner.SRV = Slot;
+			// The descriptor is a CPU-only staging entry. The command list copies it into the
+			// bindless pool or the frame's set table when a draw binds the buffer, so it never
+			// occupies the shader-visible heap for the resource's lifetime.
+			Buffer->SRVHandle = PersistentSRVUAVStagingPool.Resolve(Slot);
 
 			D3D12_SHADER_RESOURCE_VIEW_DESC SRVDesc = {};
 			SRVDesc.Format                  = Format;
@@ -2200,21 +2410,20 @@ namespace PigeonEngine
 			SRVDesc.Buffer.StructureByteStride = InDesc.StructureByteStride;
 			SRVDesc.Buffer.Flags            = SRVFlags;
 			Device->CreateShaderResourceView(Buffer->Resource.Get(), &SRVDesc, Buffer->SRVHandle);
-
-			D3D12_CPU_DESCRIPTOR_HANDLE ShaderVisibleHandle = OffsetCPUHandle(
-				CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
-				static_cast<INT32>(HeapIndex),
-				static_cast<INT32>(CBVSRVUAVDescriptorSize));
-			Device->CopyDescriptorsSimple(1u, ShaderVisibleHandle, Buffer->SRVHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		}
 
 		// Create UAV if needed
 		if (!!(InDesc.BindFlags & static_cast<UINT8>(RBindFlagType::BIND_UNORDERED_ACCESS)))
 		{
-			UINT32 HeapIndex = AllocatePersistentSRVUAV();
-			// Same staging -> shader-visible mirror pattern as SRV above.
-			D3D12_CPU_DESCRIPTOR_HANDLE StagingStart = CBVSRVUAVStagingHeap->GetCPUDescriptorHandleForHeapStart();
-			Buffer->UAVHandle = OffsetCPUHandle(StagingStart, static_cast<INT32>(HeapIndex), static_cast<INT32>(CBVSRVUAVDescriptorSize));
+			FDescriptorSlot Slot;
+			if (AllocatePersistentSRVUAVSlot(Slot) == FALSE)
+			{
+				RetireDescriptorOwner(Buffer->DescriptorOwner);
+				delete (Buffer);
+				return FALSE;
+			}
+			Buffer->DescriptorOwner.UAV = Slot;
+			Buffer->UAVHandle = PersistentSRVUAVStagingPool.Resolve(Slot);
 
 			D3D12_UNORDERED_ACCESS_VIEW_DESC UAVDesc = {};
 			UAVDesc.Format              = Format;
@@ -2224,12 +2433,6 @@ namespace PigeonEngine
 			UAVDesc.Buffer.StructureByteStride = InDesc.StructureByteStride;
 			UAVDesc.Buffer.Flags        = UAVFlags;
 			Device->CreateUnorderedAccessView(Buffer->Resource.Get(), nullptr, &UAVDesc, Buffer->UAVHandle);
-
-			D3D12_CPU_DESCRIPTOR_HANDLE ShaderVisibleHandle = OffsetCPUHandle(
-				CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
-				static_cast<INT32>(HeapIndex),
-				static_cast<INT32>(CBVSRVUAVDescriptorSize));
-			Device->CopyDescriptorsSimple(1u, ShaderVisibleHandle, Buffer->UAVHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		}
 
 		// Upload initial data if provided
@@ -2399,14 +2602,17 @@ namespace PigeonEngine
 		// Create SRV
 		if (!!(InDesc.BindFlags & static_cast<UINT8>(RBindFlagType::BIND_SHADER_RESOURCE)))
 		{
-			UINT32 HeapIndex = AllocatePersistentSRVUAV();
-			// Phase 4.1: write the descriptor to the CPU-only staging heap first
-			// so any later CopyDescriptorsSimple (e.g. RegisterBindlessSRV,
-			// slot-based binding fallback) can source from it. Then mirror to
-			// the same slot index in the shader-visible heap so HLSL sees the
-			// descriptor at ResourceDescriptorHeap[HeapIndex].
-			D3D12_CPU_DESCRIPTOR_HANDLE StagingStart = CBVSRVUAVStagingHeap->GetCPUDescriptorHandleForHeapStart();
-			Texture->SRVHandle = OffsetCPUHandle(StagingStart, static_cast<INT32>(HeapIndex), static_cast<INT32>(CBVSRVUAVDescriptorSize));
+			FDescriptorSlot Slot;
+			if (AllocatePersistentSRVUAVSlot(Slot) == FALSE)
+			{
+				RetireDescriptorOwner(Texture->DescriptorOwner);
+				delete Texture;
+				return FALSE;
+			}
+			Texture->DescriptorOwner.SRV = Slot;
+			// Same CPU-only staging rule as the buffer path: the descriptor is copied into a
+			// shader-visible slot when a draw binds it.
+			Texture->SRVHandle = PersistentSRVUAVStagingPool.Resolve(Slot);
 
 			D3D12_SHADER_RESOURCE_VIEW_DESC SRVDesc = {};
 			// The SRV's own format: for an sRGB texture this is the sRGB member while the
@@ -2448,22 +2654,20 @@ namespace PigeonEngine
 			// RFormatTraits, and a desc D3D12 still refuses is reported by the debug layer.
 			// (D3D11's CreateXxxView do return HRESULTs, which is why that back-end checks them.)
 			Device->CreateShaderResourceView(Texture->Resource.Get(), &SRVDesc, Texture->SRVHandle);
-
-			// Mirror into shader-visible heap so the same slot index is valid for
-			// bindless access.
-			D3D12_CPU_DESCRIPTOR_HANDLE ShaderVisibleHandle = OffsetCPUHandle(
-				CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
-				static_cast<INT32>(HeapIndex),
-				static_cast<INT32>(CBVSRVUAVDescriptorSize));
-			Device->CopyDescriptorsSimple(1u, ShaderVisibleHandle, Texture->SRVHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		}
 
-		// Create RTV - must come from the RTV heap (CPU-only, separate from CBV_SRV_UAV)
+		// Create RTV - must come from the RTV chunk pool (CPU-only, separate from CBV_SRV_UAV)
 		if (!!(InDesc.BindFlags & static_cast<UINT8>(RBindFlagType::BIND_RENDER_TARGET)))
 		{
-			UINT32 HeapIndex = AllocatePersistentRTV();
-			D3D12_CPU_DESCRIPTOR_HANDLE HeapStart = RTVHeap->GetCPUDescriptorHandleForHeapStart();
-			Texture->RTVHandle = OffsetCPUHandle(HeapStart, static_cast<INT32>(HeapIndex), static_cast<INT32>(RTVDescriptorSize));
+			FDescriptorSlot Slot;
+			if (AllocateRTVSlot(Slot) == FALSE)
+			{
+				RetireDescriptorOwner(Texture->DescriptorOwner);
+				delete Texture;
+				return FALSE;
+			}
+			Texture->DescriptorOwner.RTV = Slot;
+			Texture->RTVHandle = RTVPool.Resolve(Slot);
 
 			D3D12_RENDER_TARGET_VIEW_DESC RTVDesc = {};
 			// The RTV's own format. An sRGB target is legal and is how the hardware encodes
@@ -2475,12 +2679,18 @@ namespace PigeonEngine
 			Device->CreateRenderTargetView(Texture->Resource.Get(), &RTVDesc, Texture->RTVHandle);
 		}
 
-		// Create DSV - must come from the DSV heap
+		// Create DSV - must come from the DSV chunk pool
 		if (!!(InDesc.BindFlags & static_cast<UINT8>(RBindFlagType::BIND_DEPTH_STENCIL)))
 		{
-			UINT32 HeapIndex = AllocatePersistentDSV();
-			D3D12_CPU_DESCRIPTOR_HANDLE HeapStart = DSVHeap->GetCPUDescriptorHandleForHeapStart();
-			Texture->DSVHandle = OffsetCPUHandle(HeapStart, static_cast<INT32>(HeapIndex), static_cast<INT32>(DSVDescriptorSize));
+			FDescriptorSlot Slot;
+			if (AllocateDSVSlot(Slot) == FALSE)
+			{
+				RetireDescriptorOwner(Texture->DescriptorOwner);
+				delete Texture;
+				return FALSE;
+			}
+			Texture->DescriptorOwner.DSV = Slot;
+			Texture->DSVHandle = DSVPool.Resolve(Slot);
 
 			D3D12_DEPTH_STENCIL_VIEW_DESC DSVDesc = {};
 			// The typed depth format of the resource's family: a depth view cannot be created
@@ -2495,10 +2705,16 @@ namespace PigeonEngine
 		// Create UAV
 		if (!!(InDesc.BindFlags & static_cast<UINT8>(RBindFlagType::BIND_UNORDERED_ACCESS)))
 		{
-			UINT32 HeapIndex = AllocatePersistentSRVUAV();
-			// Same staging+mirror pattern as the SRV path above.
-			D3D12_CPU_DESCRIPTOR_HANDLE StagingStart = CBVSRVUAVStagingHeap->GetCPUDescriptorHandleForHeapStart();
-			Texture->UAVHandle = OffsetCPUHandle(StagingStart, static_cast<INT32>(HeapIndex), static_cast<INT32>(CBVSRVUAVDescriptorSize));
+			FDescriptorSlot Slot;
+			if (AllocatePersistentSRVUAVSlot(Slot) == FALSE)
+			{
+				RetireDescriptorOwner(Texture->DescriptorOwner);
+				delete Texture;
+				return FALSE;
+			}
+			Texture->DescriptorOwner.UAV = Slot;
+			// Same CPU-only staging rule as the SRV path above.
+			Texture->UAVHandle = PersistentSRVUAVStagingPool.Resolve(Slot);
 
 			D3D12_UNORDERED_ACCESS_VIEW_DESC UAVDesc = {};
 			// Never an sRGB format - that view does not exist - which the resolver has already
@@ -2530,12 +2746,6 @@ namespace PigeonEngine
 			}
 			// Void like the other view creations; see the SRV above.
 			Device->CreateUnorderedAccessView(Texture->Resource.Get(), nullptr, &UAVDesc, Texture->UAVHandle);
-
-			D3D12_CPU_DESCRIPTOR_HANDLE ShaderVisibleHandle = OffsetCPUHandle(
-				CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
-				static_cast<INT32>(HeapIndex),
-				static_cast<INT32>(CBVSRVUAVDescriptorSize));
-			Device->CopyDescriptorsSimple(1u, ShaderVisibleHandle, Texture->UAVHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 		}
 
 		// Creation carries the payload: the RHI hands over one subresource and the
@@ -2607,14 +2817,17 @@ namespace PigeonEngine
 			UAVDesc.Texture2D.PlaneSlice = 0u;
 		}
 
-		// A persistent descriptor slot, written to the staging heap: the command list copies it
-		// into the per-set table at bind time, so the shader-visible mirror is not needed here.
-		const UINT32 HeapIndex = AllocatePersistentSRVUAV();
-		D3D12_CPU_DESCRIPTOR_HANDLE StagingStart = CBVSRVUAVStagingHeap->GetCPUDescriptorHandleForHeapStart();
+		// A persistent staging descriptor: the command list copies it into the per-set table at
+		// bind time, so it never occupies a shader-visible heap slot of its own.
+		FDescriptorSlot Slot;
+		if (AllocatePersistentSRVUAVSlot(Slot) == FALSE)
+		{
+			return FALSE;
+		}
 		RD3D12TextureUAVView* View = new RD3D12TextureUAVView();
 		View->Texture = InTexture;
-		View->HeapIndex = HeapIndex;
-		View->Handle = OffsetCPUHandle(StagingStart, HeapIndex, CBVSRVUAVDescriptorSize);
+		View->DescriptorOwner.UAV = Slot;
+		View->Handle = PersistentSRVUAVStagingPool.Resolve(Slot);
 		Device->CreateUnorderedAccessView(TextureResource, nullptr, &UAVDesc, View->Handle);
 
 		*OutView = View;
@@ -2623,7 +2836,13 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::DestroyTextureUAVView(IRRHITextureUAVView* InView) noexcept
 	{
-		delete InView;
+		if (!InView)
+		{
+			return;
+		}
+		RD3D12TextureUAVView* View = static_cast<RD3D12TextureUAVView*>(InView);
+		RetireDescriptorOwner(View->DescriptorOwner);
+		delete View;
 	}
 
 	BOOL8 RDeviceD3D12::CreateShader(const RRHIShaderDesc& InDesc, IRRHIShader** OutShader) noexcept
@@ -3014,23 +3233,20 @@ namespace PigeonEngine
 
 		RD3D12Sampler* Sampler = new RD3D12Sampler();
 
-		UINT32 HeapIndex = AllocatePersistentSampler();
-		// Phase 4.1: staging + mirror pattern. SamplerHandle points at the
-		// CPU-only staging heap so CopyDescriptorsSimple can read from it; the
-		// shader-visible heap is mirrored at the same slot for HLSL bindless
-		// access through SamplerDescriptorHeap[HeapIndex].
-		D3D12_CPU_DESCRIPTOR_HANDLE StagingStart = SamplerStagingHeap->GetCPUDescriptorHandleForHeapStart();
-		Sampler->SamplerHandle = OffsetCPUHandle(StagingStart, static_cast<INT32>(HeapIndex), static_cast<INT32>(SamplerDescriptorSize));
+		FDescriptorSlot Slot;
+		if (AllocatePersistentSamplerSlot(Slot) == FALSE)
+		{
+			delete Sampler;
+			return FALSE;
+		}
+		Sampler->DescriptorOwner.Sampler = Slot;
+		// CPU-only staging descriptor. The command list copies it into the frame's sampler table
+		// when a draw binds it, so the shader-visible sampler heap only holds those tables.
+		Sampler->SamplerHandle = PersistentSamplerStagingPool.Resolve(Slot);
 
 		D3D12_SAMPLER_DESC SamplerDesc = {};
 		TranslateSamplerDesc(SamplerDesc, InDesc);
 		Device->CreateSampler(&SamplerDesc, Sampler->SamplerHandle);
-
-		D3D12_CPU_DESCRIPTOR_HANDLE ShaderVisibleHandle = OffsetCPUHandle(
-			SamplerHeap->GetCPUDescriptorHandleForHeapStart(),
-			static_cast<INT32>(HeapIndex),
-			static_cast<INT32>(SamplerDescriptorSize));
-		Device->CopyDescriptorsSimple(1u, ShaderVisibleHandle, Sampler->SamplerHandle, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
 
 		*OutSampler = Sampler;
 		return TRUE;
@@ -3041,6 +3257,31 @@ namespace PigeonEngine
 		if (!InResource)
 		{
 			return;
+		}
+
+		// Every descriptor the resource took goes back through the retire queue: a recorded
+		// command may still name one until this frame's slot retires.
+		switch (InResource->GetResourceType())
+		{
+		case ERHIResourceTypeTag::RHI_RESOURCE_TYPE_BUFFER:
+		{
+			RetireDescriptorOwner(static_cast<RD3D12Buffer*>(InResource)->DescriptorOwner);
+			break;
+		}
+		case ERHIResourceTypeTag::RHI_RESOURCE_TYPE_TEXTURE:
+		{
+			RetireDescriptorOwner(static_cast<RD3D12Texture*>(InResource)->DescriptorOwner);
+			break;
+		}
+		case ERHIResourceTypeTag::RHI_RESOURCE_TYPE_SAMPLER:
+		{
+			RetireDescriptorOwner(static_cast<RD3D12Sampler*>(InResource)->DescriptorOwner);
+			break;
+		}
+		default:
+		{
+			break;
+		}
 		}
 
 		// The registry gives the descriptor heap indices back before anything else happens to the
@@ -3084,6 +3325,13 @@ namespace PigeonEngine
 		{
 			return RHI_INVALID_BINDLESS_INDEX;
 		}
+		// The source descriptor is checked before a slot is claimed: a resource that cannot fill
+		// one must not consume a pool entry.
+		const D3D12_CPU_DESCRIPTOR_HANDLE SrcHandle = static_cast<IRD3D12Texture*>(InTexture)->GetD3D12SRVHandle();
+		if (SrcHandle.ptr == 0u)
+		{
+			return RHI_INVALID_BINDLESS_INDEX;
+		}
 
 		// Indices returned to callers are absolute CBV_SRV_UAV heap offsets so
 		// HLSL `ResourceDescriptorHeap[idx]` indexes directly. Free list tracks
@@ -3093,11 +3341,10 @@ namespace PigeonEngine
 		{
 			RelativeSlot = BindlessSRVFreeIndices[BindlessSRVFreeIndices.Num() - 1];
 			BindlessSRVFreeIndices.RemoveAt(BindlessSRVFreeIndices.Num() - 1);
-			BindlessSRVTable[RelativeSlot] = InTexture;
 		}
 		else
 		{
-			if (static_cast<UINT32>(BindlessSRVTable.Num()) >= BINDLESS_SRV_CAPACITY)
+			if (static_cast<UINT32>(BindlessSRVTable.Num()) >= BindlessSRVCapacity)
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Bindless SRV pool exhausted.")));
 				return RHI_INVALID_BINDLESS_INDEX;
@@ -3105,21 +3352,15 @@ namespace PigeonEngine
 			RelativeSlot = static_cast<UINT32>(BindlessSRVTable.Num());
 			BindlessSRVTable.Add(InTexture);
 		}
+		BindlessSRVTable[RelativeSlot] = InTexture;
+		WarnDescriptorBudget(PE_TEXT("bindless SRV"), BindlessSRVTable.Num<UINT32>(), BindlessSRVCapacity, bWarnedBindlessSRV);
 
-		UINT32 HeapIndex = BINDLESS_SRV_BASE_INDEX + RelativeSlot;
-		{
-			IRD3D12Texture* Tex = static_cast<IRD3D12Texture*>(InTexture);
-			D3D12_CPU_DESCRIPTOR_HANDLE SrcHandle = Tex->GetD3D12SRVHandle();
-			if (SrcHandle.ptr == 0u)
-			{
-				return RHI_INVALID_BINDLESS_INDEX;
-			}
-			D3D12_CPU_DESCRIPTOR_HANDLE DstHandle = OffsetCPUHandle(
-				CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
-				static_cast<INT32>(HeapIndex),
-				static_cast<INT32>(CBVSRVUAVDescriptorSize));
-			Device->CopyDescriptorsSimple(1u, DstHandle, SrcHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-		}
+		const UINT32 HeapIndex = BindlessSRVBaseIndex + RelativeSlot;
+		const D3D12_CPU_DESCRIPTOR_HANDLE DstHandle = OffsetCPUHandle(
+			CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
+			HeapIndex,
+			CBVSRVUAVDescriptorSize);
+		Device->CopyDescriptorsSimple(1u, DstHandle, SrcHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
 		return HeapIndex;
 	}
@@ -3130,17 +3371,21 @@ namespace PigeonEngine
 		{
 			return RHI_INVALID_BINDLESS_INDEX;
 		}
+		const D3D12_CPU_DESCRIPTOR_HANDLE SrcHandle = static_cast<IRD3D12Buffer*>(InBuffer)->GetD3D12SRVHandle();
+		if (SrcHandle.ptr == 0u)
+		{
+			return RHI_INVALID_BINDLESS_INDEX;
+		}
 
 		UINT32 RelativeSlot;
 		if (BindlessSRVFreeIndices.Num() > 0)
 		{
 			RelativeSlot = BindlessSRVFreeIndices[BindlessSRVFreeIndices.Num() - 1];
 			BindlessSRVFreeIndices.RemoveAt(BindlessSRVFreeIndices.Num() - 1);
-			BindlessSRVTable[RelativeSlot] = InBuffer;
 		}
 		else
 		{
-			if (static_cast<UINT32>(BindlessSRVTable.Num()) >= BINDLESS_SRV_CAPACITY)
+			if (static_cast<UINT32>(BindlessSRVTable.Num()) >= BindlessSRVCapacity)
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Bindless SRV pool exhausted.")));
 				return RHI_INVALID_BINDLESS_INDEX;
@@ -3148,21 +3393,15 @@ namespace PigeonEngine
 			RelativeSlot = static_cast<UINT32>(BindlessSRVTable.Num());
 			BindlessSRVTable.Add(InBuffer);
 		}
+		BindlessSRVTable[RelativeSlot] = InBuffer;
+		WarnDescriptorBudget(PE_TEXT("bindless SRV"), BindlessSRVTable.Num<UINT32>(), BindlessSRVCapacity, bWarnedBindlessSRV);
 
-		UINT32 HeapIndex = BINDLESS_SRV_BASE_INDEX + RelativeSlot;
-		{
-			IRD3D12Buffer* Buf = static_cast<IRD3D12Buffer*>(InBuffer);
-			D3D12_CPU_DESCRIPTOR_HANDLE SrcHandle = Buf->GetD3D12SRVHandle();
-			if (SrcHandle.ptr == 0u)
-			{
-				return RHI_INVALID_BINDLESS_INDEX;
-			}
-			D3D12_CPU_DESCRIPTOR_HANDLE DstHandle = OffsetCPUHandle(
-				CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
-				static_cast<INT32>(HeapIndex),
-				static_cast<INT32>(CBVSRVUAVDescriptorSize));
-			Device->CopyDescriptorsSimple(1u, DstHandle, SrcHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-		}
+		const UINT32 HeapIndex = BindlessSRVBaseIndex + RelativeSlot;
+		const D3D12_CPU_DESCRIPTOR_HANDLE DstHandle = OffsetCPUHandle(
+			CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
+			HeapIndex,
+			CBVSRVUAVDescriptorSize);
+		Device->CopyDescriptorsSimple(1u, DstHandle, SrcHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
 		return HeapIndex;
 	}
@@ -3173,17 +3412,21 @@ namespace PigeonEngine
 		{
 			return RHI_INVALID_BINDLESS_INDEX;
 		}
+		const D3D12_CPU_DESCRIPTOR_HANDLE SrcHandle = static_cast<IRD3D12Texture*>(InTexture)->GetD3D12UAVHandle();
+		if (SrcHandle.ptr == 0u)
+		{
+			return RHI_INVALID_BINDLESS_INDEX;
+		}
 
 		UINT32 RelativeSlot;
 		if (BindlessUAVFreeIndices.Num() > 0)
 		{
 			RelativeSlot = BindlessUAVFreeIndices[BindlessUAVFreeIndices.Num() - 1];
 			BindlessUAVFreeIndices.RemoveAt(BindlessUAVFreeIndices.Num() - 1);
-			BindlessUAVTable[RelativeSlot] = InTexture;
 		}
 		else
 		{
-			if (static_cast<UINT32>(BindlessUAVTable.Num()) >= BINDLESS_UAV_CAPACITY)
+			if (static_cast<UINT32>(BindlessUAVTable.Num()) >= BindlessUAVCapacity)
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Bindless UAV pool exhausted.")));
 				return RHI_INVALID_BINDLESS_INDEX;
@@ -3191,21 +3434,15 @@ namespace PigeonEngine
 			RelativeSlot = static_cast<UINT32>(BindlessUAVTable.Num());
 			BindlessUAVTable.Add(InTexture);
 		}
+		BindlessUAVTable[RelativeSlot] = InTexture;
+		WarnDescriptorBudget(PE_TEXT("bindless UAV"), BindlessUAVTable.Num<UINT32>(), BindlessUAVCapacity, bWarnedBindlessUAV);
 
-		UINT32 HeapIndex = BINDLESS_UAV_BASE_INDEX + RelativeSlot;
-		{
-			IRD3D12Texture* Tex = static_cast<IRD3D12Texture*>(InTexture);
-			D3D12_CPU_DESCRIPTOR_HANDLE SrcHandle = Tex->GetD3D12UAVHandle();
-			if (SrcHandle.ptr == 0u)
-			{
-				return RHI_INVALID_BINDLESS_INDEX;
-			}
-			D3D12_CPU_DESCRIPTOR_HANDLE DstHandle = OffsetCPUHandle(
-				CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
-				static_cast<INT32>(HeapIndex),
-				static_cast<INT32>(CBVSRVUAVDescriptorSize));
-			Device->CopyDescriptorsSimple(1u, DstHandle, SrcHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-		}
+		const UINT32 HeapIndex = BindlessUAVBaseIndex + RelativeSlot;
+		const D3D12_CPU_DESCRIPTOR_HANDLE DstHandle = OffsetCPUHandle(
+			CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
+			HeapIndex,
+			CBVSRVUAVDescriptorSize);
+		Device->CopyDescriptorsSimple(1u, DstHandle, SrcHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
 		return HeapIndex;
 	}
@@ -3216,17 +3453,21 @@ namespace PigeonEngine
 		{
 			return RHI_INVALID_BINDLESS_INDEX;
 		}
+		const D3D12_CPU_DESCRIPTOR_HANDLE SrcHandle = static_cast<IRD3D12Buffer*>(InBuffer)->GetD3D12UAVHandle();
+		if (SrcHandle.ptr == 0u)
+		{
+			return RHI_INVALID_BINDLESS_INDEX;
+		}
 
 		UINT32 RelativeSlot;
 		if (BindlessUAVFreeIndices.Num() > 0)
 		{
 			RelativeSlot = BindlessUAVFreeIndices[BindlessUAVFreeIndices.Num() - 1];
 			BindlessUAVFreeIndices.RemoveAt(BindlessUAVFreeIndices.Num() - 1);
-			BindlessUAVTable[RelativeSlot] = InBuffer;
 		}
 		else
 		{
-			if (static_cast<UINT32>(BindlessUAVTable.Num()) >= BINDLESS_UAV_CAPACITY)
+			if (static_cast<UINT32>(BindlessUAVTable.Num()) >= BindlessUAVCapacity)
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Bindless UAV pool exhausted.")));
 				return RHI_INVALID_BINDLESS_INDEX;
@@ -3234,21 +3475,15 @@ namespace PigeonEngine
 			RelativeSlot = static_cast<UINT32>(BindlessUAVTable.Num());
 			BindlessUAVTable.Add(InBuffer);
 		}
+		BindlessUAVTable[RelativeSlot] = InBuffer;
+		WarnDescriptorBudget(PE_TEXT("bindless UAV"), BindlessUAVTable.Num<UINT32>(), BindlessUAVCapacity, bWarnedBindlessUAV);
 
-		UINT32 HeapIndex = BINDLESS_UAV_BASE_INDEX + RelativeSlot;
-		{
-			IRD3D12Buffer* Buf = static_cast<IRD3D12Buffer*>(InBuffer);
-			D3D12_CPU_DESCRIPTOR_HANDLE SrcHandle = Buf->GetD3D12UAVHandle();
-			if (SrcHandle.ptr == 0u)
-			{
-				return RHI_INVALID_BINDLESS_INDEX;
-			}
-			D3D12_CPU_DESCRIPTOR_HANDLE DstHandle = OffsetCPUHandle(
-				CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
-				static_cast<INT32>(HeapIndex),
-				static_cast<INT32>(CBVSRVUAVDescriptorSize));
-			Device->CopyDescriptorsSimple(1u, DstHandle, SrcHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-		}
+		const UINT32 HeapIndex = BindlessUAVBaseIndex + RelativeSlot;
+		const D3D12_CPU_DESCRIPTOR_HANDLE DstHandle = OffsetCPUHandle(
+			CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(),
+			HeapIndex,
+			CBVSRVUAVDescriptorSize);
+		Device->CopyDescriptorsSimple(1u, DstHandle, SrcHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
 		return HeapIndex;
 	}
@@ -3259,29 +3494,31 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		// Indices are absolute heap offsets; classify by region. The slot is emptied as well as
-		// returned to the free list, which is what D3D11 does and what the readers of an index need:
-		// a caller that still holds the index (a recorded command, a cached id) has to resolve it to
-		// nothing, because the resource it named is about to be destroyed. Leaving the entry in place
-		// hands that caller a pointer to a dead object through a table that says it is alive - and the
-		// second, subtler half of the same rule: a released slot is emptied exactly once, so a double
-		// release cannot put one slot on the free list twice and give two live resources the same one.
-		if (InIndex >= BINDLESS_SRV_BASE_INDEX && InIndex < (BINDLESS_SRV_BASE_INDEX + BINDLESS_SRV_CAPACITY))
+		// Indices are absolute heap offsets; classify by region. The CPU table entry is emptied
+		// now, so a caller that still holds the index resolves it to nothing as soon as the
+		// resource it named is destroyed. The physical slot itself is returned by the retire
+		// queue: a frame that is still in flight may name it until this frame's slot retires, and
+		// handing it to a new resource before that would make the shader read the wrong one.
+		// Emptying exactly once is also what keeps a double release from putting one slot on the
+		// free list twice and giving two live resources the same index.
+		if (InIndex >= BindlessSRVBaseIndex && InIndex < (BindlessSRVBaseIndex + BindlessSRVCapacity))
 		{
-			const UINT32 RelativeSlot = InIndex - BINDLESS_SRV_BASE_INDEX;
+			const UINT32 RelativeSlot = InIndex - BindlessSRVBaseIndex;
 			if ((RelativeSlot < static_cast<UINT32>(BindlessSRVTable.Num())) && (BindlessSRVTable[RelativeSlot] != nullptr))
 			{
 				BindlessSRVTable[RelativeSlot] = nullptr;
-				BindlessSRVFreeIndices.Add(RelativeSlot);
+				RetireDescriptor(EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_BINDLESS_SRV
+					, FDescriptorSlot(), InIndex);
 			}
 		}
-		else if (InIndex >= BINDLESS_UAV_BASE_INDEX && InIndex < (BINDLESS_UAV_BASE_INDEX + BINDLESS_UAV_CAPACITY))
+		else if (InIndex >= BindlessUAVBaseIndex && InIndex < (BindlessUAVBaseIndex + BindlessUAVCapacity))
 		{
-			const UINT32 RelativeSlot = InIndex - BINDLESS_UAV_BASE_INDEX;
+			const UINT32 RelativeSlot = InIndex - BindlessUAVBaseIndex;
 			if ((RelativeSlot < static_cast<UINT32>(BindlessUAVTable.Num())) && (BindlessUAVTable[RelativeSlot] != nullptr))
 			{
 				BindlessUAVTable[RelativeSlot] = nullptr;
-				BindlessUAVFreeIndices.Add(RelativeSlot);
+				RetireDescriptor(EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_BINDLESS_UAV
+					, FDescriptorSlot(), InIndex);
 			}
 		}
 	}
@@ -3290,17 +3527,17 @@ namespace PigeonEngine
 	{
 		// Indices are absolute heap offsets; classify by region then dereference
 		// the per-region table at the relative slot.
-		if (InIndex >= BINDLESS_SRV_BASE_INDEX && InIndex < (BINDLESS_SRV_BASE_INDEX + BINDLESS_SRV_CAPACITY))
+		if (InIndex >= BindlessSRVBaseIndex && InIndex < (BindlessSRVBaseIndex + BindlessSRVCapacity))
 		{
-			const UINT32 Rel = InIndex - BINDLESS_SRV_BASE_INDEX;
+			const UINT32 Rel = InIndex - BindlessSRVBaseIndex;
 			if (Rel < static_cast<UINT32>(BindlessSRVTable.Num()))
 			{
 				return BindlessSRVTable[Rel];
 			}
 		}
-		else if (InIndex >= BINDLESS_UAV_BASE_INDEX && InIndex < (BINDLESS_UAV_BASE_INDEX + BINDLESS_UAV_CAPACITY))
+		else if (InIndex >= BindlessUAVBaseIndex && InIndex < (BindlessUAVBaseIndex + BindlessUAVCapacity))
 		{
-			const UINT32 Rel = InIndex - BINDLESS_UAV_BASE_INDEX;
+			const UINT32 Rel = InIndex - BindlessUAVBaseIndex;
 			if (Rel < static_cast<UINT32>(BindlessUAVTable.Num()))
 			{
 				return BindlessUAVTable[Rel];
@@ -3421,7 +3658,7 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::FlushPendingUploads()
 	{
-		if (!bUploadCommandListOpen)
+		if ((!bUploadCommandListOpen) || (bDeviceLost.Load() != FALSE))
 		{
 			return;
 		}
@@ -3778,9 +4015,33 @@ namespace PigeonEngine
 	// IRRHIDevice - Command lists
 	// =========================================================================
 
-	IRCommandList* RDeviceD3D12::AcquireCommandList(const UINT32 InRecorderIndex) noexcept
+	/*
+	* The physical list a scope names. The layout is this back-end's: workers take the first
+	* RHI_MAX_RECORD_THREAD_NUM indices, the stage sync lists follow, the presentation list
+	* takes the one before the last, and the engine tail keeps the last index for itself.
+	*/
+	static UINT32 ResolveRecordListIndex(const ERHIRecordScopeType InScope, const UINT32 InScopeIndex)
 	{
-		const UINT32 RecorderIndex = ((InRecorderIndex < MAX_RECORDERS) ? InRecorderIndex : 0u);
+		// The two fixed scopes sit at the end; the sync lists fill what is left between the
+		// workers and them.
+		const UINT32 SyncListNum = RHI_MAX_RECORD_LIST_NUM - RHI_MAX_RECORD_THREAD_NUM - 2u;
+		switch (InScope)
+		{
+		case ERHIRecordScopeType::RHI_RECORD_SCOPE_STAGE_SYNC:
+			return RHI_MAX_RECORD_THREAD_NUM + ((InScopeIndex < SyncListNum) ? InScopeIndex : (SyncListNum - 1u));
+		case ERHIRecordScopeType::RHI_RECORD_SCOPE_PRESENTATION:
+			return RHI_MAX_RECORD_LIST_NUM - 2u;
+		case ERHIRecordScopeType::RHI_RECORD_SCOPE_FRAME_TAIL:
+			return RHI_MAX_RECORD_LIST_NUM - 1u;
+		case ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER:
+		default:
+			return ((InScopeIndex < RHI_MAX_RECORD_THREAD_NUM) ? InScopeIndex : 0u);
+		}
+	}
+
+	IRCommandList* RDeviceD3D12::AcquireCommandList(const ERHIRecordScopeType InScope, const UINT32 InScopeIndex) noexcept
+	{
+		const UINT32 RecorderIndex = ResolveRecordListIndex(InScope, InScopeIndex);
 		RCommandListD3D12* CommandList = nullptr;
 
 		if (CommandListFreeList[RecorderIndex].Num() > 0)
@@ -3802,13 +4063,15 @@ namespace PigeonEngine
 		Device->CreateCommandList(0u, D3D12_COMMAND_LIST_TYPE_DIRECT, CommandAllocators[CurrentFrameIndex][RecorderIndex].Get(),
 			nullptr, IID_PPV_ARGS(NativeList.ReleaseAndGetAddressOf()));
 		CommandList->SetNativeList(NativeList, CommandAllocators[CurrentFrameIndex][RecorderIndex], RecorderIndex);
+		CommandList->SetRecordMode((InScope == ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER)
+			? ERHIRecordModeType::RHI_RECORD_MODE_EXTERNAL : ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE);
 
 		return CommandList;
 	}
 
 	void RDeviceD3D12::SubmitCommandList(IRCommandList* InCommandList) noexcept
 	{
-		if (!InCommandList)
+		if ((!InCommandList) || (bDeviceLost.Load() != FALSE))
 		{
 			return;
 		}
@@ -3834,7 +4097,7 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept
 	{
-		if (!InCommandLists || InCount == 0u)
+		if ((!InCommandLists) || (InCount == 0u) || (bDeviceLost.Load() != FALSE))
 		{
 			return;
 		}
@@ -3865,8 +4128,38 @@ namespace PigeonEngine
 	}
 
 	// =========================================================================
-	// IRRHIDevice - Backbuffer access
+	// IRRHIDevice - Frame output
 	// =========================================================================
+
+	IRRHITexture* RD3D12DeviceOutput::GetColorTexture() const noexcept
+	{
+		return ((Device != nullptr) ? Device->GetCurrentBackBuffer() : nullptr);
+	}
+
+	void RD3D12DeviceOutput::Present()
+	{
+		if (Device != nullptr)
+		{
+			Device->Present(0u);
+		}
+	}
+
+	UINT64 RDeviceD3D12::GetEditorTextureId(IRRHITexture* InTexture) noexcept
+	{
+		if (!InTexture)
+		{
+			return 0ull;
+		}
+		UINT32 Index = InTexture->GetBindlessSRVIndex();
+		if (Index == RHI_INVALID_BINDLESS_INDEX)
+		{
+			Index = RRHIBindlessManager::GetManagerSingleton()->AcquireIndex(
+				InTexture, ERHIBindlessIndexKind::RHI_BINDLESS_INDEX_SRV);
+		}
+		// Zero means invalid, so the handle is the index plus one. The editor layer is the
+		// only consumer; it subtracts the one before reading the bindless slot.
+		return ((Index == RHI_INVALID_BINDLESS_INDEX) ? 0ull : (static_cast<UINT64>(Index) + 1ull));
+	}
 
 	IRRHITexture* RDeviceD3D12::GetCurrentBackBuffer() const noexcept
 	{
@@ -4037,48 +4330,319 @@ namespace PigeonEngine
 	// Descriptor / upload allocators
 	// =========================================================================
 
-	UINT32 RDeviceD3D12::AllocatePersistentRTV()
+	BOOL32 FDescriptorChunkPool::Initialize(ID3D12Device* InDevice, const D3D12_DESCRIPTOR_HEAP_TYPE InHeapType
+		, const UINT32 InChunkSize, const UINT32 InInitialChunkNum)
 	{
-		if (RTVDescriptorOffset >= RTV_HEAP_SIZE)
+		Reset();
+		if ((!InDevice) || (InChunkSize == 0u))
 		{
-			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: RTV heap exhausted.")));
-			return 0u;
+			return FALSE;
 		}
-		return (RTVDescriptorOffset++);
+		Device = InDevice;
+		HeapType = InHeapType;
+		ChunkSize = InChunkSize;
+		DescriptorSize = Device->GetDescriptorHandleIncrementSize(HeapType);
+		for (UINT32 ChunkIndex = 0u; ChunkIndex < InInitialChunkNum; ChunkIndex++)
+		{
+			if (AddChunk() == FALSE)
+			{
+				Reset();
+				return FALSE;
+			}
+		}
+		return TRUE;
 	}
 
-	UINT32 RDeviceD3D12::AllocatePersistentDSV()
+	BOOL32 FDescriptorChunkPool::AddChunk()
 	{
-		if (DSVDescriptorOffset >= DSV_HEAP_SIZE)
+		if ((!Device) || (ChunkSize == 0u))
 		{
-			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: DSV heap exhausted.")));
-			return 0u;
+			return FALSE;
 		}
-		return (DSVDescriptorOffset++);
+		D3D12_DESCRIPTOR_HEAP_DESC HeapDesc = {};
+		HeapDesc.Type           = HeapType;
+		HeapDesc.NumDescriptors = ChunkSize;
+		HeapDesc.Flags          = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> NewHeap;
+		if (FAILED(Device->CreateDescriptorHeap(&HeapDesc, IID_PPV_ARGS(NewHeap.ReleaseAndGetAddressOf()))))
+		{
+			return FALSE;
+		}
+		Chunks.Add(EMemory::Move(NewHeap));
+		ChunkCursors.Add(0u);
+		return TRUE;
 	}
 
-	UINT32 RDeviceD3D12::AllocatePersistentSRVUAV()
+	BOOL32 FDescriptorChunkPool::Allocate(FDescriptorSlot& OutSlot)
 	{
-		if (PersistentDescriptorOffset >= PERSISTENT_DESC_CAPACITY)
+		OutSlot = FDescriptorSlot();
+		if (FreeSlots.Num<UINT32>() > 0u)
 		{
-			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Persistent CBV_SRV_UAV region exhausted.")));
-			return PERSISTENT_DESC_BASE_INDEX;
+			const UINT32 FreeIndex = FreeSlots.Num<UINT32>() - 1u;
+		OutSlot = FreeSlots[FreeIndex];
+		FreeSlots.RemoveAt(FreeIndex);
+		AllocatedNum++;
+		PeakAllocatedNum = EMath::Max(PeakAllocatedNum, AllocatedNum);
+		return TRUE;
 		}
-		UINT32 HeapIndex = PERSISTENT_DESC_BASE_INDEX + PersistentDescriptorOffset;
-		PersistentDescriptorOffset++;
-		return HeapIndex;
+		UINT32 ChunkIndex = Chunks.Num<UINT32>();
+		for (UINT32 Index = 0u, Num = Chunks.Num<UINT32>(); Index < Num; Index++)
+		{
+			if (ChunkCursors[Index] < ChunkSize)
+			{
+				ChunkIndex = Index;
+				break;
+			}
+		}
+		if (ChunkIndex >= Chunks.Num<UINT32>())
+		{
+			if (AddChunk() == FALSE)
+			{
+				return FALSE;
+			}
+			ChunkIndex = Chunks.Num<UINT32>() - 1u;
+		}
+		OutSlot.ChunkIndex = ChunkIndex;
+		OutSlot.Offset = ChunkCursors[ChunkIndex];
+		ChunkCursors[ChunkIndex]++;
+		AllocatedNum++;
+		PeakAllocatedNum = EMath::Max(PeakAllocatedNum, AllocatedNum);
+		return TRUE;
 	}
 
-	UINT32 RDeviceD3D12::AllocatePersistentSampler()
+	void FDescriptorChunkPool::Free(const FDescriptorSlot& InSlot)
 	{
-		if (PersistentSamplerOffset >= PERSISTENT_SAMPLER_CAPACITY)
+		if ((InSlot.ChunkIndex >= Chunks.Num<UINT32>()) || (InSlot.Offset >= ChunkSize))
 		{
-			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Persistent sampler region exhausted.")));
-			return PERSISTENT_SAMPLER_BASE_INDEX;
+			return;
 		}
-		UINT32 HeapIndex = PERSISTENT_SAMPLER_BASE_INDEX + PersistentSamplerOffset;
-		PersistentSamplerOffset++;
-		return HeapIndex;
+		FreeSlots.Add(InSlot);
+		if (AllocatedNum > 0u)
+		{
+			AllocatedNum--;
+		}
+	}
+
+	D3D12_CPU_DESCRIPTOR_HANDLE FDescriptorChunkPool::Resolve(const FDescriptorSlot& InSlot) const
+	{
+		if ((InSlot.ChunkIndex >= Chunks.Num<UINT32>()) || (InSlot.Offset >= ChunkSize))
+		{
+			return D3D12_CPU_DESCRIPTOR_HANDLE{};
+		}
+		const D3D12_CPU_DESCRIPTOR_HANDLE HeapStart = Chunks[InSlot.ChunkIndex]->GetCPUDescriptorHandleForHeapStart();
+		return OffsetCPUHandle(HeapStart, InSlot.Offset, DescriptorSize);
+	}
+
+	void FDescriptorChunkPool::Reset()
+	{
+		Chunks.Empty();
+		ChunkCursors.Empty();
+		FreeSlots.Empty();
+		AllocatedNum = 0u;
+		PeakAllocatedNum = 0u;
+		Device = nullptr;
+		ChunkSize = 0u;
+		DescriptorSize = 0u;
+	}
+
+	BOOL32 RDeviceD3D12::AllocateRTVSlot(FDescriptorSlot& OutSlot)
+	{
+		if (RTVPool.Allocate(OutSlot) == FALSE)
+		{
+			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: RTV descriptor pool exhausted.")));
+			return FALSE;
+		}
+		return TRUE;
+	}
+
+	BOOL32 RDeviceD3D12::AllocateDSVSlot(FDescriptorSlot& OutSlot)
+	{
+		if (DSVPool.Allocate(OutSlot) == FALSE)
+		{
+			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: DSV descriptor pool exhausted.")));
+			return FALSE;
+		}
+		return TRUE;
+	}
+
+	BOOL32 RDeviceD3D12::AllocatePersistentSRVUAVSlot(FDescriptorSlot& OutSlot)
+	{
+		if (PersistentSRVUAVStagingPool.Allocate(OutSlot) == FALSE)
+		{
+			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Persistent CBV_SRV_UAV staging pool exhausted.")));
+			return FALSE;
+		}
+		return TRUE;
+	}
+
+	BOOL32 RDeviceD3D12::AllocatePersistentSamplerSlot(FDescriptorSlot& OutSlot)
+	{
+		if (PersistentSamplerStagingPool.Allocate(OutSlot) == FALSE)
+		{
+			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Persistent sampler staging pool exhausted.")));
+			return FALSE;
+		}
+		return TRUE;
+	}
+
+	void RDeviceD3D12::RetireDescriptor(const EDescriptorRetirePoolType InPool, const FDescriptorSlot& InSlot, const UINT32 InIndex)
+	{
+		FDescriptorRetireEntry Entry;
+		Entry.Pool = InPool;
+		Entry.Slot = InSlot;
+		Entry.Index = InIndex;
+		Entry.RetireFrameIndex = (CurrentFrameIndex + 2u) % FRAME_IN_FLIGHT;
+		DescriptorRetireQueue.Add(Entry);
+	}
+
+	void RDeviceD3D12::RetireDescriptorOwner(FDescriptorOwner& InOutOwner)
+	{
+		if (InOutOwner.RTV.ChunkIndex != RHI_INVALID_DESCRIPTOR_INDEX)
+		{
+			RetireDescriptor(EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_RTV, InOutOwner.RTV, RHI_INVALID_DESCRIPTOR_INDEX);
+			InOutOwner.RTV = FDescriptorSlot();
+		}
+		if (InOutOwner.DSV.ChunkIndex != RHI_INVALID_DESCRIPTOR_INDEX)
+		{
+			RetireDescriptor(EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_DSV, InOutOwner.DSV, RHI_INVALID_DESCRIPTOR_INDEX);
+			InOutOwner.DSV = FDescriptorSlot();
+		}
+		if (InOutOwner.SRV.ChunkIndex != RHI_INVALID_DESCRIPTOR_INDEX)
+		{
+			RetireDescriptor(EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_PERSISTENT_SRV_UAV, InOutOwner.SRV, RHI_INVALID_DESCRIPTOR_INDEX);
+			InOutOwner.SRV = FDescriptorSlot();
+		}
+		if (InOutOwner.UAV.ChunkIndex != RHI_INVALID_DESCRIPTOR_INDEX)
+		{
+			RetireDescriptor(EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_PERSISTENT_SRV_UAV, InOutOwner.UAV, RHI_INVALID_DESCRIPTOR_INDEX);
+			InOutOwner.UAV = FDescriptorSlot();
+		}
+		if (InOutOwner.Sampler.ChunkIndex != RHI_INVALID_DESCRIPTOR_INDEX)
+		{
+			RetireDescriptor(EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_PERSISTENT_SAMPLER, InOutOwner.Sampler, RHI_INVALID_DESCRIPTOR_INDEX);
+			InOutOwner.Sampler = FDescriptorSlot();
+		}
+	}
+
+	void RDeviceD3D12::ReleaseRetiredDescriptors()
+	{
+		// Backwards so removing the visited entry cannot skip the next one.
+		for (INT32 Index = static_cast<INT32>(DescriptorRetireQueue.Num<UINT32>()) - 1; Index >= 0; Index--)
+		{
+			const FDescriptorRetireEntry& Entry = DescriptorRetireQueue[static_cast<UINT32>(Index)];
+			if (Entry.RetireFrameIndex != CurrentFrameIndex)
+			{
+				continue;
+			}
+			ReleaseRetiredDescriptor(Entry);
+			DescriptorRetireQueue.RemoveAt(static_cast<UINT32>(Index));
+		}
+	}
+
+	void RDeviceD3D12::ReleaseRetiredDescriptor(const FDescriptorRetireEntry& InEntry)
+	{
+		switch (InEntry.Pool)
+		{
+		case EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_RTV:
+		{
+			RTVPool.Free(InEntry.Slot);
+			break;
+		}
+		case EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_DSV:
+		{
+			DSVPool.Free(InEntry.Slot);
+			break;
+		}
+		case EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_PERSISTENT_SRV_UAV:
+		{
+			PersistentSRVUAVStagingPool.Free(InEntry.Slot);
+			break;
+		}
+		case EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_PERSISTENT_SAMPLER:
+		{
+			PersistentSamplerStagingPool.Free(InEntry.Slot);
+			break;
+		}
+		case EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_BINDLESS_SRV:
+		{
+			if ((InEntry.Index >= BindlessSRVBaseIndex) && (InEntry.Index < (BindlessSRVBaseIndex + BindlessSRVCapacity)))
+			{
+				const UINT32 RelativeSlot = InEntry.Index - BindlessSRVBaseIndex;
+				if (RelativeSlot < static_cast<UINT32>(BindlessSRVTable.Num()))
+				{
+					BindlessSRVTable[RelativeSlot] = nullptr;
+					BindlessSRVFreeIndices.Add(RelativeSlot);
+				}
+			}
+			break;
+		}
+		case EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_BINDLESS_UAV:
+		{
+			if ((InEntry.Index >= BindlessUAVBaseIndex) && (InEntry.Index < (BindlessUAVBaseIndex + BindlessUAVCapacity)))
+			{
+				const UINT32 RelativeSlot = InEntry.Index - BindlessUAVBaseIndex;
+				if (RelativeSlot < static_cast<UINT32>(BindlessUAVTable.Num()))
+				{
+					BindlessUAVTable[RelativeSlot] = nullptr;
+					BindlessUAVFreeIndices.Add(RelativeSlot);
+				}
+			}
+			break;
+		}
+		default:
+		{
+			break;
+		}
+		}
+	}
+
+	// The panel's view of a chunk pool: capacity is what the chunks it holds can hand out, not a
+	// limit, which is why ChunkNum and ChunkSize travel with it.
+	static void FillDescriptorPoolStats(RRHIDescriptorPoolStats& OutStats, const FDescriptorChunkPool& InPool)
+	{
+		OutStats.ChunkNum	= InPool.GetChunkNum();
+		OutStats.ChunkSize	= InPool.GetChunkSize();
+		OutStats.Capacity	= OutStats.ChunkNum * OutStats.ChunkSize;
+		OutStats.FreeNum	= InPool.GetFreeNum();
+		OutStats.LiveNum	= InPool.GetAllocatedNum();
+		OutStats.PeakNum	= InPool.GetPeakAllocatedNum();
+	}
+
+	void RDeviceD3D12::GetDescriptorStats(RRHIDescriptorStats& OutStats) const noexcept
+	{
+		OutStats = RRHIDescriptorStats{};
+		FillDescriptorPoolStats(OutStats.RTV, RTVPool);
+		FillDescriptorPoolStats(OutStats.DSV, DSVPool);
+		FillDescriptorPoolStats(OutStats.PersistentSRVUAV, PersistentSRVUAVStagingPool);
+		FillDescriptorPoolStats(OutStats.PersistentSampler, PersistentSamplerStagingPool);
+
+		// A bindless pool's table only grows: a released slot stays in it as a null entry and
+		// waits on the free list, so the table size is the high water a fixed budget covers and
+		// the free list is what can still be handed out without growing.
+		const UINT32 BindlessSRVFreeNum = BindlessSRVFreeIndices.Num<UINT32>();
+		OutStats.BindlessSRV.Capacity	= BindlessSRVCapacity;
+		OutStats.BindlessSRV.FreeNum	= BindlessSRVFreeNum;
+		OutStats.BindlessSRV.PeakNum	= BindlessSRVTable.Num<UINT32>();
+		OutStats.BindlessSRV.LiveNum	= ((BindlessSRVFreeNum <= OutStats.BindlessSRV.PeakNum)
+			? (OutStats.BindlessSRV.PeakNum - BindlessSRVFreeNum) : 0u);
+		const UINT32 BindlessUAVFreeNum = BindlessUAVFreeIndices.Num<UINT32>();
+		OutStats.BindlessUAV.Capacity	= BindlessUAVCapacity;
+		OutStats.BindlessUAV.FreeNum	= BindlessUAVFreeNum;
+		OutStats.BindlessUAV.PeakNum	= BindlessUAVTable.Num<UINT32>();
+		OutStats.BindlessUAV.LiveNum	= ((BindlessUAVFreeNum <= OutStats.BindlessUAV.PeakNum)
+			? (OutStats.BindlessUAV.PeakNum - BindlessUAVFreeNum) : 0u);
+
+		// The arena is per recorder, so the row reports the session's per recorder high water.
+		// The live cursors are written by the render thread and this query can run on the game
+		// thread, so it reports the settled number rather than racing a frame in flight.
+		const UINT32 ArenaCapacity = GetSlotSetArenaCapacity();
+		const UINT32 ArenaUsedNum = SlotSetArenaHighWater;
+		OutStats.SlotSetArena.Capacity	= ArenaCapacity;
+		OutStats.SlotSetArena.LiveNum	= ArenaUsedNum;
+		OutStats.SlotSetArena.PeakNum	= ArenaUsedNum;
+		OutStats.SlotSetArena.FreeNum	= ((ArenaUsedNum < ArenaCapacity) ? (ArenaCapacity - ArenaUsedNum) : 0u);
+
+		OutStats.RetiredOwnerNum = DescriptorRetireQueue.Num<UINT32>();
 	}
 
 	UINT32 RDeviceD3D12::GetSlotSetArenaBase(const UINT32 InRecorderIndex) const
@@ -4087,12 +4651,12 @@ namespace PigeonEngine
 		// descriptors, and two recorders in one frame never hand out the same descriptor.
 		const UINT32 RecorderIndex = ((InRecorderIndex < MAX_RECORDERS) ? InRecorderIndex : 0u);
 		const UINT32 SliceIndex = (CurrentFrameIndex % FRAME_IN_FLIGHT) * MAX_RECORDERS + RecorderIndex;
-		return (SLOT_SET_ARENA_REGION_BASE + (SliceIndex * SLOT_TABLE_STRIDE_PER_FRAME) + SLOT_SET_ARENA_OFFSET);
+		return (SlotSetArenaRegionBase + (SliceIndex * SlotTableStridePerFrame) + SLOT_SET_ARENA_OFFSET);
 	}
 
 	UINT32 RDeviceD3D12::GetSlotSetArenaCapacity() const
 	{
-		return (SLOT_TABLE_STRIDE_PER_FRAME - SLOT_SET_ARENA_OFFSET);
+		return (SlotTableStridePerFrame - SLOT_SET_ARENA_OFFSET);
 	}
 
 	UINT32 RDeviceD3D12::GetSlotSetArenaUsed(const UINT32 InRecorderIndex) const
@@ -4122,6 +4686,7 @@ namespace PigeonEngine
 		{
 			SlotSetArenaHighWater = InUsedDescriptorNum;
 		}
+		WarnDescriptorBudget(PE_TEXT("frame set arena"), InUsedDescriptorNum, GetSlotSetArenaCapacity(), bWarnedSlotSetArena);
 	}
 
 	UINT32 RDeviceD3D12::GetSlotSamplerTableBase() const
@@ -4209,14 +4774,12 @@ namespace PigeonEngine
 		, DepthStencilFormat(RFormatType::FORMAT_R24G8_TYPELESS)
 		, bIsWindowed(TRUE)
 		, RTVDescriptorSize(0u)
-		, DSVDescriptorSize(0u)
 		, CBVSRVUAVDescriptorSize(0u)
 		, SamplerDescriptorSize(0u)
-		, RTVDescriptorOffset(0u)
-		, DSVDescriptorOffset(0u)
-		, PersistentDescriptorOffset(0u)
-		, PersistentSamplerOffset(0u)
 		, SlotSetArenaHighWater(0u)
+		, bWarnedBindlessSRV(FALSE)
+		, bWarnedBindlessUAV(FALSE)
+		, bWarnedSlotSetArena(FALSE)
 		, SlotSetArenaUsed{}
 		, FrameFenceEvent(nullptr)
 		, CurrentFrameIndex(0u)
@@ -4230,6 +4793,7 @@ namespace PigeonEngine
 		, bEnableDebugLayer(FALSE)
 		, bEnableGPUValidation(FALSE)
 		, bInitialized(FALSE)
+		, bDeviceLost(FALSE)
 	{
 		for (UINT32 i = 0u; i < FRAME_IN_FLIGHT; i++)
 		{

@@ -259,8 +259,8 @@ namespace PigeonEngine
 				if (!RRenderResourceManager::GetManagerSingleton()->GetRegistry().Commit(TargetRef, Proxy))
 				{
 					// The owner released before this command ran, so nothing could ever reach
-					// the object again; tear it down here.
-					Proxy->ReleaseRenderResource();
+					// the object again; tear it down here, on the thread that owns the device.
+					Proxy->ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 					delete Proxy;
 				}
 			});

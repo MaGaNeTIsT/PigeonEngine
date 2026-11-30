@@ -5,6 +5,35 @@
 
 namespace PigeonEngine
 {
+	// Clears a resource before it is filled again. A create call may target an object that is
+	// being rebuilt in place, and the old native objects must go before the new ones replace
+	// them.
+	static void ResetBufferResource(RRHIBufferD3D11& InOutResource)
+	{
+		InOutResource.Buffer.Reset();
+		InOutResource.ShaderResourceView.Reset();
+		InOutResource.UnorderedAccessView.Reset();
+		InOutResource.ByteSize				= 0ull;
+		InOutResource.StructureByteStride	= 0u;
+		InOutResource.BindFlags				= 0u;
+	}
+
+	static void ResetTextureResource(RRHITextureD3D11& InOutResource)
+	{
+		InOutResource.Resource.Reset();
+		InOutResource.ShaderResourceView.Reset();
+		InOutResource.RenderTargetView.Reset();
+		InOutResource.DepthStencilView.Reset();
+		InOutResource.UnorderedAccessView.Reset();
+		InOutResource.Width		= 0u;
+		InOutResource.Height	= 0u;
+		InOutResource.MipLevels	= 1u;
+		InOutResource.ArraySize	= 1u;
+		InOutResource.Format	= RFormatType::FORMAT_UNKNOWN;
+		InOutResource.ViewFormats = RTextureFormatSet();
+		InOutResource.BindFlags	= 0u;
+	}
+
 	void RDeviceD3D11::SetInitializeData(HWND hWnd, const Vector2Int& bufferSize, UINT32 bufferDepth, UINT32 frameNum, BOOL32 windowed)
 	{
 		if (bufferSize.x < 1 || bufferSize.y < 1 || !(bufferDepth == 24u || bufferDepth == 32u) || frameNum < 2u)
@@ -241,7 +270,7 @@ namespace PigeonEngine
 		OutShader.Stage = InDesc.Stage;
 		return TRUE;
 	}
-	BOOL32 RDeviceD3D11::CreateBuffer(RBufferResource& buffer, const RBufferDesc& bufferDesc, const RSubresourceDataDesc* subData)
+	BOOL32 RDeviceD3D11::CreateBuffer(RRHIBufferD3D11& buffer, const RBufferDesc& bufferDesc, const RSubresourceDataDesc* subData)
 	{
 		const BOOL32 Result = CreateBuffer(buffer.Buffer, bufferDesc, subData);
 		if (Result)
@@ -252,18 +281,17 @@ namespace PigeonEngine
 		}
 		return Result;
 	}
-	BOOL32 RDeviceD3D11::CreateStructuredBuffer(RStructuredBuffer& output, const RStructuredBufferDesc& structuredBufferDesc, const RSubresourceDataDesc* subData)
+	BOOL32 RDeviceD3D11::CreateStructuredBuffer(RRHIBufferD3D11& OutResource, const RStructuredBufferDesc& structuredBufferDesc, const RSubresourceDataDesc* subData)
 	{
 		if (structuredBufferDesc.NumElements < 1u || structuredBufferDesc.FirstElement >= structuredBufferDesc.NumElements || structuredBufferDesc.StructureSize < 4u)
 		{
 			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create structured buffer resource check failed (error description).")));
 			return FALSE;
 		}
-		output.ReleaseRenderResource();
+		ResetBufferResource(OutResource);
 		{
-			output.AccessMapRead = (structuredBufferDesc.AccessFlags & RCPUAccessFlagType::CPU_ACCESS_READ) != 0;
-			output.AccessMapWrite = (structuredBufferDesc.AccessFlags & RCPUAccessFlagType::CPU_ACCESS_WRITE) != 0;
-			if (structuredBufferDesc.GPUWritable && output.AccessMapWrite)
+			const BOOL8 bAccessMapWrite = ((structuredBufferDesc.AccessFlags & RCPUAccessFlagType::CPU_ACCESS_WRITE) != 0) ? TRUE : FALSE;
+			if (structuredBufferDesc.GPUWritable && bAccessMapWrite)
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create structured buffer resource check failed (error access ability).")));
 				return FALSE;
@@ -272,7 +300,7 @@ namespace PigeonEngine
 			::ZeroMemory(&bd, sizeof(bd));
 			bd.ByteWidth = structuredBufferDesc.StructureSize * structuredBufferDesc.NumElements;
 			bd.BindFlags = D3D11_BIND_FLAG::D3D11_BIND_SHADER_RESOURCE;
-			if (!(structuredBufferDesc.GPUWritable) && !(output.AccessMapWrite))
+			if (!(structuredBufferDesc.GPUWritable) && !(bAccessMapWrite))
 			{
 				if (structuredBufferDesc.AccessFlags == RCPUAccessFlagType::CPU_ACCESS_DEFAULT)
 				{
@@ -283,11 +311,11 @@ namespace PigeonEngine
 					bd.Usage = D3D11_USAGE::D3D11_USAGE_IMMUTABLE;
 				}
 			}
-			else if (!(structuredBufferDesc.GPUWritable) && output.AccessMapWrite)
+			else if (!(structuredBufferDesc.GPUWritable) && bAccessMapWrite)
 			{
 				bd.Usage = D3D11_USAGE::D3D11_USAGE_DYNAMIC;
 			}
-			else if (structuredBufferDesc.GPUWritable && !(output.AccessMapWrite))
+			else if (structuredBufferDesc.GPUWritable && !(bAccessMapWrite))
 			{
 				bd.Usage = D3D11_USAGE::D3D11_USAGE_DEFAULT;
 				bd.BindFlags = bd.BindFlags | D3D11_BIND_FLAG::D3D11_BIND_UNORDERED_ACCESS;
@@ -303,11 +331,11 @@ namespace PigeonEngine
 				sd.pSysMem = subData->pSysMem;
 				sd.SysMemPitch = subData->SysMemPitch;
 				sd.SysMemSlicePitch = subData->SysMemSlicePitch;
-				hr = Device->CreateBuffer(&bd, &sd, output.Buffer.ReleaseAndGetAddressOf());
+				hr = Device->CreateBuffer(&bd, &sd, OutResource.Buffer.ReleaseAndGetAddressOf());
 			}
 			else
 			{
-				hr = Device->CreateBuffer(&bd, nullptr, output.Buffer.ReleaseAndGetAddressOf());
+				hr = Device->CreateBuffer(&bd, nullptr, OutResource.Buffer.ReleaseAndGetAddressOf());
 			}
 			if (FAILED(hr))
 			{
@@ -322,7 +350,7 @@ namespace PigeonEngine
 			srvd.ViewDimension = D3D_SRV_DIMENSION::D3D11_SRV_DIMENSION_BUFFER;
 			srvd.Buffer.FirstElement = structuredBufferDesc.FirstElement;
 			srvd.Buffer.NumElements = structuredBufferDesc.NumElements;
-			HRESULT hr = Device->CreateShaderResourceView(output.Buffer.Get(), &srvd, output.ShaderResourceView.ReleaseAndGetAddressOf());
+			HRESULT hr = Device->CreateShaderResourceView(OutResource.Buffer.Get(), &srvd, OutResource.ShaderResourceView.ReleaseAndGetAddressOf());
 			if (FAILED(hr))
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create structured buffer resource SRV failed.")));
@@ -339,7 +367,7 @@ namespace PigeonEngine
 				uavd.Buffer.FirstElement = structuredBufferDesc.FirstElement;
 				uavd.Buffer.NumElements = structuredBufferDesc.NumElements;
 				RDeviceD3D11::TranslateUAVFlag(uavd.Buffer.Flags, structuredBufferDesc.UAVFlags);
-				HRESULT hr = Device->CreateUnorderedAccessView(output.Buffer.Get(), &uavd, output.UnorderedAccessView.ReleaseAndGetAddressOf());
+				HRESULT hr = Device->CreateUnorderedAccessView(OutResource.Buffer.Get(), &uavd, OutResource.UnorderedAccessView.ReleaseAndGetAddressOf());
 				if (FAILED(hr))
 				{
 					PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create structured buffer resource UAV failed.")));
@@ -347,13 +375,13 @@ namespace PigeonEngine
 				}
 			}
 		}
-		output.ByteSize				= static_cast<UINT64>(structuredBufferDesc.StructureSize) * structuredBufferDesc.NumElements;
-		output.StructureByteStride	= structuredBufferDesc.StructureSize;
-		output.BindFlags			= static_cast<UINT8>(RBindFlagType::BIND_SHADER_RESOURCE) |
+		OutResource.ByteSize				= static_cast<UINT64>(structuredBufferDesc.StructureSize) * structuredBufferDesc.NumElements;
+		OutResource.StructureByteStride	= structuredBufferDesc.StructureSize;
+		OutResource.BindFlags			= static_cast<UINT8>(RBindFlagType::BIND_SHADER_RESOURCE) |
 			(structuredBufferDesc.GPUWritable ? static_cast<UINT8>(RBindFlagType::BIND_UNORDERED_ACCESS) : 0u);
 		return TRUE;
 	}
-	BOOL32 RDeviceD3D11::CreateRenderTexture2D(RRenderTexture2D& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData)
+	BOOL32 RDeviceD3D11::CreateRenderTexture2D(RRHITextureD3D11& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData)
 	{
 		// This factory builds a 2D texture. A depth texture states its bit count in Depth - a
 		// reading the resolver below recognises - while any other non-zero Depth would be a
@@ -363,7 +391,7 @@ namespace PigeonEngine
 			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create render texture2D depth check failed (wrong depth format used).")));
 			return FALSE;
 		}
-		output.ReleaseRenderResource();
+		ResetTextureResource(output);
 
 		// The same resolution the D3D12 back-end uses: the resource format and one format per
 		// view, so an sRGB texture means the same thing on either API. In particular the
@@ -405,11 +433,11 @@ namespace PigeonEngine
 			subresourceData.pSysMem = subData->pSysMem;
 			subresourceData.SysMemPitch = subData->SysMemPitch;
 			subresourceData.SysMemSlicePitch = subData->SysMemSlicePitch;
-			hr = Device->CreateTexture2D(&td, &subresourceData, output.Buffer.ReleaseAndGetAddressOf());
+			hr = Device->CreateTexture2D(&td, &subresourceData, output.Resource.ReleaseAndGetAddressOf());
 		}
 		else
 		{
-			hr = Device->CreateTexture2D(&td, nullptr, output.Buffer.ReleaseAndGetAddressOf());
+			hr = Device->CreateTexture2D(&td, nullptr, output.Resource.ReleaseAndGetAddressOf());
 		}
 		if (FAILED(hr))
 		{
@@ -451,7 +479,7 @@ namespace PigeonEngine
 					srvd.Texture2D.MipLevels = td.MipLevels;
 				}
 			}
-			hr = Device->CreateShaderResourceView(output.Buffer.Get(), &srvd, output.ShaderResourceView.ReleaseAndGetAddressOf());
+			hr = Device->CreateShaderResourceView(output.Resource.Get(), &srvd, output.ShaderResourceView.ReleaseAndGetAddressOf());
 			if (FAILED(hr))
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create render texture2D resource SRV failed.")));
@@ -477,7 +505,7 @@ namespace PigeonEngine
 				uavd.ViewDimension = D3D11_UAV_DIMENSION::D3D11_UAV_DIMENSION_TEXTURE2D;
 				uavd.Texture2D.MipSlice = 0u;
 			}
-			hr = Device->CreateUnorderedAccessView(output.Buffer.Get(), &uavd, output.UnorderedAccessView.ReleaseAndGetAddressOf());
+			hr = Device->CreateUnorderedAccessView(output.Resource.Get(), &uavd, output.UnorderedAccessView.ReleaseAndGetAddressOf());
 			if (FAILED(hr))
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create render texture2D resource UAV failed.")));
@@ -493,7 +521,7 @@ namespace PigeonEngine
 				rtvd.ViewDimension = D3D11_RTV_DIMENSION::D3D11_RTV_DIMENSION_TEXTURE2D;
 				rtvd.Texture2D.MipSlice = 0u;
 			}
-			hr = Device->CreateRenderTargetView(output.Buffer.Get(), &rtvd, output.RenderTargetView.ReleaseAndGetAddressOf());
+			hr = Device->CreateRenderTargetView(output.Resource.Get(), &rtvd, output.RenderTargetView.ReleaseAndGetAddressOf());
 			if (FAILED(hr))
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create render texture2D resource RTV failed.")));
@@ -510,7 +538,7 @@ namespace PigeonEngine
 				dsvd.Flags = 0u;	//D3D11_DSV_FLAG
 				dsvd.Texture2D.MipSlice = 0u;
 			}
-			hr = Device->CreateDepthStencilView(output.Buffer.Get(), &dsvd, output.DepthStencilView.ReleaseAndGetAddressOf());
+			hr = Device->CreateDepthStencilView(output.Resource.Get(), &dsvd, output.DepthStencilView.ReleaseAndGetAddressOf());
 			if (FAILED(hr))
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create render texture2D resource DSV failed.")));
@@ -525,9 +553,9 @@ namespace PigeonEngine
 		output.BindFlags	= textureDesc.BindFlags;
 		return TRUE;
 	}
-	BOOL32 RDeviceD3D11::CreateTexture2D(RTexture2DResource& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData)
+	BOOL32 RDeviceD3D11::CreateTexture2D(RRHITextureD3D11& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData)
 	{
-		output.ReleaseRenderResource();
+		ResetTextureResource(output);
 		// The resource format and the SRV format come from the same resolution the D3D12
 		// back-end uses, so an sRGB texture is stored linear/typeless here too and read
 		// through an sRGB view.
@@ -573,11 +601,11 @@ namespace PigeonEngine
 			subresourceData.SysMemPitch = subData->SysMemPitch;
 			subresourceData.SysMemSlicePitch = subData->SysMemSlicePitch;
 
-			hr = Device->CreateTexture2D(&td, &subresourceData, output.Buffer.ReleaseAndGetAddressOf());
+			hr = Device->CreateTexture2D(&td, &subresourceData, output.Resource.ReleaseAndGetAddressOf());
 		}
 		else
 		{
-			hr = Device->CreateTexture2D(&td, nullptr, output.Buffer.ReleaseAndGetAddressOf());
+			hr = Device->CreateTexture2D(&td, nullptr, output.Resource.ReleaseAndGetAddressOf());
 		}
 		if (FAILED(hr))
 		{
@@ -592,7 +620,7 @@ namespace PigeonEngine
 			srvd.Texture2D.MostDetailedMip = 0u;
 			srvd.Texture2D.MipLevels = td.MipLevels;
 		}
-		hr = Device->CreateShaderResourceView(output.Buffer.Get(), &srvd, output.ShaderResourceView.ReleaseAndGetAddressOf());
+		hr = Device->CreateShaderResourceView(output.Resource.Get(), &srvd, output.ShaderResourceView.ReleaseAndGetAddressOf());
 		if (FAILED(hr))
 		{
 			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create texture2D resource SRV failed.")));
@@ -606,14 +634,14 @@ namespace PigeonEngine
 		output.BindFlags	= textureDesc.BindFlags;
 		return TRUE;
 	}
-	BOOL32 RDeviceD3D11::CreateTextureCube(RTextureCubeResource& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData)
+	BOOL32 RDeviceD3D11::CreateTextureCube(RRHITextureD3D11& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData)
 	{
 		if (textureDesc.Width != textureDesc.Height)
 		{
 			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create texture cube check failed (size of texture cube must be a square).")));
 			return FALSE;
 		}
-		output.ReleaseRenderResource();
+		ResetTextureResource(output);
 		// Same resolution as every other creation path; a cube's sRGB reading is an SRV
 		// property like any other texture's.
 		RTextureFormatSet FormatSet;
@@ -679,11 +707,11 @@ namespace PigeonEngine
 					sd[i].SysMemPitch = subData[i].SysMemPitch;
 					sd[i].SysMemSlicePitch = subData[i].SysMemSlicePitch;
 				}
-				hr = Device->CreateTexture2D(&td, sd, output.Buffer.ReleaseAndGetAddressOf());
+				hr = Device->CreateTexture2D(&td, sd, output.Resource.ReleaseAndGetAddressOf());
 			}
 			else
 			{
-				hr = Device->CreateTexture2D(&td, nullptr, output.Buffer.ReleaseAndGetAddressOf());
+				hr = Device->CreateTexture2D(&td, nullptr, output.Resource.ReleaseAndGetAddressOf());
 			}
 			if (FAILED(hr))
 			{
@@ -700,7 +728,7 @@ namespace PigeonEngine
 				srvd.TextureCube.MostDetailedMip = 0u;
 				srvd.TextureCube.MipLevels = textureDesc.MipLevels;
 			}
-			HRESULT hr = Device->CreateShaderResourceView(output.Buffer.Get(), &srvd, output.ShaderResourceView.ReleaseAndGetAddressOf());
+			HRESULT hr = Device->CreateShaderResourceView(output.Resource.Get(), &srvd, output.ShaderResourceView.ReleaseAndGetAddressOf());
 			if (FAILED(hr))
 			{
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create texture cube resource SRV failed.")));
@@ -781,39 +809,6 @@ namespace PigeonEngine
 	{
 		ID3D11RenderTargetView* rtvs[] = { nullptr };
 		ImmediateContext->OMSetRenderTargets(1u, rtvs, nullptr);
-	}
-	void RDeviceD3D11::SetRenderTargetOnly(const RRenderTexture2D& InRTV)
-	{
-		ImmediateContext->OMSetRenderTargets(1u, InRTV.RenderTargetView.GetAddressOf(), nullptr);
-	}
-	void RDeviceD3D11::SetDepthStencilOnly(const RRenderTexture2D& InDSV)
-	{
-		ID3D11RenderTargetView* rtvs[] = { nullptr };
-		ImmediateContext->OMSetRenderTargets(1u, rtvs, InDSV.DepthStencilView.Get());
-	}
-	void RDeviceD3D11::SetRenderTarget(const RRenderTexture2D& InRTV, const RRenderTexture2D& InDSV)
-	{
-		ImmediateContext->OMSetRenderTargets(1u, InRTV.RenderTargetView.GetAddressOf(), InDSV.DepthStencilView.Get());
-	}
-	void RDeviceD3D11::SetRenderTargets(const RRenderTexture2D* InRTVs, const UINT32& InRTVNum)
-	{
-		TArray<ID3D11RenderTargetView*> UsedRTVs;
-		UsedRTVs.SetNum(InRTVNum);
-		for (UINT32 i = 0u; i < InRTVNum; i++)
-		{
-			UsedRTVs[i] = (InRTVs[i]).RenderTargetView.Get();
-		}
-		ImmediateContext->OMSetRenderTargets(InRTVNum, UsedRTVs.GetData(), nullptr);
-	}
-	void RDeviceD3D11::SetRenderTargets(const RRenderTexture2D* InRTVs, const UINT32& InRTVNum, const RRenderTexture2D& InDSV)
-	{
-		TArray<ID3D11RenderTargetView*> UsedRTVs;
-		UsedRTVs.SetNum(InRTVNum);
-		for (UINT32 i = 0u; i < InRTVNum; i++)
-		{
-			UsedRTVs[i] = (InRTVs[i]).RenderTargetView.Get();
-		}
-		ImmediateContext->OMSetRenderTargets(InRTVNum, UsedRTVs.GetData(), InDSV.DepthStencilView.Get());
 	}
 	void RDeviceD3D11::SetRasterizerState(const Microsoft::WRL::ComPtr<ID3D11RasterizerState>& rs)
 	{
@@ -1015,18 +1010,6 @@ namespace PigeonEngine
 	{
 		ImmediateContext->CopyResource(dst.Get(), src.Get());
 	}
-	void RDeviceD3D11::ClearRenderTargetView(const RRenderTexture2D& InRTV, const Color4& InClearColor)
-	{
-		ImmediateContext->ClearRenderTargetView(InRTV.RenderTargetView.Get(), InClearColor.rgba);
-	}
-	void RDeviceD3D11::ClearDepthStencilView(const RRenderTexture2D& InDSV, const UINT32 InFlags, const FLOAT InDepth, const UINT32 InStencil)
-	{
-		UINT32 UsedClearFlags = 0u;
-		RDeviceD3D11::TranslateClearDepthStencilFlag(UsedClearFlags, InFlags);
-		UINT8 UsedClearStencil = static_cast<UINT8>(EMath::Min(InStencil, 0xffu));
-		FLOAT UsedClearDepth = EMath::Clamp(InDepth, 0.f, 1.f);
-		ImmediateContext->ClearDepthStencilView(InDSV.DepthStencilView.Get(), UsedClearFlags, UsedClearDepth, UsedClearStencil);
-	}
 	void RDeviceD3D11::ClearUnorderedAccessViewFloat(const Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>& uav, const Color4& clearValue)
 	{
 		ImmediateContext->ClearUnorderedAccessViewFloat(uav.Get(), clearValue.rgba);
@@ -1217,49 +1200,6 @@ namespace PigeonEngine
 	void RDeviceD3D11::End(ID3D11Asynchronous* pAsync)
 	{
 		ImmediateContext->End(pAsync);
-	}
-	BOOL32 RDeviceD3D11::Map(const RStructuredBuffer& input, const UINT32& indexSubResource, RResourceMapType mapType, RResourceMapFlagType mapFlag, RMappedResource& output)
-	{
-		{
-			if (!(input.AccessMapRead || input.AccessMapWrite))
-			{
-				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Mapping resource buffer check failed (error input access flag).")));
-				return FALSE;
-			}
-			BOOL32 needRead = mapType == RResourceMapType::RESOURCE_MAP_READ || mapType == RResourceMapType::RESOURCE_MAP_READ_WRITE;
-			BOOL32 needWrite = mapType == RResourceMapType::RESOURCE_MAP_WRITE || mapType == RResourceMapType::RESOURCE_MAP_READ_WRITE || mapType == RResourceMapType::RESOURCE_MAP_WRITE_DISCARD || mapType == RResourceMapType::RESOURCE_MAP_WRITE_NO_OVERWRITE;
-			if (input.AccessMapRead != needRead || input.AccessMapWrite != needWrite)
-			{
-				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Mapping resource buffer check failed (error access flag).")));
-				return FALSE;
-			}
-		}
-		D3D11_MAPPED_SUBRESOURCE ms;
-		{
-			UINT32 d3dMapFlag; D3D11_MAP d3dMapType;
-			::ZeroMemory(&ms, sizeof(ms));
-			RDeviceD3D11::TranslateResourceMapType(d3dMapType, mapType);
-			RDeviceD3D11::TranslateResourceMapFlag(d3dMapFlag, mapFlag);
-			HRESULT hr = ImmediateContext->Map(
-				input.Buffer.Get(),
-				indexSubResource,
-				d3dMapType,
-				d3dMapFlag,
-				&ms);
-			if (FAILED(hr))
-			{
-				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Mapping resource buffer access failed.")));
-				return FALSE;
-			}
-		}
-		output.pData = ms.pData;
-		output.RowPitch = ms.RowPitch;
-		output.DepthPitch = ms.DepthPitch;
-		return TRUE;
-	}
-	void RDeviceD3D11::Unmap(const RStructuredBuffer& input, const UINT32& indexSubResource)
-	{
-		ImmediateContext->Unmap(input.Buffer.Get(), indexSubResource);
 	}
 	void RDeviceD3D11::TranslateBindFlag(UINT32& output, UINT8 input)
 	{
@@ -2085,7 +2025,7 @@ namespace PigeonEngine
 			HRESULT hr = SwapChain->GetBuffer(0u, IID_PPV_ARGS(BackBufferTex.GetAddressOf()));
 			if (SUCCEEDED(hr))
 			{
-				BackBufferWrapper.Buffer			= BackBufferTex;
+				BackBufferWrapper.Resource			= BackBufferTex;
 				BackBufferWrapper.RenderTargetView	= RenderTargetView;
 				BackBufferWrapper.Width				= InDesc.BackBufferWidth;
 				BackBufferWrapper.Height			= InDesc.BackBufferHeight;
@@ -2118,7 +2058,8 @@ namespace PigeonEngine
 		}
 		RootSignaturePool.Empty();
 		RootSignatureCache.Empty();
-		BackBufferWrapper.ReleaseRenderResource();
+		BackBufferWrapper.Resource.Reset();
+		BackBufferWrapper.RenderTargetView.Reset();
 		this->ShutDown();
 	}
 
@@ -2158,8 +2099,8 @@ namespace PigeonEngine
 		ImmediateContext->ClearState();
 
 		// Release all references to back-buffer resources
-		BackBufferWrapper.ReleaseRenderResource();
-		BackBufferWrapper.Buffer.Reset();   // must release the back-buffer texture itself before ResizeBuffers
+		BackBufferWrapper.Resource.Reset();
+		BackBufferWrapper.RenderTargetView.Reset();
 		RenderTargetView.Reset();
 		DepthStencilView.Reset();
 		DepthTexture.Reset();
@@ -2187,7 +2128,7 @@ namespace PigeonEngine
 				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("RDeviceD3D11::ResizeSwapChain - CreateRenderTargetView failed.")));
 				return FALSE;
 			}
-			BackBufferWrapper.Buffer			= BackBufferTex;
+			BackBufferWrapper.Resource			= BackBufferTex;
 			BackBufferWrapper.RenderTargetView	= RenderTargetView;
 			BackBufferWrapper.Width				= InWidth;
 			BackBufferWrapper.Height			= InHeight;
@@ -2252,7 +2193,7 @@ namespace PigeonEngine
 	*
 	* The device's main chain stays where it is (SwapChain + BackBufferWrapper): this one
 	* only owns its own back buffer and RTV, so creating or resizing a viewport window can
-	* never disturb the main window's frame. The wrapper is the same RRenderTexture2D the
+	* never disturb the main window's frame. The wrapper is the same texture resource the
 	* main back buffer uses, which is also what IRCommandList::BeginRenderPass expects on
 	* this back-end - the RTV is reached through IRD3D11Texture.
 	*/
@@ -2268,7 +2209,7 @@ namespace PigeonEngine
 		RD3D11WindowSwapChain& operator=(const RD3D11WindowSwapChain&) = delete;
 		virtual ~RD3D11WindowSwapChain() override
 		{
-			BackBuffer.ReleaseRenderResource();
+			ResetTextureResource(BackBuffer);
 			SwapChain = nullptr;
 			Device = nullptr;
 		}
@@ -2276,7 +2217,7 @@ namespace PigeonEngine
 	public:
 		virtual IRRHITexture* GetBackBuffer() override
 		{
-			return (BackBuffer.IsRenderResourceValid() != FALSE) ? static_cast<IRRHITexture*>(&BackBuffer) : nullptr;
+			return ((BackBuffer.Resource != nullptr) ? static_cast<IRRHITexture*>(&BackBuffer) : nullptr);
 		}
 		virtual BOOL8 Resize(UINT32 InWidth, UINT32 InHeight) override
 		{
@@ -2284,7 +2225,7 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
-			BackBuffer.ReleaseRenderResource();
+			ResetTextureResource(BackBuffer);
 			if (FAILED(SwapChain->ResizeBuffers(0u, InWidth, InHeight, DXGI_FORMAT_UNKNOWN, 0u)))
 			{
 				return FALSE;
@@ -2292,7 +2233,7 @@ namespace PigeonEngine
 			Width = InWidth;
 			Height = InHeight;
 			CreateBackBuffer();
-			return BackBuffer.IsRenderResourceValid();
+			return (BackBuffer.Resource != nullptr);
 		}
 		virtual void Present(UINT32 InSyncInterval) override
 		{
@@ -2303,7 +2244,7 @@ namespace PigeonEngine
 		}
 		BOOL8 IsValid() const
 		{
-			return BackBuffer.IsRenderResourceValid();
+			return (BackBuffer.Resource != nullptr);
 		}
 
 	private:
@@ -2323,7 +2264,7 @@ namespace PigeonEngine
 			{
 				return;
 			}
-			BackBuffer.Buffer				= BackBufferTexture;
+			BackBuffer.Resource				= BackBufferTexture;
 			BackBuffer.RenderTargetView		= RenderTargetView;
 			BackBuffer.Width				= Width;
 			BackBuffer.Height				= Height;
@@ -2336,7 +2277,7 @@ namespace PigeonEngine
 	private:
 		Microsoft::WRL::ComPtr<ID3D11Device>	Device;
 		Microsoft::WRL::ComPtr<IDXGISwapChain>	SwapChain;
-		RRenderTexture2D						BackBuffer;
+		RRHITextureD3D11						BackBuffer;
 		UINT32									Width;
 		UINT32									Height;
 	};
@@ -2407,8 +2348,8 @@ namespace PigeonEngine
 		*OutBuffer = nullptr;
 
 		// The RHI expresses "no initial data" by leaving RRHISubresourceData::Data
-		// null (same convention the D3D12 back-end uses); the legacy D3D11 factory
-		// takes a nullable RSubresourceDataDesc* instead.
+		// null (same convention the D3D12 back-end uses); the D3D11 factory takes a
+		// nullable RSubresourceDataDesc* instead.
 		RSubresourceDataDesc Legacy;
 		const RSubresourceDataDesc* LegacyPtr = nullptr;
 		if (InInitialData.Data)
@@ -2419,8 +2360,24 @@ namespace PigeonEngine
 			LegacyPtr = &Legacy;
 		}
 
-		RBufferResource* NewBuffer = new RBufferResource();
-		if (!CreateBuffer(*NewBuffer, InDesc, LegacyPtr))
+		RRHIBufferD3D11* NewBuffer = new RRHIBufferD3D11();
+		// A structured buffer needs its SRV and UAV built with the resource, which the
+		// structured factory does; the plain buffer factory only produces the buffer.
+		const BOOL8 bIsStructured = ((static_cast<UINT8>(InDesc.MiscFlags)
+			& static_cast<UINT8>(RResourceMiscFlagType::RESOURCE_MISC_BUFFER_STRUCTURED)) != 0u) ? TRUE : FALSE;
+		BOOL8 bCreated = FALSE;
+		if ((bIsStructured != FALSE) && (InDesc.StructureByteStride > 0u))
+		{
+			const UINT32 ElementNum = static_cast<UINT32>(InDesc.ByteWidth / InDesc.StructureByteStride);
+			const BOOL32 bGPUWritable = ((InDesc.BindFlags & static_cast<UINT8>(RBindFlagType::BIND_UNORDERED_ACCESS)) != 0u) ? TRUE : FALSE;
+			const RStructuredBufferDesc StructuredDesc(InDesc.StructureByteStride, ElementNum, bGPUWritable, InDesc.CPUAccessFlags);
+			bCreated = CreateStructuredBuffer(*NewBuffer, StructuredDesc, LegacyPtr);
+		}
+		else
+		{
+			bCreated = CreateBuffer(*NewBuffer, InDesc, LegacyPtr);
+		}
+		if (bCreated == FALSE)
 		{
 			delete NewBuffer;
 			return FALSE;
@@ -2444,10 +2401,9 @@ namespace PigeonEngine
 		const BOOL8 bIsCube = (static_cast<UINT8>(InDesc.MiscFlags) & static_cast<UINT8>(RResourceMiscFlagType::RESOURCE_MISC_TEXTURECUBE)) != 0u;
 		if (bIsCube != FALSE)
 		{
-			// The RHI hands over a single subresource, while the legacy cube factory
-			// wants one desc per face. The provided payload seeds face 0; the
-			// remaining faces stay uninitialized and have to be filled through
-			// IRRHIDevice::UploadTexture.
+			// The RHI hands over a single subresource, while the cube factory wants one
+			// desc per face. The payload seeds face 0; the remaining faces stay
+			// uninitialized and are filled through IRRHIDevice::UploadTexture.
 			RSubresourceDataDesc LegacyArray[6] = {};
 			const RSubresourceDataDesc* LegacyArrayPtr = nullptr;
 			if (InInitialSubresources.Data)
@@ -2457,7 +2413,7 @@ namespace PigeonEngine
 				LegacyArray[0].SysMemSlicePitch	= InInitialSubresources.SlicePitch;
 				LegacyArrayPtr = LegacyArray;
 			}
-			RTextureCubeResource* Tex = new RTextureCubeResource();
+			RRHITextureD3D11* Tex = new RRHITextureD3D11();
 			if (!CreateTextureCube(*Tex, InDesc, LegacyArrayPtr))
 			{
 				delete Tex;
@@ -2486,7 +2442,7 @@ namespace PigeonEngine
 			static_cast<UINT8>(RBindFlagType::BIND_UNORDERED_ACCESS);
 		if ((BindFlags & RTorDSorUAVMask) != 0u)
 		{
-			RRenderTexture2D* Tex = new RRenderTexture2D();
+			RRHITextureD3D11* Tex = new RRHITextureD3D11();
 			if (!CreateRenderTexture2D(*Tex, InDesc, LegacyPtr))
 			{
 				delete Tex;
@@ -2496,7 +2452,7 @@ namespace PigeonEngine
 			return TRUE;
 		}
 
-		RTexture2DResource* Tex = new RTexture2DResource();
+		RRHITextureD3D11* Tex = new RRHITextureD3D11();
 		if (!CreateTexture2D(*Tex, InDesc, LegacyPtr))
 		{
 			delete Tex;
@@ -2702,7 +2658,7 @@ namespace PigeonEngine
 		}
 		*OutSampler = nullptr;
 
-		RSamplerResource* Sampler = new RSamplerResource();
+		RRHISamplerD3D11* Sampler = new RRHISamplerD3D11();
 		if (!CreateSamplerState(Sampler->SamplerState, InDesc))
 		{
 			delete Sampler;
@@ -2999,11 +2955,11 @@ namespace PigeonEngine
 
 	// ----- Command lists -----
 
-	IRCommandList* RDeviceD3D11::AcquireCommandList(const UINT32 InRecorderIndex)
+	IRCommandList* RDeviceD3D11::AcquireCommandList(const ERHIRecordScopeType InScope, const UINT32 InScopeIndex)
 	{
-		// One immediate context has exactly one recorder. A caller that asks for a worker
-		// index is a renderer configuration bug, not a request this back-end can serve.
-		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D11: only recorder 0 exists.")), (InRecorderIndex == 0u));
+		// One immediate context serves every scope. The scope still decides the state policy the
+		// list records under, which is the part a single-list back-end can honour.
+		(void)InScopeIndex;
 		RCommandListD3D11* CommandList = nullptr;
 		if (CommandListFreeList.Num() > 0)
 		{
@@ -3017,6 +2973,8 @@ namespace PigeonEngine
 			CommandListPool.Add(EMemory::Move(NewCommandList));
 		}
 		CommandList->Reset();
+		CommandList->SetRecordMode((InScope == ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER)
+			? ERHIRecordModeType::RHI_RECORD_MODE_EXTERNAL : ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE);
 		return CommandList;
 	}
 
@@ -3046,14 +3004,43 @@ namespace PigeonEngine
 		}
 	}
 
-	// ----- Backbuffer access -----
+	// ----- Frame output -----
+
+	IRRHITexture* RD3D11DeviceOutput::GetColorTexture() const noexcept
+	{
+		return ((Device != nullptr) ? Device->GetCurrentBackBuffer() : nullptr);
+	}
+
+	void RD3D11DeviceOutput::Present()
+	{
+		if (Device != nullptr)
+		{
+			Device->Present(0u);
+		}
+	}
 
 	IRRHITexture* RDeviceD3D11::GetCurrentBackBuffer() const noexcept
 	{
-		// const_cast: BackBufferWrapper is logically owned by the device and
-		// always returned as a writable handle; the const-ness here is only
-		// because GetCurrentBackBuffer is part of the IRRHIDevice contract.
-		return const_cast<RRenderTexture2D*>(&BackBufferWrapper);
+		// BackBufferWrapper is logically owned by the device and always returned as a writable
+		// handle; the const-ness is only because the accessor is const.
+		return const_cast<RRHITextureD3D11*>(&BackBufferWrapper);
+	}
+
+	UINT64 RDeviceD3D11::GetEditorTextureId(IRRHITexture* InTexture) noexcept
+	{
+		if (!InTexture)
+		{
+			return 0ull;
+		}
+		UINT32 Index = InTexture->GetBindlessSRVIndex();
+		if (Index == RHI_INVALID_BINDLESS_INDEX)
+		{
+			Index = RRHIBindlessManager::GetManagerSingleton()->AcquireIndex(
+				InTexture, ERHIBindlessIndexKind::RHI_BINDLESS_INDEX_SRV);
+		}
+		// Zero means invalid, so the handle is the index plus one. The editor layer is the
+		// only consumer; it subtracts the one before reading the bindless slot.
+		return ((Index == RHI_INVALID_BINDLESS_INDEX) ? 0ull : (static_cast<UINT64>(Index) + 1ull));
 	}
 
 	// ----- GPU timestamp queries (Phase P.c) -----

@@ -188,6 +188,46 @@ namespace PigeonEngine
 		// replacement of this UI lands in a later phase. So today an editor build shows
 		// the primitive component without any material slot editing section.
 	}
+
+	void PPrimitiveComponent::CollectEditorShaderParameters(TArray<FEditorShaderParameterSource>& OutSources) const
+	{
+		PActorComponent::CollectEditorShaderParameters(OutSources);
+
+		// The render asset report already names every shader instance a primitive uses: the
+		// per slot material reports and the named instances a procedural or compute primitive
+		// adds. Reusing it keeps one material inventory instead of a second editor copy.
+		FPrimitiveRenderAssetReport Report;
+		CollectRenderAssets(Report);
+
+		for (UINT32 SlotIndex = 0u, SlotNum = Report.GetMaterialSlotNum(); SlotIndex < SlotNum; SlotIndex++)
+		{
+			const FPrimitiveMaterialSlotReport* Slot = Report.GetMaterialSlot(SlotIndex);
+			if (!Slot)
+			{
+				continue;
+			}
+			for (UINT32 PassIndex = 0u, PassNum = Slot->Passes.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+			{
+				const EShaderInstance* Instance = Slot->Passes[PassIndex].Instance;
+				if (!Instance)
+				{
+					continue;
+				}
+				const EString DisplayName = EString(PE_TEXT("Material Slot ")) + ToString(SlotIndex);
+				AddEditorShaderInstanceSource(OutSources, *Instance, DisplayName);
+			}
+		}
+
+		for (UINT32 NamedIndex = 0u, NamedNum = Report.GetNamedInstanceNum(); NamedIndex < NamedNum; NamedIndex++)
+		{
+			const FPrimitiveNamedInstanceReport* Named = Report.GetNamedInstanceByIndex(NamedIndex);
+			if ((!Named) || (!Named->Instance))
+			{
+				continue;
+			}
+			AddEditorShaderInstanceSource(OutSources, *(Named->Instance), Named->RoleName.ToString());
+		}
+	}
 #endif // ENGINE_EDITOR_ONLY
 
 };

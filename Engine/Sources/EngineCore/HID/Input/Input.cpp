@@ -46,6 +46,11 @@ namespace PigeonEngine
 	}
 	void EInput::ShutDown()
 	{
+		// The delegate lists are static, and a soft restart reuses them. Whatever registered
+		// during the session is gone with the session; an entry left behind would be called
+		// into after the object behind it was destroyed.
+		MouseEvent.RemoveAll();
+		KeyEvent.RemoveAll();
 	}
 	void EInput::Update()
 	{

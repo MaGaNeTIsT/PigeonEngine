@@ -32,9 +32,10 @@ namespace PigeonEngine
 		TArray<INT32>		Children;
 	};
 
-	// ImGui panel over EProfiler and EGPUProfiler. Three tabs: the CPU thread brackets and their
-	// sub-brackets, the GPU frame total followed by one row per pass, and the per-frame counters
-	// (draw calls in particular). EditorManager drives the per-frame Draw call.
+	// ImGui panel over EProfiler and EGPUProfiler. Tabs: the CPU thread brackets and their
+	// sub-brackets, the GPU frame total followed by one row per pass, the per-frame counters
+	// (draw calls in particular), and the active device's descriptor budgets. EditorManager
+	// drives the per-frame Draw call.
 	//
 	// Pause freezes what the panel reads, not what the engine records: the rows
 	// are rebuilt from a fresh snapshot when the pause is released. Clear All
@@ -50,6 +51,10 @@ namespace PigeonEngine
 	private:
 		void			RefreshRows();
 		void			BuildCpuTree();
+		// Descriptor budgets and the retire queue, read from the active back-end through
+		// EMainManager. Drawn even when the profiler itself is compiled out: a budget overrun
+		// is a resource bug, not a profiler sample.
+		void			DrawDescriptorStats();
 	private:
 		BOOL32						bWindowOpen		= TRUE;
 		BOOL32						bPaused			= FALSE;

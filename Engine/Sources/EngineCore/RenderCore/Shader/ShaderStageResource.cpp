@@ -160,7 +160,7 @@ namespace PigeonEngine
 
 	RShaderStageResource::~RShaderStageResource()
 	{
-		ReleaseRenderResource();
+		ReleaseGPU(nullptr);
 	}
 
 	BOOL8 RShaderStageResource::IsRenderResourceValid() const noexcept
@@ -175,8 +175,10 @@ namespace PigeonEngine
 		return IsRenderResourceValid();
 	}
 
-	void RShaderStageResource::ReleaseRenderResource() noexcept
+	void RShaderStageResource::ReleaseGPU(IRRHIDevice* InDevice) noexcept
 	{
+		// The stage object belongs to its asset, not to the device, so the device is unused.
+		(void)InDevice;
 		if (RHIShader)
 		{
 			// IRRHIShader derives from IRRHIResource, which declares a virtual

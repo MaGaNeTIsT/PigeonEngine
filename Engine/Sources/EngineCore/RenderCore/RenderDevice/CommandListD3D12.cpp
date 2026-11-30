@@ -35,7 +35,7 @@ RCommandListD3D12::RCommandListD3D12(RDeviceD3D12* InOwnerDevice)
 	, CurrentPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
 	, HasBoundPipeline(FALSE)
 	, BoundPipelineState(nullptr)
-	, bProfilerPassOpen(FALSE)
+	, bPassEventOpen(FALSE)
 	, BoundRenderTargetFormats{}
 	, BoundRenderTargetCount(0u)
 	, BoundDepthStencilFormat(RFormatType::FORMAT_UNKNOWN)
@@ -66,7 +66,7 @@ void RCommandListD3D12::SetNativeList(Microsoft::WRL::ComPtr<ID3D12GraphicsComma
 	bResourceSetSealed         = FALSE;
 	bSetArenaWrapped           = FALSE;
 	bTableRegionKnown          = FALSE;
-	bProfilerPassOpen          = FALSE;
+	bPassEventOpen          = FALSE;
 	CurrentPrimitiveTopology   = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 	HasBoundPipeline           = FALSE;
 	BoundPipelineState         = nullptr;
@@ -189,6 +189,32 @@ void RCommandListD3D12::SealResourceSet() noexcept
 	// executes rather than when it is recorded: writing that set again would change what the
 	// draw reads. Sealing it is what makes the next write open a set of its own.
 	bResourceSetSealed = TRUE;
+}
+
+BOOL32 RCommandListD3D12::AcquireTransientDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE& OutCPU, D3D12_GPU_DESCRIPTOR_HANDLE& OutGPU)
+{
+	OutCPU = D3D12_CPU_DESCRIPTOR_HANDLE{};
+	OutGPU = D3D12_GPU_DESCRIPTOR_HANDLE{};
+	if ((!CommandList) || (!OwnerDevice) || (bTableRegionKnown == FALSE))
+	{
+		return FALSE;
+	}
+	if (SetArenaNext >= SetArenaEnd)
+	{
+		PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("[CommandListD3D12] The recorder's descriptor set arena is exhausted by a transient descriptor.")));
+		return FALSE;
+	}
+	const UINT32 HeapIndex = SetArenaNext;
+	SetArenaNext++;
+	OutCPU = OffsetCPUHandle(
+		OwnerDevice->GetCBVSRVUAVHeapStart(),
+		static_cast<INT32>(HeapIndex),
+		static_cast<INT32>(OwnerDevice->GetCBVSRVUAVDescriptorSize()));
+	OutGPU = OffsetGPUHandle(
+		OwnerDevice->GetCBVSRVUAVHeapGPUStart(),
+		static_cast<INT32>(HeapIndex),
+		static_cast<INT32>(OwnerDevice->GetCBVSRVUAVDescriptorSize()));
+	return TRUE;
 }
 
 BOOL32 RCommandListD3D12::OpenResourceSet(const RRHIPipelineLayoutInfo& InLayout, const UINT32 InSlot, const BOOL8 InIsUAV)
@@ -346,7 +372,7 @@ void RCommandListD3D12::Reset()
 	bResourceSetSealed       = FALSE;
 	bSetArenaWrapped         = FALSE;
 	bTableRegionKnown        = FALSE;
-	bProfilerPassOpen        = FALSE;
+	bPassEventOpen        = FALSE;
 	CurrentPrimitiveTopology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 	HasBoundPipeline         = FALSE;
 	BoundPipelineState       = nullptr;
@@ -395,22 +421,13 @@ void RCommandListD3D12::BeginRenderPass(const RRHIRenderPassDesc& InDesc)
 		return;
 	}
 
-	// GPU profiler: open event + first timestamp. No-op when PassName is
-	// null or ENGINE_ENABLE_GPU_PROFILER is off. The flag is what makes EndRenderPass
-	// close only a record this list opened.
-	PE_GPU_PROFILER_PASS_BEGIN(this, InDesc.PassName);
-	bProfilerPassOpen = ((InDesc.PassName != nullptr) ? TRUE : FALSE);
+	// Pass event: a profiler record when it is recording, a debug marker otherwise. The flag
+	// is what makes EndRenderPass close only an event this list opened.
+	bPassEventOpen = EGPUProfiler::OpenPassEvent(this, InDesc.PassName);
 
 	// A worker list runs with EXTERNAL state: the stage sync list has already recorded the
-	// transitions this pass depends on. The desc states that contract, so a pass that forgot
-	// it is reported here instead of producing a barrier from a stale CPU state.
+	// transitions this pass depends on, so the pass binds the attachments without adding any.
 	const BOOL32 bExternalState = ((RecordMode == ERHIRecordModeType::RHI_RECORD_MODE_EXTERNAL) ? TRUE : FALSE);
-	if (bExternalState != FALSE)
-	{
-		PE_CHECK((ENGINE_RENDER_CORE_ERROR),
-			(PE_TEXT("D3D12: an EXTERNAL state list began a pass without bStatePrepared.")),
-			(InDesc.bStatePrepared != FALSE));
-	}
 
 	// OMSetRenderTargets (and the barrier array below) only cover
 	// D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT views; the RHI desc allows more, so a caller
@@ -562,13 +579,12 @@ void RCommandListD3D12::EndRenderPass()
 	// No-op on D3D12 (render passes are not natively scoped in basic D3D12).
 	// Future enhancement: use ID3D12GraphicsCommandList4 render pass APIs.
 
-	// GPU profiler: close event + second timestamp, but only for a pass whose begin opened
-	// a record. A worker list records with a null PassName and must not pop the render
-	// thread's profiler stack.
-	if (bProfilerPassOpen != FALSE)
+	// Pass event: closes the profiler record or the debug marker this list opened. A worker
+	// list records with a null PassName and must not close the render thread's record.
+	if (bPassEventOpen != FALSE)
 	{
-		PE_GPU_PROFILER_PASS_END(this);
-		bProfilerPassOpen = FALSE;
+		EGPUProfiler::ClosePassEvent(this, bPassEventOpen);
+		bPassEventOpen = FALSE;
 	}
 }
 
@@ -576,9 +592,14 @@ void RCommandListD3D12::EndRenderPass()
 // IRCommandList barriers
 // =========================================================================
 
-void RCommandListD3D12::ResourceBarrier(IRRHIResource* InResource, ERHIResourceState InBefore, ERHIResourceState InAfter)
+void RCommandListD3D12::SetResourceState(IRRHIResource* InResource, const ERHIResourceState InState)
 {
 	if (!CommandList || !InResource)
+	{
+		return;
+	}
+	const ERHIResourceState CurrentState = InResource->GetCurrentState();
+	if (CurrentState == InState)
 	{
 		return;
 	}
@@ -587,13 +608,13 @@ void RCommandListD3D12::ResourceBarrier(IRRHIResource* InResource, ERHIResourceS
 		// The stage sync list owns every transition. A worker recording one is a planning
 		// bug: the transition would be recorded after the resources were already used, or
 		// with a Before state the sync list has since changed.
-		PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: an EXTERNAL state list requested a resource barrier.")));
+		PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: an EXTERNAL state list requested a resource transition.")));
 		return;
 	}
 
 	D3D12_RESOURCE_STATES StateBefore, StateAfter;
-	RDeviceD3D12::TranslateResourceStates(StateBefore, InBefore);
-	RDeviceD3D12::TranslateResourceStates(StateAfter, InAfter);
+	RDeviceD3D12::TranslateResourceStates(StateBefore, CurrentState);
+	RDeviceD3D12::TranslateResourceStates(StateAfter, InState);
 
 	ID3D12Resource* NativeResource = nullptr;
 	ERHIResourceTypeTag TypeTag = InResource->GetResourceType();
@@ -624,7 +645,7 @@ void RCommandListD3D12::ResourceBarrier(IRRHIResource* InResource, ERHIResourceS
 	Barrier.Flags                  = D3D12_RESOURCE_BARRIER_FLAG_NONE;
 
 	CommandList->ResourceBarrier(1u, &Barrier);
-	InResource->SetCurrentState(InAfter);
+	InResource->SetCurrentState(InState);
 }
 
 // =========================================================================
@@ -1372,18 +1393,19 @@ void RCommandListD3D12::ClearUnorderedAccessFloat(IRRHITexture* InTarget, const 
 		return;
 	}
 
-	// ClearUnorderedAccessView requires a NON-shader-visible CPU handle plus a
-	// matching shader-visible GPU handle. UAVCPU is now in the CBV/SRV/UAV
-	// staging heap (CPU-only). The mirror in the shader-visible heap lives at
-	// the same slot index, so we derive the GPU handle by reusing that offset.
-	const SIZE_T DescSize = OwnerDevice->GetCBVSRVUAVDescriptorSize();
-	const SIZE_T HeapByteOffset = UAVCPU.ptr - OwnerDevice->GetCBVSRVUAVStagingHeapStart().ptr;
-	D3D12_GPU_DESCRIPTOR_HANDLE UAVGPU = OwnerDevice->GetCBVSRVUAVHeapGPUStart();
-	UAVGPU.ptr += static_cast<UINT64>(HeapByteOffset);
-	(void)DescSize;
+	// ClearUnorderedAccessView* needs a non-shader-visible CPU handle and a matching
+	// shader-visible GPU handle. The resource's UAV descriptor is CPU-only now, so the GPU side
+	// comes from a transient arena descriptor the same view is copied into.
+	D3D12_CPU_DESCRIPTOR_HANDLE TransientCPU;
+	D3D12_GPU_DESCRIPTOR_HANDLE TransientGPU;
+	if (AcquireTransientDescriptor(TransientCPU, TransientGPU) == FALSE)
+	{
+		return;
+	}
+	OwnerDevice->GetD3D12Device()->CopyDescriptorsSimple(1u, TransientCPU, UAVCPU, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
 	FLOAT Values[4] = { InValue.r, InValue.g, InValue.b, InValue.a };
-	CommandList->ClearUnorderedAccessViewFloat(UAVGPU, UAVCPU, Tex->GetD3D12Resource(), Values, 0u, nullptr);
+	CommandList->ClearUnorderedAccessViewFloat(TransientGPU, UAVCPU, Tex->GetD3D12Resource(), Values, 0u, nullptr);
 }
 
 void RCommandListD3D12::ClearUnorderedAccessUint(IRRHITexture* InTarget, const Vector4Int& InValue)
@@ -1405,12 +1427,17 @@ void RCommandListD3D12::ClearUnorderedAccessUint(IRRHITexture* InTarget, const V
 		return;
 	}
 
-	const SIZE_T HeapByteOffset = UAVCPU.ptr - OwnerDevice->GetCBVSRVUAVStagingHeapStart().ptr;
-	D3D12_GPU_DESCRIPTOR_HANDLE UAVGPU = OwnerDevice->GetCBVSRVUAVHeapGPUStart();
-	UAVGPU.ptr += static_cast<UINT64>(HeapByteOffset);
+	// Same transient GPU descriptor rule as the float clear above.
+	D3D12_CPU_DESCRIPTOR_HANDLE TransientCPU;
+	D3D12_GPU_DESCRIPTOR_HANDLE TransientGPU;
+	if (AcquireTransientDescriptor(TransientCPU, TransientGPU) == FALSE)
+	{
+		return;
+	}
+	OwnerDevice->GetD3D12Device()->CopyDescriptorsSimple(1u, TransientCPU, UAVCPU, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
 	UINT32 Values[4] = { static_cast<UINT32>(InValue.v[0]), static_cast<UINT32>(InValue.v[1]), static_cast<UINT32>(InValue.v[2]), static_cast<UINT32>(InValue.v[3]) };
-	CommandList->ClearUnorderedAccessViewUint(UAVGPU, UAVCPU, Tex->GetD3D12Resource(), Values, 0u, nullptr);
+	CommandList->ClearUnorderedAccessViewUint(TransientGPU, UAVCPU, Tex->GetD3D12Resource(), Values, 0u, nullptr);
 }
 
 // =========================================================================

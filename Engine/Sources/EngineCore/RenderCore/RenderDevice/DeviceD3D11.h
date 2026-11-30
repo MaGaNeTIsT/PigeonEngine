@@ -7,10 +7,11 @@
 #pragma comment (lib, "xaudio2.lib")
 #include <RenderConfig/RenderConfig.h>
 #include <RenderCommon.h>
-#include <RenderResource.h>
 #include <EngineCommon.h>
 #include <RHI/IRRHIDevice.h>
+#include <RHI/RFormatTraits.h>
 #include "CommandListD3D11.h"
+#include "D3D11Native.h"
 
 namespace PigeonEngine
 {
@@ -134,6 +135,95 @@ namespace PigeonEngine
 		RRHIPipelineLayoutInfo	LayoutInfo{};
 	};
 
+	class RDeviceD3D11;
+
+	/*
+	* The window output of this device. The back buffer wrapper and the swap chain stay behind
+	* the output interface, so recording code names neither.
+	*/
+	class RD3D11DeviceOutput final : public IRRHIDeviceOutput
+	{
+	public:
+		explicit RD3D11DeviceOutput(RDeviceD3D11* InDevice) noexcept : Device(InDevice) {}
+	public:
+		virtual IRRHITexture*	GetColorTexture() const noexcept override;
+		virtual BOOL32			IsWindowOutput() const noexcept override { return TRUE; }
+		virtual void			Present() override;
+	private:
+		RDeviceD3D11* Device;
+	};
+
+	/*
+	* D3D11 GPU resources. The SRV and UAV exist only when the desc asked for them: a
+	* structured buffer carries both, a vertex, index or constant buffer neither.
+	*/
+	class RRHIBufferD3D11 final : public IRD3D11Buffer
+	{
+	public:
+		Microsoft::WRL::ComPtr<ID3D11Buffer>				Buffer;
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>	ShaderResourceView;
+		Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>	UnorderedAccessView;
+		UINT64												ByteSize			= 0ull;
+		UINT32												StructureByteStride	= 0u;
+		UINT8												BindFlags			= 0u;
+		UINT32												BindlessSRVIndex	= RHI_INVALID_BINDLESS_INDEX;
+		UINT32												BindlessUAVIndex	= RHI_INVALID_BINDLESS_INDEX;
+
+		virtual UINT64	GetByteSize() const noexcept override { return ByteSize; }
+		virtual UINT32	GetStructureByteStride() const noexcept override { return StructureByteStride; }
+		virtual UINT8	GetBindFlags() const noexcept override { return BindFlags; }
+		virtual UINT32	GetBindlessSRVIndex() const noexcept override { return BindlessSRVIndex; }
+		virtual UINT32	GetBindlessUAVIndex() const noexcept override { return BindlessUAVIndex; }
+
+		virtual ID3D11Buffer*				GetD3D11Buffer() const noexcept override { return Buffer.Get(); }
+		virtual ID3D11ShaderResourceView*	GetD3D11SRV() const noexcept override { return ShaderResourceView.Get(); }
+		virtual ID3D11UnorderedAccessView*	GetD3D11UAV() const noexcept override { return UnorderedAccessView.Get(); }
+	};
+
+	class RRHITextureD3D11 final : public IRD3D11Texture
+	{
+	public:
+		Microsoft::WRL::ComPtr<ID3D11Texture2D>				Resource;
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>	ShaderResourceView;
+		Microsoft::WRL::ComPtr<ID3D11RenderTargetView>		RenderTargetView;
+		Microsoft::WRL::ComPtr<ID3D11DepthStencilView>		DepthStencilView;
+		Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>	UnorderedAccessView;
+		UINT32												Width		= 0u;
+		UINT32												Height		= 0u;
+		UINT32												MipLevels	= 1u;
+		UINT32												ArraySize	= 1u;
+		RFormatType											Format		= RFormatType::FORMAT_UNKNOWN;
+		RTextureFormatSet									ViewFormats;
+		UINT8												BindFlags	= 0u;
+		UINT32												BindlessSRVIndex = RHI_INVALID_BINDLESS_INDEX;
+		UINT32												BindlessUAVIndex = RHI_INVALID_BINDLESS_INDEX;
+
+		virtual UINT32		GetWidth() const noexcept override { return Width; }
+		virtual UINT32		GetHeight() const noexcept override { return Height; }
+		virtual UINT32		GetDepth() const noexcept override { return 1u; }
+		virtual UINT32		GetMipLevels() const noexcept override { return MipLevels; }
+		virtual UINT32		GetArraySize() const noexcept override { return ArraySize; }
+		virtual RFormatType	GetFormat() const noexcept override { return Format; }
+		virtual UINT8		GetBindFlags() const noexcept override { return BindFlags; }
+		virtual UINT32		GetBindlessSRVIndex() const noexcept override { return BindlessSRVIndex; }
+		virtual UINT32		GetBindlessUAVIndex() const noexcept override { return BindlessUAVIndex; }
+		virtual RFormatType	GetViewFormat(ERHIViewFormatType InView) const noexcept override { return ViewFormats.GetViewFormat(InView); }
+
+		virtual ID3D11Resource*				GetD3D11Resource() const noexcept override { return Resource.Get(); }
+		virtual ID3D11ShaderResourceView*	GetD3D11SRV() const noexcept override { return ShaderResourceView.Get(); }
+		virtual ID3D11RenderTargetView*		GetD3D11RTV() const noexcept override { return RenderTargetView.Get(); }
+		virtual ID3D11DepthStencilView*		GetD3D11DSV() const noexcept override { return DepthStencilView.Get(); }
+		virtual ID3D11UnorderedAccessView*	GetD3D11UAV() const noexcept override { return UnorderedAccessView.Get(); }
+	};
+
+	class RRHISamplerD3D11 final : public IRD3D11Sampler
+	{
+	public:
+		Microsoft::WRL::ComPtr<ID3D11SamplerState>	SamplerState;
+
+		virtual ID3D11SamplerState* GetD3D11SamplerState() const noexcept override { return SamplerState.Get(); }
+	};
+
 	class RDeviceD3D11 : public EManagerBase, public IRRHIDevice
 	{
 	public:
@@ -142,11 +232,11 @@ namespace PigeonEngine
 		virtual void	ShutDown() override;
 	public:
 		BOOL32	CreateShaderObject(const RRHIShaderDesc& InDesc, RD3D11Shader& OutShader);
-		BOOL32	CreateBuffer(RBufferResource& buffer, const RBufferDesc& bufferDesc, const RSubresourceDataDesc* subData = nullptr);
-		BOOL32	CreateStructuredBuffer(RStructuredBuffer& output, const RStructuredBufferDesc& structuredBufferDesc, const RSubresourceDataDesc* subData = nullptr);
-		BOOL32	CreateRenderTexture2D(RRenderTexture2D& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData = nullptr);
-		BOOL32	CreateTexture2D(RTexture2DResource& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData = nullptr);
-		BOOL32	CreateTextureCube(RTextureCubeResource& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData = nullptr);
+		BOOL32	CreateBuffer(RRHIBufferD3D11& buffer, const RBufferDesc& bufferDesc, const RSubresourceDataDesc* subData = nullptr);
+		BOOL32	CreateStructuredBuffer(RRHIBufferD3D11& OutResource, const RStructuredBufferDesc& structuredBufferDesc, const RSubresourceDataDesc* subData = nullptr);
+		BOOL32	CreateRenderTexture2D(RRHITextureD3D11& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData = nullptr);
+		BOOL32	CreateTexture2D(RRHITextureD3D11& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData = nullptr);
+		BOOL32	CreateTextureCube(RRHITextureD3D11& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData = nullptr);
 	public:
 		BOOL32	CreateBuffer(Microsoft::WRL::ComPtr<ID3D11Buffer>& buffer, const RBufferDesc& bufferDesc, const RSubresourceDataDesc* subData = nullptr);
 		void	UploadBuffer(const Microsoft::WRL::ComPtr<ID3D11Buffer>& dstResource, const void* srcData, UINT32 srcRowPitch = 0u, UINT32 srcDepthPitch = 0u, UINT32 dstSubresource = 0u, const D3D11_BOX* dstBox = nullptr);
@@ -157,11 +247,6 @@ namespace PigeonEngine
 		void	SetDefaultBlendState();
 		void	SetBlendState(const Microsoft::WRL::ComPtr<ID3D11BlendState>& bs, const Color4& blendFactor = Color4(0.f, 0.f, 0.f, 0.f), const UINT32& sampleMask = 0xffffffffu);
 		void	SetNoRenderTarget();
-		void	SetRenderTargetOnly(const RRenderTexture2D& InRTV);
-		void	SetDepthStencilOnly(const RRenderTexture2D& InDSV);
-		void	SetRenderTarget(const RRenderTexture2D& InRTV, const RRenderTexture2D& InDSV);
-		void	SetRenderTargets(const RRenderTexture2D* InRTVs, const UINT32& InRTVNum);
-		void	SetRenderTargets(const RRenderTexture2D* InRTVs, const UINT32& InRTVNum, const RRenderTexture2D& InDSV);
 		void	SetRasterizerState(const Microsoft::WRL::ComPtr<ID3D11RasterizerState>& rs);
 		void	SetViewport(const EViewport& viewport);
 		void	SetViewports(const EViewport* viewports, const UINT32& viewportNum);
@@ -197,8 +282,6 @@ namespace PigeonEngine
 	public:
 		void	CopyTexture2DResource(const Microsoft::WRL::ComPtr<ID3D11Texture2D>& src, const Microsoft::WRL::ComPtr<ID3D11Texture2D>& dst);
 	public:
-		void	ClearRenderTargetView(const RRenderTexture2D& InRTV, const Color4& InClearColor = Color4(0.f, 0.f, 0.f, 0.f));
-		void	ClearDepthStencilView(const RRenderTexture2D& InDSV, const UINT32 InFlags = (RClearDepthStencilFlagType::CLEAR_DEPTH | RClearDepthStencilFlagType::CLEAR_STENCIL), const FLOAT InDepth = 1.f, const UINT32 InStencil = 0x0u);
 		void	ClearUnorderedAccessViewFloat(const Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>& uav, const Color4& clearValue = Color4(0.f, 0.f, 0.f, 0.f));
 		void	ClearUnorderedAccessViewUint(const Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>& uav, const Vector4Int& clearValue = Vector4Int(0, 0, 0, 0));
 	public:
@@ -225,8 +308,6 @@ namespace PigeonEngine
 		BOOL32	GetData(ID3D11Asynchronous* pAsync, void* output, const UINT32& size, RAsyncGetDataFlagType flag = RAsyncGetDataFlagType::ASYNC_GETDATA_DEFAULT);
 		void	Begin(ID3D11Asynchronous* pAsync);
 		void	End(ID3D11Asynchronous* pAsync);
-		BOOL32	Map(const RStructuredBuffer& input, const UINT32& indexSubResource, RResourceMapType mapType, RResourceMapFlagType mapFlag, RMappedResource& output);
-		void	Unmap(const RStructuredBuffer& input, const UINT32& indexSubResource);
 	private:
 		static void		TranslateBindFlag(UINT32& output, UINT8 input);
 		static void		TranslateUsageFlag(D3D11_USAGE& output, RUsageFlagType input);
@@ -266,13 +347,22 @@ namespace PigeonEngine
 		// Lifecycle
 		virtual BOOL8           Initialize(const RRHIDeviceInitDesc& InDesc) noexcept override;
 		virtual void            Shutdown() noexcept override;
+		// D3D11 has no recoverable device-loss contract here: a removed adapter ends the
+		// process through the API failure that raised it.
+		virtual BOOL8			IsDeviceLost() const noexcept override { return FALSE; }
+#if ENGINE_EDITOR_ONLY
+		virtual void			SimulateDeviceLost() noexcept override { }
+#endif
+		// D3D11 has no descriptor heap tiers: the back-end owns its views directly, so there is
+		// no budget to report and the panel draws the zeroed snapshot as "not used".
+		virtual void			GetDescriptorStats(RRHIDescriptorStats& OutStats) const noexcept override { OutStats = RRHIDescriptorStats{}; }
 		virtual ERHIBackendType GetBackendType() const noexcept override { return ERHIBackendType::RHI_BACKEND_D3D11; }
 		// D3D11 has no root constant space: a block the shader marks 'RootConstant' is bound
 		// as a plain constant buffer on this back-end.
 		virtual BOOL8           SupportsRootConstants() const noexcept override { return FALSE; }
 		virtual void            BeginFrame() noexcept override;
 		virtual void            EndFrame() noexcept override;
-		virtual void            Present(UINT32 InSyncInterval) noexcept override;
+		void                    Present(UINT32 InSyncInterval) noexcept;
 		virtual BOOL8           ResizeSwapChain(UINT32 InWidth, UINT32 InHeight) noexcept override;
 		virtual IRRHISwapChain* CreateSwapChainForWindow(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept override;
 		virtual void            WaitForGPUIdle() noexcept override;
@@ -305,15 +395,16 @@ namespace PigeonEngine
 		virtual BOOL8 UpdateTextureRegion(IRRHITexture* InDest, const RRHITextureRegionUpdate& InRegion) noexcept override;
 
 		// Command lists
-		// D3D11 records on one immediate context, so only recorder 0 exists. Acquire with any
-		// other index asserts and returns the recorder 0 list.
+		// D3D11 records on one immediate context, so every scope folds onto the same list.
 		virtual UINT32          GetMaxRecordThreadNum() const noexcept override { return 1u; }
-		virtual IRCommandList*  AcquireCommandList(UINT32 InRecorderIndex) override;
+		virtual IRCommandList*  AcquireCommandList(ERHIRecordScopeType InScope, UINT32 InScopeIndex = 0u) override;
 		virtual void            SubmitCommandList(IRCommandList* InCommandList) noexcept override;
 		virtual void            SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept override;
 
 		// Backbuffer access
-		virtual IRRHITexture*   GetCurrentBackBuffer() const noexcept override;
+		IRRHITexture*           GetCurrentBackBuffer() const noexcept;
+		virtual IRRHIDeviceOutput* GetFrameOutput() noexcept override { return &FrameOutput; }
+		virtual UINT64          GetEditorTextureId(IRRHITexture* InTexture) noexcept override;
 		virtual UINT32          GetCurrentFrameIndex() const noexcept override { return CurrentFrameIndex; }
 		virtual UINT32          GetFrameInFlightCount() const noexcept override { return FrameInFlightCount; }
 
@@ -339,7 +430,8 @@ namespace PigeonEngine
 		Microsoft::WRL::ComPtr<ID3D11Device>			Device;
 	private:
 		// New IRRHIDevice state (Pascal names, no m_ prefix per current style)
-		RRenderTexture2D								BackBufferWrapper;
+		RRHITextureD3D11								BackBufferWrapper;
+		RD3D11DeviceOutput								FrameOutput{ this };
 		TArray<TUniquePtr<RCommandListD3D11>>			CommandListPool;
 		TArray<RCommandListD3D11*>						CommandListFreeList;
 		TArray<IRRHIResource*>							BindlessSRVTable;

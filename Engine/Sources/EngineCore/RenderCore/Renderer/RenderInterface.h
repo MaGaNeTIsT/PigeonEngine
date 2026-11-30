@@ -6,6 +6,7 @@ namespace PigeonEngine
 {
 
 	class PCameraComponent;
+	class PCaptureComponent;
 	class PSkyLightComponent;
 	class PDirectionalLightComponent;
 	class PLocalLightComponent;
@@ -23,6 +24,12 @@ namespace PigeonEngine
 		virtual void	AddCamera(PCameraComponent* InComponent)						= 0;
 		virtual void	RemoveCamera(PCameraComponent* InComponent)						= 0;
 		virtual void	UpdateCamera(PCameraComponent* InComponent)						= 0;
+
+		// A capture view. It lands in the same view list as a camera; what differs is the
+		// description it publishes and that its image is a view asset rather than the device's.
+		virtual void	AddCaptureView(PCaptureComponent* InComponent)					= 0;
+		virtual void	RemoveCaptureView(PCaptureComponent* InComponent)				= 0;
+		virtual void	UpdateCaptureView(PCaptureComponent* InComponent)				= 0;
 
 		virtual void	AddSkyLight(PSkyLightComponent* InComponent)					= 0;
 		virtual void	RemoveSkyLight(PSkyLightComponent* InComponent)					= 0;

@@ -86,6 +86,14 @@ namespace PigeonEngine
 		io.BackendRendererUserData = nullptr;
 		io.BackendPlatformName = nullptr;
 		io.BackendPlatformUserData = nullptr;
+
+		// A soft restart calls Initialize again, and that creates the context. The old one is
+		// session state: its windows and the renderer's backend are already gone, so drop it
+		// instead of stacking a second context on top.
+		if (ImGui::GetCurrentContext())
+		{
+			ImGui::DestroyContext();
+		}
 	}
 	FLOAT CImGUIManager::GetDpiScale()
 	{
@@ -338,8 +346,8 @@ namespace PigeonEngine
 		io.BackendPlatformName = "imgui_impl_win32";
 		io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;
 		io.BackendFlags |= ImGuiBackendFlags_HasSetMousePos;
-		// dock 分支：必须打开 DockingEnable，否则 EditorManager 里的
-		// DockSpaceOverViewport() 不会生成任何 dock node，编辑器面板无法停靠。
+		// Docking has to be enabled, otherwise DockSpaceOverViewport() in EditorManager creates
+		// no dock node and the editor panels cannot dock.
 		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 		// Multi-viewport: a panel dragged out of the main window becomes an OS window. The
 		// platform and renderer halves are both implemented here (Win32 window + RHI swap
@@ -1400,7 +1408,9 @@ namespace PigeonEngine
 			return;
 		}
 
-		IRCommandList* Cmd = Device->AcquireCommandList(0u);
+		// A platform window presents outside the scene's stages, and this list can be open
+		// while the frame tail is still recording, so it asks for the presentation scope.
+		IRCommandList* Cmd = Device->AcquireCommandList(ERHIRecordScopeType::RHI_RECORD_SCOPE_PRESENTATION);
 		if (!Cmd)
 		{
 			return;
@@ -1430,7 +1440,7 @@ namespace PigeonEngine
 		Cmd->EndRenderPass();
 		// A swap chain buffer is a presentation source after the pass; the next frame's pass
 		// brings it back to a render target through its own LoadOp.
-		Cmd->ResourceBarrier(Target, ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET, ERHIResourceState::RHI_RESOURCE_STATE_PRESENT);
+		Cmd->SetResourceState(Target, ERHIResourceState::RHI_RESOURCE_STATE_PRESENT);
 
 		EGPUProfiler::GetManagerSingleton()->SetPassRecordingEnabled(TRUE);
 
@@ -1448,56 +1458,36 @@ namespace PigeonEngine
 		ViewportData->SwapChain->Present(0u);
 	}
 
+	PE_INLINE ImTextureID EngineTextureToImgui(IRRHITexture* InTexture)
+	{
+		// The handle encoding belongs to the device: zero means invalid, anything else is safe
+		// to hand to ImGui. EImGuiRenderer decodes it before binding.
+		if (!InTexture)
+		{
+			return ImTextureID_Invalid;
+		}
+		IRRHIDevice* Device = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		if (!Device)
+		{
+			return ImTextureID_Invalid;
+		}
+		const UINT64 Handle = Device->GetEditorTextureId(InTexture);
+		return ((Handle != 0ull) ? static_cast<ImTextureID>(Handle) : ImTextureID_Invalid);
+	}
+
 	PE_INLINE ImTextureID EngineTextureToImgui(const ETexture2DAsset* InAsset)
 	{
-		// ImTextureID_Invalid == 0, but our bindless indices start at 0 too.
-		// We store (RealBindlessIndex + 1) so index 0 is never confused with
-		// Invalid. EImGuiRenderer subtracts 1 before passing to the RHI.
 		if ((InAsset == nullptr) || (InAsset->IsRenderResourceValid() == FALSE))
 		{
 			return ImTextureID_Invalid;
 		}
-		const RTexture2DResource* RenderResource = InAsset->GetRenderResource();
+		const RRHITexture2D* RenderResource = InAsset->GetRenderResource();
 		if (!RenderResource)
 		{
 			return ImTextureID_Invalid;
 		}
-		// The asset's proxy is not registered with the device heap until something asks for an
-		// index. Asking the registry keeps the answer stable across calls; a direct device
-		// registration would hand out a new descriptor every time.
-		IRRHITexture* ResolvedTexture = const_cast<RTexture2DResource*>(RenderResource)->GetResolvedRHITexture();
-		if (!ResolvedTexture)
-		{
-			return ImTextureID_Invalid;
-		}
-		UINT32 Idx = ResolvedTexture->GetBindlessSRVIndex();
-		if (Idx == RHI_INVALID_BINDLESS_INDEX)
-		{
-			Idx = RRHIBindlessManager::GetManagerSingleton()->AcquireIndex(
-				ResolvedTexture, ERHIBindlessIndexKind::RHI_BINDLESS_INDEX_SRV);
-		}
-		if (Idx == RHI_INVALID_BINDLESS_INDEX)
-		{
-			return ImTextureID_Invalid;
-		}
-		return static_cast<ImTextureID>(Idx + 1u);
-	}
-
-	PE_INLINE ImTextureID EngineTextureToImgui(IRRHITexture* InTexture)
-	{
-		// Overload for raw IRRHITexture* (e.g. render textures, font atlas,
-		// any RHI-level texture not wrapped in an asset). Registers the
-		// texture as a bindless SRV if it hasn't been registered yet, then
-		// returns the ImGui-offset ID (RealIndex + 1).
-		if (!InTexture) { return ImTextureID_Invalid; }
-		UINT32 Idx = InTexture->GetBindlessSRVIndex();
-		if (Idx == RHI_INVALID_BINDLESS_INDEX)
-		{
-			Idx = RRHIBindlessManager::GetManagerSingleton()->AcquireIndex(
-				InTexture, ERHIBindlessIndexKind::RHI_BINDLESS_INDEX_SRV);
-		}
-		if (Idx == RHI_INVALID_BINDLESS_INDEX) { return ImTextureID_Invalid; }
-		return static_cast<ImTextureID>(Idx + 1u);
+		IRRHITexture* ResolvedTexture = const_cast<RRHITexture2D*>(RenderResource)->Texture;
+		return EngineTextureToImgui(ResolvedTexture);
 	}
 
 #endif

@@ -48,16 +48,17 @@ public:
 	virtual void Close() override;
 
 	// IRCommandList record mode
-	virtual void SetRecordMode(ERHIRecordModeType InMode) override;
-	virtual ERHIRecordModeType GetRecordMode() const noexcept override { return RecordMode; }
+	// The mode is picked by the scope the list was acquired for, not by recording code.
+	void SetRecordMode(ERHIRecordModeType InMode);
+	PE_NODISCARD ERHIRecordModeType GetRecordMode() const noexcept { return RecordMode; }
 	PE_NODISCARD UINT32 GetRecorderIndex() const noexcept { return RecorderIndex; }
 
 	// IRCommandList render passes
 	virtual void BeginRenderPass(const RRHIRenderPassDesc& InDesc) override;
 	virtual void EndRenderPass() override;
 
-	// IRCommandList barriers
-	virtual void ResourceBarrier(IRRHIResource* InResource, ERHIResourceState InBefore, ERHIResourceState InAfter) override;
+	// IRCommandList resource state
+	virtual void SetResourceState(IRRHIResource* InResource, ERHIResourceState InState) override;
 
 	// IRCommandList pipeline / fixed-function
 	virtual void SetPipelineState(IRRHIPipelineState* InPipelineState) override;
@@ -156,6 +157,11 @@ private:
 	// next write to land in a set of its own.
 	void											SealResourceSet() noexcept;
 
+	// Takes one descriptor from the frame's arena for a transient shader-visible use - a clear
+	// needs a GPU handle, and a resource's descriptor is CPU-only now. The arena cursor stays
+	// monotonic, so the slot is not handed out again this frame.
+	BOOL32											AcquireTransientDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE& OutCPU, D3D12_GPU_DESCRIPTOR_HANDLE& OutGPU);
+
 	// Compares the formats of the targets the current pass bound against the formats the
 	// pipeline state declares. D3D12 requires them to be equal - a mismatch is a device
 	// removed at the first draw - and it is exactly the mistake a pass makes when a texture
@@ -205,10 +211,10 @@ private:
 	// the same state again can skip it; a manual topology change clears this because the state's
 	// own topology is no longer what the input assembler runs with.
 	IRRHIPipelineState*								BoundPipelineState;
-	// TRUE once BeginRenderPass opened a GPU profiler pass on this list. EndRenderPass only
-	// closes the profiler record when its matching begin was instrumented; a pass with a null
-	// PassName (a parallel worker list) must not pop another pass's record.
-	BOOL8											bProfilerPassOpen;
+	// TRUE once BeginRenderPass opened a pass event on this list (a profiler record or a debug
+	// marker). EndRenderPass only closes the event when its matching begin opened one; a pass
+	// with a null PassName (a parallel worker list) must not pop another pass's record.
+	BOOL8											bPassEventOpen;
 	// The view formats of the targets the live pass bound, as the textures declare them (see
 	// IRRHITexture::GetViewFormat). SetPipelineState compares them against the state's declared
 	// formats; a texture that reports FORMAT_UNKNOWN is skipped, because a back-end that does not

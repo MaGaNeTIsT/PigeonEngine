@@ -78,6 +78,8 @@ namespace PigeonEngine
 			// instance is owned by an entry now, including the copies of a material.
 			InstanceIndicesByHash.Empty();
 			EntryIndexByInstance.Empty();
+			// A remembered failure points into the table that just went away, so it goes too.
+			FailedMaterials.Empty();
 			// A cache that comes back up starts its clone keys over. Nothing from the previous
 			// table can survive to collide with them.
 			NextOwnedInstanceKey = 1ull;
@@ -239,10 +241,20 @@ namespace PigeonEngine
 		{
 			return Cached;
 		}
+		// The key is built once: the failure lookup and the load request both address the
+		// assembly by it.
+		const EString RequestKey = MakeInstanceRequestKey(InRequest);
+		const EShaderInstance* FailedInstance = nullptr;
+		if (TryFindFailedMaterial(RequestKey, FailedInstance) != FALSE)
+		{
+			// Answering with the substitute is what stops a caller that ticks every frame from
+			// rebuilding a material that already failed.
+			return FailedInstance;
+		}
 		// As above, with the material half of the semantics: what the load thread builds may be
 		// the engine error material when this one cannot be assembled, and that substitution is
 		// made there rather than here.
-		EAssetLoadManager::GetManagerSingleton()->RequestLoad(MakeInstanceRequestKey(InRequest),
+		EAssetLoadManager::GetManagerSingleton()->RequestLoad(RequestKey,
 			[InRequest]() -> BOOL32
 			{
 				return ((REngineShaderInstanceCache::GetManagerSingleton()->CreateMaterialInstanceForRequest(InRequest) != nullptr) ? TRUE : FALSE);
@@ -526,6 +538,18 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		{
+			// A publication for this name means the inputs behind it may have changed, so the
+			// remembered failures are cleared and the next request re-runs the assembly.
+			EScopedLock ScopedLock(TableMutex);
+			for (UINT32 Index = FailedMaterials.Num<UINT32>(); Index > 0u; Index--)
+			{
+				if (FailedMaterials[Index - 1u].Request.ShaderName == InShaderName)
+				{
+					FailedMaterials.RemoveAt(Index - 1u);
+				}
+			}
+		}
 		BOOL32 bAnyRebound = FALSE;
 		{
 			// Under the table lock, because a draw on the render thread walks the same entries.
@@ -576,6 +600,18 @@ namespace PigeonEngine
 
 	const EShaderInstance* REngineShaderInstanceCache::CreateMaterialInstanceForRequest(const EShaderAssemblyRequest& InRequest)
 	{
+		// A request that already failed is answered from the remembered substitute: the job
+		// builder reads files and runs the compiler, and neither can succeed again until the
+		// shader is republished.
+		const EString RequestKey = MakeInstanceRequestKey(InRequest);
+		{
+			const EShaderInstance* FailedInstance = nullptr;
+			if (TryFindFailedMaterial(RequestKey, FailedInstance) != FALSE)
+			{
+				return FailedInstance;
+			}
+		}
+
 		const EShaderInstance* Instance = CreateInstanceForRequest(InRequest);
 		if (Instance)
 		{
@@ -588,6 +624,28 @@ namespace PigeonEngine
 		ErrorRequest.ShaderName = GetEngineErrorShaderName();
 		ErrorRequest.MaterialName = GetEngineErrorShaderName().ToString();
 		const EShaderInstance* ErrorInstance = CreateInstanceForRequest(ErrorRequest);
+
+		{
+			// Another load may have remembered this request while this one was assembling, so the
+			// table is checked once more rather than assumed empty.
+			EScopedLock ScopedLock(TableMutex);
+			BOOL32 bKnown = FALSE;
+			for (UINT32 Index = 0u, Num = FailedMaterials.Num<UINT32>(); Index < Num; Index++)
+			{
+				if (FailedMaterials[Index].RequestKey == RequestKey)
+				{
+					bKnown = TRUE;
+					break;
+				}
+			}
+			if (bKnown == FALSE)
+			{
+				FFailedMaterial& FailedMaterial = FailedMaterials.AddDefaultGetRef();
+				FailedMaterial.Request = InRequest;
+				FailedMaterial.RequestKey = RequestKey;
+				FailedMaterial.ErrorInstance = ErrorInstance;
+			}
+		}
 
 		const EString ReportKey = InRequest.MaterialName + EString(PE_TEXT("|")) + InRequest.ProgramName.ToString();
 		TArray<EString>& ReportedFailures = GetReportedMaterialFailures();
@@ -602,6 +660,21 @@ namespace PigeonEngine
 				+ EString(PE_TEXT("'; objects using it are drawn with M_EngineError.")));
 		}
 		return ErrorInstance;
+	}
+
+	BOOL32 REngineShaderInstanceCache::TryFindFailedMaterial(const EString& InRequestKey, const EShaderInstance*& OutInstance) const
+	{
+		EScopedLock ScopedLock(TableMutex);
+		for (UINT32 Index = 0u, Num = FailedMaterials.Num<UINT32>(); Index < Num; Index++)
+		{
+			if (FailedMaterials[Index].RequestKey == InRequestKey)
+			{
+				OutInstance = FailedMaterials[Index].ErrorInstance;
+				return TRUE;
+			}
+		}
+		OutInstance = nullptr;
+		return FALSE;
 	}
 
 }	// PigeonEngine

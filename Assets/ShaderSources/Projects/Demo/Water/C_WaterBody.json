@@ -1,0 +1,51 @@
+{
+	"Name": "WaterBody",
+	"Template": "Projects/Demo/Water/C_WaterBody.hlsl",
+	"ConstantBuffers": [
+		{
+			"Name": "WaterSurfaceParams",
+			"Slot": 0,
+			"Fields": [
+				{ "Name": "WaterAreaLoc", "Format": "float2", "Default": [0.0, 0.0] },
+				{ "Name": "WaterAreaSize", "Format": "float2", "Default": [1.0, 1.0] },
+				{ "Name": "WaterReferenceY", "Format": "float", "Default": [0.0] },
+				{ "Name": "WaterTime", "Format": "float", "Default": [0.0] },
+				{ "Name": "WaterTexelSize", "Format": "float2", "Default": [0.00390625, 0.00390625] },
+				{ "Name": "WaterHeightScale", "Format": "float", "Default": [1.0] },
+				{ "Name": "WaterEnable", "Format": "float", "Default": [1.0] },
+				{ "Name": "WaterRefractionValid", "Format": "float", "Default": [0.0] },
+				{ "Name": "AbsorptionColor", "Format": "color4", "Default": [0.035, 0.012, 0.009, 1.0], "Exposure": true },
+				{ "Name": "AbsorptionScale", "Format": "float", "Default": [1.0], "Exposure": true },
+				{ "Name": "ScatterShallow", "Format": "color4", "Default": [0.12, 0.42, 0.45, 1.0], "Exposure": true },
+				{ "Name": "ScatterDeep", "Format": "color4", "Default": [0.02, 0.09, 0.16, 1.0], "Exposure": true },
+				{ "Name": "ScatterDepth", "Format": "float", "Default": [150.0], "Exposure": true },
+				{ "Name": "WaterOpacityMin", "Format": "float", "Default": [0.35], "Exposure": true },
+				{ "Name": "WaterRoughness", "Format": "float", "Default": [0.08], "Exposure": true },
+				{ "Name": "WaterReflectance", "Format": "float", "Default": [0.35], "Exposure": true },
+				{ "Name": "WaterNormalStrength", "Format": "float", "Default": [1.0], "Exposure": true },
+				{ "Name": "WaterDetailWaveScale", "Format": "float", "Default": [0.01], "Exposure": true },
+				{ "Name": "WaterDetailWaveSpeed", "Format": "float", "Default": [0.5], "Exposure": true },
+				{ "Name": "WaterDetailWaveStrength", "Format": "float", "Default": [0.05], "Exposure": true },
+				{ "Name": "WaterDetailWaveRange", "Format": "float", "Default": [3000.0], "Exposure": true },
+				{ "Name": "WaterFoamStrength", "Format": "float", "Default": [0.5], "Exposure": true },
+				{ "Name": "WaterFoamDepth", "Format": "float", "Default": [30.0], "Exposure": true },
+				{ "Name": "WaterFoamColor", "Format": "color4", "Default": [0.85, 0.9, 0.92, 1.0], "Exposure": true },
+				{ "Name": "WaterFoamRoughness", "Format": "float", "Default": [0.4], "Exposure": true },
+				{ "Name": "WaterRefractionStrength", "Format": "float", "Default": [0.05], "Exposure": true },
+				{ "Name": "WaterRefractionDepthBias", "Format": "float", "Default": [1.0], "Exposure": true },
+				{ "Name": "WaterMinDepth", "Format": "float", "Default": [0.01], "Exposure": true },
+				{ "Name": "WaterMinWetness", "Format": "float", "Default": [0.1], "Exposure": true }
+			]
+		}
+	],
+	"Textures": [
+		{ "Name": "WaterHeightWetTex", "Type": "2D", "Format": "float2", "SamplerName": "SamplerLinearClamp", "Slot": 0 },
+		{ "Name": "WaterStateTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearClamp", "Slot": 1 },
+		{ "Name": "WaterGroundTex", "Type": "2D", "Format": "float", "SamplerName": "SamplerLinearClamp", "Slot": 2 },
+		{ "Name": "WaterDetailNormalTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearWrap", "Slot": 3, "Exposure": true },
+		{ "Name": "WaterFoamTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearWrap", "Slot": 4, "Exposure": true },
+		{ "Name": "WaterNoiseTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerPointClamp", "Slot": 5, "Exposure": true },
+		{ "Name": "SceneColorCopy", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearClamp", "Slot": 6 },
+		{ "Name": "DepthLinearTex", "Type": "2D", "Format": "float", "SamplerName": "SamplerPointClamp", "Slot": 7 }
+	]
+}

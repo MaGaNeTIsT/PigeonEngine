@@ -81,8 +81,8 @@ namespace PigeonEngine
 	};
 
 	/*
-	* Logical resource state used by ResourceBarrier on D3D12. D3D11
-	* back-end ignores these (state tracking is implicit on D3D11).
+	* Logical resource state. A command list declares the state a resource has to be in and
+	* emits the transition when it differs; D3D11 records the state without a barrier.
 	* The set covers the states we actually transition between in the
 	* existing forward + deferred passes.
 	*/
@@ -140,6 +140,28 @@ namespace PigeonEngine
 	PE_CONSTEXPR_STATIC UINT32 RHI_MAX_RECORD_THREAD_NUM		= 4u;
 	PE_CONSTEXPR_STATIC UINT32 RHI_MAX_RECORD_LIST_NUM			= 16u;
 	PE_CONSTEXPR_STATIC UINT32 RHI_INVALID_BINDLESS_INDEX		= 0xffffffffu;
+	// A descriptor slot or index that names nothing. Every allocator answers this on
+	// exhaustion, so a caller can never mistake a valid slot (0 included) for a failure.
+	PE_CONSTEXPR_STATIC UINT32 RHI_INVALID_DESCRIPTOR_INDEX		= 0xffffffffu;
+
+	/*
+	* Why a command list is being acquired.
+	*
+	* This is the recording layer's vocabulary, not a back-end one. A back-end maps the scope
+	* to whichever physical list and record mode it has, so a single-list back-end and a
+	* multi-list one answer the same request without the renderer knowing the difference.
+	*/
+	enum ERHIRecordScopeType : UINT8
+	{
+		RHI_RECORD_SCOPE_WORKER = 0,	// one of the parallel task recorders
+		RHI_RECORD_SCOPE_STAGE_SYNC,	// a stage's transitions and clears
+		RHI_RECORD_SCOPE_FRAME_TAIL,	// the frame's engine driven tail
+		// A standalone list that presents outside the scene's stages, such as an editor
+		// platform window. It can be open while the frame tail is still recording, so it
+		// needs a list of its own.
+		RHI_RECORD_SCOPE_PRESENTATION,
+		RHI_RECORD_SCOPE_COUNT
+	};
 
 	/*
 	* Root signature descriptors. The rendering layer derives one from shader
@@ -254,6 +276,58 @@ namespace PigeonEngine
 		UINT32		Constants32BitCount	= 0u;
 	};
 
+	// Descriptor pool budgets a back-end may grow by chunks. The values are render-layer
+	// budgets; this layer only carries them so a back-end does not read engine configuration.
+	struct RRHIDescriptorPoolInitDesc
+	{
+		UINT32	RTVChunkSize			= 128u;
+		UINT32	InitialRTVChunkNum		= 2u;
+		UINT32	DSVChunkSize			= 128u;
+		UINT32	InitialDSVChunkNum		= 1u;
+		UINT32	PersistentSrvUavChunkSize		= 1024u;
+		UINT32	InitialPersistentSrvUavChunkNum	= 1u;
+		UINT32	PersistentSamplerChunkSize		= 64u;
+		UINT32	InitialPersistentSamplerChunkNum	= 1u;
+		UINT32	BindlessSrvCapacity		= 24512u;
+		UINT32	BindlessUavCapacity		= 8192u;
+		UINT32	SlotSetArenaStride		= 4096u;
+		UINT32	SamplerHeapCapacity		= 32u;
+	};
+
+	// One descriptor pool's live numbers. Capacity is what the pool can hand out right now:
+	// a chunk pool reports its chunks times their size and grows when they are full, while a
+	// shader-visible pool reports the fixed budget it was created with. The panel that reads
+	// this is the editor's; nothing on a frame path decides anything from it.
+	struct RRHIDescriptorPoolStats
+	{
+		UINT32	Capacity	= 0u;
+		UINT32	ChunkNum	= 0u;
+		UINT32	ChunkSize	= 0u;
+		UINT32	FreeNum		= 0u;
+		UINT32	LiveNum		= 0u;
+		// The largest LiveNum this device generation reached. For a pool that recycles slots,
+		// this is the number its fixed budget actually has to cover.
+		UINT32	PeakNum		= 0u;
+	};
+
+	// Every descriptor budget one device reports at once. A back-end without descriptor pools
+	// leaves the entries zeroed, which is what the panel draws as "not used".
+	struct RRHIDescriptorStats
+	{
+		RRHIDescriptorPoolStats	RTV;
+		RRHIDescriptorPoolStats	DSV;
+		RRHIDescriptorPoolStats	PersistentSRVUAV;
+		RRHIDescriptorPoolStats	PersistentSampler;
+		RRHIDescriptorPoolStats	BindlessSRV;
+		RRHIDescriptorPoolStats	BindlessUAV;
+		// One frame's set arena slice. The row reports the session's per recorder high water -
+		// Capacity is one recorder's slice, which is what a frame is budgeted per recorder -
+		// rather than a frame in flight's live cursor.
+		RRHIDescriptorPoolStats	SlotSetArena;
+		// Descriptors waiting for their retire frame: a depth of zero is the steady state.
+		UINT32					RetiredOwnerNum	= 0u;
+	};
+
 	struct RRHIDeviceInitDesc
 	{
 		HWND				WindowHandle;
@@ -266,6 +340,7 @@ namespace PigeonEngine
 		BOOL8				bIsWindowed;
 		BOOL8				bEnableDebugLayer;
 		BOOL8				bEnableGPUValidation;
+		RRHIDescriptorPoolInitDesc	DescriptorPools;
 
 		RRHIDeviceInitDesc() noexcept
 			: WindowHandle{ nullptr }
@@ -332,17 +407,12 @@ namespace PigeonEngine
 		// EGPUProfiler frame. The profiler is compiled in every non-Shipping configuration,
 		// so the field cannot be editor-only: Shipping simply never sets it.
 		const CHAR*					PassName;
-		// TRUE when the caller has already recorded the resource transitions this pass needs,
-		// which is what a worker list in EXTERNAL state mode does. BeginRenderPass then binds
-		// the targets without reading or writing IRRHIResource::CurrentState.
-		BOOL32						bStatePrepared;
 
 		RRHIRenderPassDesc() noexcept
 			: RenderTargets{}
 			, RenderTargetCount{ 0u }
 			, DepthStencil{}
 			, PassName(nullptr)
-			, bStatePrepared{ FALSE }
 		{
 		}
 	};

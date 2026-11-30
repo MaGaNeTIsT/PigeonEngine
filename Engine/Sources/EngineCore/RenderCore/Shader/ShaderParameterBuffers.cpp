@@ -1,6 +1,7 @@
 #include <Shader/ShaderParameterBuffers.h>
 
 #include <RHI/IRRHIDevice.h>
+#include <RenderResourceLifetime.h>
 #include <Editor/EditorLogManager.h>
 
 namespace PigeonEngine
@@ -13,7 +14,9 @@ namespace PigeonEngine
 
 	RShaderParameterBuffers::~RShaderParameterBuffers()
 	{
-		ReleaseRenderResource();
+		// A table deleted without going through the resource registry - a copy that never
+		// installed a slot - still owns its buffers, so the device is resolved here.
+		ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 	}
 
 	RShaderParameterBuffers::RShaderParameterBuffers(const RShaderParameterBuffers& Other)
@@ -25,7 +28,7 @@ namespace PigeonEngine
 	{
 		if ((&Other) != this)
 		{
-			ReleaseRenderResource();
+			ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 		}
 		return (*this);
 	}
@@ -54,13 +57,13 @@ namespace PigeonEngine
 		return IsRenderResourceValid();
 	}
 
-	void RShaderParameterBuffers::ReleaseRenderResource() noexcept
+	void RShaderParameterBuffers::ReleaseGPU(IRRHIDevice* InDevice) noexcept
 	{
 		// Walked from the end: dropping an entry at the visited index only shifts the ones
 		// after it, so every entry is still destroyed exactly once.
-		for (UINT32 EntryIdx = Entries.Num<UINT32>(); EntryIdx > 0u; EntryIdx--)
+		for (UINT32 EntryIndex = Entries.Num<UINT32>(); EntryIndex > 0u; EntryIndex--)
 		{
-			DestroyEntry(Entries[EntryIdx - 1u]);
+			DestroyEntry(Entries[EntryIndex - 1u], InDevice);
 		}
 		if (Entries.Num<UINT32>() > 0u)
 		{
@@ -68,20 +71,20 @@ namespace PigeonEngine
 		}
 	}
 
-	void RShaderParameterBuffers::DestroyEntry(FEntry* InEntry)
+	void RShaderParameterBuffers::DestroyEntry(FEntry* InEntry, IRRHIDevice* InDevice)
 	{
 		if (!InEntry)
 		{
 			return;
 		}
-		InEntry->Buffer.ReleaseRenderResource();
-		for (UINT32 EntryIdx = 0u, EntryNum = Entries.Num<UINT32>(); EntryIdx < EntryNum; EntryIdx++)
+		InEntry->Buffer.ReleaseGPU(InDevice);
+		for (UINT32 EntryIndex = 0u, EntryNum = Entries.Num<UINT32>(); EntryIndex < EntryNum; EntryIndex++)
 		{
-			if (Entries[EntryIdx] != InEntry)
+			if (Entries[EntryIndex] != InEntry)
 			{
 				continue;
 			}
-			Entries.RemoveAt(EntryIdx);
+			Entries.RemoveAt(EntryIndex);
 			break;
 		}
 		delete InEntry;
@@ -163,7 +166,7 @@ namespace PigeonEngine
 		Entry->Stage = InMirror.GetStage();
 		Entry->BlockName = InMirror.GetBlockName();
 		Entry->bIsRootConstant = InMirror.IsRootConstant();
-		if (!(Entry->Buffer.InitFromRHI(InRenderDevice
+		if (!(Entry->Buffer.Create(InRenderDevice
 			, RBufferDesc(static_cast<UINT64>(ByteSize), RBindFlagType::BIND_CONSTANT_BUFFER, 0u))))
 		{
 			PE_LOG_ERROR(EString("[ShaderParameterBuffers] Cannot create the constant buffer of '")
@@ -182,7 +185,7 @@ namespace PigeonEngine
 		}
 		// Rebuilding: a set can be re-sized by a rebuilt program, so the old table must not
 		// survive next to the new one.
-		ReleaseRenderResource();
+		ReleaseGPU(InRenderDevice);
 
 		BOOL32 bResult = TRUE;
 		for (UINT32 BufferIdx = 0u, BufferNum = InParameters.GetParameterBufferNum(); BufferIdx < BufferNum; BufferIdx++)
@@ -212,11 +215,11 @@ namespace PigeonEngine
 		}
 		const UINT32 ByteSize = InMirror.GetByteSize();
 		FEntry* Entry = FindEntry(InMirror.GetStage(), InMirror.GetBlockName());
-		if ((Entry) && (Entry->Buffer.GetByteSize() != ByteSize))
+		if ((Entry) && (Entry->Buffer.ByteSize != ByteSize))
 		{
 			// The block changed size (the program was rebuilt), so the existing buffer cannot
 			// take the new bytes and is replaced instead of being written past its end.
-			DestroyEntry(Entry);
+			DestroyEntry(Entry, InRenderDevice);
 			Entry = nullptr;
 		}
 		if (!Entry)
@@ -230,7 +233,7 @@ namespace PigeonEngine
 			}
 			Entries.Add(Entry);
 		}
-		Entry->Buffer.UploadDataViaRHI(InRenderDevice, CpuData, static_cast<SIZE_T>(ByteSize));
+		Entry->Buffer.Upload(InRenderDevice, CpuData, static_cast<SIZE_T>(ByteSize));
 		// A root constant block is written into the command list rather than read from the
 		// buffer, so its current bytes are mirrored here as well.
 		if (Entry->bIsRootConstant)
@@ -281,7 +284,7 @@ namespace PigeonEngine
 		return bResult;
 	}
 
-	const RBufferResource* RShaderParameterBuffers::FindBuffer(const EShaderStageType InStage, const EName& InBlockName) const
+	const RRHIBufferResource* RShaderParameterBuffers::FindBuffer(const EShaderStageType InStage, const EName& InBlockName) const
 	{
 		const FEntry* Entry = FindEntry(InStage, InBlockName);
 		if (!Entry)
@@ -295,12 +298,12 @@ namespace PigeonEngine
 
 	IRRHIBuffer* RShaderParameterBuffers::GetResolvedBuffer(const EShaderStageType InStage, const EName& InBlockName) const
 	{
-		const RBufferResource* Buffer = FindBuffer(InStage, InBlockName);
+		const RRHIBufferResource* Buffer = FindBuffer(InStage, InBlockName);
 		if ((!Buffer) || (!(Buffer->IsRenderResourceValid())))
 		{
 			return nullptr;
 		}
-		return const_cast<RBufferResource*>(Buffer)->GetResolvedRHIBuffer();
+		return const_cast<RRHIBufferResource*>(Buffer)->Buffer;
 	}
 
 } // namespace PigeonEngine

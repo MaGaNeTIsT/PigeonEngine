@@ -4,6 +4,7 @@
 #include <RHI/RHITypes.h>
 #include <RHI/IRRHIResource.h>
 #include <RHI/IRRHISwapChain.h>
+#include <RHI/IRRHIDeviceOutput.h>
 #include <RHI/IRCommandList.h>
 #include <RHI/RHIResources.h>
 #include <RHI/IRRHIRootSignature.h>
@@ -74,6 +75,21 @@ namespace PigeonEngine
 		// ---------- Lifecycle ----------
 		virtual BOOL8		Initialize(const RRHIDeviceInitDesc& InDesc) noexcept			= 0;
 		virtual void		Shutdown() noexcept												= 0;
+		// TRUE once the back-end observed an unrecoverable device loss (DXGI device
+		// removed/hung/reset). Nothing may be submitted after it; the engine tears down
+		// instead of trying to rebuild the session.
+		PE_NODISCARD virtual BOOL8	IsDeviceLost() const noexcept						= 0;
+		// Test hook: asks the back-end to drop its device through the same path a removed
+		// adapter takes, so the loss handling can be exercised without waiting for a TDR.
+		// A back-end without a device-loss contract treats it as a no-op. Editor-only: a
+		// shipping build has no caller, and a runtime interface should not carry a test entry.
+#if ENGINE_EDITOR_ONLY
+		virtual void		SimulateDeviceLost() noexcept									= 0;
+#endif
+
+		// Descriptor budget snapshot. A back-end without descriptor pools leaves every entry
+		// zero. This is introspection for the editor's diagnostics panel; no frame path reads it.
+		virtual void		GetDescriptorStats(RRHIDescriptorStats& OutStats) const noexcept	= 0;
 
 		// Which back-end this device is. Engine paths that are still back-end specific gate
 		// on this rather than on which concrete device class was constructed.
@@ -207,20 +223,27 @@ namespace PigeonEngine
 		virtual BOOL8				UpdateTextureRegion(IRRHITexture* InDest, const RRHITextureRegionUpdate& InRegion) noexcept													= 0;
 
 		// ---------- Command lists ----------
-		// Acquired lists are returned to the device's pool when submitted. InRecorderIndex
-		// names the recording thread: 0 is the render thread, 1..N-1 are workers, and indices
-		// from RHI_MAX_RECORD_THREAD_NUM upward are the stage sync lists and the engine tail.
-		// Each index owns its own allocator and descriptor arena, so no two lists a frame
-		// records before the batch is submitted ever share one.
+		// Acquired lists are returned to the device's pool when submitted. The scope states why
+		// the list is being acquired; the back-end picks the physical list and the record mode
+		// from it. InScopeIndex distinguishes parallel workers, and the stage whose sync list is
+		// wanted. A back-end with a single list folds every scope onto it.
 		virtual UINT32				GetMaxRecordThreadNum() const noexcept = 0;
-		virtual IRCommandList*		AcquireCommandList(UINT32 InRecorderIndex) = 0;
+		virtual IRCommandList*		AcquireCommandList(ERHIRecordScopeType InScope, UINT32 InScopeIndex = 0u) = 0;
 		virtual void				SubmitCommandList(IRCommandList* InCommandList) noexcept								= 0;
 		virtual void				SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept		= 0;
 
-		// ---------- Backbuffer access ----------
-		virtual IRRHITexture*		GetCurrentBackBuffer() const noexcept		= 0;
+		// ---------- Frame output ----------
+		// The surface this device presents to. The renderer and the present path read the
+		// colour texture and present through it, so neither names a back buffer.
+		virtual IRRHIDeviceOutput*	GetFrameOutput() noexcept = 0;
 		virtual UINT32				GetCurrentFrameIndex() const noexcept		= 0;
 		virtual UINT32				GetFrameInFlightCount() const noexcept		= 0;
+
+		// ---------- Editor interoperation ----------
+		// A handle an editor panel can draw this texture with. Zero is invalid. The encoding
+		// belongs to the device; a caller only compares it against zero and hands it to the
+		// editor layer.
+		virtual UINT64				GetEditorTextureId(IRRHITexture* InTexture) noexcept = 0;
 
 		// ---------- GPU timestamp queries (Phase P) ----------
 		// The heap is a fixed-capacity buffer of timestamp slots plus the

@@ -4,7 +4,7 @@
 #include <EngineCommon.h>
 #include <Base/DataStructure/BaseType.h>
 #include <RenderConfig/RenderConfig.h>
-#include <PigeonBase/Object/Component/Water/WaterSimulationTypes.h>
+#include <PigeonBase/Object/Component/Water/WaterBodyTypes.h>
 
 namespace PigeonEngine
 {
@@ -167,6 +167,8 @@ namespace PigeonEngine
 		PE_NODISCARD UINT32				GetMaterialSlotNum() const { return MaterialSlots.Num<UINT32>(); }
 		PE_NODISCARD const FPrimitiveMaterialSlotReport*	GetMaterialSlot(const UINT32 InSlotIndex) const;
 		PE_NODISCARD const EShaderInstance*	FindMaterialInstance(const UINT32 InSlotIndex, const EName& InPassName) const;
+		PE_NODISCARD UINT32				GetNamedInstanceNum() const { return NamedInstances.Num<UINT32>(); }
+		PE_NODISCARD const FPrimitiveNamedInstanceReport*	GetNamedInstanceByIndex(const UINT32 InIndex) const;
 		PE_NODISCARD const EShaderInstance*	FindNamedInstance(const EName& InRoleName) const;
 		PE_NODISCARD const EAssetBase*		FindNamedAsset(const EName& InRoleName) const;
 		PE_NODISCARD const ObjectIdentityType*	FindNamedIdentity(const EName& InRoleName) const;
@@ -225,10 +227,12 @@ namespace PigeonEngine
 		// of through the asset report: the report says what the primitive is made of, this says
 		// where its bones are this frame.
 		TArray<Matrix4x4>		BoneToRootMatrices;
-		// Water simulation payload. Only a water simulation primitive fills it; every other
-		// primitive leaves bHasWaterSimulation FALSE.
-		FWaterSimulationDescription	WaterSimulation;
-		BOOL32						bHasWaterSimulation	= FALSE;
+		// Water payloads. A body and a modifier are separate primitives; each fills its own
+		// value and leaves the other flag FALSE.
+		FWaterBodyDescription		WaterBody;
+		BOOL32						bHasWaterBody		= FALSE;
+		FWaterModifierDescription	WaterModifier;
+		BOOL32						bHasWaterModifier	= FALSE;
 		UINT32					DirtyChannels	= PRIMITIVE_UPDATE_NONE;
 	};
 

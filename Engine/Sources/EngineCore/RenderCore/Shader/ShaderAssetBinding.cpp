@@ -493,7 +493,7 @@ namespace PigeonEngine
 					}
 					else if (Value->StructuredBuffer != nullptr)
 					{
-						Resource = const_cast<RStructuredBuffer*>(Value->StructuredBuffer)->GetResolvedRHIBuffer();
+						Resource = const_cast<RRHIStructuredBuffer*>(Value->StructuredBuffer)->Buffer;
 					}
 				}
 				if (!Resource)
@@ -676,7 +676,7 @@ namespace PigeonEngine
 			// interface, because an uncreated buffer has no RD3D12Buffer behind it. A renderer
 			// with no sky is the case that reaches here: its environment buffer is never built.
 			IRRHIBuffer* ValueBuffer = (((Value->StructuredBuffer != nullptr) && (Value->StructuredBuffer->IsRenderResourceValid() != FALSE))
-				? const_cast<RStructuredBuffer*>(Value->StructuredBuffer)->GetResolvedRHIBuffer() : nullptr);
+				? const_cast<RRHIStructuredBuffer*>(Value->StructuredBuffer)->Buffer : nullptr);
 			const BOOL32 bUseBuffer = (((bKindIsBuffer != FALSE) && (ValueBuffer != nullptr)) || (ValueTexture == nullptr)) ? TRUE : FALSE;
 			switch (Binding->Kind)
 			{

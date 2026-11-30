@@ -1,8 +1,8 @@
 #include "TextureAsset.h"
 #include <Asset/AssetLoadManager.h>
 #include <Base/DataStructure/Text/Path.h>
-#include <RenderDevice/DeviceD3D11.h>
 #include <RHI/IRRHIDevice.h>
+#include <RHI/RFormatTraits.h>
 #include <Main/MainManager.h>
 #if ENGINE_EDITOR_ONLY
 #include <Editor/EditorLogManager.h>
@@ -1191,7 +1191,7 @@ namespace PigeonEngine
 		// the cold data pointer is taken here, where the command is enqueued. The asset keeps
 		// that pixel data alive for its whole lifetime.
 		ETexture2D* const ColdData = ResourceData;
-		if (RenderBinding.QueueCreate([this, ColdData]() -> RTexture2DResource*
+		if (RenderBinding.QueueCreate([this, ColdData]() -> RRHITexture2D*
 		{
 			return (this->CreateTextureResource(ColdData));
 		}))
@@ -1201,9 +1201,9 @@ namespace PigeonEngine
 		}
 		return FALSE;
 	}
-	RTexture2DResource* ETexture2DAsset::CreateTextureResource(ETexture2D* InResource)
+	RRHITexture2D* ETexture2DAsset::CreateTextureResource(ETexture2D* InResource)
 	{
-		RTexture2DResource* Result = nullptr;
+		RRHITexture2D* Result = nullptr;
 		if (!InResource)
 		{
 			return Result;
@@ -1228,15 +1228,15 @@ namespace PigeonEngine
 		{
 			ViewFormat = RFormatTraits::GetLinearCounterpart(InResource->ResourceProperties.Format);
 		}
-		Result = new RTexture2DResource();
-		if (!(Result->InitFromRHI(RenderDevice,
+		Result = new RRHITexture2D();
+		if (!(Result->Create(RenderDevice,
 			RTextureDesc(
 				InResource->ResourceProperties.Width,
 				InResource->ResourceProperties.Height,
 				RBindFlagType::BIND_SHADER_RESOURCE,
 				InResource->ResourceProperties.Format,
 				&ViewFormat),
-			&TempInitData)))
+			Color4(0.f, 0.f, 0.f, 0.f), &TempInitData, 1u)))
 		{
 			delete Result;
 			Result = nullptr;
@@ -1274,7 +1274,7 @@ namespace PigeonEngine
 		// the cold data pointer is taken here, where the command is enqueued. The asset keeps
 		// that pixel data alive for its whole lifetime.
 		ETextureCube* const ColdData = ResourceData;
-		if (RenderBinding.QueueCreate([this, ColdData]() -> RTextureCubeResource*
+		if (RenderBinding.QueueCreate([this, ColdData]() -> RRHITextureCube*
 		{
 			return (this->CreateTextureResource(ColdData));
 		}))
@@ -1284,9 +1284,9 @@ namespace PigeonEngine
 		}
 		return FALSE;
 	}
-	RTextureCubeResource* ETextureCubeAsset::CreateTextureResource(ETextureCube* InResource)
+	RRHITextureCube* ETextureCubeAsset::CreateTextureResource(ETextureCube* InResource)
 	{
-		RTextureCubeResource* Result = nullptr;
+		RRHITextureCube* Result = nullptr;
 		if (!InResource)
 		{
 			return Result;
@@ -1366,15 +1366,15 @@ namespace PigeonEngine
 		}
 #endif	// ENGINE_EDITOR_ONLY
 
-		Result = new RTextureCubeResource();
-		if (!(Result->InitFromRHI(RenderDevice,
+		Result = new RRHITextureCube();
+		if (!(Result->Create(RenderDevice,
 			RTextureDesc(
 				InResource->ResourceProperties.Width,
 				InResource->ResourceProperties.Height,
 				RBindFlagType::BIND_SHADER_RESOURCE,
 				InResource->ResourceProperties.Format,
 				&ViewFormat),
-			TempInitData, 6u)))
+			Color4(0.f, 0.f, 0.f, 0.f), TempInitData, 6u)))
 		{
 			delete Result;
 			Result = nullptr;

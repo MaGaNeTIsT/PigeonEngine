@@ -4,6 +4,9 @@
 // ShadowViewProxy.h includes ViewProxy.h, which includes this header - so the definition lives
 // here, in the translation unit that instantiates the array.
 #include "ShadowViewProxy.h"
+// The work item hooks take a TArray<FPassItem>&, so this is the translation unit that
+// instantiates that array; the element type has to be complete before the default bodies.
+#include <Renderer/RenderPass.h>
 
 namespace PigeonEngine
 {
@@ -29,6 +32,7 @@ namespace PigeonEngine
 		, WorldScaling(Other.WorldScaling)
 		, LocalToWorldMatrix(Other.LocalToWorldMatrix)
 		, Scene(nullptr)
+		, Qualification(Other.Qualification)
 	{
 	}
 	RBaseSceneProxy::~RBaseSceneProxy()
@@ -42,27 +46,25 @@ namespace PigeonEngine
 	}
 	BOOL32 RBaseSceneProxy::BuildShadowViewDomain(const RViewProxy& InView, const FShadowViewRequest& InRequest
 		, const UINT32 InResolution, const EBoundAABB& InCasterBounds, const BOOL32 InAreCasterBoundsComplete
-		, EViewDomainInfo& OutDomain, Vector3& OutAnchor, Quaternion& OutRotation) const
+		, FRenderViewDescription& OutDescription) const
 	{
 		(void)InView;
 		(void)InRequest;
 		(void)InResolution;
 		(void)InCasterBounds;
 		(void)InAreCasterBoundsComplete;
-		(void)OutDomain;
-		(void)OutAnchor;
-		(void)OutRotation;
+		(void)OutDescription;
 		return FALSE;
 	}
 	BOOL32 RBaseSceneProxy::RefitShadowViewDomain(const RViewProxy& InView, const FShadowViewRequest& InRequest
 		, const UINT32 InResolution, const EBoundAABB& InDrawnBounds
-		, EViewDomainInfo& InOutDomain) const
+		, FRenderViewDescription& InOutDescription) const
 	{
 		(void)InView;
 		(void)InRequest;
 		(void)InResolution;
 		(void)InDrawnBounds;
-		(void)InOutDomain;
+		(void)InOutDescription;
 		return FALSE;
 	}
 	const Vector3& RBaseSceneProxy::GetWorldLocation() const
@@ -99,6 +101,43 @@ namespace PigeonEngine
 		{
 			Scene = InScene;
 		}
+	}
+	BOOL32 RBaseSceneProxy::GetWorldBound(Vector3& OutMin, Vector3& OutMax) const
+	{
+		// A proxy without a known extent states no bound. The cull keeps it rather than hiding
+		// it on a guess; a sky has no bound and must always pass.
+		(void)OutMin;
+		(void)OutMax;
+		return FALSE;
+	}
+	BOOL32 RBaseSceneProxy::IsShadowCaster() const
+	{
+		return FALSE;
+	}
+	const EShaderInstance* RBaseSceneProxy::GetMaterialSortKey() const
+	{
+		return nullptr;
+	}
+	BOOL32 RBaseSceneProxy::QualifiesFor(const RViewProxy& InView, const FRenderPassDesc& InPassDesc) const
+	{
+		// The declaration answers every rule the engine knows. A proxy whose eligibility depends
+		// on something else - an asset, a runtime flag - overrides this and keeps that rule here.
+		(void)InView;
+		(void)InPassDesc;
+		return TRUE;
+	}
+	void RBaseSceneProxy::PreparePassItems(const FPassViewContext& InContext, const EShaderInstance* InViewShaderInstanceOverride
+		, TArray<FPassItem>& OutItems)
+	{
+		// A proxy that draws contributes items; everything else leaves the list alone.
+		(void)InContext;
+		(void)InViewShaderInstanceOverride;
+		(void)OutItems;
+	}
+	void RBaseSceneProxy::RecordPassItem(FPassViewContext& InContext, const FPassItem& InItem) const
+	{
+		(void)InContext;
+		(void)InItem;
 	}
 
 };

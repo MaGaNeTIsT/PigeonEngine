@@ -141,8 +141,8 @@ namespace PigeonEngine
 		*/
 		// The pass's blocks own gpu buffers and mirrors sized from a program of this session, so
 		// they go back with it: a later Initialize() rebuilds both from the program it finds then.
-		ViewBlock.ReleaseRenderResources();
-		DrawBlock.ReleaseRenderResources();
+		ViewBlock.ReleaseRenderResources(Device);
+		DrawBlock.ReleaseRenderResources(Device);
 		// The pipeline state belongs to the cache, which releases it through the device
 		// (deferred until the GPU is done with it) and lets the parameter layouts it
 		// generated go with it. The device is handed over first so the release reaches the
@@ -281,8 +281,8 @@ namespace PigeonEngine
 			PE_LOG_ERROR(EString(PE_TEXT("ImGui pass blocks could not be built from the program's reflection.")));
 			// Both go back, not just the one that failed: the next attempt may resolve a
 			// different program, and a block latched from this one would keep its layout.
-			ViewBlock.ReleaseRenderResources();
-			DrawBlock.ReleaseRenderResources();
+			ViewBlock.ReleaseRenderResources(Device);
+			DrawBlock.ReleaseRenderResources(Device);
 			ReleaseImGuiMaterialInstance();
 			return FALSE;
 		}

@@ -23,25 +23,22 @@ namespace PigeonEngine
 	{
 		if(IsRenderStateDirty())
 		{
-			UpdateCameraMatrix();
+			RefreshViewDescription();
 			SendUpdateRenderState();
 		}
 	}
 
 	PCameraComponent::PCameraComponent(FLOAT InViewportLeftTopX, FLOAT InViewportLeftTopY, FLOAT InViewportWidth, FLOAT InViewportHeight, FLOAT InFovAngleY, FLOAT InFarDist, FLOAT InNearDist)
-		: CameraViewInfo(ECameraViewInfo(InViewportLeftTopX, InViewportLeftTopY, InViewportWidth, InViewportHeight, InFovAngleY, InFarDist, InNearDist)), ViewProxy(nullptr), UpdateState(PCameraUpdateState::CAMERA_UPDATE_STATE_NONE)
+		: ViewProxy(nullptr)
 	{
-		CameraMatrix.GeneratePerspectiveProjectPart(CameraViewInfo.Viewport, CameraViewInfo.FovAngleY, CameraViewInfo.NearDist, CameraViewInfo.FarDist);
-		CameraMatrix.GenerateViewPart(GetComponentWorldLocation(), GetComponentWorldRotation());
-		CameraMatrix.GenerateFinalMatrix();
-
-		RefreshCameraFrustum();
-		POBJ_DEBUGNAME_SET(this, "CameraComponent");
+		ViewDescription.ViewInfo = ECameraViewInfo(InViewportLeftTopX, InViewportLeftTopY, InViewportWidth, InViewportHeight, InFovAngleY, InFarDist, InNearDist);
+		RefreshViewDescription();
+		POBJ_DEBUGNAME_SET(this, PE_TEXT("CameraComponent"));
 	}
 	PCameraComponent::PCameraComponent()
-		: ViewProxy(nullptr), UpdateState(PCameraUpdateState::CAMERA_UPDATE_STATE_NONE)
+		: ViewProxy(nullptr)
 	{
-		RefreshCameraFrustum();
+		RefreshViewDescription();
 	}
 	PCameraComponent::~PCameraComponent()
 	{
@@ -49,114 +46,101 @@ namespace PigeonEngine
 	}
 	void PCameraComponent::SetCameraViewInfo(FLOAT InTopLeftX, FLOAT InTopLeftY, FLOAT InWidth, FLOAT InHeight, FLOAT InFovAngleY, FLOAT InFarDist, FLOAT InNearDist)
 	{
-		CameraViewInfo.Viewport.TopLeftX	= InTopLeftX;
-		CameraViewInfo.Viewport.TopLeftY	= InTopLeftY;
-		CameraViewInfo.Viewport.Width		= InWidth;
-		CameraViewInfo.Viewport.Height		= InHeight;
-		CameraViewInfo.Viewport.MinDepth	= RCommonSettings::RENDER_DEPTH_NEAR;
-		CameraViewInfo.Viewport.MaxDepth	= RCommonSettings::RENDER_DEPTH_FAR;
-		CameraViewInfo.FovAngleY	= InFovAngleY;
-		CameraViewInfo.FarDist		= InFarDist;
-		CameraViewInfo.NearDist		= InNearDist;
+		ViewDescription.ViewInfo.Viewport.TopLeftX	= InTopLeftX;
+		ViewDescription.ViewInfo.Viewport.TopLeftY	= InTopLeftY;
+		ViewDescription.ViewInfo.Viewport.Width		= InWidth;
+		ViewDescription.ViewInfo.Viewport.Height	= InHeight;
+		ViewDescription.ViewInfo.Viewport.MinDepth	= RCommonSettings::RENDER_DEPTH_NEAR;
+		ViewDescription.ViewInfo.Viewport.MaxDepth	= RCommonSettings::RENDER_DEPTH_FAR;
+		ViewDescription.ViewInfo.FovAngleY	= InFovAngleY;
+		ViewDescription.ViewInfo.FarDist	= InFarDist;
+		ViewDescription.ViewInfo.NearDist	= InNearDist;
 
-		RefreshCameraFrustum();
-		CameraMatrix.GeneratePerspectiveProjectPart(CameraViewInfo.Viewport, CameraViewInfo.FovAngleY, CameraViewInfo.NearDist, CameraViewInfo.FarDist);
-		CameraMatrix.GenerateFinalMatrix();
-
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_VIEW);
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_MATRIX);
+		RefreshViewDescription();
+		MarkRenderStateAsDirty();
 	}
 	void PCameraComponent::SetViewport(FLOAT InTopLeftX, FLOAT InTopLeftY, FLOAT InWidth, FLOAT InHeight)
 	{
-		CameraViewInfo.Viewport.TopLeftX	= InTopLeftX;
-		CameraViewInfo.Viewport.TopLeftY	= InTopLeftY;
-		CameraViewInfo.Viewport.Width		= InWidth;
-		CameraViewInfo.Viewport.Height		= InHeight;
-		CameraViewInfo.Viewport.MinDepth = RCommonSettings::RENDER_DEPTH_NEAR;
-		CameraViewInfo.Viewport.MaxDepth = RCommonSettings::RENDER_DEPTH_FAR;
+		ViewDescription.ViewInfo.Viewport.TopLeftX	= InTopLeftX;
+		ViewDescription.ViewInfo.Viewport.TopLeftY	= InTopLeftY;
+		ViewDescription.ViewInfo.Viewport.Width		= InWidth;
+		ViewDescription.ViewInfo.Viewport.Height	= InHeight;
+		ViewDescription.ViewInfo.Viewport.MinDepth	= RCommonSettings::RENDER_DEPTH_NEAR;
+		ViewDescription.ViewInfo.Viewport.MaxDepth	= RCommonSettings::RENDER_DEPTH_FAR;
 
-		RefreshCameraFrustum();
-		CameraMatrix.GeneratePerspectiveProjectPart(CameraViewInfo.Viewport, CameraViewInfo.FovAngleY, CameraViewInfo.NearDist, CameraViewInfo.FarDist);
-		CameraMatrix.GenerateFinalMatrix();
-
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_VIEW);
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_MATRIX);
+		RefreshViewDescription();
+		MarkRenderStateAsDirty();
 	}
 	void PCameraComponent::SetFov(FLOAT InFovAngleY)
 	{
-		CameraViewInfo.FovAngleY = InFovAngleY;
+		ViewDescription.ViewInfo.FovAngleY = InFovAngleY;
 
-		RefreshCameraFrustum();
-		CameraMatrix.GeneratePerspectiveProjectPart(CameraViewInfo.Viewport, CameraViewInfo.FovAngleY, CameraViewInfo.NearDist, CameraViewInfo.FarDist);
-		CameraMatrix.GenerateFinalMatrix();
-
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_VIEW);
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_MATRIX);
+		RefreshViewDescription();
+		MarkRenderStateAsDirty();
 	}
 	void PCameraComponent::SetExposureValue100(FLOAT InExposureValue100)
 	{
-		CameraViewInfo.ExposureValue100 = InExposureValue100;
+		ViewDescription.ViewInfo.ExposureValue100 = InExposureValue100;
 
-		// Exposure is a view parameter, not a matrix input: the projection is unchanged, only
-		// the scalar the display pipeline applies moves.
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_VIEW);
+		RefreshViewDescription();
+		MarkRenderStateAsDirty();
 	}
 	void PCameraComponent::SetISO(FLOAT InISO)
 	{
-		CameraViewInfo.ISO = InISO;
+		ViewDescription.ViewInfo.ISO = InISO;
 
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_VIEW);
+		RefreshViewDescription();
+		MarkRenderStateAsDirty();
 	}
 	void PCameraComponent::SetExposureCompensation(FLOAT InStops)
 	{
-		CameraViewInfo.ExposureCompensation = InStops;
+		ViewDescription.ViewInfo.ExposureCompensation = InStops;
 
-		MarkAsDirty(PCameraUpdateState::CAMERA_UPDATE_STATE_VIEW);
+		RefreshViewDescription();
+		MarkRenderStateAsDirty();
 	}
 	Vector3 PCameraComponent::TransformScreenToWorld(const Vector3& InScreenCoordWithZ) const
 	{
 		Vector3 Result;
-		CameraMatrix.TransformScreenPointToWorld(CameraViewInfo.Viewport, InScreenCoordWithZ, Result);
+		ViewDescription.ViewMatrix.TransformScreenPointToWorld(ViewDescription.ViewInfo.Viewport, InScreenCoordWithZ, Result);
 		return Result;
 	}
 	BOOL32 PCameraComponent::TransformWorldToScreen(const Vector3& InWorldLocation, Vector3& OutScreenCoordWithZ) const
 	{
-		return (CameraMatrix.TransformWorldPointToScreen(CameraViewInfo.Viewport, InWorldLocation, OutScreenCoordWithZ));
+		return (ViewDescription.ViewMatrix.TransformWorldPointToScreen(ViewDescription.ViewInfo.Viewport, InWorldLocation, OutScreenCoordWithZ));
 	}
 	Vector3 PCameraComponent::TransformWorldToView(const Vector3& InWorldLocation) const
 	{
 		Vector3 Result;
-		CameraMatrix.TransformWorldPointToView(InWorldLocation, Result);
+		ViewDescription.ViewMatrix.TransformWorldPointToView(InWorldLocation, Result);
 		return Result;
 	}
 	Vector3 PCameraComponent::TransformViewToWorld(const Vector3& InViewLocation) const
 	{
 		Vector3 Result;
-		CameraMatrix.TransformViewPointToWorld(InViewLocation, Result);
+		ViewDescription.ViewMatrix.TransformViewPointToWorld(InViewLocation, Result);
 		return Result;
 	}
 	BOOL32 PCameraComponent::IsMainCamera() const
 	{
-		return bMainCamera;	//TODO
+		return ViewDescription.bIsMainView;
 	}
-	void PCameraComponent::UpdateCameraMatrix()
+	void PCameraComponent::RefreshViewDescription()
 	{
-		CameraMatrix.GenerateViewPart(GetComponentWorldLocation(), GetComponentWorldRotation());
-		CameraMatrix.GenerateFinalMatrix();
-
-		MarkRenderTransformAsDirty();
+		// The description is the whole view value: the transform comes from the component, the
+		// lens and exposure from ViewInfo, and the projection and the world space frustum are
+		// derived from the two together.
+		ViewDescription.Transform = ERenderTransformInfo(GetComponentWorldLocation(), GetComponentWorldRotation(), GetComponentWorldScale());
+		BuildViewProjection(ViewDescription);
 	}
 
 	void PCameraComponent::SetIsMainCamera(BOOL32 IsMain)
 	{
-		this->bMainCamera = IsMain;
+		ViewDescription.bIsMainView = IsMain;
+		MarkRenderStateAsDirty();
 	}
 
 	// Render proxy functions START
-	UINT8 PCameraComponent::GetUpdateRenderState() const
-	{
-		return UpdateState;
-	}
 	RViewProxy* PCameraComponent::CreateSceneProxy()
 	{
 		PE_CHECK((ENGINE_RENDER_CORE_ERROR), ("Try creating mesh scene proxy, but already exist scene proxy."), (!ViewProxy));
@@ -172,14 +156,11 @@ namespace PigeonEngine
 			{
 				if (RSceneInterface* RenderScene = World->GetRenderScene())
 				{
-					// Refresh CameraMatrix from the component's current
-					// world transform before AddCamera builds the initial
-					// ERenderViewMatrices. Without this, the proxy's first
-					// SetupProxy snapshots the ctor-time identity ViewPart
-					// (PCameraComponent ctor ran before the owner actor had
-					// a transform), and the first frame's view CB is identity
-					// until the next UpdateCamera lambda is drained.
-					UpdateCameraMatrix();
+					// Refresh from the component's current world transform before AddCamera
+					// snapshots the description. Without this, the proxy's first publish would
+					// carry the identity ViewPart the ctor saw, and the first frame's view
+					// block would stay at identity until the next update command drained.
+					RefreshViewDescription();
 					RenderScene->AddCamera(this);
 				}
 			}
@@ -209,52 +190,6 @@ namespace PigeonEngine
 			}
 		}
 		PSceneComponent::SendUpdateRenderState();
-	}
-	void PCameraComponent::RefreshCameraFrustum()
-	{
-		// The view space frustum is derived from the projection inputs, never patched in place:
-		// the render side transforms its corner points into world space, and an input that kept
-		// a previous generation would describe a camera that no longer exists.
-		const EViewport& Viewport = CameraViewInfo.Viewport;
-		const FLOAT AspectRatio = ((Viewport.Height != 0.f) ? (Viewport.Width / Viewport.Height) : 1.f);
-		CameraFrustum.GeneratePerspectiveFrustumInfo(CameraViewInfo.FovAngleY, AspectRatio
-			, CameraViewInfo.NearDist, CameraViewInfo.FarDist);
-	}
-	void PCameraComponent::MarkAsDirty(PCameraUpdateState InState)
-	{
-		if (InState == PCameraUpdateState::CAMERA_UPDATE_STATE_MATRIX)
-		{
-			MarkRenderTransformAsDirty();
-		}
-		else
-		{
-			UpdateState |= InState;
-			MarkRenderStateAsDirty();
-		}
-	}
-	void PCameraComponent::MarkRenderTransformAsDirty()
-	{
-		UpdateState |= PCameraUpdateState::CAMERA_UPDATE_STATE_MATRIX;
-		PSceneComponent::MarkRenderTransformAsDirty();
-	}
-	void PCameraComponent::MarkRenderStateAsDirty()
-	{
-		PSceneComponent::MarkRenderStateAsDirty();
-	}
-	void PCameraComponent::CleanMarkRenderStateDirty()
-	{
-		UpdateState = PCameraUpdateState::CAMERA_UPDATE_STATE_NONE;
-		PSceneComponent::CleanMarkRenderStateDirty();
-	}
-
-	void PCameraComponent::BeginAddedToScene(PWorld* World)
-	{
-		PSceneComponent::BeginAddedToScene(World);
-	}
-
-	void PCameraComponent::RemovedFromScene()
-	{
-		PSceneComponent::RemovedFromScene();
 	}
 
 	// Render proxy functions END

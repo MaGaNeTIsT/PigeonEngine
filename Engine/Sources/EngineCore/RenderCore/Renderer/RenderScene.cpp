@@ -13,6 +13,7 @@
 #include <RenderProxy/SkeletalMeshSceneProxy.h>
 #include <RenderProxy/BezierGrassSceneProxy.h>
 #include <PigeonBase/Object/Component/CameraAndLight/CameraComponent.h>
+#include <PigeonBase/Object/Component/CameraAndLight/CaptureComponent.h>
 #include <PigeonBase/Object/Component/Primitive/SkyLightComponent.h>
 #include <PigeonBase/Object/Component/CameraAndLight/DirectionalLightComponent.h>
 #include <PigeonBase/Object/Component/Primitive/StaticMeshComponent.h>
@@ -69,6 +70,7 @@ namespace PigeonEngine
 		// here belongs to a primitive that was never removed, so the mapping is dropped with it.
 		PrimitiveProxyMapping.Empty();
 		Primitives.Empty();
+		WaterSimulationSystem.Clear();
 
 		UnbindErrorCheck();
 	}
@@ -90,20 +92,13 @@ namespace PigeonEngine
 		RScene* Scene = this;
 		RViewProxy* SceneProxy = InComponent->CreateSceneProxy();
 
-		const BOOL32 TempIsMainCamera = InComponent->IsMainCamera();
-		ERenderViewMatrices* TempMatrices = new ERenderViewMatrices(
-			InComponent->GetComponentWorldLocation(),
-			InComponent->GetComponentWorldRotation(),
-			InComponent->GetComponentWorldScale(),
-			InComponent->GetCameraMatrix());
-		ERenderViewParams* TempParams = new ERenderViewParams(InComponent->GetCameraFrustum(), InComponent->GetCameraViewInfo());
+		FRenderViewDescription* TempDescription = new FRenderViewDescription(InComponent->GetViewDescription());
 
 		EnqueueAddCommand(
-			[Scene, SceneProxy, TempIsMainCamera, TempMatrices, TempParams]()->void
+			[Scene, SceneProxy, TempDescription]()->void
 			{
-				SceneProxy->SetupProxy(TempIsMainCamera, *TempMatrices, *TempParams);
-				delete TempMatrices;
-				delete TempParams;
+				SceneProxy->SetViewDescription(*TempDescription);
+				delete TempDescription;
 				Scene->AddOrRemoveCamera_RenderThread(SceneProxy, TRUE);
 			});
 	}
@@ -121,55 +116,71 @@ namespace PigeonEngine
 	}
 	void RScene::UpdateCamera(PCameraComponent* InComponent)
 	{
-		RScene* Scene = this;
 		RViewProxy* SceneProxy = InComponent->ViewProxy;
 
-		UINT8 UpdateState = InComponent->GetUpdateRenderState();
-
-		const BOOL32 TempIsMainCamera = InComponent->IsMainCamera();
-		ERenderViewMatrices* TempMatrices = nullptr;
-		if ((UpdateState & PCameraComponent::PCameraUpdateState::CAMERA_UPDATE_STATE_MATRIX) != 0u)
-		{
-			TempMatrices = new ERenderViewMatrices(
-				InComponent->GetComponentWorldLocation(),
-				InComponent->GetComponentWorldRotation(),
-				InComponent->GetComponentWorldScale(),
-				InComponent->GetCameraMatrix());
-		}
-		ERenderViewParams* TempParams = nullptr;
-		if ((UpdateState & PCameraComponent::PCameraUpdateState::CAMERA_UPDATE_STATE_VIEW) != 0u)
-		{
-			TempParams = new ERenderViewParams(InComponent->GetCameraFrustum(), InComponent->GetCameraViewInfo());
-		}
-#if ENGINE_EDITOR_ONLY
-		if ((!!TempParams) && (!TempMatrices))
-		{
-			PE_FAILED((ENGINE_RENDER_CORE_ERROR), ("Check update camera render state failed"));
-		}
-#endif
+		FRenderViewDescription* TempDescription = new FRenderViewDescription(InComponent->GetViewDescription());
 
 		EnqueueUpdateCommand(
-			[Scene, SceneProxy, TempIsMainCamera, TempMatrices, TempParams]()->void
+			[SceneProxy, TempDescription]()->void
 			{
-				SceneProxy->UpdateViewSettings(TempIsMainCamera);
-				BOOL32 bNeedUpdateRenderResource = FALSE;
-				// View params MUST be updating before matrices.
-				if (TempParams)
+				SceneProxy->SetViewDescription(*TempDescription);
+				delete TempDescription;
+			});
+	}
+	void RScene::AddCaptureView(PCaptureComponent* InComponent)
+	{
+		RScene* Scene = this;
+		RViewProxy* SceneProxy = InComponent->CreateSceneProxy();
+
+		FRenderViewDescription* TempDescription = new FRenderViewDescription(InComponent->GetViewDescription());
+
+		EnqueueAddCommand(
+			[Scene, SceneProxy, TempDescription]()->void
+			{
+				SceneProxy->SetViewDescription(*TempDescription);
+				delete TempDescription;
+				Scene->AddOrRemoveCamera_RenderThread(SceneProxy, TRUE);
+			});
+	}
+	void RScene::RemoveCaptureView(PCaptureComponent* InComponent)
+	{
+		RScene* Scene = this;
+		RViewProxy* SceneProxy = InComponent->ViewProxy;
+		InComponent->ViewProxy = nullptr;
+		EnqueueRemoveCommand(
+			[Scene, SceneProxy]()->void
+			{
+				// Dropped before the proxy goes, so the tail recording this view cannot publish
+				// an image to a component that is already gone.
+				if (SceneProxy)
 				{
-					SceneProxy->UpdateViewParams(*TempParams);
-					delete TempParams;
-					bNeedUpdateRenderResource = TRUE;
+					SceneProxy->SetCaptureComponent(nullptr);
+					Scene->AddOrRemoveCamera_RenderThread(SceneProxy, FALSE);
+					delete SceneProxy;
 				}
-				if (TempMatrices)
+			});
+	}
+	void RScene::UpdateCaptureView(PCaptureComponent* InComponent)
+	{
+		RViewProxy* SceneProxy = InComponent->ViewProxy;
+
+		// The request is only taken when there is a proxy to receive it; a view whose add command
+		// has not landed yet keeps its request for the next update.
+		const BOOL32 bRenderRequested = ((SceneProxy != nullptr) ? InComponent->ConsumeRenderRequest() : FALSE);
+		FRenderViewDescription* TempDescription = new FRenderViewDescription(InComponent->GetViewDescription());
+
+		EnqueueUpdateCommand(
+			[SceneProxy, TempDescription, bRenderRequested]()->void
+			{
+				if (SceneProxy)
 				{
-					SceneProxy->UpdateMatrices(*TempMatrices);
-					delete TempMatrices;
-					bNeedUpdateRenderResource = TRUE;
+					SceneProxy->SetViewDescription(*TempDescription);
+					if (bRenderRequested != FALSE)
+					{
+						SceneProxy->RequestRender();
+					}
 				}
-				if (bNeedUpdateRenderResource)
-				{
-					SceneProxy->UpdateRenderResource();
-				}
+				delete TempDescription;
 			});
 	}
 	void RScene::AddSkyLight(PSkyLightComponent* InComponent)
@@ -314,7 +325,7 @@ namespace PigeonEngine
 		UINT8 UpdateState = InComponent->GetUpdateRenderState();
 
 		ERenderDirectionalLightMatrices* TempMatrices = nullptr;
-		if ((UpdateState & PCameraComponent::PCameraUpdateState::CAMERA_UPDATE_STATE_MATRIX) != 0u)
+		if ((UpdateState & PDirectionalLightComponent::PLightUpdateState::LIGHT_UPDATE_STATE_MATRIX) != 0u)
 		{
 			TempMatrices = new ERenderDirectionalLightMatrices(
 				InComponent->GetComponentWorldLocation(),
@@ -416,8 +427,7 @@ namespace PigeonEngine
 				if (SceneProxy)
 				{
 					// The scene pointer is part of the setup contract: a proxy that resolves
-					// another primitive (a water surface reading its simulation body) reads it
-					// while ApplyAssets/ApplyValues run, before the proxy is registered.
+					// scene-level data reads it while SetupProxy runs, before registration.
 					SceneProxy->SetRenderScene(Scene);
 					SceneProxy->SetupProxy(*Snapshot);
 					Scene->AddPrimitive_RenderThread(SceneProxy);
@@ -515,6 +525,7 @@ namespace PigeonEngine
 		InSceneProxy->SetRenderScene(this);
 		PrimitiveProxyMapping.Add(Identity, InSceneProxy);
 		Primitives.Add(InSceneProxy);
+		InSceneProxy->OnAddedToRenderScene(*this);
 	}
 	void RScene::RemovePrimitive_RenderThread(RPrimitiveSceneProxy* InSceneProxy)
 	{
@@ -522,6 +533,7 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		InSceneProxy->OnRemovedFromRenderScene(*this);
 		PrimitiveProxyMapping.Remove(InSceneProxy->GetPrimitiveIdentity());
 		InSceneProxy->SetRenderScene(nullptr);
 		for (UINT32 Index = 0u, Num = Primitives.Num<UINT32>(); Index < Num; Index++)

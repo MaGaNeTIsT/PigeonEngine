@@ -7,6 +7,8 @@
 namespace PigeonEngine
 {
 
+	class IRRHIDevice;
+
 	class RRenderResourceInterface
 	{
 	public:
@@ -17,7 +19,11 @@ namespace PigeonEngine
 	public:
 		virtual BOOL8 IsRenderResourceValid() const noexcept = 0;
 		virtual BOOL8 InitRenderResource() noexcept = 0;
-		virtual void ReleaseRenderResource() noexcept = 0;
+		// The one release entry point. Hands the GPU objects back through InDevice; a null
+		// device drops the handles without handing them to the back-end, which is the shutdown
+		// fallback. Pure virtual on purpose: an implementor has to state how its resources are
+		// released, so a new one cannot silently keep the handle-dropping path.
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept = 0;
 	};
 	enum RShaderFrequencyType : UINT8
 	{

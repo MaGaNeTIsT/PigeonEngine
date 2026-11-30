@@ -5,6 +5,7 @@
 #include <RenderCommon.h>
 #include <Pipeline/RPipelineStateDesc.h>
 #include <RHI/RHITypes.h>
+#include <Renderer/ViewData/ViewDataTypes.h>
 
 namespace PigeonEngine
 {
@@ -33,10 +34,6 @@ namespace PigeonEngine
 		RENDER_PASS_TYPE_BASE_GRASS,		// BezierGrass, GBuffer MRT, cull none
 		RENDER_PASS_TYPE_BASE_GRASS_WIRE,	// BezierGrass, GBuffer MRT, cull none, wireframe
 		RENDER_PASS_TYPE_DEPTH,				// DepthOnly, depth only, no colour target
-		// Graphics, per primitive, into a tile of a view's shadow atlas. The material's depth
-		// only program is derived for it, so the pass carries no program of its own beyond the
-		// one it names as the derivation target.
-		RENDER_PASS_TYPE_SHADOW,			// ShadowDepth, depth only, cull front
 		// Graphics, engine driven. The pass owns its program, so a material is not involved.
 		RENDER_PASS_TYPE_FORWARD,			// reserved: forward geometry / editor primitives
 		RENDER_PASS_TYPE_SKY,				// Sky, cull front, depth less equal
@@ -46,8 +43,10 @@ namespace PigeonEngine
 		// Compute. A pass with no per primitive work is recorded once per frame; a pass with
 		// per primitive work is recorded per primitive that reports an instance for it.
 		RENDER_PASS_TYPE_GRASS_CONSTRUCT,	// BezierGrassConstruct, per primitive
-		RENDER_PASS_TYPE_SWE_INTEGRATE,		// SWEIntegrateHeight / SWEIntegrateVelocity, per primitive
-		RENDER_PASS_TYPE_SWE_MODIFIER,		// SWEModifier / SWEModifierWave / SWEModifierWhirlpool, per primitive
+		// World level water passes. They keep the values the retired SWE pass types occupied,
+		// because the enum is append only and a saved pass row addresses a value.
+		RENDER_PASS_TYPE_WATER_GROUND_CAPTURE,	// WaterGroundCapture, per body, world level
+		RENDER_PASS_TYPE_WATER_SIMULATE,		// SWE steps + modifiers, per body, world level
 		RENDER_PASS_TYPE_COLOR_GRADE,		// ColorGrade, full screen
 		// Graphics, engine driven: the directional shadow resolver. It reads the view's depth and
 		// normal, walks the cascade slots of every directional light and writes one shadow term
@@ -57,17 +56,58 @@ namespace PigeonEngine
 		// Graphics, per primitive: the transparent water surface. It runs after the
 		// lighting and forward passes, blends into the scene colour and writes no depth.
 		RENDER_PASS_TYPE_WATER_SURFACE,		// WaterSurface, translucent, after lighting
-		// Graphics, engine driven: the linear scene colour copy the water material reads for
-		// refraction. The water pass writes the scene colour target, so the pre-water colour has
-		// to be copied out before the draw that samples it.
-		RENDER_PASS_TYPE_WATER_REFRACTION_COPY,	// WaterRefractionCopy, full screen, linear
+		// Graphics, engine driven: the linear scene colour copy a translucent pass samples,
+		// because a draw cannot read the colour target it writes. The copy runs before the draw
+		// that reads it and is added to a view only when one of its passes reads the copy.
+		RENDER_PASS_TYPE_SCENE_COLOR_COPY,	// SceneColorCopy, full screen, linear
+		// Graphics, engine driven: the display referred copy a capture view hands to its
+		// consumer. It reads the view's scene colour and applies the view's exposure, tone map
+		// and transfer function, which is exactly what the final output does for the device.
+		RENDER_PASS_TYPE_DISPLAY_COPY,		// DisplayCopy, full screen, display referred
+		// Graphics, engine driven: the linear view depth a capture hands to its consumer. One
+		// full screen pass reads the view's depth and writes the distance along the view axis,
+		// which is what a thickness or a ground height is.
+		RENDER_PASS_TYPE_DEPTH_LINEAR,		// DepthLinear, full screen, R32_FLOAT
 		RENDER_PASS_TYPE_COUNT
 	};
 
-	// A pass that owns no pipeline state row in the renderer: its pipeline state comes from a
-	// program through RPipelineStateCache, so the pass only describes fixed function state that
-	// the program's own desc does not carry.
-	PE_CONSTEXPR_STATIC UINT32 RENDER_PASS_INVALID_PIPELINE_SLOT = 0xffffffffu;
+	/*
+	* Execution stages, in the order the frame runs them.
+	*
+	* A stage is an ordering unit and a state barrier: every pass instance inside one stage is
+	* independent of the others, and the renderer records one state sync list before the
+	* stage's recorder lists. A pass that consumes another pass's output therefore lives in a
+	* later stage.
+	*
+	* The order is also the tail order: the engine driven passes are recorded in this sequence
+	* on the frame's tail list, so a pass's stage states where it sits relative to the others.
+	*/
+	enum ERenderPassStageType : UINT8
+	{		RENDER_PASS_STAGE_SHADOW = 0,
+		RENDER_PASS_STAGE_BASE,
+		// The depth derived images a capture hands out. They read the depth the base stage
+		// wrote and run before anything that shades.
+		RENDER_PASS_STAGE_DEPTH_LINEAR,
+		RENDER_PASS_STAGE_SKY,
+		RENDER_PASS_STAGE_SHADOW_MASK,
+		RENDER_PASS_STAGE_LIGHTING,
+		RENDER_PASS_STAGE_FORWARD,
+		// The linear scene colour copy a translucent pass reads. It runs after the shading
+		// that wrote the scene colour and before the draw that samples the copy.
+		RENDER_PASS_STAGE_SCENE_COLOR_COPY,
+		// The water simulation compute bodies. Recorded before every graphics stage; the
+		// value only places it in the state plan.
+		RENDER_PASS_STAGE_SIMULATION,
+		RENDER_PASS_STAGE_TRANSLUCENT,
+		// The device output copy, after every view asset the frame produced.
+		RENDER_PASS_STAGE_FINAL,
+		RENDER_PASS_STAGE_OVERLAY,
+		RENDER_PASS_STAGE_COUNT
+	};
+
+	// The name one stage's GPU event carries. A stage records on one list per recorder, so the
+	// event groups every draw a stage recorded; the capture nests the passes under it.
+	PE_NODISCARD const CHAR*	GetRenderPassStageName(ERenderPassStageType InStage);
 
 	// Stage bits, in EShaderStageType order. They match ENGINE_SHADER_STAGE_MASK_* in
 	// Shader/ShaderAssetBinding.h, which is what the assembly layer consumes.
@@ -90,9 +130,6 @@ namespace PigeonEngine
 		// material is only assembled for a pass that runs per primitive geometry.
 		BOOL32				bMaterialPass	= FALSE;
 		UINT32				StageMask		= RENDER_PASS_STAGE_MASK_GRAPHICS;
-		// Index into RSceneRenderer's fixed function pipeline state array, or
-		// RENDER_PASS_INVALID_PIPELINE_SLOT when the state comes from a program instead.
-		UINT32				PipelineStateSlot = RENDER_PASS_INVALID_PIPELINE_SLOT;
 	public:
 		// Graphics. A compute pass leaves these at their defaults.
 		RRasterizerState	Rasterizer;
@@ -100,13 +137,8 @@ namespace PigeonEngine
 		RDepthState			Depth;
 		RStencilState		Stencil;
 		RPrimitiveTopologyType	Topology = RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-		UINT32				RenderTargetCount = 0u;
-		RFormatType			RenderTargetFormats[RHI_MAX_RENDER_TARGETS] = {};
 		UINT32				DepthBits		= 0u;
 		BOOL32				HasStencil		= FALSE;
-		// TRUE when the pass covers its whole render target with one draw and therefore has no
-		// vertex stream to bind.
-		BOOL32				bIsFullScreen	= FALSE;
 	public:
 		// Compute. Mirrors SHADER_THREAD_GROUP_X / Y / Z of the program descriptor: the
 		// compiler writes no numthreads into the reflection, so the dispatcher has to state
@@ -117,7 +149,22 @@ namespace PigeonEngine
 		// Filter inputs for the central registry. Zero means "no restriction"; a non zero
 		// category mask requires an intersection with the primitive's category.
 		UINT64				PrimitiveCategoryMask = 0ull;
-		UINT64				FilterFlags		= 0ull;
+	public:
+		// The data this pass reads and writes, in both scopes. A pass never states where a read
+		// comes from: a read with no writer among the enabled passes is produced by the pass
+		// that declares the write, and the resolver adds that producer.
+		const FRenderDataAccess*	DataAccesses	= nullptr;
+		UINT32					DataAccessNum	= 0u;
+		// TRUE for a pass that exists to produce data rather than to be selected by a view.
+		// A dependency pass is never enabled through a view's pass mask; the resolver adds it
+		// when a required key has no writer among the enabled passes. A world level pass also
+		// uses this when its only reason to run is a frame read from a view pass.
+		BOOL32					bIsDependencyPass	= FALSE;
+		// The stage the pass runs in, and its position inside that stage. A per (pass, view)
+		// instance may override the stage: the depth pass runs in SHADOW for a shadow view and
+		// in BASE for a camera or capture view.
+		ERenderPassStageType	Stage				= ERenderPassStageType::RENDER_PASS_STAGE_BASE;
+		UINT32					Order				= 0u;
 	};
 
 	class FRenderPassRegistry
@@ -132,6 +179,12 @@ namespace PigeonEngine
 		// slot by this name, and interning the same literal per draw is a pool lock and a hash
 		// lookup that the draw loop does not have to pay.
 		PE_NODISCARD static const EName&	GetPassNameId(const FRenderPassDesc& InPassDesc);
+		// The view data key of the filtered work list a pass reads, or 0 when it draws no
+		// items. The list is the view's visible list narrowed by the pass's own draw filter.
+		PE_NODISCARD static UINT32	GetFilteredWorkListKey(ERenderPassType InType);
+		// Registers one filtered work list per item pass. Called once by the renderer before
+		// the first frame; the registry keeps the description path, so the storage is static.
+		static void	RegisterViewData();
 		// Fills the pass facing pipeline state description of a pass. The program is an
 		// argument because the two cases differ: a pass that owns its shaders passes the one
 		// the register names, a per primitive pass passes the material's.

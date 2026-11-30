@@ -44,7 +44,7 @@ namespace PigeonEngine
 		ReleaseShaderInstanceData();
 	}
 
-	void FFrameRenderData::BeginFrame(const UINT64 InFrameIndex)
+	void FFrameRenderData::BeginFrame(const UINT64 InFrameIndex, const FLOAT InDeltaTime)
 	{
 		(void)InFrameIndex;
 		// A monotonic value, not the device's cycling frame index: a stamp has to be unique
@@ -52,6 +52,7 @@ namespace PigeonEngine
 		// to the frame it was last published in.
 		FrameCounter += 1ull;
 		FrameIndex = FrameCounter;
+		FrameDeltaTime = InDeltaTime;
 		bPreparing = TRUE;
 		BindingSets.SetNum(0);
 		if (!RenderDevice)
@@ -70,8 +71,19 @@ namespace PigeonEngine
 		bPreparing = FALSE;
 	}
 
+	RViewProxy* FFrameRenderData::FindViewRequest(const UINT64 InKey) const
+	{
+		if (ViewRequests == nullptr)
+		{
+			return nullptr;
+		}
+		RViewProxy* const* Found = ViewRequests->FindValueAsPtr(InKey);
+		return ((Found != nullptr) ? *Found : nullptr);
+	}
+
 	void FFrameRenderData::ReleaseAll()
 	{
+		FrameDataTable.Release(RenderDevice);
 		Views.Empty();
 		Primitives.Empty();
 		ShaderInstances.Empty();
@@ -89,7 +101,6 @@ namespace PigeonEngine
 		{
 			Entry = EMemory::MakeUnique<FViewRenderData>();
 			Entry->View = &InView;
-			Entry->ViewKind = InView.GetViewKind();
 		}
 		FViewRenderData* Data = Entry.get();
 		if (Data->ResolvedFrame != FrameIndex)
@@ -124,7 +135,7 @@ namespace PigeonEngine
 	}
 
 	FPrimitivePassData* FFrameRenderData::EnsurePrimitivePass(RPrimitiveSceneProxy& InPrimitive, const FRenderPassDesc& InPassDesc
-		, const EShaderInstance* InViewShaderInstanceOverride, const UINT32 InSlotIndex)
+		, const EShaderInstance* InViewShaderInstanceOverride, const UINT32 InSlotIndex, const EViewCullModeType InViewCullMode)
 	{
 		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("RenderData: EnsurePrimitivePass ran outside the Prepare phase.")), (bPreparing != FALSE));
 		// The pass slot cache lives on the primitive, because that is where its lifetime and
@@ -132,7 +143,7 @@ namespace PigeonEngine
 		// specific instance, the pipeline state, the geometry binding and the shared instance
 		// data, all once per frame.
 		return InPrimitive.EnsurePublishedPassData(InSlotIndex, FRenderPassRegistry::GetPassNameId(InPassDesc)
-			, InPassDesc, InViewShaderInstanceOverride, *this);
+			, InPassDesc, InViewShaderInstanceOverride, *this, InViewCullMode);
 	}
 
 	FShaderInstanceRenderData* FFrameRenderData::EnsureShaderInstance(const EShaderInstance& InShaderInstance, const EShaderProgram& InProgram)

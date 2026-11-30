@@ -6,6 +6,8 @@
 #include <imgui.h>
 #include <Base/DataStructure/Text/Name.h>
 #include <Development/GPUProfiler.h>
+#include <RHI/RHITypes.h>
+#include "../Main/MainManager.h"
 
 namespace PigeonEngine
 {
@@ -617,6 +619,69 @@ namespace PigeonEngine
 	// Draw
 	// -----------------------------------------------------------------------
 
+	static void DrawDescriptorPoolRow(const CHAR* InName, const RRHIDescriptorPoolStats& InStats)
+	{
+		ImGui::TableNextRow();
+		ImGui::TableSetColumnIndex(0);
+		ImGui::TextUnformatted(InName);
+		ImGui::TableSetColumnIndex(1);
+		ImGui::Text("%u", static_cast<unsigned int>(InStats.LiveNum));
+		ImGui::TableSetColumnIndex(2);
+		ImGui::Text("%u", static_cast<unsigned int>(InStats.PeakNum));
+		ImGui::TableSetColumnIndex(3);
+		ImGui::Text("%u", static_cast<unsigned int>(InStats.Capacity));
+		ImGui::TableSetColumnIndex(4);
+		if (InStats.ChunkSize > 0u)
+		{
+			// A chunk pool's capacity is the chunks it happens to hold: the count and their
+			// size are what tells "full and about to grow" apart from "configured limit".
+			ImGui::Text("%u / %u x %u", static_cast<unsigned int>(InStats.FreeNum)
+				, static_cast<unsigned int>(InStats.ChunkNum), static_cast<unsigned int>(InStats.ChunkSize));
+		}
+		else
+		{
+			ImGui::Text("%u", static_cast<unsigned int>(InStats.FreeNum));
+		}
+	}
+
+	void EEditorProfilerPanel::DrawDescriptorStats()
+	{
+		RRHIDescriptorStats Stats;
+		EMainManager::GetManagerSingleton()->GetDescriptorStats(Stats);
+
+		if (ImGui::BeginTable("##descriptor_pools", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg))
+		{
+			ImGui::TableSetupColumn("Pool");
+			ImGui::TableSetupColumn("Live");
+			ImGui::TableSetupColumn("Peak");
+			ImGui::TableSetupColumn("Capacity");
+			ImGui::TableSetupColumn("Free / chunks");
+			ImGui::TableHeadersRow();
+
+			DrawDescriptorPoolRow("RTV", Stats.RTV);
+			DrawDescriptorPoolRow("DSV", Stats.DSV);
+			DrawDescriptorPoolRow("Persistent SRV/UAV", Stats.PersistentSRVUAV);
+			DrawDescriptorPoolRow("Persistent sampler", Stats.PersistentSampler);
+			DrawDescriptorPoolRow("Bindless SRV", Stats.BindlessSRV);
+			DrawDescriptorPoolRow("Bindless UAV", Stats.BindlessUAV);
+			DrawDescriptorPoolRow("Set arena / recorder", Stats.SlotSetArena);
+			ImGui::EndTable();
+		}
+
+		// The arena row is one recorder's slice and the session's high water, not a frame in
+		// flight's cursor: the panel runs on the game thread and must not read a live cursor the
+		// render thread is advancing. The retire queue is a depth that returns to zero, which is
+		// why it is reported apart from the budgets.
+		ImGui::TextDisabled("Set arena row: %u / %u per recorder, session high water; retired owners %u."
+			, static_cast<unsigned int>(Stats.SlotSetArena.LiveNum)
+			, static_cast<unsigned int>(Stats.SlotSetArena.Capacity)
+			, static_cast<unsigned int>(Stats.RetiredOwnerNum));
+		if (EMainManager::GetManagerSingleton()->GetRenderDevice() == nullptr)
+		{
+			ImGui::TextDisabled("No render device.");
+		}
+	}
+
 	void EEditorProfilerPanel::DrawPanel()
 	{
 		bool bOpen = (bWindowOpen != FALSE);
@@ -631,6 +696,8 @@ namespace PigeonEngine
 #if !ENGINE_ENABLE_PROFILER
 		ImGui::TextDisabled("Profiler disabled (ENGINE_ENABLE_PROFILER=0).");
 		ImGui::TextDisabled("Rebuild with PIGEON_ENABLE_PROFILER=ON to capture samples.");
+		ImGui::Separator();
+		DrawDescriptorStats();
 		ImGui::End();
 		return;
 #else
@@ -726,6 +793,11 @@ namespace PigeonEngine
 #else
 				ImGui::TextDisabled("CPU profiler disabled.");
 #endif
+				ImGui::EndTabItem();
+			}
+			if (ImGui::BeginTabItem("Descriptors"))
+			{
+				DrawDescriptorStats();
 				ImGui::EndTabItem();
 			}
 			ImGui::EndTabBar();

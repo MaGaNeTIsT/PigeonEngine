@@ -44,6 +44,12 @@ namespace PigeonEngine
 
 	void PController::Uninit()
 	{
+		// The input delegates are process wide while a controller is per world. A controller
+		// that leaves the world has to take its entries with it: the next mouse or key event
+		// would otherwise call into a deleted object - which a soft restart reaches at once,
+		// because the new world registers a second controller next to the stale entry.
+		EInput::MouseEvent.Remove(OnMouseDown);
+		EInput::KeyEvent.Remove(OnKeyDown);
 		PActor::Uninit();
 	}
 

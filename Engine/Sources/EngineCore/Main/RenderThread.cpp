@@ -91,6 +91,14 @@ namespace PigeonEngine
 				break;
 			}
 
+			// A lost device never signals its fences: the frame below would wait forever.
+			// Answer the game thread's idle wait and leave the loop; ShutDown does the rest.
+			if (RenderDevice->IsDeviceLost() != FALSE)
+			{
+				RenderDoneEvent.Signal();
+				break;
+			}
+
 			// Render tier resources are created and destroyed here, before the scene
 			// commands run: a proxy added in the same frame then finds the resource its
 			// asset asked for already built. This runs before the RenderThread bracket
@@ -139,7 +147,11 @@ namespace PigeonEngine
 				// Present may also block on the swap chain's frame latency; keeping it
 				// separate is what tells a fence wait from a present wait.
 				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PRESENT);
-				RenderDevice->Present(0u);
+				IRRHIDeviceOutput* FrameOutput = RenderDevice->GetFrameOutput();
+				if (FrameOutput)
+				{
+					FrameOutput->Present();
+				}
 				RenderDevice->EndFrame();
 			}
 

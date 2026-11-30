@@ -54,7 +54,7 @@ namespace PigeonEngine
 		// addition to the attribute streams.
 		virtual const EMesh*				GetMeshColdData() const override;
 		virtual const EMeshRenderResource*	GetMeshRenderResource() const override;
-		virtual const RVertexBufferResource*	GetSkinVertexStream(const BOOL32 InIsIndexStream) const override;
+		virtual const RRHIVertexBuffer*	GetSkinVertexStream(const BOOL32 InIsIndexStream) const override;
 		virtual BOOL32	HasSkinVertexStreams() const override;
 		// The bones are bound here, after the shared material and geometry bindings. They live in
 		// this proxy's own parameter set rather than in the material's: two proxies may share one

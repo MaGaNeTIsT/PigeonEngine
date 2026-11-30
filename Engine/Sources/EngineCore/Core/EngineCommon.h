@@ -839,7 +839,8 @@ namespace PigeonEngine
 			ProjectionPart.ProjectionMatrix = Matrix4x4::OrthographicMatrix(InViewport.TopLeftX, InViewport.TopLeftY, InViewport.TopLeftX + InViewport.Width, InViewport.TopLeftY + InViewport.Height, InMinDepth, InMaxDepth);
 			ProjectionPart.InverseProjectionMatrix = ProjectionPart.ProjectionMatrix.Inverse();
 
-			//TODO Orthographic projection can not use far or near directly.
+			// The field is the reciprocal map the perspective path uses; an orthographic view
+			// resolves its linear depth from the inverse view projection instead.
 			ProjectionPart.DeviceZToViewZMulAdd = Vector2(0.0f, 0.0f);
 		}
 		/*
@@ -866,22 +867,6 @@ namespace PigeonEngine
 		EProjectionPart	ProjectionPart;
 		Matrix4x4		ViewProjectionMatrix;
 		Matrix4x4		InverseViewProjectionMatrix;
-	};
-	struct EViewDomainInfo
-	{
-		EViewDomainInfo() = default;
-		EViewDomainInfo(const EViewDomainInfo& Other) : RenderViewport(Other.RenderViewport), ViewMatrix(Other.ViewMatrix), ViewFrustum(Other.ViewFrustum) {}
-		EViewDomainInfo& operator=(const EViewDomainInfo& Other)
-		{
-			RenderViewport	= Other.RenderViewport;
-			ViewMatrix		= Other.ViewMatrix;
-			ViewFrustum		= Other.ViewFrustum;
-			return (*this);
-		}
-
-		EViewport		RenderViewport;
-		EViewMatrix		ViewMatrix;
-		EFrustum		ViewFrustum;
 	};
 	enum ELightType : UINT8
 	{

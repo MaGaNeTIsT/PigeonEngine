@@ -3,7 +3,7 @@
 #include <CoreMinimal.h>
 #include <EngineCommon.h>
 #include <RenderCommon.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <ShaderAsset/ShaderParameterSet.h>
 
 namespace PigeonEngine
@@ -35,8 +35,8 @@ namespace PigeonEngine
 * genuinely per stage (none today) would need its own publisher rather than a second
 * buffer here.
 *
-* Entries are heap allocated because RBufferResource has to keep one address for the
-* whole lookup: the entries array holds pointers, not values.
+* Entries are heap allocated so a lookup can return a stable address: the entries array
+* holds pointers, not values.
 */
 
 	class RShaderParameterBuffers : public RRenderResourceInterface
@@ -56,7 +56,7 @@ namespace PigeonEngine
 		// One buffer per (stage, block). Built on the render thread from the set's CPU mirrors.
 		BOOL32  CreateFromParameterSet(IRRHIDevice* InRenderDevice, const EShaderParameterSet& InParameters);
 		BOOL32  UploadFromParameterSet(IRRHIDevice* InRenderDevice, const EShaderParameterSet& InParameters);
-		PE_NODISCARD const RBufferResource* FindBuffer(const EShaderStageType InStage, const EName& InBlockName) const;
+		PE_NODISCARD const RRHIBufferResource* FindBuffer(const EShaderStageType InStage, const EName& InBlockName) const;
 		// The IRRHIBuffer to hand to IRCommandList. Null when the block has no buffer here,
 		// which is what lets a caller bind the blocks it has and skip the rest.
 		PE_NODISCARD IRRHIBuffer* GetResolvedBuffer(const EShaderStageType InStage, const EName& InBlockName) const;
@@ -69,13 +69,13 @@ namespace PigeonEngine
 	public:
 		virtual BOOL8 IsRenderResourceValid() const noexcept override;
 		virtual BOOL8 InitRenderResource() noexcept override;
-		virtual void  ReleaseRenderResource() noexcept override;
+		virtual void  ReleaseGPU(IRRHIDevice* InDevice) noexcept override;
 	private:
 		struct FEntry
 		{
 			EShaderStageType	Stage;
 			EName				BlockName;
-			RBufferResource		Buffer;
+			RRHIBufferResource		Buffer;
 			// TRUE when the reflection marked this block 'RootConstant'. The buffer is still
 			// created - the D3D11 back-end has no root constants and binds it as a plain CB -
 			// but the platforms that do use RootConstantData instead.
@@ -91,14 +91,14 @@ namespace PigeonEngine
 		// or the device refused the buffer; the caller owns the result.
 		PE_NODISCARD FEntry*	CreateEntry(IRRHIDevice* InRenderDevice, const EShaderParameterBuffer& InMirror) const;
 		// Releases one entry's buffer, drops it from the table and deletes it.
-		void	DestroyEntry(FEntry* InEntry);
+		void	DestroyEntry(FEntry* InEntry, IRRHIDevice* InDevice);
 		// Uploads one mirror into its entry, creating the entry first when the set grew
 		// after the table was built and rebuilding it when the block changed size. Clears
 		// the mirror's dirty flag on success.
 		BOOL32	UploadEntry(IRRHIDevice* InRenderDevice, const EShaderParameterBuffer& InMirror);
 	private:
-		// Heap allocated: RBufferResource is not copyable, and the entries have to survive
-		// the array growing.
+		// Heap allocated: the entries have to survive the array growing, and FindEntry
+		// hands out pointers into them.
 		TArray<FEntry*> Entries;
 
 	};

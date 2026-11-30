@@ -126,6 +126,11 @@ namespace PigeonEngine
 
 	}
 
+	void PActorComponent::CollectEditorShaderParameters(TArray<FEditorShaderParameterSource>& OutSources) const
+	{
+		(void)OutSources;
+	}
+
 	void PActorComponent::OnSelectedByImGui()
 	{
 

@@ -54,25 +54,21 @@ namespace PigeonEngine
 		virtual void Close() = 0;
 
 		// ---------- Resource state policy ----------
-		// IMMEDIATE: the list reads and writes IRRHIResource::CurrentState and inserts the
-		// barriers its render passes need. This is the single recorder path and the stage
-		// sync list.
-		//
-		// EXTERNAL: the caller has already recorded every transition the list depends on.
-		// The list does not read or write resource state, and ResourceBarrier / the direct
-		// Clear calls assert. Every worker list in a parallel stage runs this way.
-		//
-		// SetRecordMode is only legal before the first command is recorded.
-		virtual void SetRecordMode(ERHIRecordModeType InMode) = 0;
-		PE_NODISCARD virtual ERHIRecordModeType GetRecordMode() const noexcept = 0;
+		// The policy is chosen by the scope a list was acquired for, never by recording code:
+		// IMMEDIATE lists read and write IRRHIResource::CurrentState and insert the barriers
+		// their render passes need; EXTERNAL lists are framed by a stage state plan and assert
+		// on a transition request. The concrete list owns the flag.
 
 		// ---------- Render passes ----------
 		virtual void BeginRenderPass(const RRHIRenderPassDesc& InDesc) = 0;
 		virtual void EndRenderPass() = 0;
 
 		// ---------- Resource state transitions ----------
-		// D3D12 inserts a barrier; D3D11 records a no-op.
-		virtual void ResourceBarrier(IRRHIResource* InResource, ERHIResourceState InBefore, ERHIResourceState InAfter) = 0;
+		// Declares the state the resource has to be in from here on. The list reads the
+		// resource's current state, emits the transition only when it differs, and records the
+		// new state. Recording code never states a previous state; it would only be repeating
+		// what the tracker already knows.
+		virtual void SetResourceState(IRRHIResource* InResource, ERHIResourceState InState) = 0;
 
 		// ---------- Pipeline / fixed-function ----------
 		virtual void SetPipelineState(IRRHIPipelineState* InPipelineState) = 0;

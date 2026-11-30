@@ -11,8 +11,7 @@
 				{ "Name": "ResolutionX", "Format": "float", "Default": [0.0] },
 				{ "Name": "ResolutionZ", "Format": "float", "Default": [0.0] },
 				{ "Name": "CaptureY", "Format": "float", "Default": [0.0] },
-				{ "Name": "InitialDepth", "Format": "float", "Default": [1.0] },
-				{ "Name": "PixelAnchor", "Format": "int2", "Default": [0, 0] }
+				{ "Name": "InitialDepth", "Format": "float", "Default": [1.0] }
 			]
 		}
 	],

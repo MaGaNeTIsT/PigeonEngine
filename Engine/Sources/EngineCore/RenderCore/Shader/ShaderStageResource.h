@@ -42,7 +42,9 @@ namespace PigeonEngine
 	public:
 		virtual BOOL8 IsRenderResourceValid() const noexcept override;
 		virtual BOOL8 InitRenderResource() noexcept override;
-		virtual void ReleaseRenderResource() noexcept override;
+		// The stage object is owned by its asset rather than by the device, so the device is
+		// not used; the signature is the one release entry point every resource implements.
+		virtual void ReleaseGPU(IRRHIDevice* InDevice) noexcept override;
 	public:
 		BOOL32	CreateRenderResource(const void* InBytecode, const ULONG InByteSize
 			, const ERHIShaderStage InRHIShaderStage, const TArray<EShaderReflectionInputLayout>& InReflectionLayouts);

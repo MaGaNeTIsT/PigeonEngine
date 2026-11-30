@@ -163,8 +163,6 @@ bool ComputeIntegrateMomentum(
 	float2 Location; float2 Scale; float2 InvScale; float ReferenceY; float2 TexelSize; float2 Resolution;
 	FluxSimulationUV( Location, Scale, InvScale, ReferenceY, TexelSize, Resolution );
 
-	int2 LocalCoord = InCoord - PixelAnchor;
-	int2 LocalRes = PixelSize;
 	int2 Res = int2( (int)(Resolution.x), (int)(Resolution.y) );
 
 	// The bounds test is a predicate now and not a return. The early exit below
@@ -172,7 +170,7 @@ bool ComputeIntegrateMomentum(
 	// thread that left the function ahead of it would leave the group short at
 	// that barrier. The return below the barrier takes this thread out instead,
 	// and until it reaches that return it contributes nothing to the reduction.
-	const bool IsOutside = any( InCoord >= Res ) || any( LocalCoord >= LocalRes );
+	const bool IsOutside = any( InCoord >= Res );
 
 	float2 Texcoord = (InCoord.xy + 0.5) / Resolution.xy;
 
@@ -281,7 +279,7 @@ void CSMain(uint3 InDispatchThreadID : SV_DispatchThreadID
 	}
 	GroupMemoryBarrierWithGroupSync();
 #endif	//SWE_EARLY_EXIT_USES_TILE_MASK
-	int2 Coord = int2( InDispatchThreadID.xy ) + PixelAnchor;
+	int2 Coord = int2( InDispatchThreadID.xy );
 	float4 Value;
 	if (!(ComputeIntegrateMomentum( Coord, Value )))
 	{

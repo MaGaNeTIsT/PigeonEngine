@@ -40,7 +40,7 @@ namespace PigeonEngine
 		PE_NODISCARD virtual const EMeshRenderResource*	GetMeshRenderResource() const;
 		// The skin streams, or null for a mesh without them. InIsIndexStream selects the blend
 		// index stream, otherwise the blend weight stream.
-		PE_NODISCARD virtual const RVertexBufferResource*	GetSkinVertexStream(const BOOL32 InIsIndexStream) const;
+		PE_NODISCARD virtual const RRHIVertexBuffer*	GetSkinVertexStream(const BOOL32 InIsIndexStream) const;
 		// TRUE when this mesh carries the two skin streams. It is what decides whether the
 		// pipeline state has to declare the index stream's data format.
 		PE_NODISCARD virtual BOOL32	HasSkinVertexStreams() const;

@@ -182,13 +182,13 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	void RShaderParameterBlock::ReleaseRenderResources()
+	void RShaderParameterBlock::ReleaseRenderResources(IRRHIDevice* InDevice)
 	{
 		// Both halves are dropped and the initialized flag with them: the mirrors describe a
 		// layout that belongs to the program they were built from, and the buffers belong to the
 		// device. Leaving either behind would let a restarted owner bind a buffer of the previous
 		// device, or keep a layout no program of this session declared.
-		Buffers.ReleaseRenderResource();
+		Buffers.ReleaseGPU(InDevice);
 		Parameters.ReleaseBuffers();
 		bInitialized = FALSE;
 	}

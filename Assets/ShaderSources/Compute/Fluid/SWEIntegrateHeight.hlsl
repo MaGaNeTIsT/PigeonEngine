@@ -43,11 +43,9 @@ bool ComputeIntegrateHeight(
 	float2 Location; float2 Scale; float2 InvScale; float ReferenceY; float2 TexelSize; float2 Resolution;
 	FluxSimulationUV( Location, Scale, InvScale, ReferenceY, TexelSize, Resolution );
 
-	int2 LocalCoord = InCoord - PixelAnchor;
-	int2 LocalRes = PixelSize;
 	int2 Res = int2( (int)(Resolution.x), (int)(Resolution.y) );
 
-	[branch] if (any(InCoord >= Res) || any(LocalCoord >= LocalRes))
+	[branch] if (any(InCoord >= Res))
 	{
 		OutValue = float4( 0, 0, 0, 0 );
 		return false;
@@ -98,7 +96,7 @@ bool ComputeIntegrateHeight(
 [numthreads(SHADER_THREAD_GROUP_X, SHADER_THREAD_GROUP_Y, 1)]
 void CSMain(uint3 DispatchThreadID : SV_DispatchThreadID)
 {
-	int2 Coord = int2( DispatchThreadID.xy ) + PixelAnchor;
+	int2 Coord = int2( DispatchThreadID.xy );
 	float4 Value;
 	const bool IsOutSide = ComputeIntegrateHeight( Coord, Value );
 	if (IsOutSide)

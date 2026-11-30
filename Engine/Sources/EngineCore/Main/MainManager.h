@@ -8,6 +8,10 @@
 
 namespace PigeonEngine
 {
+	// One device's descriptor budget snapshot. Defined by the RHI types; the engine only carries
+	// it from the active back-end to whoever asked.
+	struct RRHIDescriptorStats;
+
 	struct RResolutionItem
 	{
 		UINT32 Width;
@@ -16,6 +20,15 @@ namespace PigeonEngine
 		{
 			return (Width == InOther.Width && Height == InOther.Height);
 		}
+	};
+
+	// How much of the engine a controlled restart rebuilds. Session keeps the device, the
+	// renderer and every GPU resource; Engine tears them all down and recreates them, which
+	// is the form the editor uses after a backend or configuration change.
+	enum class EEngineRestartScopeType : UINT8
+	{
+		ENGINE_RESTART_SCOPE_SESSION	= 0,
+		ENGINE_RESTART_SCOPE_ENGINE		= 1
 	};
 
 	class EMainManager : public EManagerBase
@@ -60,6 +73,25 @@ namespace PigeonEngine
 		void			Update();
 		void			FixedUpdate();
 		void			Draw();
+
+	public:
+		// Queues a controlled restart. The main loop performs it at the next frame boundary,
+		// outside Update/Draw, so no frame is recorded against state that is being torn down.
+		BOOL32			RequestRestart(EEngineRestartScopeType InScope);
+		// Main loop: performs a queued restart. FALSE means the engine could not come back.
+		BOOL32			ProcessRestartRequest();
+		// TRUE once the device reported an unrecoverable loss. The main loop stops and the
+		// normal teardown runs; there is no rebuild after a loss.
+		PE_NODISCARD BOOL32	IsDeviceLost() const { return bDeviceLost; }
+#if ENGINE_EDITOR_ONLY
+		// Debug entry: asks the active back-end to report a loss through the normal detection
+		// path, so the shutdown can be exercised on demand. The editor calls this rather than
+		// the device: which back-end is live is the engine's answer, not the editor's.
+		void			SimulateDeviceLost();
+		// Descriptor budget snapshot of the active back-end, for the diagnostics panel. Same
+		// rule as above: the editor reads numbers through the engine, never the device object.
+		void			GetDescriptorStats(RRHIDescriptorStats& OutStats) const;
+#endif
 
 	public:
 #if ENGINE_EDITOR_ONLY
@@ -156,9 +188,23 @@ namespace PigeonEngine
 		TArray<IEngineFrameRenderer*>		FrameRenderers;
 		BOOL32								bEngineLifetimeActive = FALSE;
 
+		// Restart request state. A request is only a flag until the main loop reaches its
+		// frame boundary; the scope says how much of the engine that boundary rebuilds.
+		BOOL32								bRestartRequested = FALSE;
+		EEngineRestartScopeType				PendingRestartScope = EEngineRestartScopeType::ENGINE_RESTART_SCOPE_SESSION;
+		// Class and factory metadata is process wide and registered once. A soft restart
+		// reuses it instead of running the register functions a second time.
+		BOOL32								bClassTypesRegistered = FALSE;
+		// Set when the render device reports an unrecoverable loss. The engine does not try
+		// to rebuild after it: the main loop stops and the normal teardown runs.
+		BOOL32								bDeviceLost = FALSE;
+
 		// Releases every registered manager. Split out so Initialize's failure path and
 		// ShutDown run the same teardown.
 		void			ShutDownAssetManagers();
+		// Game thread: records the loss and stops the render thread so the main loop can
+		// leave before any further frame is recorded.
+		void			HandleDeviceLost();
 
 	public:
 		static LRESULT HandleMsg(HWND hWnd, UINT32 msg, WPARAM wParam, LPARAM lParam);

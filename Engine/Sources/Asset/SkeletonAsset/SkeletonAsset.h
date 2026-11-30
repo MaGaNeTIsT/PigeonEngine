@@ -1,7 +1,7 @@
 #pragma once
 
 #include <CoreMinimal.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <EngineCommon.h>
 #include <BaseAsset.h>
 #include <AssetLoadManager.h>
@@ -175,23 +175,27 @@ namespace PigeonEngine
 	public:
 		void						SetBoneNum(const UINT32 InBoneNum);
 		UINT32						GetBoneNum() const;
-		const RStructuredBuffer&	GetRenderResource(ESkeletonRenderResourceType InType) const;
+		const RRHIStructuredBuffer&	GetRenderResource(ESkeletonRenderResourceType InType) const;
 		void						UpdateRenderResource(const TArray<Matrix4x4>& InMatrices);
 	public:
 		virtual BOOL32	IsRenderResourceValid() const noexcept override;
 		virtual BOOL32	InitRenderResource() noexcept override;
-		virtual void	ReleaseRenderResource() noexcept override;
+		virtual void	ReleaseGPU(IRRHIDevice* InDevice) noexcept override;
 	protected:
 		UINT32				BoneNum;
-		RStructuredBuffer	RenderResource[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT];
+		RRHIStructuredBuffer	RenderResource[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT];
+		// Transfers the handles and empties InOutOther, so its destructor has nothing left to
+		// hand back.
+		void				MoveRenderResourcesInternal(ESkeletonRenderResource& InOutOther) noexcept;
 	public:
 		ESkeletonRenderResource();
+		ESkeletonRenderResource(ESkeletonRenderResource&& InOutOther) noexcept;
+		ESkeletonRenderResource& operator=(ESkeletonRenderResource&& InOutOther) noexcept;
 		virtual ~ESkeletonRenderResource();
+		ESkeletonRenderResource(const ESkeletonRenderResource&) = delete;
+		ESkeletonRenderResource& operator=(const ESkeletonRenderResource&) = delete;
 	private:
 		friend class ESkeletonAssetManager;
-	public:
-
-		CLASS_REMOVE_COPY_BODY(ESkeletonRenderResource)
 
 	};
 

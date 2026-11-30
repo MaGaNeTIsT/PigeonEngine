@@ -31,10 +31,8 @@ namespace PigeonEngine
 
 		TArray<Vector2> UsedFrustumProjection;
 		{
-			UsedFrustum.GeneratePlaneWorldSpace(
-				CameraLocation,
-				InCamera->GetComponentWorldRotation()
-			);
+			// The frustum is already world space; the separating projections are derived from
+			// its planes.
 			UsedFrustum.GenerateSeparatingProjectionWorldSpace();
 			UsedFrustumProjection.Add(UsedFrustum.SeparateProjectionX);
 			UsedFrustumProjection.Add(UsedFrustum.SeparateProjectionY);
@@ -180,10 +178,8 @@ namespace PigeonEngine
 
 		TArray<Vector2> UsedFrustumProjection;
 		{
-			UsedFrustum.GeneratePlaneWorldSpace(
-				CameraLocation,
-				InCamera->GetComponentWorldRotation()
-			);
+			// The frustum is already world space; the separating projections are derived from
+			// its planes.
 			UsedFrustum.GenerateSeparatingProjectionWorldSpace();
 			UsedFrustumProjection.Add(UsedFrustum.SeparateProjectionX);
 			UsedFrustumProjection.Add(UsedFrustum.SeparateProjectionY);

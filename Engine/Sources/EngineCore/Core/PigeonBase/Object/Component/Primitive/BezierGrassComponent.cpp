@@ -2,9 +2,11 @@
 #include <RenderProxy/BezierGrassSceneProxy.h>
 #include <PigeonBase/Object/World/World.h>
 #include <Renderer/RenderInterface.h>
+#include <ShaderAsset/ShaderParameterSet.h>
 
 #if ENGINE_EDITOR_ONLY
 #include <imgui.h>
+#include <Editor/ShaderParameterEditor.h>
 #endif
 
 namespace PigeonEngine
@@ -54,18 +56,49 @@ namespace PigeonEngine
 	{
 		return ComputeMaterialAsset;
 	}
+	void PBezierGrassComponent::SetMaterialInstance(const EShaderInstance* InInstance)
+	{
+		if (MaterialAsset == InInstance)
+		{
+			return;
+		}
+		MaterialAsset = InInstance;
+		ApplyMaterialProperties();
+		MarkAsDirty(PBezierGrassUpdateState::BEZIER_GRASS_UPDATE_STATE_ASSET);
+	}
+	void PBezierGrassComponent::SetComputeMaterialInstance(const EShaderInstance* InInstance)
+	{
+		if (ComputeMaterialAsset == InInstance)
+		{
+			return;
+		}
+		ComputeMaterialAsset = InInstance;
+		MarkAsDirty(PBezierGrassUpdateState::BEZIER_GRASS_UPDATE_STATE_ASSET);
+	}
+	void PBezierGrassComponent::ApplyMaterialProperties()
+	{
+		if ((!MaterialAsset) || (bHasMaterialProperties == FALSE))
+		{
+			return;
+		}
+		EShaderParameterSet& Parameters = const_cast<EShaderParameterSet&>(MaterialAsset->GetParameters());
+		const EName BlockName(PE_TEXT("MaterialParams"));
+		const FLOAT RootColor[4] = { MaterialRootColor.x, MaterialRootColor.y, MaterialRootColor.z, MaterialRootColor.w };
+		const FLOAT TipColor[4] = { MaterialTipColor.x, MaterialTipColor.y, MaterialTipColor.z, MaterialTipColor.w };
+		Parameters.SetFloatArray(BlockName, EName(PE_TEXT("RootColor")), RootColor, 4u);
+		Parameters.SetFloatArray(BlockName, EName(PE_TEXT("TipColor")), TipColor, 4u);
+		Parameters.SetScalar(BlockName, EName(PE_TEXT("Roughness")), MaterialRoughness);
+		Parameters.SetScalar(BlockName, EName(PE_TEXT("Metallic")), MaterialMetallic);
+	}
 	void PBezierGrassComponent::SetProperty(BOOL8 InIsWireframe, FLOAT InLOD, FLOAT InLeafWidth, Color4 InRootColor, Color4 InTipColor, FLOAT InBentBezierT, FLOAT InRoughness, FLOAT InMetallic)
 	{
-#if 0
-		Property.bWireframe = InIsWireframe;
-		Property.LOD        = InLOD;
-		Property.LeafWidth  = InLeafWidth;
-		Property.RootColor  = InRootColor;
-		Property.TipColor   = InTipColor;
-		Property.BentBezierT = InBentBezierT;
-		Property.Roughness  = InRoughness;
-		Property.Metallic   = InMetallic;
-#endif
+		bWireframe = InIsWireframe;
+		MaterialRootColor = InRootColor;
+		MaterialTipColor = InTipColor;
+		MaterialRoughness = InRoughness;
+		MaterialMetallic = InMetallic;
+		bHasMaterialProperties = TRUE;
+		ApplyMaterialProperties();
 		MarkAsDirty(PBezierGrassUpdateState::BEZIER_GRASS_UPDATE_STATE_ASSET);
 	}
 	void PBezierGrassComponent::SetLayerTypeData(const EBezierGrassLayerTypeData& InLayerData)
@@ -530,6 +563,18 @@ namespace PigeonEngine
 			ImGui::TreePop();
 		}
 #endif
+	}
+	void PBezierGrassComponent::CollectEditorShaderParameters(TArray<FEditorShaderParameterSource>& OutSources) const
+	{
+		PPrimitiveComponent::CollectEditorShaderParameters(OutSources);
+		if (MaterialAsset)
+		{
+			AddEditorShaderInstanceSource(OutSources, *MaterialAsset, EString(PE_TEXT("Grass Material")));
+		}
+		if (ComputeMaterialAsset)
+		{
+			AddEditorShaderInstanceSource(OutSources, *ComputeMaterialAsset, EString(PE_TEXT("Grass Compute")));
+		}
 	}
 	void PBezierGrassComponent::OnSelectedByImGui()
 	{

@@ -2,7 +2,7 @@
 
 #include <CoreMinimal.h>
 #include <ShaderAsset/ShaderAsset.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include "PrimitiveSceneProxy.h"
 #include <PigeonBase/Object/Component/Primitive/BezierGrassComponent.h>
 
@@ -94,8 +94,8 @@ namespace PigeonEngine
 		UINT32								IndexOffset[BEZIER_GRASS_LOD_NUM];
 		UINT32								IndexCount[BEZIER_GRASS_LOD_NUM];
 #endif
-		RVertexBufferResource				VertexBuffer;
-		RIndexBufferResource				IndexBuffer;
+		RRHIVertexBuffer				VertexBuffer;
+		RRHIIndexBuffer				IndexBuffer;
 		RBezierGrassCBufferParameter		CBufferParameter;
 		EBezierGrassProperty				Property;
 		EBezierGrassLayerTypeData			LayerTypeData;
@@ -105,12 +105,12 @@ namespace PigeonEngine
 		UINT32								NumTilesZ;
 		Vector3								WindDirection;
 		FLOAT								WindStrength;
-		RStructuredBuffer					PackedInstanceBuffer;
-		RStructuredBuffer					DispatchBuffer;
-		RStructuredBuffer					LayerTypeBuffer;
-		RStructuredBuffer					TileShuffleBuffer;
-		RStructuredBuffer					DrawIndirectBuffer;
-		RBufferResource						ComputeConstantBuffer;
+		RRHIStructuredBuffer					PackedInstanceBuffer;
+		RRHIStructuredBuffer					DispatchBuffer;
+		RRHIStructuredBuffer					LayerTypeBuffer;
+		RRHIStructuredBuffer					TileShuffleBuffer;
+		RRHIStructuredBuffer					DrawIndirectBuffer;
+		RRHIBufferResource						ComputeConstantBuffer;
 		const class ETexture2DAsset*		LandscapeHeightTexture;
 		const class ETexture2DAsset*		LayerIndexTexture;
 		const class ETexture2DAsset*		DensityTexture;

@@ -12,20 +12,20 @@ namespace PigeonEngine
 	*
 	* Sit between the back-end-agnostic IRRHIxxx interfaces (IRRHIBuffer,
 	* IRRHITexture, ...) and the concrete D3D11 resource classes
-	* (RBufferResource, RTexture2DResource, ...). They expose the native
+	* (RRHIBufferD3D11, RRHITextureD3D11). They expose the native
 	* ID3D11* objects via virtual getters so RCommandListD3D11 can pull
 	* SRVs / RTVs / etc. through a single static_cast + virtual call,
 	* without enumerating concrete types via dynamic_cast.
 	*
 	* All getters default to returning nullptr; concrete classes override
 	* only the ones that make sense for their particular resource shape
-	* (RTexture2DResource has SRV but no RTV/DSV/UAV, etc.). This keeps
+	* (a sampled texture has an SRV but no RTV/DSV/UAV, etc.). This keeps
 	* per-class overrides minimal while letting the command list speak
 	* in a single uniform interface.
 	*
-	* The D3D12 back-end will introduce a parallel set of IRD3D12xxx
-	* mid-interfaces; engine-facing code never touches either, only the
-	* corresponding command list does.
+	* The D3D12 back-end has a parallel set of IRD3D12xxx mid-interfaces;
+	* engine-facing code never touches either, only the corresponding
+	* command list does.
 	*/
 
 	class IRD3D11Texture : public IRRHITexture

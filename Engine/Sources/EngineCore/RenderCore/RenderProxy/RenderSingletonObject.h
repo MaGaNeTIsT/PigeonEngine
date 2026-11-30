@@ -4,7 +4,7 @@
 #include <Base/RegisterBase.h>
 #include <EngineCommon.h>
 #include <MultiThread/Atomic.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <Shader/ShaderEngineParameters.h>
 
 namespace PigeonEngine
@@ -40,14 +40,14 @@ namespace PigeonEngine
 		BOOL32					IsUseShortIndex() const;
 		UINT32					GetIndexCount() const;
 		const EBoundAABB&		GetBound() const;
-		const RBufferResource&	GetPrimitiveVertexBuffer() const;
-		const RBufferResource&	GetPrimitiveIndexBuffer() const;
+		const RRHIBufferResource&	GetPrimitiveVertexBuffer() const;
+		const RRHIBufferResource&	GetPrimitiveIndexBuffer() const;
 	private:
 		BOOL32				UseShortIndex;
 		UINT32				IndexCount;
 		EBoundAABB			Bound;
-		RBufferResource		VertexBuffer;
-		RBufferResource		IndexBuffer;
+		RRHIBufferResource		VertexBuffer;
+		RRHIBufferResource		IndexBuffer;
 	public:
 		RDebugWireframePrimitive();
 		RDebugWireframePrimitive(const RDebugWireframePrimitive& Other);
@@ -137,10 +137,10 @@ namespace PigeonEngine
 		// Set from the editor, read by the render thread when it records the overlay. TRUE is
 		// the behavior every build had before the toggle existed.
 		TAtomic<BOOL32>						bDebugWireframeVisible;
-		RStructuredBuffer					PrimitiveTransformsBuffer[RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT - 1u];
-		RStructuredBuffer					PrimitiveColorsBuffer[RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT - 1u];
-		TMap<EString, RStructuredBuffer>	CustomPrimitiveTransformsBuffer;
-		TMap<EString, RStructuredBuffer>	CustomPrimitiveColorsBuffer;
+		RRHIStructuredBuffer					PrimitiveTransformsBuffer[RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT - 1u];
+		RRHIStructuredBuffer					PrimitiveColorsBuffer[RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT - 1u];
+		TMap<EString, RRHIStructuredBuffer>	CustomPrimitiveTransformsBuffer;
+		TMap<EString, RRHIStructuredBuffer>	CustomPrimitiveColorsBuffer;
 		TArray<Matrix4x4>					PrimitiveTransforms[RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT - 1u];
 		TArray<Color4>						PrimitiveColors[RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT - 1u];
 		TMap<EString, TArray<Matrix4x4>>	CustomPrimitiveTransforms;

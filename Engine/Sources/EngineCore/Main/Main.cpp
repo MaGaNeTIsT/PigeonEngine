@@ -135,6 +135,19 @@ INT32 APIENTRY WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstanc
 				updateLastTime = currentTime;
 				MainManager->Update();
 				MainManager->Draw();
+				if (MainManager->IsDeviceLost() != FALSE)
+				{
+					// The device is gone; Update already stopped the render thread. Leave the
+					// loop and let the normal teardown release everything before returning.
+					break;
+				}
+				if (MainManager->ProcessRestartRequest() == FALSE)
+				{
+					// A requested restart could not bring the engine back up. The teardown below
+					// still runs, so the process leaves cleanly instead of spinning in a
+					// half-initialized frame loop.
+					break;
+				}
 			}
 		}
 	}
@@ -145,7 +158,7 @@ INT32 APIENTRY WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstanc
 
 	MainManager->ShutDown();
 
-	return (INT32)msg.wParam;
+	return ((MainManager->IsDeviceLost() != FALSE) ? 1 : (INT32)msg.wParam);
 }
 
 #if ENGINE_EDITOR_ONLY

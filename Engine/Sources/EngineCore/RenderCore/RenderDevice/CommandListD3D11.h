@@ -44,15 +44,16 @@ namespace PigeonEngine
 		// D3D11 ignores state tracking entirely: the immediate context has no barrier call
 		// and the back-end never reads IRRHIResource::CurrentState. The mode is stored so a
 		// caller can assert the single recorder contract, but it changes no command.
-		virtual void SetRecordMode(ERHIRecordModeType InMode) override;
-		virtual ERHIRecordModeType GetRecordMode() const noexcept override { return RecordMode; }
+		// The mode is picked by the scope the list was acquired for, not by recording code.
+		void						SetRecordMode(ERHIRecordModeType InMode);
+		PE_NODISCARD ERHIRecordModeType	GetRecordMode() const noexcept { return RecordMode; }
 
 		// IRCommandList render passes -----------------------------------------
 		virtual void BeginRenderPass(const RRHIRenderPassDesc& InDesc) override;
 		virtual void EndRenderPass() override;
 
-		// IRCommandList barriers (releases a UAV write binding) ---------------
-		virtual void ResourceBarrier(IRRHIResource* InResource, ERHIResourceState InBefore, ERHIResourceState InAfter) override;
+		// IRCommandList resource state (releases a UAV write binding) -----------
+		virtual void SetResourceState(IRRHIResource* InResource, ERHIResourceState InState) override;
 
 		// IRCommandList pipeline / fixed-function ------------------------------
 		virtual void SetPipelineState(IRRHIPipelineState* InPipelineState) override;
@@ -136,15 +137,15 @@ namespace PigeonEngine
 		// suppress, so the value only documents the contract and lets callers assert it.
 		ERHIRecordModeType									RecordMode = ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE;
 
-		// TRUE once BeginRenderPass opened a GPU profiler pass on this list. EndRenderPass
-		// only closes a record this list opened; a pass with a null PassName must not pop
-		// another pass's profiler record.
-		BOOL8												bProfilerPassOpen = FALSE;
+		// TRUE once BeginRenderPass opened a pass event on this list (a profiler record or a
+		// debug marker). EndRenderPass only closes an event this list opened; a pass with a
+		// null PassName must not pop another pass's record.
+		BOOL8												bPassEventOpen = FALSE;
 
 		// The compute unordered access view each slot currently holds, as this command list bound
 		// it. A resource bound for write may not be read while that binding stands - D3D11 drops the
-		// read view and leaves the slot holding nothing - so the barrier that takes a resource out of
-		// the unordered access state is where this binding is released (see ResourceBarrier). Unlike
+		// read view and leaves the slot holding nothing - so the state change that takes a resource
+		// out of the unordered access state is where this binding is released. Unlike
 		// the state above, the slots mirror the immediate context, so Reset leaves them alone.
 		IRRHIResource*										BoundComputeUAVs[D3D11_PS_CS_UAV_REGISTER_COUNT];
 	};

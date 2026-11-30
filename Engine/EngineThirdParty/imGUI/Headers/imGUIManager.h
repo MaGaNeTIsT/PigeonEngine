@@ -160,16 +160,15 @@ namespace PigeonEngine
 
 	};
 
-	// Convert an engine texture asset to an ImTextureID suitable for ImGui::Image() etc.
-	// The first call acquires the texture's bindless SRV from the registry, so later calls
-	// reuse the same index. Returns ImTextureID_Invalid while the asset's GPU proxy does not
-	// exist yet, which is the state a caller has to retry from.
-	extern PE_INLINE ImTextureID EngineTextureToImgui(const class ETexture2DAsset* InAsset);
-
-	// Convert a raw IRRHITexture* (render textures, manually created textures, etc.)
-	// to an ImTextureID. Registers a bindless SRV if one doesn't exist yet.
-	// Returns ImTextureID_Invalid if InTexture is null or registration fails.
+	// Convert a raw IRRHITexture* (render textures, manually created textures, etc.) to an
+	// ImTextureID. The device owns the handle encoding; this only returns what it gives back.
+	// Returns ImTextureID_Invalid if the texture is null or the device has no handle for it.
 	extern PE_INLINE ImTextureID EngineTextureToImgui(class IRRHITexture* InTexture);
+
+	// Resolve an engine texture asset's render resource and convert it. Returns
+	// ImTextureID_Invalid while the asset's GPU proxy does not exist yet, which is the state a
+	// caller has to retry from.
+	extern PE_INLINE ImTextureID EngineTextureToImgui(const class ETexture2DAsset* InAsset);
 
 #endif
 };

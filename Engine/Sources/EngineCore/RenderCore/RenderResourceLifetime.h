@@ -12,6 +12,8 @@
 namespace PigeonEngine
 {
 
+	class IRRHIDevice;
+
 	/*
 	* Render thread resource lifetime (phase 2).
 	*
@@ -168,11 +170,11 @@ namespace PigeonEngine
 		* so the count it returns is a leak report. Reserved slots whose object never arrived
 		* are discarded without touching them - no object was ever built for them.
 		*
-		* Each resource's own ReleaseRenderResource() is what returns its GPU object; the
-		* table never talks to the device. The releases run outside the table lock, because
+		* Each resource hands its GPU objects back through InDevice; a null device makes the
+		* release drop the handles instead. The releases run outside the table lock, because
 		* they call into the device and may not be held against a producer's reservation.
 		*/
-		UINT32						DestroyAllResources();
+		UINT32						DestroyAllResources(IRRHIDevice* InDevice);
 	private:
 		struct FSlot
 		{
@@ -274,6 +276,12 @@ namespace PigeonEngine
 		PE_NODISCARD RRenderResourceRegistry&		GetRegistry() { return Registry; }
 		PE_NODISCARD const RRenderResourceRegistry&	GetRegistry() const { return Registry; }
 	public:
+		/*
+		* Device that GPU objects are handed back through, or null once the engine lifetime
+		* window closed. That window is the same one CheckEngineLifetime asserts on: after it
+		* the device may already have released its heaps, so a release may only drop handles.
+		*/
+		PE_NODISCARD static IRRHIDevice*	GetReleaseDevice();
 		/*
 		* Assertion helper for the ownership rule: a render resource must not outlive
 		* EMainManager, so every entry point that can create or retain one checks that the

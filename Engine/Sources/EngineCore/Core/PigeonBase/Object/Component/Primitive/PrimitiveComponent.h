@@ -100,6 +100,7 @@ namespace PigeonEngine
 #if ENGINE_EDITOR_ONLY
 	public:
 		virtual void    GenerateComponentDetail() override;
+		virtual void    CollectEditorShaderParameters(TArray<FEditorShaderParameterSource>& OutSources) const override;
 #endif
 	protected:
 		BOOL32                              bMaterialDirty;

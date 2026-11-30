@@ -43,12 +43,15 @@ namespace PigeonEngine
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
 
 	RPrimitiveSceneProxy::RPrimitiveSceneProxy()
-		: IsMovable(FALSE), IsCastShadow(FALSE), IsReceiveShadow(FALSE), PrimitiveCategoryMask(0ull), bHasDrawValues(FALSE)
+		: IsMovable(FALSE), IsCastShadow(FALSE), IsReceiveShadow(FALSE), bHasDrawValues(FALSE)
 	{
+		// A primitive is collectable unless it says otherwise; the base default is the opt-in
+		// direction so a light, which is not drawn by a view pass, stays out of view lists.
+		Qualification.bIsCollectable = TRUE;
 	}
 	RPrimitiveSceneProxy::RPrimitiveSceneProxy(const RPrimitiveSceneProxy& Other)
 		: RBaseSceneProxy(Other), IsMovable(Other.IsMovable), IsCastShadow(Other.IsCastShadow)
-		, IsReceiveShadow(Other.IsReceiveShadow), PrimitiveCategoryMask(Other.PrimitiveCategoryMask)
+		, IsReceiveShadow(Other.IsReceiveShadow)
 		, Assets(Other.Assets), ReportedPrimaryMaterial(Other.ReportedPrimaryMaterial), bHasDrawValues(FALSE)
 		, DrawParameterBlock(Other.DrawParameterBlock)
 	{
@@ -76,15 +79,74 @@ namespace PigeonEngine
 	{
 		return IsReceiveShadow;
 	}
-	BOOL32 RPrimitiveSceneProxy::ShouldCollectInView(const RViewProxy& InView) const
+	BOOL32 RPrimitiveSceneProxy::IsShadowCaster() const
 	{
-		(void)InView;
-		return TRUE;
+		return IsSceneProxyCastShadow();
 	}
-	BOOL32 RPrimitiveSceneProxy::ShouldDrawInPass(const FRenderPassDesc& InPassDesc) const
+	const EShaderInstance* RPrimitiveSceneProxy::GetMaterialSortKey() const
 	{
-		(void)InPassDesc;
-		return TRUE;
+		return ReportedPrimaryMaterial;
+	}
+	void RPrimitiveSceneProxy::PreparePassItems(const FPassViewContext& InContext
+		, const EShaderInstance* InViewShaderInstanceOverride, TArray<FPassItem>& OutItems)
+	{
+		if ((!InContext.View) || (!InContext.ViewData) || (!InContext.FrameData) || (!InContext.PassDesc))
+		{
+			return;
+		}
+
+		FPrimitiveRenderData* PrimitiveData = InContext.FrameData->EnsurePrimitive(*this);
+		if (!PrimitiveData)
+		{
+			return;
+		}
+
+		const UINT32 GroupNum = GetDrawGroupCount();
+		for (UINT32 GroupIndex = 0u; GroupIndex < GroupNum; GroupIndex++)
+		{
+			UINT32 SlotIndex = 0u;
+			UINT32 IndexCount = 0u;
+			UINT32 StartIndex = 0u;
+			if (GetDrawGroupDesc(GroupIndex, SlotIndex, IndexCount, StartIndex) == FALSE)
+			{
+				continue;
+			}
+
+			FPrimitivePassData* PassData = InContext.FrameData->EnsurePrimitivePass(*this
+				, *InContext.PassDesc, InViewShaderInstanceOverride, SlotIndex, InContext.View->GetCullMode());
+			if ((!PassData) || (!PassData->Program) || (!PassData->PipelineState))
+			{
+				continue;
+			}
+
+			// The view and global blocks are published before the first item that binds them.
+			// Both calls are Prepare phase operations; the stamps in FFrameRenderData make
+			// them idempotent across every item and every pass that shares the view.
+			IRRHIDevice* RenderDevice = InContext.FrameData->GetRenderDevice();
+			RSceneRenderer* Renderer = EMainManager::GetManagerSingleton()->GetSceneRenderer();
+			if (RenderDevice)
+			{
+				if (Renderer)
+				{
+					Renderer->EnsureGlobalParameterBlock(RenderDevice, *PassData->Program);
+				}
+				if (InContext.View->EnsureParameterBlock(RenderDevice, *PassData->Program) == FALSE)
+				{
+					continue;
+				}
+			}
+
+			FPassItem PassItem;
+			PassItem.WorkItem			= this;
+			PassItem.PrimitiveData		= PrimitiveData;
+			PassItem.PrimitivePassData	= PassData;
+			PassItem.ShaderInstanceData	= PassData->ShaderInstanceData;
+			PassItem.BindingSet			= InContext.FrameData->EnsureBindingSet(*PassData, *InContext.ViewData);
+			PassItem.SlotIndex			= SlotIndex;
+			PassItem.IndexCount			= IndexCount;
+			PassItem.StartIndex			= StartIndex;
+			OutItems.Add(PassItem);
+		}
 	}
 	BOOL32 RPrimitiveSceneProxy::GetWorldBound(Vector3& OutMin, Vector3& OutMax) const
 	{
@@ -124,6 +186,14 @@ namespace PigeonEngine
 	void RPrimitiveSceneProxy::ApplyRuntimePayload(const FPrimitiveRenderSnapshot& InSnapshot)
 	{
 		(void)InSnapshot;
+	}
+	void RPrimitiveSceneProxy::OnAddedToRenderScene(RScene& InScene)
+	{
+		(void)InScene;
+	}
+	void RPrimitiveSceneProxy::OnRemovedFromRenderScene(RScene& InScene)
+	{
+		(void)InScene;
 	}
 	void RPrimitiveSceneProxy::ApplyAssets(const FPrimitiveRenderAssetReport& InAssets)
 	{
@@ -320,12 +390,14 @@ namespace PigeonEngine
 	// Pass data
 	// ---------------------------------------------------------------------------
 
-	const FPrimitivePassData* RPrimitiveSceneProxy::FindPrimitivePassData(const UINT32 InSlotIndex, const EName& InPassName) const
+	const FPrimitivePassData* RPrimitiveSceneProxy::FindPrimitivePassData(const UINT32 InSlotIndex, const EName& InPassName
+		, const EViewCullModeType InViewCullMode) const
 	{
 		for (UINT32 Index = 0u, Num = PassSlots.Num<UINT32>(); Index < Num; Index++)
 		{
 			const FPrimitivePassData* Data = PassSlots[Index].get();
-			if ((Data) && (Data->SlotIndex == InSlotIndex) && (Data->PassName == InPassName))
+			if ((Data) && (Data->SlotIndex == InSlotIndex) && (Data->PassName == InPassName)
+				&& (Data->CullMode == InViewCullMode))
 			{
 				return Data;
 			}
@@ -375,11 +447,11 @@ namespace PigeonEngine
 		return TRUE;
 	}
 	FPrimitivePassData* RPrimitiveSceneProxy::EnsurePrimitivePassData(const UINT32 InSlotIndex, const EName& InPassName
-		, const FRenderPassDesc& InPassDesc, const EShaderInstance* InViewShaderInstanceOverride)
+		, const FRenderPassDesc& InPassDesc, const EShaderInstance* InViewShaderInstanceOverride
+		, const EViewCullModeType InViewCullMode)
 	{
 		// A shader instance is assembled once, for the pass it authored. A different pass - the
-		// depth only shadow pass is the first one - derives its own instance from the base one,
-		// keeping the material and swapping only the program.
+		// depth only pass every view derives - keeps the material and swaps only the program.
 		const EName& PrimaryPassName = GetPrimaryPassName();
 		const BOOL32 bIsPrimaryPass = ((InPassName == PrimaryPassName) ? TRUE : FALSE);
 		REngineShaderInstanceCache* InstanceCache = REngineShaderInstanceCache::GetManagerSingleton();
@@ -390,7 +462,7 @@ namespace PigeonEngine
 		// this slot", and the fallback below answers for it.
 		const EShaderInstance* BaseInstance = ResolveBaseShaderInstance(InSlotIndex, InViewShaderInstanceOverride);
 
-		if (FPrimitivePassData* Existing = const_cast<FPrimitivePassData*>(FindPrimitivePassData(InSlotIndex, InPassName)))
+		if (FPrimitivePassData* Existing = const_cast<FPrimitivePassData*>(FindPrimitivePassData(InSlotIndex, InPassName, InViewCullMode)))
 		{
 			// A pending slot keeps the object drawn with the fallback, and its retry is once per
 			// frame: a slow assembly must not rebuild this slot for every view and every caster.
@@ -402,7 +474,7 @@ namespace PigeonEngine
 			{
 				return Existing;
 			}
-			DropPassSlot(InSlotIndex, InPassName);
+			DropPassSlot(InSlotIndex, InPassName, InViewCullMode);
 		}
 
 		// The primary pass runs the base instance itself: a view override when there is one,
@@ -465,6 +537,7 @@ namespace PigeonEngine
 		NewData.SlotIndex					= InSlotIndex;
 		NewData.PassDesc					= &InPassDesc;
 		NewData.PassName					= InPassName;
+		NewData.CullMode					= InViewCullMode;
 		NewData.ResolvedShaderInstance		= Instance;
 		NewData.DisplayName					= GetShaderInstanceDisplayName(Instance);
 		// The object the program below was resolved from, not the one the instance is bound to
@@ -485,6 +558,25 @@ namespace PigeonEngine
 		// and the roots generated from this program's own reflection.
 		RGraphicsPipelineStateDesc Desc;
 		FRenderPassRegistry::FillPipelineStateDesc(InPassDesc, Program, Desc);
+		// The view's face selection is the pass's default unless the view states one. It is
+		// applied after the pass state so a view can narrow it and never widen its own pass.
+		if (InViewCullMode != EViewCullModeType::VIEW_CULL_MODE_DEFAULT)
+		{
+			switch (InViewCullMode)
+			{
+			case EViewCullModeType::VIEW_CULL_MODE_FRONT:
+				Desc.Rasterizer.CullMode = RCullModeType::CULL_FRONT;
+				break;
+			case EViewCullModeType::VIEW_CULL_MODE_BACK:
+				Desc.Rasterizer.CullMode = RCullModeType::CULL_BACK;
+				break;
+			case EViewCullModeType::VIEW_CULL_MODE_NONE:
+				Desc.Rasterizer.CullMode = RCullModeType::CULL_NONE;
+				break;
+			default:
+				break;
+			}
+		}
 		RPipelineStateCache::ApplyMaterialRenderTraits(Instance->GetTraits(), Desc);
 		UINT32 InputLayoutNum = 0u;
 		Desc.InputLayouts = GetPipelineStateInputLayouts(InputLayoutNum);
@@ -505,9 +597,10 @@ namespace PigeonEngine
 		return PassSlots[PassSlots.Num<UINT32>() - 1u].get();
 	}
 	FPrimitivePassData* RPrimitiveSceneProxy::EnsurePublishedPassData(const UINT32 InSlotIndex, const EName& InPassName
-		, const FRenderPassDesc& InPassDesc, const EShaderInstance* InViewShaderInstanceOverride, FFrameRenderData& InFrameData)
+		, const FRenderPassDesc& InPassDesc, const EShaderInstance* InViewShaderInstanceOverride
+		, FFrameRenderData& InFrameData, const EViewCullModeType InViewCullMode)
 	{
-		FPrimitivePassData* Data = EnsurePrimitivePassData(InSlotIndex, InPassName, InPassDesc, InViewShaderInstanceOverride);
+		FPrimitivePassData* Data = EnsurePrimitivePassData(InSlotIndex, InPassName, InPassDesc, InViewShaderInstanceOverride, InViewCullMode);
 		if ((!Data) || (!Data->ResolvedShaderInstance) || (!Data->Program))
 		{
 			return nullptr;
@@ -519,12 +612,14 @@ namespace PigeonEngine
 		}
 		return ((Data->ShaderInstanceData) ? Data : nullptr);
 	}
-	void RPrimitiveSceneProxy::DropPassSlot(const UINT32 InSlotIndex, const EName& InPassName)
+	void RPrimitiveSceneProxy::DropPassSlot(const UINT32 InSlotIndex, const EName& InPassName
+		, const EViewCullModeType InViewCullMode)
 	{
 		for (UINT32 Index = 0u, Num = PassSlots.Num<UINT32>(); Index < Num; Index++)
 		{
 			const FPrimitivePassData* Data = PassSlots[Index].get();
-			if ((!Data) || (Data->SlotIndex != InSlotIndex) || (Data->PassName != InPassName))
+			if ((!Data) || (Data->SlotIndex != InSlotIndex) || (Data->PassName != InPassName)
+				|| (Data->CullMode != InViewCullMode))
 			{
 				continue;
 			}
@@ -564,7 +659,7 @@ namespace PigeonEngine
 			+ ToString(static_cast<UINT64>(GetPrimitiveIdentity()))
 			+ EString(PE_TEXT(" pass '")) + InPassName.ToString() + EString(PE_TEXT("'")), InReason);
 	}
-	void RPrimitiveSceneProxy::RecordPassItem(FPassRecordContext& InContext, const FPassItem& InItem) const
+	void RPrimitiveSceneProxy::RecordPassItem(FPassViewContext& InContext, const FPassItem& InItem) const
 	{
 		IRCommandList* CommandList = InContext.CommandList;
 		const FPrimitivePassData* Data = InItem.PrimitivePassData;
@@ -695,7 +790,7 @@ namespace PigeonEngine
 		(void)InData;
 		return FALSE;
 	}
-	BOOL32 RPrimitiveSceneProxy::BindPassResources(IRCommandList* InCommandList, const FPassRecordContext& InContext
+	BOOL32 RPrimitiveSceneProxy::BindPassResources(IRCommandList* InCommandList, const FPassViewContext& InContext
 		, const FPrimitivePassData& InData) const
 	{
 		(void)InCommandList;

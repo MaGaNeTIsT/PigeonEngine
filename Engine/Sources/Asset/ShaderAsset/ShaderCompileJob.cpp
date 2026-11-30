@@ -324,9 +324,7 @@ namespace PigeonEngine
 			|| (InLine.Find(EString(PE_TEXT("[VERBOSE]"))) >= 0)
 			|| (InLine.Find(EString(PE_TEXT("[STAGE]"))) >= 0))
 		{
-			// Progress notes: they belong in the file and not in the window, which keeps every
-			// line of the session and lays all of them out again on every frame.
-			PE_LOG_FILE_ONLY(InLine);
+			PE_LOG_LOG(InLine);
 			return;
 		}
 		// Untagged lines are raw compiler diagnostics, so the keyword search is the fallback.
@@ -340,7 +338,7 @@ namespace PigeonEngine
 			PE_LOG_WARN(InLine);
 			return;
 		}
-		PE_LOG_FILE_ONLY(InLine);
+		PE_LOG_LOG(InLine);
 	}
 
 	BOOL32 EShaderCompileJob::RunShaderCompiler(const EString& InCompileJsonPath)
@@ -393,7 +391,8 @@ namespace PigeonEngine
 			CommandBuffer,
 			nullptr, nullptr,
 			(bPipeValid ? TRUE : FALSE),
-			0,
+			// The compiler reports through the pipe; its console window would only flash and show nothing.
+			CREATE_NO_WINDOW,
 			nullptr, nullptr,
 			&StartUpInfo, &ProcessInfo);
 

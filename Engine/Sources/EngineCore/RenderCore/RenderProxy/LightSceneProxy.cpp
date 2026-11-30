@@ -364,8 +364,9 @@ namespace PigeonEngine
 
 	BOOL32 RDirectionalLightSceneProxy::BuildShadowViewDomain(const RViewProxy& InView, const FShadowViewRequest& InRequest
 		, const UINT32 InResolution, const EBoundAABB& InCasterBounds, const BOOL32 InAreCasterBoundsComplete
-		, EViewDomainInfo& OutDomain, Vector3& OutAnchor, Quaternion& OutRotation) const
+		, FRenderViewDescription& OutDescription) const
 	{
+		OutDescription.Transform.WorldScaling = Vector3::One();
 		const RShadowSettings* Settings = RShadowSettings::GetSingleton();
 		const ECameraViewInfo& ViewInfo = InView.GetViewInfo();
 		const FLOAT CameraNear = ViewInfo.NearDist;
@@ -407,7 +408,7 @@ namespace PigeonEngine
 		// whole frame. The up axis is kept so the projection stays upright.
 		const Vector3 TravelDirection = -SplitForwardVector(GetWorldRotation());
 		const Vector3 UpDirection = SplitUpVector(GetWorldRotation());
-		OutRotation = LookAtTargetQuaternionRotation(TravelDirection, Vector3::Zero(), UpDirection);
+		OutDescription.Transform.WorldRotation = LookAtTargetQuaternionRotation(TravelDirection, Vector3::Zero(), UpDirection);
 
 		// A directional cascade has to be fitted in a frame that is fixed in the world, or the
 		// texel grid follows the camera and the shadows of static casters crawl as it moves. The
@@ -423,7 +424,7 @@ namespace PigeonEngine
 		SliceCenter = SliceCenter / 8.f;
 
 		EViewMatrix WorldLightView;
-		WorldLightView.GenerateViewPart(Vector3::Zero(), OutRotation);
+		WorldLightView.GenerateViewPart(Vector3::Zero(), OutDescription.Transform.WorldRotation);
 		Vector3 LightSpaceCenter;
 		WorldLightView.TransformWorldPointToView(SliceCenter, LightSpaceCenter);
 
@@ -445,9 +446,9 @@ namespace PigeonEngine
 		Vector3 SnappedCenter;
 		WorldLightView.TransformViewPointToWorld(LightSpaceCenter, SnappedCenter);
 
-		OutAnchor = SnappedCenter;
+		OutDescription.Transform.WorldLocation = SnappedCenter;
 		EViewMatrix LightView;
-		LightView.GenerateViewPart(OutAnchor, OutRotation);
+		LightView.GenerateViewPart(OutDescription.Transform.WorldLocation, OutDescription.Transform.WorldRotation);
 
 		// The depth range still comes from the slice, because the light direction is not the
 		// view direction of anything else. The x and y extents are the sphere by construction.
@@ -480,23 +481,23 @@ namespace PigeonEngine
 			ViewMin.z = EMath::Min(ViewMin.z, (ViewMax.z - CameraFar));
 		}
 
-		OutDomain.ViewMatrix = EViewMatrix();
-		OutDomain.ViewMatrix.ViewPart = LightView.ViewPart;
-		OutDomain.ViewMatrix.GenerateOrthographicProjectPart(-SphereRadius, SphereRadius, SphereRadius, -SphereRadius, ViewMin.z, ViewMax.z);
-		OutDomain.ViewMatrix.GenerateFinalMatrix();
+		OutDescription.ViewMatrix = EViewMatrix();
+		OutDescription.ViewMatrix.ViewPart = LightView.ViewPart;
+		OutDescription.ViewMatrix.GenerateOrthographicProjectPart(-SphereRadius, SphereRadius, SphereRadius, -SphereRadius, ViewMin.z, ViewMax.z);
+		OutDescription.ViewMatrix.GenerateFinalMatrix();
 
-		OutDomain.ViewFrustum = EFrustum();
-		OutDomain.ViewFrustum.GenerateOrthographicFrustumInfo(-SphereRadius, SphereRadius, SphereRadius, -SphereRadius, ViewMin.z, ViewMax.z);
-		ShadowFrustumToWorld(OutDomain.ViewMatrix, OutDomain.ViewFrustum);
+		OutDescription.ViewFrustum = EFrustum();
+		OutDescription.ViewFrustum.GenerateOrthographicFrustumInfo(-SphereRadius, SphereRadius, SphereRadius, -SphereRadius, ViewMin.z, ViewMax.z);
+		ShadowFrustumToWorld(OutDescription.ViewMatrix, OutDescription.ViewFrustum);
 
-		OutDomain.RenderViewport = EViewport(0.f, 0.f, Resolution, Resolution
+		OutDescription.ViewInfo.Viewport = EViewport(0.f, 0.f, Resolution, Resolution
 			, RCommonSettings::RENDER_DEPTH_NEAR, RCommonSettings::RENDER_DEPTH_FAR);
 		return TRUE;
 	}
 
 	BOOL32 RDirectionalLightSceneProxy::RefitShadowViewDomain(const RViewProxy& InView, const FShadowViewRequest& InRequest
 		, const UINT32 InResolution, const EBoundAABB& InDrawnBounds
-		, EViewDomainInfo& InOutDomain) const
+		, FRenderViewDescription& InOutDescription) const
 	{
 		(void)InView;
 		(void)InRequest;
@@ -509,12 +510,12 @@ namespace PigeonEngine
 		// range comes from the conservative frustum this projection replaces - its corners are
 		// world space already - so every receiver the conservative pass could reach keeps a
 		// depth inside [0, 1] after the lateral refit.
-		const EViewMatrix& LightView = InOutDomain.ViewMatrix;
+		const EViewMatrix& LightView = InOutDescription.ViewMatrix;
 		FShadowViewSpaceBounds ConservativeBounds;
 		for (UINT32 CornerIndex = 0u; CornerIndex < 8u; CornerIndex++)
 		{
 			Vector3 ViewCorner;
-			LightView.TransformWorldPointToView(InOutDomain.ViewFrustum.FarNearPlanePoint[CornerIndex], ViewCorner);
+			LightView.TransformWorldPointToView(InOutDescription.ViewFrustum.FarNearPlanePoint[CornerIndex], ViewCorner);
 			ConservativeBounds.Min = MinVector3(ConservativeBounds.Min, ViewCorner);
 			ConservativeBounds.Max = MaxVector3(ConservativeBounds.Max, ViewCorner);
 		}
@@ -553,14 +554,14 @@ namespace PigeonEngine
 		const FLOAT Top		= SnappedCenterY + HalfExtent;
 		const FLOAT Bottom	= SnappedCenterY - HalfExtent;
 
-		InOutDomain.ViewMatrix.GenerateOrthographicProjectPart(Left, Top, Right, Bottom
+		InOutDescription.ViewMatrix.GenerateOrthographicProjectPart(Left, Top, Right, Bottom
 			, ConservativeBounds.Min.z, ConservativeBounds.Max.z);
-		InOutDomain.ViewMatrix.GenerateFinalMatrix();
+		InOutDescription.ViewMatrix.GenerateFinalMatrix();
 
-		InOutDomain.ViewFrustum = EFrustum();
-		InOutDomain.ViewFrustum.GenerateOrthographicFrustumInfo(Left, Top, Right, Bottom
+		InOutDescription.ViewFrustum = EFrustum();
+		InOutDescription.ViewFrustum.GenerateOrthographicFrustumInfo(Left, Top, Right, Bottom
 			, ConservativeBounds.Min.z, ConservativeBounds.Max.z);
-		ShadowFrustumToWorld(InOutDomain.ViewMatrix, InOutDomain.ViewFrustum);
+		ShadowFrustumToWorld(InOutDescription.ViewMatrix, InOutDescription.ViewFrustum);
 		return TRUE;
 	}
 
@@ -599,8 +600,9 @@ namespace PigeonEngine
 	}
 	BOOL32 RLocalLightSceneProxy::BuildShadowViewDomain(const RViewProxy& InView, const FShadowViewRequest& InRequest
 		, const UINT32 InResolution, const EBoundAABB& InCasterBounds, const BOOL32 InAreCasterBoundsComplete
-		, EViewDomainInfo& OutDomain, Vector3& OutAnchor, Quaternion& OutRotation) const
+		, FRenderViewDescription& OutDescription) const
 	{
+		OutDescription.Transform.WorldScaling = Vector3::One();
 		(void)InView;
 		// A local light's shadow view is its own shape - one perspective cone for a spot, one
 		// 90 degree face for a point - so the frame's caster bounds say nothing about it. The
@@ -616,7 +618,7 @@ namespace PigeonEngine
 		if (InRequest.Kind == EShadowViewKindType::SHADOW_VIEW_KIND_SPOT)
 		{
 			FovYDegrees = EMath::Clamp(2.f * LightData.SpotOuterAngleDegrees, 1.f, 170.f);
-			OutRotation = GetWorldRotation();
+			OutDescription.Transform.WorldRotation = GetWorldRotation();
 		}
 		else
 		{
@@ -629,26 +631,26 @@ namespace PigeonEngine
 			};
 			const Vector3 FaceDirection = FaceDirections[EMath::Min(InRequest.Index, 5u)];
 			const Vector3 UpDirection = ((EMath::Abs(FaceDirection.y) > 0.9f) ? Vector3(1.f, 0.f, 0.f) : Vector3(0.f, 1.f, 0.f));
-			OutRotation = LookAtTargetQuaternionRotation(LightPosition + FaceDirection, LightPosition, UpDirection);
+			OutDescription.Transform.WorldRotation = LookAtTargetQuaternionRotation(LightPosition + FaceDirection, LightPosition, UpDirection);
 		}
-		OutAnchor = LightPosition;
+		OutDescription.Transform.WorldLocation = LightPosition;
 
 		EViewMatrix LightView;
-		LightView.GenerateViewPart(OutAnchor, OutRotation);
+		LightView.GenerateViewPart(OutDescription.Transform.WorldLocation, OutDescription.Transform.WorldRotation);
 		const FLOAT Resolution = static_cast<FLOAT>(EMath::Max(InResolution, 1u));
 		const EViewport ProjectionViewport(0.f, 0.f, Resolution, Resolution
 			, RCommonSettings::RENDER_DEPTH_NEAR, RCommonSettings::RENDER_DEPTH_FAR);
 
-		OutDomain.ViewMatrix = EViewMatrix();
-		OutDomain.ViewMatrix.ViewPart = LightView.ViewPart;
-		OutDomain.ViewMatrix.GeneratePerspectiveProjectPart(ProjectionViewport, FovYDegrees, NearDist, FarDist);
-		OutDomain.ViewMatrix.GenerateFinalMatrix();
+		OutDescription.ViewMatrix = EViewMatrix();
+		OutDescription.ViewMatrix.ViewPart = LightView.ViewPart;
+		OutDescription.ViewMatrix.GeneratePerspectiveProjectPart(ProjectionViewport, FovYDegrees, NearDist, FarDist);
+		OutDescription.ViewMatrix.GenerateFinalMatrix();
 
-		OutDomain.ViewFrustum = EFrustum();
-		OutDomain.ViewFrustum.GeneratePerspectiveFrustumInfo(FovYDegrees, 1.f, NearDist, FarDist);
-		ShadowFrustumToWorld(OutDomain.ViewMatrix, OutDomain.ViewFrustum);
+		OutDescription.ViewFrustum = EFrustum();
+		OutDescription.ViewFrustum.GeneratePerspectiveFrustumInfo(FovYDegrees, 1.f, NearDist, FarDist);
+		ShadowFrustumToWorld(OutDescription.ViewMatrix, OutDescription.ViewFrustum);
 
-		OutDomain.RenderViewport = ProjectionViewport;
+		OutDescription.ViewInfo.Viewport = ProjectionViewport;
 		return TRUE;
 	}
 

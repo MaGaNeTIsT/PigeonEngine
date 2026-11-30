@@ -26,4 +26,18 @@ namespace PigeonEngine
 	*/
 	extern void	BuildDemoSponzaScene(PWorld& InWorld);
 
+	/*
+	* Drops the builder's session state.
+	*
+	* The build spans frames, so its progress - the objects read from the manifest, the assets
+	* that resolved and the material instances that were made - lives at file scope. That state
+	* names objects of one engine lifetime: the assets it points at and the instances it cloned
+	* are released when the session ends. A soft restart starts a new level against a new set, so
+	* the state has to be cleared at the engine lifetime boundary; otherwise the next build
+	* reports itself done and the new world receives no scene.
+	*
+	* Game thread: called from the engine's teardown.
+	*/
+	extern void	ResetDemoSponzaSceneBuild();
+
 }	// namespace PigeonEngine

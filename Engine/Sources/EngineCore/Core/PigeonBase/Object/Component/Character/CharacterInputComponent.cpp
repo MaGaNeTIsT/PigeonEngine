@@ -33,6 +33,15 @@ namespace PigeonEngine
 
 	void PCharacterInputComponent::Uninit()
 	{
+		// Same rule as the controller's delegates: the key delegate list is process wide, so
+		// the component has to unregister before it is destroyed. A world teardown (a soft
+		// restart in particular) would otherwise leave an entry that calls into freed memory.
+		if (bInputRegistered != FALSE)
+		{
+			EInput::KeyEvent.Remove(KeyInputHandler);
+			KeyInputHandler = nullptr;
+			bInputRegistered = FALSE;
+		}
 		PActorComponent::Uninit();
 	}
 

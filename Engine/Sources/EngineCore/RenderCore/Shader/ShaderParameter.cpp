@@ -1,5 +1,4 @@
 #include "ShaderParameter.h"
-#include <RenderDevice/DeviceD3D11.h>
 #include <RHI/IRRHIDevice.h>
 #include <RHI/IRCommandList.h>
 #include <Main/MainManager.h>
@@ -73,7 +72,7 @@ namespace PigeonEngine
 
 	// The default constructor and the destructor come from CLASS_SHADER_PARAMETER; the
 	// destructor releases the GPU buffer it owns, which the macro's empty body cannot do,
-	// so releasing stays in ReleaseRenderResource paths of the owning block.
+	// so releasing stays in the ReleaseGPU paths of the owning block.
 	void EConstantBufferParameter::BeginSetupVariable() noexcept
 	{
 		bHasPaddings = FALSE;
@@ -114,7 +113,7 @@ namespace PigeonEngine
 #if ENGINE_EDITOR_ONLY
 		BOOL32 Result =
 #endif	// ENGINE_EDITOR_ONLY
-			Buffer.InitFromRHI(EMainManager::GetManagerSingleton()->GetRenderDevice(),
+			Buffer.Create(EMainManager::GetManagerSingleton()->GetRenderDevice(),
 				RBufferDesc(GetMemSize(), RBindFlagType::BIND_CONSTANT_BUFFER, 0u));
 #if ENGINE_EDITOR_ONLY
 		if (!Result)
@@ -127,7 +126,7 @@ namespace PigeonEngine
 	{
 		Check((GetMemSize() > 0u), (ENGINE_RENDER_CORE_ERROR), (PE_TEXT("[EConstantBufferParameter::UploadBuffer] Check constant buffer failed(size is zero).")));
 		Check((Buffer.IsRenderResourceValid()), (ENGINE_RENDER_CORE_ERROR), (PE_TEXT("[EConstantBufferParameter::UploadBuffer] Check constant buffer failed(buffer is null).")));
-		Buffer.UploadDataViaRHI(EMainManager::GetManagerSingleton()->GetRenderDevice(), GetData(), GetMemSize());
+		Buffer.Upload(EMainManager::GetManagerSingleton()->GetRenderDevice(), GetData(), GetMemSize());
 	}
 	void EConstantBufferParameter::ReleaseBuffer() noexcept
 	{
@@ -135,14 +134,14 @@ namespace PigeonEngine
 		if (Buffer.IsRenderResourceValid())
 #endif	// ENGINE_EDITOR_ONLY
 		{
-			Buffer.ReleaseRenderResource();
+			Buffer.ReleaseGPU(EMainManager::GetManagerSingleton()->GetRenderDevice());
 		}
 	}
-	RBufferResource& EConstantBufferParameter::GetBuffer() noexcept
+	RRHIBufferResource& EConstantBufferParameter::GetBuffer() noexcept
 	{
 		return Buffer;
 	}
-	const RBufferResource& EConstantBufferParameter::GetBuffer() const noexcept
+	const RRHIBufferResource& EConstantBufferParameter::GetBuffer() const noexcept
 	{
 		return Buffer;
 	}
@@ -196,7 +195,7 @@ namespace PigeonEngine
 #if ENGINE_EDITOR_ONLY
 			BOOL32 Result =
 #endif	// ENGINE_EDITOR_ONLY
-				Buffer.InitFromRHI(RenderDevice, RBufferDesc(TotalMemSize
+				Buffer.Create(RenderDevice, RBufferDesc(TotalMemSize
 					, RBindFlagType::BIND_SHADER_RESOURCE | RBindFlagType::BIND_UNORDERED_ACCESS
 					, ElementSize, RResourceMiscFlagType::RESOURCE_MISC_BUFFER_STRUCTURED));
 #if ENGINE_EDITOR_ONLY
@@ -224,7 +223,7 @@ namespace PigeonEngine
 		if (RenderDevice)
 #endif	// ENGINE_EDITOR_ONLY
 		{
-			Buffer.UploadDataViaRHI(RenderDevice, GetData(), TotalMemSize);
+			Buffer.Upload(RenderDevice, GetData(), TotalMemSize);
 		}
 #if ENGINE_EDITOR_ONLY
 		else
@@ -239,7 +238,7 @@ namespace PigeonEngine
 		if (Buffer.IsRenderResourceValid())
 #endif	// ENGINE_EDITOR_ONLY
 		{
-			Buffer.ReleaseRenderResource();
+			Buffer.ReleaseGPU(EMainManager::GetManagerSingleton()->GetRenderDevice());
 		}
 	}
 	void EStructuredBufferParameter::ResizeElement(const UINT32 InNumElements) noexcept
@@ -253,11 +252,11 @@ namespace PigeonEngine
 			CreateBuffer();
 		}
 	}
-	RStructuredBuffer& EStructuredBufferParameter::GetBuffer() noexcept
+	RRHIStructuredBuffer& EStructuredBufferParameter::GetBuffer() noexcept
 	{
 		return Buffer;
 	}
-	const RStructuredBuffer& EStructuredBufferParameter::GetBuffer() const noexcept
+	const RRHIStructuredBuffer& EStructuredBufferParameter::GetBuffer() const noexcept
 	{
 		return Buffer;
 	}

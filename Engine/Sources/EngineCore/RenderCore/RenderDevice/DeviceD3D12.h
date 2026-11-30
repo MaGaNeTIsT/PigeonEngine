@@ -10,11 +10,97 @@
 #include <RHI/RFormatTraits.h>
 #include <EngineCommon.h>
 #include <RHI/IRRHIDevice.h>
+#include <MultiThread/Atomic.h>
 #include "D3D12Native.h"
 #include "CommandListD3D12.h"
 
 namespace PigeonEngine
 {
+
+	/*
+	* Descriptor lifetime for this back-end.
+	*
+	* Every descriptor a resource owns is recorded on the resource and handed back through the
+	* device. A physical slot is reused only after the frame that could still name it retired,
+	* so a stale index never resolves to a different resource.
+	*/
+
+	struct FDescriptorSlot
+	{
+		UINT32	ChunkIndex	= RHI_INVALID_DESCRIPTOR_INDEX;
+		UINT32	Offset		= RHI_INVALID_DESCRIPTOR_INDEX;
+	};
+
+	struct FDescriptorOwner
+	{
+		FDescriptorSlot	RTV;
+		FDescriptorSlot	DSV;
+		// CPU-only staging slots. Their descriptors are copied into the bindless pool or the
+		// frame's slot-set arena when a draw binds them, so they never occupy the
+		// shader-visible heap for their whole life.
+		FDescriptorSlot	SRV;
+		FDescriptorSlot	UAV;
+		FDescriptorSlot	Sampler;
+
+		PE_NODISCARD BOOL32	IsEmpty() const noexcept
+		{
+			return (((RTV.ChunkIndex == RHI_INVALID_DESCRIPTOR_INDEX)
+				&& (DSV.ChunkIndex == RHI_INVALID_DESCRIPTOR_INDEX)
+				&& (SRV.ChunkIndex == RHI_INVALID_DESCRIPTOR_INDEX)
+				&& (UAV.ChunkIndex == RHI_INVALID_DESCRIPTOR_INDEX)
+				&& (Sampler.ChunkIndex == RHI_INVALID_DESCRIPTOR_INDEX)) ? TRUE : FALSE);
+		}
+	};
+
+	enum class EDescriptorRetirePoolType : UINT8
+	{
+		DESCRIPTOR_RETIRE_POOL_RTV					= 0,
+		DESCRIPTOR_RETIRE_POOL_DSV					= 1,
+		DESCRIPTOR_RETIRE_POOL_PERSISTENT_SRV_UAV	= 2,
+		DESCRIPTOR_RETIRE_POOL_PERSISTENT_SAMPLER	= 3,
+		DESCRIPTOR_RETIRE_POOL_BINDLESS_SRV			= 4,
+		DESCRIPTOR_RETIRE_POOL_BINDLESS_UAV			= 5,
+		DESCRIPTOR_RETIRE_POOL_COUNT
+	};
+
+	struct FDescriptorRetireEntry
+	{
+		EDescriptorRetirePoolType	Pool				= EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_RTV;
+		FDescriptorSlot				Slot;
+		UINT32						Index				= RHI_INVALID_DESCRIPTOR_INDEX;
+		UINT32						RetireFrameIndex	= 0u;
+	};
+
+	// CPU-only descriptor heap split into fixed-size chunks. RTV, DSV and the persistent
+	// staging descriptors are not shader visible, so growing the pool means adding another heap
+	// instead of moving slots.
+	class FDescriptorChunkPool final
+	{
+	public:
+		BOOL32	Initialize(ID3D12Device* InDevice, D3D12_DESCRIPTOR_HEAP_TYPE InHeapType
+			, UINT32 InChunkSize, UINT32 InInitialChunkNum);
+		BOOL32	Allocate(FDescriptorSlot& OutSlot);
+		void	Free(const FDescriptorSlot& InSlot);
+		PE_NODISCARD D3D12_CPU_DESCRIPTOR_HANDLE	Resolve(const FDescriptorSlot& InSlot) const;
+		void	Reset();
+		PE_NODISCARD UINT32	GetAllocatedNum() const noexcept { return AllocatedNum; }
+		PE_NODISCARD UINT32	GetPeakAllocatedNum() const noexcept { return PeakAllocatedNum; }
+		PE_NODISCARD UINT32	GetFreeNum() const noexcept { return FreeSlots.Num<UINT32>(); }
+		PE_NODISCARD UINT32	GetChunkNum() const noexcept { return Chunks.Num<UINT32>(); }
+		PE_NODISCARD UINT32	GetChunkSize() const noexcept { return ChunkSize; }
+	private:
+		BOOL32	AddChunk();
+	private:
+		ID3D12Device*										Device = nullptr;
+		D3D12_DESCRIPTOR_HEAP_TYPE							HeapType = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+		UINT32												ChunkSize = 0u;
+		UINT32												DescriptorSize = 0u;
+		TArray<Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>>	Chunks;
+		TArray<UINT32>										ChunkCursors;
+		TArray<FDescriptorSlot>								FreeSlots;
+		UINT32												AllocatedNum = 0u;
+		UINT32												PeakAllocatedNum = 0u;
+	};
 
 	/*
 	* Internal D3D12 resource types.
@@ -35,6 +121,7 @@ namespace PigeonEngine
 		UINT8										BindFlags;
 		UINT32										BindlessSRVIndex;
 		UINT32										BindlessUAVIndex;
+		FDescriptorOwner							DescriptorOwner;
 
 		RD3D12Buffer() noexcept
 			: GPUVirtualAddress(0)
@@ -85,6 +172,7 @@ namespace PigeonEngine
 		UINT8										BindFlags;
 		UINT32										BindlessSRVIndex;
 		UINT32										BindlessUAVIndex;
+		FDescriptorOwner							DescriptorOwner;
 
 		RD3D12Texture()
 			: SRVHandle{ 0 }
@@ -123,14 +211,15 @@ namespace PigeonEngine
 		virtual D3D12_RESOURCE_STATES			GetD3D12DefaultState() const noexcept override { return DefaultState; }
 	};
 
-	// A UAV view of one texture subresource. The descriptor lives in the device's persistent
-	// staging region; the command list copies it into the per-set table when the view is bound.
+	// A UAV view of one texture subresource. The descriptor lives in the device's CPU-only
+	// persistent staging pool; the command list copies it into the per-set table when the view
+	// is bound.
 	class RD3D12TextureUAVView final : public IRRHITextureUAVView
 	{
 	public:
 		IRRHITexture*				Texture		= nullptr;
 		D3D12_CPU_DESCRIPTOR_HANDLE	Handle		= {};
-		UINT32						HeapIndex	= 0u;
+		FDescriptorOwner			DescriptorOwner;
 
 		RD3D12TextureUAVView() noexcept
 			: Handle{ 0 }
@@ -171,6 +260,7 @@ namespace PigeonEngine
 	{
 	public:
 		D3D12_CPU_DESCRIPTOR_HANDLE		SamplerHandle;
+		FDescriptorOwner				DescriptorOwner;
 
 		RD3D12Sampler() : SamplerHandle{} {}
 		virtual ~RD3D12Sampler() {}
@@ -289,6 +379,24 @@ namespace PigeonEngine
 		UINT64										TicksPerSecond		= 0u;		// constant per device, latched at creation
 	};
 
+	class RDeviceD3D12;
+
+	/*
+	* The window output of this device. The back buffers and the swap chain stay behind the
+	* output interface, so recording code names neither.
+	*/
+	class RD3D12DeviceOutput final : public IRRHIDeviceOutput
+	{
+	public:
+		explicit RD3D12DeviceOutput(RDeviceD3D12* InDevice) noexcept : Device(InDevice) {}
+	public:
+		virtual IRRHITexture*	GetColorTexture() const noexcept override;
+		virtual BOOL32			IsWindowOutput() const noexcept override { return TRUE; }
+		virtual void			Present() override;
+	private:
+		RDeviceD3D12* Device;
+	};
+
 	class RDeviceD3D12 : public EManagerBase, public IRRHIDevice
 	{
 	public:
@@ -299,13 +407,18 @@ namespace PigeonEngine
 		// IRRHIDevice - Lifecycle
 		virtual BOOL8				Initialize(const RRHIDeviceInitDesc& InDesc) noexcept override;
 		virtual void				Shutdown() noexcept override;
+		virtual BOOL8				IsDeviceLost() const noexcept override { return bDeviceLost.Load(); }
+#if ENGINE_EDITOR_ONLY
+		virtual void				SimulateDeviceLost() noexcept override;
+#endif
+		virtual void				GetDescriptorStats(RRHIDescriptorStats& OutStats) const noexcept override;
 		virtual ERHIBackendType		GetBackendType() const noexcept override { return ERHIBackendType::RHI_BACKEND_D3D12; }
 		virtual BOOL8				SupportsRootConstants() const noexcept override { return TRUE; }
 
 		// IRRHIDevice - Frame fencing
 		virtual void				BeginFrame() noexcept override;
 		virtual void				EndFrame() noexcept override;
-		virtual void				Present(UINT32 InSyncInterval) noexcept override;
+		void				Present(UINT32 InSyncInterval) noexcept;
 		virtual BOOL8				ResizeSwapChain(UINT32 InWidth, UINT32 InHeight) noexcept override;
 		virtual IRRHISwapChain*		CreateSwapChainForWindow(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept override;
 		virtual void				WaitForGPUIdle() noexcept override;
@@ -338,12 +451,14 @@ namespace PigeonEngine
 
 		// IRRHIDevice - Command lists
 		virtual UINT32				GetMaxRecordThreadNum() const noexcept override { return RHI_MAX_RECORD_THREAD_NUM; }
-		virtual IRCommandList*		AcquireCommandList(UINT32 InRecorderIndex) noexcept override;
+		virtual IRCommandList*		AcquireCommandList(ERHIRecordScopeType InScope, UINT32 InScopeIndex = 0u) noexcept override;
 		virtual void				SubmitCommandList(IRCommandList* InCommandList) noexcept override;
 		virtual void				SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept override;
 
 		// IRRHIDevice - Backbuffer access
-		virtual IRRHITexture*		GetCurrentBackBuffer() const noexcept override;
+		IRRHITexture*		GetCurrentBackBuffer() const noexcept;
+		virtual IRRHIDeviceOutput* GetFrameOutput() noexcept override { return &FrameOutput; }
+		virtual UINT64		GetEditorTextureId(IRRHITexture* InTexture) noexcept override;
 		virtual UINT32				GetCurrentFrameIndex() const noexcept override { return CurrentFrameIndex; }
 		virtual UINT32				GetFrameInFlightCount() const noexcept override { return FrameInFlightCount; }
 
@@ -362,14 +477,10 @@ namespace PigeonEngine
 		// queue this reports belongs to the layer, and there is none without it.
 		void										ReportDebugLayerMessages(const EString& InContext);
 		D3D12_CPU_DESCRIPTOR_HANDLE					GetRTVHeapStart() const { return RTVHeap->GetCPUDescriptorHandleForHeapStart(); }
-		D3D12_CPU_DESCRIPTOR_HANDLE					GetDSVHeapStart() const { return DSVHeap->GetCPUDescriptorHandleForHeapStart(); }
 		D3D12_CPU_DESCRIPTOR_HANDLE					GetCBVSRVUAVHeapStart() const { return CBVSRVUAVHeap->GetCPUDescriptorHandleForHeapStart(); }
 		D3D12_GPU_DESCRIPTOR_HANDLE					GetCBVSRVUAVHeapGPUStart() const { return CBVSRVUAVHeap->GetGPUDescriptorHandleForHeapStart(); }
 		D3D12_CPU_DESCRIPTOR_HANDLE					GetSamplerHeapStart() const { return SamplerHeap->GetCPUDescriptorHandleForHeapStart(); }
-		D3D12_CPU_DESCRIPTOR_HANDLE					GetCBVSRVUAVStagingHeapStart() const { return CBVSRVUAVStagingHeap->GetCPUDescriptorHandleForHeapStart(); }
-		D3D12_CPU_DESCRIPTOR_HANDLE					GetSamplerStagingHeapStart() const { return SamplerStagingHeap->GetCPUDescriptorHandleForHeapStart(); }
 		UINT32										GetRTVDescriptorSize() const { return RTVDescriptorSize; }
-		UINT32										GetDSVDescriptorSize() const { return DSVDescriptorSize; }
 		UINT32										GetCBVSRVUAVDescriptorSize() const { return CBVSRVUAVDescriptorSize; }
 		UINT32										GetSamplerDescriptorSize() const { return SamplerDescriptorSize; }
 		UINT32										GetBackBufferCount() const { return BackBufferCount; }
@@ -377,11 +488,17 @@ namespace PigeonEngine
 		ID3D12DescriptorHeap*						GetSamplerHeap() const { return SamplerHeap.Get(); }
 		ID3D12CommandAllocator*						GetCurrentCommandAllocator() const { return CommandAllocators[CurrentFrameIndex][0u].Get(); }
 
-		// Persistent descriptor allocators (non-resetting; resource lifetime).
-		UINT32				AllocatePersistentRTV();
-		UINT32				AllocatePersistentDSV();
-		UINT32				AllocatePersistentSRVUAV();
-		UINT32				AllocatePersistentSampler();
+		// Descriptor lifetime. A resource records every descriptor it takes on its owner, and
+		// the owner is retired as a unit when the resource is destroyed. The physical slot is
+		// reused only after the frame that could still name it retired.
+		BOOL32				AllocateRTVSlot(FDescriptorSlot& OutSlot);
+		BOOL32				AllocateDSVSlot(FDescriptorSlot& OutSlot);
+		BOOL32				AllocatePersistentSRVUAVSlot(FDescriptorSlot& OutSlot);
+		BOOL32				AllocatePersistentSamplerSlot(FDescriptorSlot& OutSlot);
+		void				RetireDescriptorOwner(FDescriptorOwner& InOutOwner);
+		void				RetireDescriptor(EDescriptorRetirePoolType InPool, const FDescriptorSlot& InSlot, UINT32 InIndex);
+		void				ReleaseRetiredDescriptors();
+		void				ReleaseRetiredDescriptor(const FDescriptorRetireEntry& InEntry);
 		UINT32				AllocateUploadMemory(UINT64 InSize, UINT64 InAlignment, void** OutCPUAddress, D3D12_GPU_VIRTUAL_ADDRESS* OutGPUAddress);
 
 		// Per-frame descriptor regions. A resource set - the descriptors one draw binds -
@@ -453,12 +570,20 @@ namespace PigeonEngine
 		// the definition says what that means and what a device that cannot do it reports.
 		BOOL8				CheckShaderModelSupport() noexcept;
 		BOOL8				CreateSwapChain(HWND InWindowHandle);
+		// Resolves the shader-visible heap layout from DescriptorPoolConfig. Called once per
+		// device, before the heaps and the pools are created, so every later allocation reads
+		// one set of numbers rather than deriving the layout again.
+		void				BuildDescriptorLayout() noexcept;
 		BOOL8				CreateDescriptorHeaps();
 		BOOL8				CreateFrameFence();
 		BOOL8				CreateUploadHeap();
 		void				CreateBackBufferViews();
 		void				ReleaseBackBufferViews();
 		void				WaitForFrameFence(UINT32 InFrameIndex);
+		// Device loss detection. MarkDeviceLost runs once and logs the reason;
+		// CheckDeviceLost asks the API whether the device is already gone.
+		void				MarkDeviceLost(const CHAR* InContext, HRESULT InReason) noexcept;
+		void				CheckDeviceLost(const CHAR* InContext) noexcept;
 
 	private:
 		// Core D3D12
@@ -479,55 +604,49 @@ namespace PigeonEngine
 
 		// Back buffers (RD3D12Texture wrappers)
 		TArray<RD3D12Texture*>							BackBuffers;
+		RD3D12DeviceOutput								FrameOutput{ this };
 
-		// CBV_SRV_UAV heap sub-region layout (descriptor count offsets within heap):
-		//   [0, 64)          Null sentinel region. Primed with null SRVs at device creation; slot 0
-		//                    is the value every generated bindless index field defaults to, so a
-		//                    binding that was never published reads a defined zero instead of an
-		//                    uninitialized descriptor.
-		//   [64, 24576)      Bindless SRV pool       (HLSL ResourceDescriptorHeap[idx])
-		//   [24576, 32768)   Bindless UAV pool
-		//   [32768, 65536)   Persistent resource-creation descriptors
-		//   [65536, 196608)  The frame set arenas: the root tables of every resource set a
-		//                    frame binds, one SRV/UAV table pair per set, allocated by the
-		//                    command list. They live above the pools rather than at the bottom
-		//                    of the heap because they are per frame scratch while the pools hold
-		//                    descriptors for a resource's lifetime: growing the arena must not
-		//                    take descriptors away from a resource that already holds one.
-		// Sampler heap layout:
+		// Shader-visible descriptor layout, resolved once from the device's descriptor pool
+		// configuration (see BuildDescriptorLayout).
+		//
+		// The CBV_SRV_UAV heap holds only what a shader addresses by absolute index: the null
+		// sentinel region, the two bindless pools and the per-frame set arenas. Persistent
+		// resource descriptors are not part of it. They live in CPU-only chunk pools and are
+		// copied into a bindless slot or a frame arena table when a draw binds them, so this
+		// heap never has to be sized for the resources a session creates.
+		//
+		//   [0, 64)                        Null sentinel region. Primed with null SRVs at device
+		//                                  creation; slot 0 is the value every generated bindless
+		//                                  index field defaults to, so a binding that was never
+		//                                  published reads a defined zero instead of an
+		//                                  uninitialized descriptor.
+		//   [64, 64 + SRV capacity)        Bindless SRV pool (HLSL ResourceDescriptorHeap[idx])
+		//   [.., .. + UAV capacity)        Bindless UAV pool
+		//   [.., heap size)                The frame set arenas: the root tables of every
+		//                                  resource set a frame binds, one SRV/UAV table pair per
+		//                                  set, allocated by the command list. They live above the
+		//                                  pools rather than at the bottom of the heap because
+		//                                  they are per frame scratch while the pools hold
+		//                                  descriptors for a resource's lifetime: growing the
+		//                                  arena must not take descriptors away from a resource
+		//                                  that already holds one.
+		//
+		// Sampler heap (frame tables only; persistent samplers are CPU-only staging descriptors):
 		//   [0,  8)          Frame 0 sampler table (the renderer wide samplers, s0..s6)
 		//   [16, 24)         Frame 1 sampler table
-		//   [32, 256)        Persistent samplers
-		static constexpr UINT32		CBVSRVUAV_HEAP_SIZE					= 196608u;
-		static constexpr UINT32		SAMPLER_HEAP_SIZE					= 256u;
-		static constexpr UINT32		RTV_HEAP_SIZE						= 64u;
-		static constexpr UINT32		DSV_HEAP_SIZE						= 32u;
+		UINT32											CBVSRVUAVHeapSize = 0u;
+		UINT32											SamplerHeapSize = 0u;
+		UINT32											BindlessSRVBaseIndex = 0u;
+		UINT32											BindlessSRVCapacity = 0u;
+		UINT32											BindlessUAVBaseIndex = 0u;
+		UINT32											BindlessUAVCapacity = 0u;
+		UINT32											SlotSetArenaRegionBase = 0u;
 		// One frame's share of the set arena. Every draw that publishes a parameter set takes an
 		// SRV table and a UAV table here, so the budget is what a frame's draw count times that
 		// width has to fit in: a scene of a few hundred objects needs a few thousand. A frame
-		// that outgrows it wraps and re-hands out the first sets' descriptors, which changes what
-		// the draws already recorded read - the warning it logs is a resource bug, not tuning.
-		static constexpr UINT32		SLOT_TABLE_STRIDE_PER_FRAME			= 4096u;
-		static constexpr UINT32		SLOT_SET_ARENA_REGION_BASE			= 65536u;
-		// The prefix of a frame's slice the arena does not hand out. It is kept as headroom so a
-		// stray index into the arena's first descriptors lands in front of the sets instead of
-		// inside the first one.
-		static constexpr UINT32		SLOT_SET_ARENA_OFFSET				= 64u;
-		static constexpr UINT32		SLOT_SAMPLER_STRIDE_PER_FRAME		= 16u;
-		// The bindless pools take the whole region between the sentinel and the persistent
-		// descriptors. SRV is the larger half because every texture and buffer a material
-		// samples becomes index driven much sooner than a storage resource does: the UAV pool
-		// only holds resources a pass writes, and their count is a small fraction of the
-		// sampled set.
-		static constexpr UINT32		NULL_SENTINEL_CAPACITY				= 64u;
-		static constexpr UINT32		BINDLESS_SRV_BASE_INDEX				= NULL_SENTINEL_CAPACITY;
-		static constexpr UINT32		BINDLESS_SRV_CAPACITY				= 24512u;
-		static constexpr UINT32		BINDLESS_UAV_BASE_INDEX				= 24576u;
-		static constexpr UINT32		BINDLESS_UAV_CAPACITY				= 8192u;
-		static constexpr UINT32		PERSISTENT_DESC_BASE_INDEX			= 32768u;
-		static constexpr UINT32		PERSISTENT_DESC_CAPACITY			= 32768u;
-		static constexpr UINT32		PERSISTENT_SAMPLER_BASE_INDEX		= 32u;
-		static constexpr UINT32		PERSISTENT_SAMPLER_CAPACITY			= 224u;
+		// that outgrows it is refused rather than wrapped, because wrapping re-hands out the
+		// first sets' descriptors and changes what the draws already recorded read.
+		UINT32											SlotTableStridePerFrame = 0u;
 
 		// Frame resources (2 frames in flight)
 		static constexpr UINT32		FRAME_IN_FLIGHT						= 2u;
@@ -536,44 +655,41 @@ namespace PigeonEngine
 		// the engine tail each take an index of their own.
 		static constexpr UINT32		MAX_RECORDERS						= RHI_MAX_RECORD_LIST_NUM;
 
-		// The regions above have to tile the heap exactly: a gap is capacity nobody can use, and
-		// an overlap hands one descriptor to two owners. These assert the tiling, so a later
-		// layout edit cannot silently break it.
-		static_assert((BINDLESS_SRV_BASE_INDEX + BINDLESS_SRV_CAPACITY) == BINDLESS_UAV_BASE_INDEX,
-			"D3D12: the bindless SRV pool must end where the bindless UAV pool begins.");
-		static_assert((BINDLESS_UAV_BASE_INDEX + BINDLESS_UAV_CAPACITY) == PERSISTENT_DESC_BASE_INDEX,
-			"D3D12: the bindless UAV pool must end where the persistent region begins.");
-		static_assert((PERSISTENT_DESC_BASE_INDEX + PERSISTENT_DESC_CAPACITY) == SLOT_SET_ARENA_REGION_BASE,
-			"D3D12: the persistent region must end where the frame set arenas begin.");
-		static_assert((SLOT_SET_ARENA_REGION_BASE + (SLOT_TABLE_STRIDE_PER_FRAME * FRAME_IN_FLIGHT * MAX_RECORDERS)) == CBVSRVUAV_HEAP_SIZE,
-			"D3D12: the frame set arenas must exactly fill the top of the CBV_SRV_UAV heap.");
+		// The parts of the layout that are API shape rather than a budget: the sentinel region
+		// every index field defaults into, the headroom a frame's arena keeps in front of its
+		// first set, and the sampler registers two frame tables occupy.
+		static constexpr UINT32		NULL_SENTINEL_CAPACITY				= 64u;
+		static constexpr UINT32		SLOT_SET_ARENA_OFFSET				= 64u;
+		static constexpr UINT32		SLOT_SAMPLER_STRIDE_PER_FRAME		= 16u;
 
 		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>		RTVHeap;
-		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>		DSVHeap;
 		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>		CBVSRVUAVHeap;
 		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>		SamplerHeap;
-		// Phase 4: CPU-only staging heaps. Persistent descriptors are written
-		// here first (CPU-readable, hence valid as CopyDescriptorsSimple source)
-		// then mirrored into the shader-visible heaps at the same slot index.
-		// Shader-visible heaps remain SHADER_VISIBLE (CPU-write-only), so any
-		// later descriptor copy must source from the staging heap, never from
-		// the shader-visible heap itself.
-		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>		CBVSRVUAVStagingHeap;
-		Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>		SamplerStagingHeap;
 
 		UINT32												RTVDescriptorSize;
-		UINT32												DSVDescriptorSize;
 		UINT32												CBVSRVUAVDescriptorSize;
 		UINT32												SamplerDescriptorSize;
 
-		// Persistent (non-resetting) bump allocators
-		UINT32												RTVDescriptorOffset;
-		UINT32												DSVDescriptorOffset;
-		UINT32												PersistentDescriptorOffset;
-		UINT32												PersistentSamplerOffset;
+		// Descriptor pools. Every pool is CPU-only and grows by adding chunks: RTV/DSV own their
+		// own heaps, and the persistent pools are staging descriptors for resources - their
+		// content is copied into a shader-visible slot when a draw binds them. Everything a
+		// resource takes is retired through DescriptorRetireQueue, so a slot is reused only
+		// after the frame that could still name it retired.
+		FDescriptorChunkPool								RTVPool;
+		FDescriptorChunkPool								DSVPool;
+		FDescriptorChunkPool								PersistentSRVUAVStagingPool;
+		FDescriptorChunkPool								PersistentSamplerStagingPool;
+		TArray<FDescriptorRetireEntry>						DescriptorRetireQueue;
+		RRHIDescriptorPoolInitDesc							DescriptorPoolConfig;
 		// The largest number of descriptors a single frame's set arena handed out. Written by the
 		// render thread, read once at shutdown.
 		UINT32												SlotSetArenaHighWater;
+		// One shot warnings for the fixed budgets. A chunk pool grows instead of running out, so
+		// only the shader-visible pools (bindless and the frame arena) have a budget an 80% mark
+		// means anything for. Reset with the rest of the device state.
+		BOOL32												bWarnedBindlessSRV;
+		BOOL32												bWarnedBindlessUAV;
+		BOOL32												bWarnedSlotSetArena;
 		// Descriptors handed out per (frame, recorder) so far. Reset when the frame slot starts
 		// and advanced by every list that recorder records in the frame, so the stage lists do
 		// not hand out the same arena range.
@@ -641,6 +757,9 @@ namespace PigeonEngine
 
 		// Init state
 		BOOL8												bInitialized;
+		// Set once an unrecoverable device loss was observed. Written from the render thread,
+		// read by the game thread, so a store/load pair rather than a plain bool.
+		TAtomic<BOOL8>										bDeviceLost;
 
 	public:
 		RDeviceD3D12();

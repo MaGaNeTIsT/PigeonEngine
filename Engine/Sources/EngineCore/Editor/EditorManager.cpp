@@ -58,7 +58,6 @@ namespace PigeonEngine
 		ImportManager    = EImportManager::GetManagerSingleton();
 		EditorGlobalPanel = EEditorGlobalPanel::GetManagerSingleton();
 		EditorProfilerPanel = EEditorProfilerPanel::GetManagerSingleton();
-		LogsManager->EditorInit();
 		AssetManager->EditorInit();
 		WorldManager->EditorInit();
 		ImportManager->EditorInit();
@@ -161,7 +160,7 @@ namespace PigeonEngine
 
 		WorldManager->EditorUpdate();
 		AssetManager->EditorUpdate();
-		LogsManager->EditorUpdate();
+		LogsManager->FlushLogs();
 		ImportManager->EditorUpdate();
 		if (EditorGlobalPanel)
 		{

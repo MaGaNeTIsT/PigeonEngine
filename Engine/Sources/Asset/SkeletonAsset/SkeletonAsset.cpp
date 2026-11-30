@@ -2,6 +2,7 @@
 #include <Asset/AssetLoadManager.h>
 #include <RHI/IRRHIDevice.h>
 #include <Main/MainManager.h>
+#include <RenderResourceLifetime.h>
 #include <Config/EngineConfig.h>
 #include <RenderConfig/RenderConfig.h>
 #if ENGINE_EDITOR_ONLY
@@ -413,9 +414,36 @@ namespace PigeonEngine
 		: BoneNum(0u)
 	{
 	}
+	ESkeletonRenderResource::ESkeletonRenderResource(ESkeletonRenderResource&& InOutOther) noexcept
+	{
+		MoveRenderResourcesInternal(InOutOther);
+	}
+	ESkeletonRenderResource& ESkeletonRenderResource::operator=(ESkeletonRenderResource&& InOutOther) noexcept
+	{
+		if ((&InOutOther) != this)
+		{
+			ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
+			MoveRenderResourcesInternal(InOutOther);
+		}
+		return (*this);
+	}
+	void ESkeletonRenderResource::MoveRenderResourcesInternal(ESkeletonRenderResource& InOutOther) noexcept
+	{
+		// The handles are transferred, not shared: emptying the source leaves its destructor
+		// nothing to hand back.
+		BoneNum = InOutOther.BoneNum;
+		InOutOther.BoneNum = 0u;
+		for (UINT32 ResourceIndex = 0u, ResourceNum = ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT; ResourceIndex < ResourceNum; ResourceIndex++)
+		{
+			RenderResource[ResourceIndex] = InOutOther.RenderResource[ResourceIndex];
+			InOutOther.RenderResource[ResourceIndex].Buffer = nullptr;
+		}
+	}
 	ESkeletonRenderResource::~ESkeletonRenderResource()
 	{
-		ReleaseRenderResource();
+		// The proxy that owns this resource is deleted on the render thread, while the device
+		// is still alive, so the bones buffers are handed back here rather than leaked.
+		ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 	}
 	void ESkeletonRenderResource::SetBoneNum(const UINT32 InBoneNum)
 	{
@@ -437,7 +465,7 @@ namespace PigeonEngine
 	{
 		return BoneNum;
 	}
-	const RStructuredBuffer& ESkeletonRenderResource::GetRenderResource(ESkeletonRenderResourceType InType) const
+	const RRHIStructuredBuffer& ESkeletonRenderResource::GetRenderResource(ESkeletonRenderResourceType InType) const
 	{
 		Check(((InType >= ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX) && (InType < ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT)), (ENGINE_ASSET_ERROR));
 		return (RenderResource[InType]);
@@ -464,7 +492,7 @@ namespace PigeonEngine
 			IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 			for (UINT32 i = 0u, n = ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT; i < n; i++)
 			{
-				RenderResource[i].UploadDataViaRHI(RenderDevice, NewMatrices[i], MatrixSize, 0u);
+				RenderResource[i].Upload(RenderDevice, NewMatrices[i], MatrixSize, 0u);
 			}
 			delete[](NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX]);
 			delete[](NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_INVERSE_TRANSPOSE_MATRIX]);
@@ -484,11 +512,12 @@ namespace PigeonEngine
 	}
 	BOOL32 ESkeletonRenderResource::InitRenderResource() noexcept
 	{
-		for (UINT32 i = 0u, n = ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT; i < n; i++)
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		for (UINT32 ResourceIndex = 0u, ResourceNum = ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT; ResourceIndex < ResourceNum; ResourceIndex++)
 		{
-			if (RenderResource[i].IsRenderResourceValid())
+			if (RenderResource[ResourceIndex].IsRenderResourceValid())
 			{
-				RenderResource[i].ReleaseRenderResource();
+				RenderResource[ResourceIndex].ReleaseGPU(RenderDevice);
 			}
 		}
 		if ((BoneNum == 0u) || (BoneNum > RCommonSettings::RENDER_MESH_BONE_NUM_MAX))
@@ -505,7 +534,6 @@ namespace PigeonEngine
 				SkeletonMatrices[j] = Matrix4x4::Identity();
 			}
 		}
-		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		// The element stride together with the structured misc flag is what makes this a
 		// structured resource on either back-end, so both ride in the buffer description
 		// instead of in a back-end specific create call.
@@ -517,7 +545,7 @@ namespace PigeonEngine
 			reinterpret_cast<const UINT8*>(SkeletonMatrices), SkeletonMatrixSize, 0u, 0u);
 		for (UINT32 i = 0u, n = ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT; i < n; i++)
 		{
-			if (!(RenderResource[i].InitFromRHI(RenderDevice, SkeletonBufferDesc, &SkeletonSubresourceData)))
+			if (!(RenderResource[i].Create(RenderDevice, SkeletonBufferDesc, &SkeletonSubresourceData)))
 			{
 #if ENGINE_EDITOR_ONLY
 				EString ErrorInfo("Create skeleton resource bones buffer [num = ");
@@ -532,12 +560,12 @@ namespace PigeonEngine
 		delete[]SkeletonMatrices;
 		return TRUE;
 	}
-	void ESkeletonRenderResource::ReleaseRenderResource() noexcept
+	void ESkeletonRenderResource::ReleaseGPU(IRRHIDevice* InDevice) noexcept
 	{
 		BoneNum = 0u;
-		for (UINT32 i = 0u, n = ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT; i < n; i++)
+		for (UINT32 ResourceIndex = 0u, ResourceNum = ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT; ResourceIndex < ResourceNum; ResourceIndex++)
 		{
-			RenderResource[i].ReleaseRenderResource();
+			RenderResource[ResourceIndex].ReleaseGPU(InDevice);
 		}
 	}
 

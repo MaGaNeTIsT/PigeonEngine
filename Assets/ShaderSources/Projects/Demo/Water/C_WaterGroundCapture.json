@@ -1,0 +1,27 @@
+{
+	"Name": "WaterGroundCapture",
+	"Template": "Projects/Demo/Water/Compute/WaterGroundCapture.hlsl",
+	"ConstantBuffers": [
+		{
+			"Name": "WaterGroundCaptureParams",
+			"Slot": 0,
+			"Fields": [
+				{ "Name": "CaptureProjectionInv", "Format": "float4x4", "Default": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
+				{ "Name": "CaptureCameraY", "Format": "float", "Default": [0.0] },
+				{ "Name": "ReferenceY", "Format": "float", "Default": [0.0] },
+				{ "Name": "GroundDepthMax", "Format": "float", "Default": [2000.0] },
+				{ "Name": "ResolutionX", "Format": "float", "Default": [256.0] },
+				{ "Name": "ResolutionZ", "Format": "float", "Default": [256.0] }
+			]
+		}
+	],
+	"Textures": [
+		{ "Name": "CaptureDepth", "Type": "2D", "Format": "float", "SamplerName": "SamplerPointClamp", "Slot": 0 }
+	],
+	"RWTextures": [
+		{ "Name": "GroundOut", "Type": "2D", "Format": "float", "Slot": 0 }
+	],
+	"Replaces": [
+		{ "Name": "COMPUTE_BODY", "Element": "#include \"Projects/Demo/Water/Compute/WaterGroundCapture.hlsl\"" }
+	]
+}

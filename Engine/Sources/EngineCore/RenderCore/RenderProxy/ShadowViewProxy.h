@@ -93,15 +93,13 @@ namespace PigeonEngine
 	{
 	public:
 		/*
-		* Installs the domain a light built. The anchor and rotation are the light's view position
-		* and orientation, passed separately rather than decomposed from the matrix: the ViewParams
-		* publish needs the world position and the forward axis, and decomposing a matrix to get
-		* them back would lose precision for no reason.
+		* Installs the domain the light built. The description carries the light's view matrix,
+		* its world space frustum, the atlas tile as the viewport and the light's anchor and
+		* orientation as the transform.
 		*/
 		void	SetupShadowView(const EShadowViewKindType InKind, const RBaseSceneProxy* InLightProxy
 			, const UINT32 InShadowSlot, const UINT32 InCascadeIndex, const UINT32 InCascadeCount
-			, const EViewDomainInfo& InDomainInfo
-			, const Vector3& InViewAnchor, const Quaternion& InViewRotation);
+			, const FRenderViewDescription& InDescription);
 		/*
 		* Replaces the domain the light built for this view, without touching the caster list.
 		*
@@ -110,7 +108,7 @@ namespace PigeonEngine
 		* the view's anchor, orientation, or the draw list already collected. SetupShadowView is
 		* the wrong tool for it because it resets exactly that list.
 		*/
-		void	UpdateShadowViewDomain(const EViewDomainInfo& InDomainInfo);
+		void	UpdateShadowViewDomain(const FRenderViewDescription& InDescription);
 		// Renderer owned identity: one view per (light, kind, index) per camera view, so a frame
 		// rebuild can find the proxy it built last frame instead of allocating a new one (and with
 		// it a new ViewParams block) every frame.
@@ -128,10 +126,13 @@ namespace PigeonEngine
 		PE_NODISCARD UINT32					GetShadowSlot() const { return ShadowSlot; }
 		PE_NODISCARD UINT32					GetCascadeIndex() const { return CascadeIndex; }
 		PE_NODISCARD UINT32					GetCascadeCount() const { return CascadeCount; }
-		PE_NODISCARD const EViewDomainInfo&	GetShadowDomainInfo() const { return ShadowDomainInfo; }
-		// Atlas tile this view renders into, as a pixel rectangle. The domain's viewport is set to
-		// the same rectangle, so the two cannot disagree.
-		PE_NODISCARD const EViewport&		GetAtlasTile() const { return ShadowDomainInfo.RenderViewport; }
+		// Atlas tile this view renders into, as a pixel rectangle. The viewport is the same
+		// rectangle, so the two cannot disagree.
+		PE_NODISCARD const EViewport&		GetAtlasTile() const { return GetRenderViewport(); }
+		// The parent atlas the depth pass draws into. The renderer sets it every frame from the
+		// parent's shadow state; the view exposes it as its own depth view data.
+		void	SetDepthTarget(IRRHITexture* InDepthTarget) { ExternalDepthTarget = InDepthTarget; }
+		virtual BOOL32	ResolveExternalViewData(UINT32 InDataKey, IRRHITexture*& OutTexture) const override;
 	private:
 		EShadowViewKindType		Kind			= EShadowViewKindType::SHADOW_VIEW_KIND_DIRECTIONAL_CASCADE;
 		const RBaseSceneProxy*	LightProxy		= nullptr;
@@ -139,7 +140,7 @@ namespace PigeonEngine
 		UINT32					CascadeIndex	= 0u;
 		UINT32					CascadeCount	= 1u;
 		UINT64					ShadowViewKey	= 0ull;
-		EViewDomainInfo			ShadowDomainInfo;
+		IRRHITexture*			ExternalDepthTarget = nullptr;
 		mutable BOOL32			bUsedThisFrame	= FALSE;
 
 		RENDER_PROXY_CLASS_BODY(RShadowViewProxy)

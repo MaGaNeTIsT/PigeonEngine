@@ -3,6 +3,9 @@
 #include <CoreMinimal.h>
 
 #include "Component.h"
+#if ENGINE_EDITOR_ONLY
+#include <Editor/ShaderParameterEditor.h>
+#endif
 
 namespace PigeonEngine
 {
@@ -50,6 +53,9 @@ namespace PigeonEngine
 	public:
 		virtual void GenerateComponentOutline(const PActorComponent* WorldCurrentSelectedComponent);
 		virtual void GenerateComponentDetail();
+		// Sources the details panel draws under "Shader Parameters". The default is empty: a
+		// component that references no shader has nothing to show.
+		virtual void CollectEditorShaderParameters(TArray<FEditorShaderParameterSource>& OutSources) const;
 		virtual void OnSelectedByImGui();
 #endif
 

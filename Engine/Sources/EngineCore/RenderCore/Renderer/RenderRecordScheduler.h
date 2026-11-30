@@ -80,7 +80,7 @@ namespace PigeonEngine
 
 	private:
 		void	WorkerEntry(UINT32 InRecorderIndex);
-		void	RecordOneTask(FPassRecordContext& InOutContext, const FRecordTask& InTask) const;
+		void	RecordOneTask(FPassViewContext& InOutContext, const FRecordTask& InTask) const;
 
 	private:
 		IRRHIDevice*						Device			= nullptr;
@@ -92,6 +92,9 @@ namespace PigeonEngine
 		EEvent								StageDoneEvent{ FALSE };
 		TAtomic<BOOL8>						bStopRequested{ FALSE };
 		const TArray<FRecordTask>*			CurrentTasks	= nullptr;
+		// The GPU event a recorder wraps its share of the stage in. A stage records on several
+		// lists, so each one carries the same stage name and the capture nests the draws under it.
+		const CHAR*							CurrentStageName = nullptr;
 		IRCommandList*						StageLists[RHI_MAX_RECORD_THREAD_NUM] = {};
 		TArray<IRCommandList*>				RecordedLists;
 

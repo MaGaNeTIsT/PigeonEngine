@@ -153,10 +153,10 @@ namespace PigeonEngine
 		return FRenderResourceRef();
 	}
 
-	UINT32 RRenderResourceRegistry::DestroyAllResources()
+	UINT32 RRenderResourceRegistry::DestroyAllResources(IRRHIDevice* InDevice)
 	{
-		// Release and delete through the interface: each concrete resource returns its own
-		// GPU object, so the table never has to know about the device or the back-end. The
+		// Release and delete through the interface: each concrete resource hands its own GPU
+		// objects back through InDevice, so the table never has to know about the back-end. The
 		// table is emptied under its lock and the releases run outside it, because they call
 		// into the device and that must not happen while a producer waits on the lock to
 		// reserve a slot.
@@ -178,7 +178,7 @@ namespace PigeonEngine
 		for (UINT32 ResourceIndex = 0u, ResourceNum = ReleasedResources.Num<UINT32>(); ResourceIndex < ResourceNum; ResourceIndex++)
 		{
 			RRenderResourceInterface* Resource = ReleasedResources[ResourceIndex];
-			Resource->ReleaseRenderResource();
+			Resource->ReleaseGPU(InDevice);
 			delete Resource;
 		}
 		return ReleasedResources.Num<UINT32>();
@@ -225,7 +225,7 @@ namespace PigeonEngine
 
 		// Backstop: whatever the table still holds belongs to an owner that was never torn
 		// down. Its count is the leak report.
-		const UINT32 DestroyedNum = Registry.DestroyAllResources();
+		const UINT32 DestroyedNum = Registry.DestroyAllResources(GetReleaseDevice());
 		CheckShutDownResidue(DestroyedNum);
 	}
 
@@ -256,11 +256,13 @@ namespace PigeonEngine
 		EnqueueCommand([this, InRef]() -> void
 		{
 			// Resolve, release and unregister in one command: the table belongs to whoever
-			// drains the queue, so callers never touch it directly.
+			// drains the queue, so callers never touch it directly. The device is taken here,
+			// on the draining thread, because the owner that queued this may have run after
+			// the engine lifetime window closed.
 			RRenderResourceInterface* Resource = Registry.Resolve(InRef);
 			if (Resource)
 			{
-				Resource->ReleaseRenderResource();
+				Resource->ReleaseGPU(GetReleaseDevice());
 				delete Resource;
 			}
 			Registry.Unregister(InRef);
@@ -395,6 +397,18 @@ namespace PigeonEngine
 				delete Entry.Release;
 			}
 		}
+	}
+
+	IRRHIDevice* RRenderResourceManager::GetReleaseDevice()
+	{
+		// The lifetime window is the release contract: everything inside it may still reach the
+		// device, and everything after it must only drop handles.
+		EMainManager* Manager = EMainManager::GetManagerSingleton();
+		if (Manager->IsEngineLifetimeActive() == 0)
+		{
+			return nullptr;
+		}
+		return Manager->GetRenderDevice();
 	}
 
 	void RRenderResourceManager::CheckEngineLifetime()

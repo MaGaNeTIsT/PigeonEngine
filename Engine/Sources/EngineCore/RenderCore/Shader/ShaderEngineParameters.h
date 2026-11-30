@@ -90,9 +90,9 @@ namespace PigeonEngine
 		BOOL32	EnsureInitialized(IRRHIDevice* InRenderDevice, const EShaderProgram& InProgram);
 		// Releases the gpu buffers and the cpu mirrors and returns the block to its
 		// uninitialized state, so the next EnsureInitialized builds both again from whichever
-		// program is current then. What an owner that can be shut down and started again calls
-		// before the device its buffers were created on goes away.
-		void	ReleaseRenderResources();
+		// program is current then. InDevice is the device the buffers were created on; null
+		// drops the handles instead, for the shutdown path.
+		void	ReleaseRenderResources(IRRHIDevice* InDevice);
 		PE_NODISCARD BOOL32	IsInitialized() const { return bInitialized; }
 		PE_NODISCARD EShaderParameterSet&		GetParameters() { return Parameters; }
 		PE_NODISCARD const EShaderParameterSet&	GetParameters() const { return Parameters; }

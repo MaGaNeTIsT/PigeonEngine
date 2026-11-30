@@ -86,6 +86,10 @@ namespace PigeonEngine
 		// caller.
 		PE_NODISCARD const EShaderInstance* GetMaterialInstance() const;
 		PE_NODISCARD const EShaderInstance* GetComputeMaterialInstance() const;
+		// Assigns the instances the proxy resolves its programs from. The material properties
+		// below are written into the material instance, so the instance is their value source.
+		void SetMaterialInstance(const EShaderInstance* InInstance);
+		void SetComputeMaterialInstance(const EShaderInstance* InInstance);
 	public:
 		void SetProperty(BOOL8 InIsWireframe, FLOAT InLOD, FLOAT InLeafWidth, Color4 InRootColor, Color4 InTipColor, FLOAT InBentBezierT, FLOAT InRoughness, FLOAT InMetallic);
 		void SetLayerTypeData(const EBezierGrassLayerTypeData& InLayerData);
@@ -96,6 +100,13 @@ namespace PigeonEngine
 		BOOL8                               bWireframe = FALSE;
 		EBezierGrassProperty                Property;
 		EBezierGrassLayerTypeData           LayerTypeData;
+		// Material tunables. They are pushed into MaterialAsset when it is assigned, so the
+		// material instance owns the values the shader actually reads.
+		Color4								MaterialRootColor	= Color4(0.2f, 0.4f, 0.1f, 1.f);
+		Color4								MaterialTipColor	= Color4(0.4f, 0.8f, 0.2f, 1.f);
+		FLOAT								MaterialRoughness	= 0.8f;
+		FLOAT								MaterialMetallic	= 0.f;
+		BOOL8								bHasMaterialProperties = FALSE;
 		// Both are non owning: the blade pass instance and the construct pass instance
 		// belong to whoever assigned them, and the render proxy keeps no reference of
 		// its own to them beyond the resolved program.
@@ -132,8 +143,12 @@ namespace PigeonEngine
 	public:
 		virtual void GenerateComponentOutline(const class PActorComponent* WorldCurrentSelectedComponent) override;
 		virtual void GenerateComponentDetail() override;
+		virtual void CollectEditorShaderParameters(TArray<FEditorShaderParameterSource>& OutSources) const override;
 		virtual void OnSelectedByImGui() override;
 #endif
+
+	private:
+		void ApplyMaterialProperties();
 
 	private:
 		friend class RBezierGrassSceneProxy;

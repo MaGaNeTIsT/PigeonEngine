@@ -4,8 +4,6 @@
 #include <Shader/ShaderAssetBinding.h>
 #include <ShaderAsset/ShaderJobBuilder.h>
 #include <Shader/EngineShaderInstanceCache.h>
-#include <RenderDevice/DeviceD3D11.h>
-#include <RenderDevice/D3D11Native.h>
 #include <RHI/IRCommandList.h>
 #include <RHI/IRRHIDevice.h>
 #include <TextureAsset/TextureAsset.h>
@@ -486,7 +484,7 @@ namespace PigeonEngine
 		LayerTypeData = InLayerData;
 		if (LayerTypeBuffer.IsRenderResourceValid())
 		{
-			LayerTypeBuffer.ReleaseRenderResource();
+			LayerTypeBuffer.ReleaseGPU(nullptr);
 		}
 		SetupLayerTypeBuffer();
 	}
@@ -536,8 +534,8 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		VertexBuffer.ReleaseRenderResource();
-		IndexBuffer.ReleaseRenderResource();
+		VertexBuffer.ReleaseGPU(nullptr);
+		IndexBuffer.ReleaseGPU(nullptr);
 
 		const UINT32 NumLODs = BodyParts.Num();
 		PE_CHECK((ENGINE_RENDER_CORE_ERROR), ("BodyParts must not be empty"), (NumLODs > 0));
@@ -830,7 +828,7 @@ namespace PigeonEngine
 #endif
 		{
 			RDeviceD3D11* RenderDevice = RDeviceD3D11::GetDeviceSingleton();
-			const RIndexBufferResource& IndexRenderResource	= IndexBuffer;
+			const RRHIIndexBuffer& IndexRenderResource	= IndexBuffer;
 			if (IndexRenderResource.IsRenderResourceValid())
 			{
 				RFormatType IndexFormat = IndexRenderResource.UseShort ? RFormatType::FORMAT_R16_UINT : RFormatType::FORMAT_R32_UINT;
@@ -838,7 +836,7 @@ namespace PigeonEngine
 			}
 
 			{
-				const RVertexBufferResource& VertexRenderResource = VertexBuffer;
+				const RRHIVertexBuffer& VertexRenderResource = VertexBuffer;
 				if (VertexRenderResource.IsRenderResourceValid())
 				{
 					RenderDevice->SetVertexBuffer(VertexRenderResource.Buffer, VertexRenderResource.Stride, 0, 0);
@@ -863,10 +861,10 @@ namespace PigeonEngine
 		IRCommandList* CmdList = EMainManager::GetManagerSingleton()->GetActiveCommandList();
 		if (!CmdList) { return; }
 		// The instance block keeps the engine wide convention of living at root 1.
-		const RBufferResource& ConstantBuffer = CBufferParameter.GetBuffer();
+		const RRHIBufferResource& ConstantBuffer = CBufferParameter.GetBuffer();
 		if (ConstantBuffer.IsRenderResourceValid())
 		{
-			IRRHIBuffer* CBPtr = const_cast<RBufferResource&>(ConstantBuffer).GetResolvedRHIBuffer();
+			IRRHIBuffer* CBPtr = const_cast<RRHIBufferResource&>(ConstantBuffer).Buffer;
 			CmdList->SetGraphicsRootConstantBuffer(1u, CBPtr);
 		}
 	}
@@ -945,7 +943,7 @@ namespace PigeonEngine
 		}
 		if (ComputeConstantBuffer.IsRenderResourceValid())
 		{
-			ComputeConstantBuffer.ReleaseRenderResource();
+			ComputeConstantBuffer.ReleaseGPU(nullptr);
 		}
 
 		struct BezierGrassConstructParams
@@ -1148,7 +1146,7 @@ namespace PigeonEngine
 			return;
 		}
 #if ENGINE_EDITOR_ONLY
-		const RIndexBufferResource& IndexRenderResource = IndexBuffer;
+		const RRHIIndexBuffer& IndexRenderResource = IndexBuffer;
 		if (IndexRenderResource.IsRenderResourceValid())
 #endif
 		{

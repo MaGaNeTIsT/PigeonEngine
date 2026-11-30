@@ -5,6 +5,7 @@
 #include <RHI/IRRHIResource.h>
 #include <RHI/RHITypes.h>
 #include <Renderer/RenderFilter.h>
+#include <Renderer/ViewData/ViewDataTable.h>
 
 namespace PigeonEngine
 {
@@ -65,7 +66,6 @@ namespace PigeonEngine
 	{
 		UINT64			ResolvedFrame	= 0ull;
 		RViewProxy*		View			= nullptr;
-		EViewKindType	ViewKind		= EViewKindType::VIEW_KIND_CAMERA;
 	};
 
 	/*
@@ -97,6 +97,10 @@ namespace PigeonEngine
 		UINT32						SlotIndex					= 0u;
 		const FRenderPassDesc*		PassDesc					= nullptr;
 		EName						PassName;
+		// The view's face selection this pass data was built for. Part of the cache identity:
+		// the same pass over the same primitive can run once with front faces culled and once
+		// with back faces culled, and the two pipeline states are not interchangeable.
+		EViewCullModeType			CullMode					= EViewCullModeType::VIEW_CULL_MODE_DEFAULT;
 		const EShaderProgram*		Program						= nullptr;
 		IRRHIPipelineState*			PipelineState				= nullptr;
 		// The instance actually bound, which is the base instance for a primary pass and the
@@ -175,7 +179,7 @@ namespace PigeonEngine
 		FFrameRenderData& operator=(const FFrameRenderData&) = delete;
 
 	public:
-		void	BeginFrame(UINT64 InFrameIndex);
+		void	BeginFrame(UINT64 InFrameIndex, FLOAT InDeltaTime);
 		// Ends the Prepare phase. Every Ensure* from here to EndFrame asserts, which is what
 		// makes a worker's accidental publish fail at its call site.
 		void	EndPrepare();
@@ -185,15 +189,23 @@ namespace PigeonEngine
 		void	EndFrame();
 
 		PE_NODISCARD UINT64	GetFrameIndex() const { return FrameIndex; }
+		PE_NODISCARD FLOAT	GetFrameDeltaTime() const { return FrameDeltaTime; }
 		PE_NODISCARD BOOL32	IsPreparing() const { return bPreparing; }
+		// The frame scoped data table. A world level pass publishes its dependencies here; a
+		// view pass reads them through FPassViewContext::FrameSceneData.
+		PE_NODISCARD FRenderDataTable&			GetFrameDataTable() { return FrameDataTable; }
+		PE_NODISCARD const FRenderDataTable&	GetFrameDataTable() const { return FrameDataTable; }
 
 	public:
 		PE_NODISCARD FViewRenderData*			EnsureView(RViewProxy& InView);
 		PE_NODISCARD FPrimitiveRenderData*		EnsurePrimitive(RPrimitiveSceneProxy& InPrimitive);
 		// InViewShaderInstanceOverride is the view's selection for the whole item, or null
-		// when the primitive's own per slot report is authoritative.
+		// when the primitive's own per slot report is authoritative. InViewCullMode is the
+		// view's face selection: it is part of the pass data identity because two views can run
+		// the same pass over one primitive with different culling, and both variants have to
+		// coexist in the same frame.
 		PE_NODISCARD FPrimitivePassData*		EnsurePrimitivePass(RPrimitiveSceneProxy& InPrimitive, const FRenderPassDesc& InPassDesc
-			, const EShaderInstance* InViewShaderInstanceOverride, UINT32 InSlotIndex);
+			, const EShaderInstance* InViewShaderInstanceOverride, UINT32 InSlotIndex, EViewCullModeType InViewCullMode);
 		PE_NODISCARD FShaderInstanceRenderData*	EnsureShaderInstance(const EShaderInstance& InShaderInstance, const EShaderProgram& InProgram);
 		PE_NODISCARD FBindingSet*				EnsureBindingSet(const FPrimitivePassData& InPrimitivePassData, const FViewRenderData& InViewData);
 
@@ -201,6 +213,11 @@ namespace PigeonEngine
 		// The device the published buffers were created on. Set once when the renderer starts.
 		void					SetRenderDevice(IRRHIDevice* InRenderDevice) { RenderDevice = InRenderDevice; }
 		PE_NODISCARD IRRHIDevice*	GetRenderDevice() const { return RenderDevice; }
+
+		// The frame's requested views, by request key. The renderer owns the table; the frame
+		// data only exposes it so a pass can read the image a request produced.
+		void					SetViewRequests(const TMap<UINT64, RViewProxy*>* InRequests) { ViewRequests = InRequests; }
+		PE_NODISCARD RViewProxy*	FindViewRequest(UINT64 InKey) const;
 
 	private:
 		PE_NODISCARD FShaderInstanceRenderData*	FindShaderInstance(const FShaderInstanceKey& InKey) const;
@@ -212,8 +229,11 @@ namespace PigeonEngine
 		// count, which would make a two frame old stamp equal the current one; the publish
 		// idempotence needs a value that never repeats.
 		UINT64				FrameCounter	= 0ull;
+		FLOAT				FrameDeltaTime	= 0.f;
 		BOOL32				bPreparing		= FALSE;
 		IRRHIDevice*		RenderDevice	= nullptr;
+		FRenderDataTable	FrameDataTable;
+		const TMap<UINT64, RViewProxy*>*	ViewRequests	= nullptr;
 		TMap<ObjectIdentityType, TUniquePtr<FViewRenderData>>		Views;
 		TMap<ObjectIdentityType, TUniquePtr<FPrimitiveRenderData>>	Primitives;
 		TMap<FShaderInstanceKey, TUniquePtr<FShaderInstanceRenderData>>	ShaderInstances;

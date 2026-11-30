@@ -2,7 +2,7 @@
 
 #include <CoreMinimal.h>
 #include <RenderCommon.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <EngineCommon.h>
 #include <BaseAsset.h>
 #include <AssetLoadManager.h>
@@ -129,13 +129,13 @@ namespace PigeonEngine
 	public:
 		// Render thread only: the proxy this asset's cold data was turned into, or null while
 		// the creation command is still queued.
-		PE_NODISCARD const RTexture2DResource*	GetRenderResource() const
+		PE_NODISCARD const RRHITexture2D*	GetRenderResource() const
 		{
-			return static_cast<const RTexture2DResource*>(RenderBinding.Resolve());
+			return static_cast<const RRHITexture2D*>(RenderBinding.Resolve());
 		}
 		PE_NODISCARD BOOL32	IsRenderResourceValid() const
 		{
-			const RTexture2DResource* Resource = GetRenderResource();
+			const RRHITexture2D* Resource = GetRenderResource();
 			return ((!!Resource) && (Resource->IsRenderResourceValid()));
 		}
 		virtual void	UninitResource() override
@@ -144,7 +144,7 @@ namespace PigeonEngine
 			RenderBinding.Release();
 		}
 	protected:
-		RTexture2DResource*	CreateTextureResource(ETexture2D* InResource);
+		RRHITexture2D*	CreateTextureResource(ETexture2D* InResource);
 	private:
 		// The single connection between this asset and its render side proxy.
 		RAssetRenderBinding	RenderBinding;
@@ -172,13 +172,13 @@ namespace PigeonEngine
 	public:
 		// Render thread only: the proxy this asset's cold data was turned into, or null while
 		// the creation command is still queued.
-		PE_NODISCARD const RTextureCubeResource*	GetRenderResource() const
+		PE_NODISCARD const RRHITextureCube*	GetRenderResource() const
 		{
-			return static_cast<const RTextureCubeResource*>(RenderBinding.Resolve());
+			return static_cast<const RRHITextureCube*>(RenderBinding.Resolve());
 		}
 		PE_NODISCARD BOOL32	IsRenderResourceValid() const
 		{
-			const RTextureCubeResource* Resource = GetRenderResource();
+			const RRHITextureCube* Resource = GetRenderResource();
 			return ((!!Resource) && (Resource->IsRenderResourceValid()));
 		}
 		virtual void	UninitResource() override
@@ -187,7 +187,7 @@ namespace PigeonEngine
 			RenderBinding.Release();
 		}
 	protected:
-		RTextureCubeResource* CreateTextureResource(ETextureCube* InResource);
+		RRHITextureCube* CreateTextureResource(ETextureCube* InResource);
 	private:
 		// The single connection between this asset and its render side proxy.
 		RAssetRenderBinding	RenderBinding;

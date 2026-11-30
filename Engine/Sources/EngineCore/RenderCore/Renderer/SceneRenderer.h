@@ -2,7 +2,7 @@
 
 #include <CoreMinimal.h>
 #include "RenderScene.h"
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <RHI/IRRHIDevice.h>
 #include <Pipeline/RPipelineStateCache.h>
 #include <Shader/ShaderEngineParameters.h>
@@ -12,6 +12,7 @@
 #include <Renderer/RenderData.h>
 #include <Renderer/RenderPass.h>
 #include <Renderer/RenderRecordScheduler.h>
+#include <Renderer/ViewRequest.h>
 
 namespace PigeonEngine
 {
@@ -19,14 +20,24 @@ namespace PigeonEngine
 	class EShaderProgram;
 	class EShaderInstance;
 	class RViewProxy;
-	class RViewPrimitiveList;
-	struct RViewPrimitiveBounds;
+	class RBaseSceneProxy;
+	class RViewWorkList;
+	struct RViewWorkBounds;
 	class RLocalLightSceneProxy;
+	class RSkyLightSceneProxy;
 	class RViewShadowState;
 	class IRCommandList;
-	class FBasePass;
-	class FShadowPass;
+	class FItemPass;
 	class FWaterSurfacePass;
+	class FWaterGroundCapturePass;
+	class FWaterSimulationPass;
+	class FDirectionalShadowMaskPass;
+	class FLightingPass;
+	class FForwardPass;
+	class FSceneColorCopyPass;
+	class FDisplayCopyPass;
+	class FDepthLinearPass;
+	class FFinalOutputPass;
 
 	/*
 	* Where a renderer's final image goes.
@@ -45,16 +56,12 @@ namespace PigeonEngine
 
 	struct FRendererOutputDescription
 	{
-		RRendererOutputType	Type			= RRendererOutputType::RENDERER_OUTPUT_WINDOW;
-		// Offscreen only. FORMAT_UNKNOWN takes the format the final output pass row declares,
-		// so a pipeline change to that row reaches the target instead of drifting from it.
-		RFormatType			OffscreenFormat	= RFormatType::FORMAT_UNKNOWN;
+		RRendererOutputType	Type = RRendererOutputType::RENDERER_OUTPUT_WINDOW;
 	};
 
 	class RSceneRenderer : public EManagerBase
 	{
 	public:
-		using RViewSceneTextureType		= TMap<ObjectIdentityType, RSceneTextures*>;
 		/*
 		* Where a light's shadow views landed in one view's slot table.
 		*
@@ -76,29 +83,6 @@ namespace PigeonEngine
 		// allocate independently, and their local light candidates are ranked by their own screen
 		// coverage. The table is what the light list is encoded from, per view.
 		using RViewShadowAddressMapType		= TMap<ObjectIdentityType, RShadowLightAddressMapType>;
-		/*
-		* One view's pair of light list buffers.
-		*
-		* Every main view owns a pair, because the shadow address a light element carries is an
-		* index into that view's slot table: the same light sits at different slots in two views,
-		* so the two views cannot share the bytes. It has to be a buffer per view rather than one
-		* buffer rewritten between views, because the device records an upload into its own upload
-		* command list and executes all of it before the frame's list - two uploads into one buffer
-		* would leave only the last one visible to every view.
-		*
-		* A pair is a few kilobytes, sized once at the maximum, and only the used prefix is written.
-		* Sizing to fit each frame would mean recreating the resource, and with it the shader
-		* resource view that was built at creation, every time a light was added or removed.
-		*/
-		struct RViewLightBuffers
-		{
-			// Builds both buffers at their maximum capacity. Idempotent: a second call after the
-			// device is up is what a device reset needs, and it is a no-op otherwise.
-			void	EnsureBuffers(IRRHIDevice* InRenderDevice);
-			RStructuredBuffer	DirectionalLightBuffer;
-			RStructuredBuffer	LocalLightBuffer;
-		};
-		using RViewLightBuffersMapType		= TMap<ObjectIdentityType, RViewLightBuffers*>;
 	public:
 		/*
 		* The cpu staging the two light lists are filled from, and the counts that go with them.
@@ -115,11 +99,12 @@ namespace PigeonEngine
 			// Reserves both staging arrays at their maximum capacity. Idempotent.
 			void	ReserveStaging();
 			// Encodes every staged element's shadow address from InShadowAddresses, writes the used
-			// prefix into the given view's buffers and uploads. An empty table encodes every light
-			// as "casts no shadow", which is what a view whose shadow data is not usable receives:
-			// the receiver then skips the shadow term without needing a per view shader flag.
-			void	UploadForView(IRRHIDevice* InRenderDevice, RViewLightBuffers& InOutBuffers
-				, const RShadowLightAddressMapType& InShadowAddresses);
+			// prefix into the view's light list buffers and uploads. An empty table encodes every
+			// light as "casts no shadow", which is what a view whose shadow data is not usable
+			// receives: the receiver then skips the shadow term without a per view shader flag.
+			// The buffers are the view's own data entries; the renderer owns their contents.
+			void	UploadForView(IRRHIDevice* InRenderDevice, RRHIStructuredBuffer& InOutDirectionalBuffer
+				, RRHIStructuredBuffer& InOutLocalBuffer, const RShadowLightAddressMapType& InShadowAddresses);
 		public:
 			TArray<EDirectionalLightsGPU>	DirectionalLightStaging;
 			TArray<ELocalLightsGPU>			LocalLightStaging;
@@ -142,7 +127,18 @@ namespace PigeonEngine
 		RScene*			GetRenderScene();
 		void			InitNewFrame();
 		void			Render();
-		void			ResizeRenderTargets(UINT32 InWidth, UINT32 InHeight);
+		/*
+		* Render thread: asks the frame to run a view. A request submitted before the frame's
+		* view build is served by that frame; one submitted later, from a stage body, is served
+		* by the next. The same key reuses the same view and its targets until it is released.
+		*/
+		void			SubmitViewRequest(const FViewRequest& InRequest);
+		void			ReleaseViewRequest(UINT64 InKey);
+		// The single live-device target rebuild entry: a window resize, a render scale change
+		// and a swap chain format change all arrive here. Targets that survive keep their
+		// descriptor slots through the descriptor pool; the device resource behind them is
+		// replaced and the old one retires on the frame boundary.
+		void			RebuildTargets(UINT32 InWidth, UINT32 InHeight);
 		/*
 		* Selects where the frame's final copy lands. The renderer owns an offscreen target:
 		* it is built from the output view's viewport on the render thread and rebuilt when
@@ -156,6 +152,12 @@ namespace PigeonEngine
 		* how to turn it into its own handle. A caller on another thread reads a cached handle.
 		*/
 		PE_NODISCARD IRRHITexture*	GetOutputColorTexture();
+		/*
+		* The device output sink for a view, or null when that view does not own it. A view data
+		* provider asks this while the frame's data is built; the window back buffer and the
+		* renderer's offscreen target are the two answers.
+		*/
+		PE_NODISCARD IRRHITexture*	ResolveDeviceOutputTarget(RViewProxy& InView);
 		/*
 		* Render thread: a new asset object was published for InShaderName, so everything derived
 		* from the previous one is stale. Called from a command the load thread recorded right after
@@ -172,8 +174,8 @@ namespace PigeonEngine
 		// own: the cache is what pairs a program's reflection generated root signature with
 		// the pipeline state, and a pipeline created outside it would carry the wrong roots.
 		PE_NODISCARD RPipelineStateCache&	GetPipelineStateCache() { return PipelineStateCache; }
-		// The view the frame is currently recording. ViewParams belongs to the view, not to
-		// the primitive, so a primitive draw publishes and binds it through this handle.
+		// The view the frame is currently recording, read by a proxy that publishes a value
+		// derived from it. Null outside a view's tail.
 		PE_NODISCARD RViewProxy*			GetCurrentViewProxy() const { return CurrentViewProxy; }
 		// The frame's publish registry. Passes and proxies ask it for the data they consume;
 		// only the Prepare phase may resolve or upload through it.
@@ -194,6 +196,27 @@ namespace PigeonEngine
 		// state on purpose: switching a signature voids every root binding, so a pass that bound
 		// its blocks before its state would lose them.
 		void	BindEngineParameters(IRCommandList* InCommandList, const EShaderProgram& InProgram, const RViewProxy* InView = nullptr);
+		/*
+		* The binding sequence every full screen engine pass shares: state, shared blocks, the
+		* pass's own blocks, the full screen geometry, the pass's resources and one draw.
+		*
+		* The state goes first because it carries the signature the program's reflection
+		* generated, and switching a signature voids every root binding made before it.
+		* InBindExtra is where a pass binds what only it has (the shadow mask size, the indirect
+		* lighting pair); it runs after the shared blocks and before the geometry.
+		*/
+		void	DrawFullScreen(IRCommandList* InCommandList, const EShaderProgram& InProgram
+			, IRRHIPipelineState* InPipelineState, const RViewProxy* InView
+			, const TFunction<void(IRCommandList*, const EShaderProgram&)>& InBindExtra
+			, const EShaderParameterSet& InParameters, const EName& InBindingScope);
+		// The compute counterpart: resolves the program's state from the cache, binds the
+		// shared blocks, the caller's extra block and its resources, then dispatches. FALSE
+		// when the state or the bindings are missing, so the caller can report the skip.
+		BOOL32	DispatchCompute(IRCommandList* InCommandList, const EShaderProgram& InProgram
+			, const EShaderParameterSet& InParameters, UINT32 InDispatchX, UINT32 InDispatchY, UINT32 InDispatchZ
+			, const EName& InBindingScope
+			, const TFunction<void(IRCommandList*, const EShaderProgram&)>& InBindExtra
+				= TFunction<void(IRCommandList*, const EShaderProgram&)>());
 		// Adds the per view shading resources a forward material program declares - the two light
 		// lists, the environment irradiance, the split sum pair and the water refraction copy - to
 		// InOutOverrides. The caller binds them with the material's own set in one call, so the
@@ -201,71 +224,90 @@ namespace PigeonEngine
 		// outputs and these together. The deferred lighting pass publishes the same values for its
 		// own program; a forward pass that shades has its own binding plan slots and has to bind
 		// them again. The water surface pass is the caller.
-		void	AddWaterLightingParameters(EShaderParameterSet& InOutOverrides, const RViewProxy* InView);
+		void	AddWaterLightingParameters(EShaderParameterSet& InOutOverrides, RViewProxy* InView);
 		// Binds the renderer's indirect lighting block for a forward program. Separate from the
 		// resource set above because the block is a constant buffer, not a table entry.
 		void	BindWaterIndirectLightingParameters(IRCommandList* InCommandList, const EShaderProgram& InProgram);
 	protected:
-		// Builds the pass instances for this frame: one per (item pass, view). ShadowPass and
-		// BasePass are the two item passes; every later pass keeps the same shape.
+		// Builds the pass instances for this frame: one per (item pass, view). The base, depth
+		// and translucent passes share one implementation; what a view runs is its pass mask.
 		void			BuildPassInstances(TArray<FPassViewInstance>& OutInstances);
 		// Prepare: select each instance's items and publish the data they consume.
 		void			PreparePassInstances(TArray<FPassViewInstance>& InOutInstances);
+		// Prepare: the world level passes this frame runs. They are built after the view pass
+		// sets so a frame read from a view pass can pull a producer in.
+		void			BuildFramePassInstances(TArray<FFramePassInstance>& OutInstances);
+		// Prepare: ensure the frame data table and run every frame pass's PrepareFrame.
+		void			PrepareFramePasses(TArray<FFramePassInstance>& InOutInstances);
+		// The pass objects that run on the world level path.
+		void			CollectFramePassObjects(TArray<const FRenderPass*>& OutPasses) const;
+		PE_NODISCARD FFramePassInstance*	FindFramePassInstance(const FRenderPass* InPass);
 		// Prepare: turn the instances of one stage into record tasks.
 		void			BuildStageTasks(const TArray<FPassViewInstance>& InInstances, ERenderPassStageType InStage
 			, TArray<FRecordTask>& OutTasks) const;
 		// Record: the stage sync list. It owns transitions, clears, the frame's GPU profiler
 		// bracket on the first stage, and the engine's per frame GPU setup on the same list.
 		void			RecordStageSync(ERenderPassStageType InStage, IRCommandList* InCommandList);
-		// Record: binds one item pass instance's targets and viewport.
-		void			BeginItemPass(FPassRecordContext& InContext) const;
-		void			EndItemPass(FPassRecordContext& InContext) const;
-		// Record: replays a range of prepared items.
-		void			RecordItemRange(FPassRecordContext& InContext, const TArray<FPassItem>& InItems, UINT32 InBegin, UINT32 InEnd) const;
-		// Record: the per view shading tail that runs after every item pass: sky, shadow mask,
-		// lighting and forward, with each main view's viewport. A renderer that owns only an
-		// offscreen view (the asset preview) records this and its own display copy, instead of
-		// the window passes below.
+		// Record: the per view shading tail that runs after every item pass, in pass order:
+		// sky, shadow mask, lighting, forward, the scene colour copy and the translucent pass.
+		// A renderer that owns only an offscreen view (the asset preview) records this and its
+		// own display copy, instead of the window passes below.
 		void			RecordViewTailPasses(IRCommandList* InCommandList);
 		// Record: the window's engine driven tail - the per view shading above, then the final
 		// output blit into the back buffer and the editor overlay.
 		void			RecordTailPasses(IRCommandList* InCommandList);
+		// The image a capture view hands to its consumer, by the role priority the editor
+		// displays: display colour, scene colour, colour copy, depth. Null when the view
+		// produced none.
+		PE_NODISCARD IRRHITexture*	ResolveCaptureOutputTexture(RViewProxy& InView);
 		void			InitViews();
-		// Builds the pipeline states of the passes the renderer drives itself (lighting and the
-		// final blit). It is called once per frame and returns as soon as every state exists: a
-		// pass program only has device objects after the render thread has run the creation
-		// commands its asset load queued, and the first call happens before that thread exists,
-		// so a one shot build would latch those passes as permanently unbuildable.
-		void			EnsureEnginePassPipelineStates();
+		/*
+		* The parent view's shadow pass, in the scheduler model: it enumerates the child shadow
+		* views, states each one's depth instance and hands them to the SHADOW stage. The
+		* scheduler records the items in parallel; each child draws into its parent atlas tile,
+		* which it exposes as its own external depth data.
+		*/
+		void			BuildShadowInstances(RViewProxy& InParentView, TArray<FPassViewInstance>& OutInstances);
+		// Every view the frame renders: the scene's component driven views and the ones a
+		// request asked for. The renderer owns the latter, so they are not part of the scene's
+		// view list.
+		void			CollectRenderViews(TArray<RViewProxy*>& OutViews) const;
+		// Collects this frame's view requests: the pending ones submitted from a stage body,
+		// then the ones the pass objects declare, and applies them to the view list.
+		void			CollectViewRequests();
+		void			ApplyViewRequests(const TArray<FViewRequest>& InRequests);
+		void			ReleaseViewRequests();
+		// The pipeline state a full screen pass runs with: its row's fixed function state and
+		// the program that row names. The cache creates one per desc, so two rows that describe
+		// the same state share it, and a shader reload is covered by the cache's invalidation.
+		PE_NODISCARD IRRHIPipelineState*	ResolveEnginePassPipelineState(const FRenderPass& InPass, const EShaderProgram& InProgram);
 		// The offscreen colour target, built to the output view's viewport. Null while the
 		// renderer is a window renderer or while the output view has no size yet.
 		PE_NODISCARD IRRHITexture*	ResolveOffscreenOutputTarget();
-		void			FinalOutputPass();
 #if ENGINE_EDITOR_ONLY
 		void			ImGuiPass();
 #endif
 	protected:
-		void			RenderLighting(const RViewProxy* InViewProxy, RSceneTextures* InSceneTextures);
-		void			RenderSky(const RViewProxy* InViewProxy);
-		void			RenderForward(const RViewProxy* InViewProxy, RSceneTextures* InSceneTextures);
-		void			RenderWaterSimulation(IRCommandList* InCommandList);
-		void			RenderWaterSurface(IRCommandList* InCommandList, RViewProxy* InViewProxy, RSceneTextures* InSceneTextures);
 		/*
-		* Resolves every directional light's cascade shadow into the view's mask target, before the
-		* lighting pass that samples it. Every main view has its own state, its own atlas and its own
-		* mask, so the pass runs once per view and never reads another view's data.
-		*
-		* It is skipped for a view whose shadow data is not usable this frame. That view's light list
-		* is then encoded with no shadow addresses, so its lighting skips the shadow term entirely
-		* rather than reading a mask that was never written.
-		*
-		* The mask is cleared to one, so a channel no light claims reads as "fully lit" rather than
-		* as a shadow, and the target is left in a shader readable state for the lighting pass.
+		* The engine driven tail passes. Each is called from exactly one pass object's Dispatch,
+		* which owns the decision to run it; the body sits here because it binds state this
+		* renderer owns (programs, pipeline states, blocks, the shadow and IBL resources). What
+		* differs between them is their targets, their bindings and whether they draw one full
+		* screen triangle or a range of items.
 		*/
-		void			RenderDirectionalShadowMask(const RViewProxy* InViewProxy, RSceneTextures* InSceneTextures);
+		void			RecordDirectionalShadowMaskPass(FPassViewContext& InContext);
+		void			RecordLightingPass(FPassViewContext& InContext);
+		void			RecordForwardPass(FPassViewContext& InContext);
+		void			RecordSceneColorCopyPass(FPassViewContext& InContext);
+		void			RecordDisplayCopyPass(FPassViewContext& InContext);
+		void			RecordDepthLinearPass(FPassViewContext& InContext);
+		void			RecordFinalOutputPass(FPassViewContext& InContext);
+		// The body the display copy and the final output share: one full screen triangle that
+		// reads the view's scene colour and writes the display referred result into InTarget.
+		void			RecordDisplayCopy(FPassViewContext& InContext, const FRenderPass& InPass, IRRHITexture* InTarget, const CHAR* InPassName);
 		/*
 		* Whether this view has a directional shadow mask the lighting pass may trust. It is what
-		* RenderDirectionalShadowMask gates on and what decides whether the view's light list carries
+		* the shadow mask pass gates on and what decides whether the view's light list carries
 		* shadow addresses at all, so a view that cannot produce a mask is shaded unshadowed instead
 		* of reading a target that was never written.
 		*/
@@ -278,8 +320,6 @@ namespace PigeonEngine
 		* not a rewrite between views.
 		*/
 		void			UploadLightListsForViews();
-		// The buffer pair of a view, created on first use. Ownership stays with the renderer.
-		RViewLightBuffers*	EnsureViewLightBuffers(const ObjectIdentityType InViewIdentity);
 	protected:
 		// Puts a texture into a state a pixel shader may sample, unless it already is in one.
 		// A resource a previous pass wrote as a render target has to be transitioned before a
@@ -302,8 +342,7 @@ namespace PigeonEngine
 		* the shading side indexes. Nothing here knows a light type - the requests do, through the
 		* kind they carry.
 		*/
-		void			InitShadowViews(RViewProxy* InViewProxy);
-		/*
+		void			InitShadowViews(RViewProxy* InViewProxy);		/*
 		* The local lights that may keep a shadow this frame, ranked by how much of the view they
 		* cover. A light that is outside the main camera, casts no shadow, or is of a type without a
 		* shadow projection is not a candidate at all, and no tile or slot is spent on it. The two
@@ -321,8 +360,37 @@ namespace PigeonEngine
 		void			PruneViewShadowStates();
 		// Releases every atlas and slot buffer. Called on shutdown, before the device goes.
 		void			ReleaseViewShadowStates();
-		void			ProcessOcclusionCull(RViewProxy* InViewProxy);
-		void			InitRenderPasses(RViewProxy* InViewProxy);
+		// Rebuilds one view's data table from the data its passes read or write, and creates
+		// whatever is missing. Idempotent: the per frame path calls it once per view.
+		void			EnsureViewData(RViewProxy& InView);
+		// The same for a size the view has not published yet, which is what a resize needs: the
+		// viewport still holds the old size while the swap chain already has the new one.
+		void			EnsureViewData(RViewProxy& InView, const Vector2Int& InViewSize);
+		// The same for an already resolved pass set.
+		void			EnsureViewDataForPasses(RViewProxy& InView, const TArray<const FRenderPass*>& InPasses
+			, const Vector2Int& InViewSize);
+		/*
+		* The passes this view runs, in execution order, after the dependency closure: a read
+		* that no enabled pass writes is produced by the dependency pass that declares the
+		* write, and that producer joins the set. The order is (stage, order), which is also
+		* the tail order the passes are recorded in.
+		*/
+		void			BuildViewPassSet(const RViewProxy& InView, TArray<const FRenderPass*>& OutPasses) const;
+		// Every pass object the renderer owns. The per view set and the resolver both read
+		// this one list.
+		void			CollectPassObjects(TArray<const FRenderPass*>& OutPasses) const;
+		// The dependency pass that produces InDataKey, or null when the key has no producer.
+		PE_NODISCARD const FRenderPass*	FindDependencyProducer(UINT32 InDataKey) const;
+		// The instance prepared for this (pass, view) pair, or null when the pass records no
+		// items.
+		PE_NODISCARD FPassViewInstance*	FindPassInstance(const FRenderPass* InPass, const RViewProxy* InView);
+		// Builds one item pass instance. Targets come from the pass's declared writes and its
+		// depth state, not from a table keyed by pass type. The stage is the caller's: the same
+		// depth pass runs in SHADOW for a shadow view and in BASE for a camera or capture view.
+		PE_NODISCARD BOOL32	BuildItemPassInstance(const FRenderPass& InPass, RViewProxy& InView
+			, FRenderDataTable& InViewData, FPassViewInstance& OutInstance, ERenderPassStageType InStage);
+		// Releases every view's data before the device goes away.
+		void			ReleaseViewSceneData();
 		// The proxy of one view, by identity. A view is reached through its identity rather than
 		// an index into the list, because that list belongs to the scene and is not promised to
 		// keep its order between frames.
@@ -342,9 +410,6 @@ namespace PigeonEngine
 		// Recorded before the base pass, which is where the lighting pass that reads the
 		// coefficients runs, so a bake lands in the same frame it is asked for.
 		void			RenderEnvironmentSH();
-		// Resolves the bake's pipeline state from its program on first use. FALSE while either is
-		// missing, which is the state the frames before the shader device objects exist are in.
-		BOOL32			EnsureEnvironmentSHPipelineState();
 		// The sky light the frame's environment comes from. One environment per frame: the
 		// coefficients are baked once and every view shades against them, so a second sky light
 		// would have nowhere to put its own. Null while the scene has no sky with a usable cube.
@@ -363,20 +428,18 @@ namespace PigeonEngine
 		// before the lighting pass that samples its output. The LUT is independent of the
 		// environment and is generated once.
 		void			RenderEnvironmentPrefilter();
-		BOOL32			EnsureEnvironmentPrefilterPipelineState();
 		// Creates or recreates the prefiltered cube and its per-mip UAV views when the exponent
 		// changed. The texture is returned to the caller through the members; FALSE means the
 		// device refused a resource and the pass must be skipped.
 		BOOL32			EnsurePrefilteredEnvironmentResources(IRRHIDevice* InRenderDevice, const UINT32 InResolutionExponent);
 		void			RenderEnvironmentBRDFLUT();
-		BOOL32			EnsureEnvironmentBRDFPipelineState();
 		BOOL32			EnsureBRDFLUTResources(IRRHIDevice* InRenderDevice);
 		// Releases the prefiltered cube, the LUT, and every subresource view they own. Called on
 		// shutdown and whenever the prefiltered cube is recreated.
 		void			ReleaseSpecularIBLResources();
 	protected:
 		/*
-		* Fills one view's primitive list.
+		* Fills one view's visible work list.
 		*
 		* This is the only place that walks the scene's primitives for a view: the cull decides
 		* visibility against the view's own frustum, and every pass that draws the view reads the
@@ -391,8 +454,13 @@ namespace PigeonEngine
 		* contributes only the part that can matter here. A kept primitive without a bound marks
 		* the union incomplete, because a fit built from it could clip that primitive.
 		*/
-		void			CollectViewPrimitiveList(const RViewProxy& InView, RViewPrimitiveList& OutPrimitiveList
-			, RViewPrimitiveBounds* OutBounds = nullptr) const;
+		void			CollectViewWorkList(const RViewProxy& InView, RViewWorkList& OutWorkList
+			, RViewWorkBounds* OutBounds = nullptr) const;
+		// One work item's collection decision: the filter, the frustum test and the bounds
+		// union. Both the scene's primitives and the sky go through this one function.
+		void			CollectWorkItem(const RViewProxy& InView, RBaseSceneProxy* InWorkItem
+			, RViewWorkList& OutList, RViewWorkBounds* OutBounds
+			, const Vector3& InFrustumWorldMin, const Vector3& InFrustumWorldMax) const;
 		/*
 		* Computes the world space union of every primitive this frame can draw as a caster, and
 		* whether that union covers all of them. A directional cascade's conservative box uses it
@@ -431,25 +499,6 @@ namespace PigeonEngine
 			SAMPLER_TYPE_MATERIAL_3D,			// s6, SamplerMaterial3D
 			SAMPLER_TYPE_COUNT
 		};
-		// Pre-built pipeline states. Each one bundles (raster + blend + depth-
-		// stencil + render-target formats + topology) for a specific render
-		// pass. PSOs marked "(env)" leave VS/PS empty; the mesh proxy that
-		// runs in that pass binds its own shaders. PSOs marked "(full)"
-		// include shaders too because the pass is fixed-function (full-screen
-		// lighting / final blit).
-		enum RPipelineStateType : UINT8
-		{
-			PIPELINE_STATE_BASE_PASS_MRT			= 0,	// (env) Static / skeletal mesh into 4x GBuffer + DSV
-			PIPELINE_STATE_BASE_PASS_GRASS_SOLID,			// (env) BezierGrass solid (cull NONE)
-			PIPELINE_STATE_BASE_PASS_GRASS_WIREFRAME,		// (env) BezierGrass wireframe
-			PIPELINE_STATE_LIGHTING,						// (full) Full-screen lighting
-			PIPELINE_STATE_SKY,								// (env) Sky (cull FRONT, depth LESS_EQUAL)
-			PIPELINE_STATE_FORWARD,							// (env) Forward / debug primitives
-			PIPELINE_STATE_FINAL_OUTPUT,					// (full) Full-screen blit to back buffer
-			PIPELINE_STATE_DIRECTIONAL_SHADOW_MASK,			// (full) Full-screen directional shadow mask
-			PIPELINE_STATE_WATER_REFRACTION_COPY,			// (full) Linear scene colour copy for water refraction
-			PIPELINE_STATE_COUNT
-		};
 	protected:
 		RScene*						Scene;
 		RFullScreenTriangle			FullScreenTriangle;
@@ -459,30 +508,45 @@ namespace PigeonEngine
 		BOOL32					bRenderDebugWireframe = TRUE;
 #endif
 	protected:
-		RSamplerResource			Samplers[RSamplerType::SAMPLER_TYPE_COUNT];
-		IRRHIPipelineState*			PipelineStates[RPipelineStateType::PIPELINE_STATE_COUNT];
+		RRHISamplerHandle			Samplers[RSamplerType::SAMPLER_TYPE_COUNT];
 		// Active command list for the frame currently being recorded. It is the recorder 0 list
 		// the engine driven tail runs on; item passes receive their list through
-		// FPassRecordContext and never read this member.
+		// FPassViewContext and never read this member.
 		IRCommandList*				CurrentCommandList;
 		// The frame's data registry and the recorder scheduler. Both are owned by the renderer
 		// and live for its lifetime.
 		FFrameRenderData			FrameData;
 		FRenderRecordScheduler		RecordScheduler;
 		FPassStatePlan				PassStatePlan;
-		TUniquePtr<FBasePass>		BasePassObject;
-		TUniquePtr<FShadowPass>		ShadowPassObject;
+		TUniquePtr<FItemPass>		BasePassObject;
+		TUniquePtr<FItemPass>		DepthPassObject;
 		TUniquePtr<FWaterSurfacePass>	WaterSurfacePassObject;
+		TUniquePtr<FWaterGroundCapturePass>	WaterGroundCapturePassObject;
+		TUniquePtr<FWaterSimulationPass>	WaterSimulationPassObject;
+		TUniquePtr<FItemPass>		SkyPassObject;
+		TUniquePtr<FDirectionalShadowMaskPass>	ShadowMaskPassObject;
+		TUniquePtr<FLightingPass>	LightingPassObject;
+		TUniquePtr<FForwardPass>	ForwardPassObject;
+		TUniquePtr<FSceneColorCopyPass>	SceneColorCopyPassObject;
+		TUniquePtr<FDisplayCopyPass>	DisplayCopyPassObject;
+		TUniquePtr<FDepthLinearPass>	DepthLinearPassObject;
+		TUniquePtr<FFinalOutputPass>	FinalOutputPassObject;
 		// This frame's prepared pass instances. The stage scheduler consumes the shadow and base
 		// entries; the water surface pass is recorded on the tail list and reads its own entry
 		// from here after Prepare has resolved its items.
 		TArray<FPassViewInstance>	FramePassInstances;
+		// The world level passes prepared for this frame, in (stage, order). The tail records
+		// them at their stage, once, instead of once per view.
+		TArray<FFramePassInstance>	WorldPassInstances;
+		// Views a Pass or a render thread system asked for, by request key. The renderer owns
+		// the proxies; a request that stays idle keeps its targets and records nothing.
+		TMap<UINT64, RViewProxy*>	RequestedViews;
+		TArray<FViewRequest>		PendingViewRequests;
+		// The frame stamp the view data tables use. The view build runs before the device frame
+		// begins, so the device's frame index cannot serve as one.
+		UINT64						BuildFrameIndex = 0ull;
 		// Pipeline states of the frame, created on demand from a program and its layout.
 		RPipelineStateCache			PipelineStateCache;
-		// TRUE once every engine driven pass state exists, so the per frame retry in
-		// EnsureEnginePassPipelineStates costs one branch. See its comment for why a retry is
-		// needed at all.
-		BOOL32						bEnginePassStatesReady = FALSE;
 		// The GlobalParams block, published once per frame and read by every pass. Named at
 		// construction: the name is the block's identity, so there is no unnamed state for a
 		// later edit to leave it in (an unnamed block never initializes, uploads or binds).
@@ -498,12 +562,14 @@ namespace PigeonEngine
 		// how a replaced shader reaches these, and reading is all the refresh may do - it runs on
 		// the render thread, where a resolution that missed the cache would load.
 		const EShaderInstance*		FullScreenProgramInstance = nullptr;
-		const EShaderInstance*		WaterRefractionCopyProgramInstance = nullptr;
+		const EShaderInstance*		SceneColorCopyProgramInstance = nullptr;
+		const EShaderInstance*		DepthLinearProgramInstance = nullptr;
 		const EShaderInstance*		SceneLightingProgramInstance = nullptr;
 		const EShaderInstance*		ShadowMaskProgramInstance = nullptr;
 		const EShaderInstance*		EnvironmentSHProgramInstance = nullptr;
 		const EShaderProgram*		FullScreenProgram;
-		const EShaderProgram*		WaterRefractionCopyProgram;
+		const EShaderProgram*		SceneColorCopyProgram;
+		const EShaderProgram*		DepthLinearProgram;
 		const EShaderProgram*		SceneLightingProgram;
 		const EShaderProgram*		ShadowMaskProgram;
 	protected:
@@ -515,9 +581,8 @@ namespace PigeonEngine
 		// The display-referred copy an offscreen renderer hands to its owner, and the size it
 		// was built for. Owned here because it is rebuilt on the render thread when the view
 		// resizes, and released with the renderer.
-		RRenderTexture2D			OffscreenOutput;
+		RRHIRenderTexture2D			OffscreenOutput;
 		Vector2Int					OffscreenOutputSize = Vector2Int::Zero();
-		RViewSceneTextureType		ViewSceneTextures;
 		// Per main view shadow state: the depth atlas, the slot table, and the shadow views that
 		// feed them. Keyed by view identity because a cascade belongs to the view it was derived
 		// from; a view that is not the main one has no entry.
@@ -530,11 +595,17 @@ namespace PigeonEngine
 		// TRUE once the budget's first drop has been reported. A frame that has to drop shadow
 		// views would otherwise log every frame, which is noise rather than a report.
 		BOOL32						bShadowDropReported = FALSE;
+		// TRUE once the final output owner count was reported. The frame that builds no view at
+		// all must not report it every frame, and a scene that fixes the count later is not a
+		// second report.
+		BOOL32						bFinalOutputOwnerReported = FALSE;
+		// TRUE once a capture view was reported for naming the device output or for exceeding
+		// the frame's capture budget. Both are authoring mistakes, so one line is enough.
+		BOOL32						bCaptureViewOutputReported = FALSE;
+		BOOL32						bCaptureViewCapReported = FALSE;
 		// The frame's light staging. Global by design: a light is not a property of a view. What a
-		// view owns is the encoding - the shadow addresses - and that lives in ViewLightBuffers.
+		// view owns is the encoding - the shadow addresses - and that lives in its own view data.
 		RLightLists					LightLists;
-		// Each main view's own light list buffers, created on first use and freed with the view.
-		RViewLightBuffersMapType	ViewLightBuffers;
 		// This frame's caster union, computed before the shadow views are built. A directional
 		// cascade uses it to reach every occluder between the light and its slice; completeness
 		// says whether every caster could state a bound, which is what a projection fit may rely
@@ -547,8 +618,7 @@ namespace PigeonEngine
 		// with a compute dispatch and the lighting pass reads as irradiance. One buffer for the
 		// frame, like the light lists, and for the same reason - the environment is one field that
 		// every view is inside of.
-		RStructuredBuffer		EnvironmentSHBuffer;
-		IRRHIPipelineState*		EnvironmentSHPipelineState;
+		RRHIStructuredBuffer		EnvironmentSHBuffer;
 		const EShaderProgram*	EnvironmentSHProgram;
 		// The cube the buffer currently holds coefficients of, compared by texture identity. That
 		// one comparison is what makes "the sky light was recreated", "the asset was swapped" and
@@ -588,8 +658,6 @@ namespace PigeonEngine
 		RRHITexture2D			EnvironmentBRDFLUT;
 		IRRHITextureUAVView*	EnvironmentBRDFLUTUAVView;
 		BOOL32					bEnvironmentBRDFLUTBaked;
-		IRRHIPipelineState*		EnvironmentPrefilterPipelineState;
-		IRRHIPipelineState*		EnvironmentBRDFPipelineState;
 		const EShaderProgram*	EnvironmentPrefilterProgram;
 		const EShaderProgram*	EnvironmentBRDFProgram;
 		const EShaderInstance*	EnvironmentPrefilterProgramInstance;
@@ -603,66 +671,139 @@ namespace PigeonEngine
 		RSceneRenderer(const RSceneRenderer&) = delete;
 		RSceneRenderer& operator=(const RSceneRenderer&) = delete;
 
-		friend class FBasePass;
-		friend class FShadowPass;
+		friend class FItemPass;
 		friend class FWaterSurfacePass;
+		friend class FDirectionalShadowMaskPass;
+		friend class FLightingPass;
+		friend class FForwardPass;
+		friend class FSceneColorCopyPass;
+		friend class FDisplayCopyPass;
+		friend class FDepthLinearPass;
+		friend class FFinalOutputPass;
 
 	};
 
 	/*
-	* The deferred GBuffer pass. It is one implementation of FRenderPass: it consumes a main
-	* camera view's primitive list, writes the view's GBuffer, and records every prepared item
-	* through RPrimitiveSceneProxy::RecordPassItem. Nothing about the shadow pass appears here.
+	* The item pass: one implementation of FRenderPass over a view's work list.
+	*
+	* It runs a material's own program per item, so the deferred GBuffer pass, the depth pass
+	* and the translucent surface pass are the same implementation with different pass rows.
+	* What a subclass may change is the order its collected items are drawn in; everything else
+	* - binding the view's targets and replaying the prepared items - is shared.
 	*/
-	class FBasePass final : public FRenderPass
+	class FItemPass : public FRenderPass
 	{
 	public:
-		explicit FBasePass(RSceneRenderer* InRenderer);
+		explicit FItemPass(const FRenderPassDesc& InPassDesc);
 	public:
-		virtual ERenderPassStageType	GetStage() const override { return ERenderPassStageType::RENDER_PASS_STAGE_BASE; }
-		virtual BOOL32					ShouldUseView(const RViewProxy& InView) const override;
-		virtual void					BeginPass(FPassRecordContext& InContext) const override;
-		virtual void					RecordItems(FPassRecordContext& InContext, const TArray<FPassItem>& InItems, UINT32 InBegin, UINT32 InEnd) const override;
+		virtual void	CollectItems(const FPassViewContext& InContext, const RViewWorkList& InViewList, TArray<FPassItem>& OutItems) const override;
+		virtual BOOL32	IsItemParallel() const override;
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
+	protected:
+		virtual void	SortItems(const FPassViewContext& InContext, TArray<FPassItem>& InOutItems) const;
+	};
+
+	/*
+	* The translucent water surface pass. Same items as the base pass, but alpha blending is
+	* not commutative, so the collected items go back to front before they are recorded.
+	*/
+	class FWaterSurfacePass final : public FItemPass
+	{
+	public:
+		FWaterSurfacePass();
+	public:
+		// The water items are gated by the body's own simulation state. A disabled body keeps
+		// the state it last produced, so its surface stays visible and frozen.
+		virtual void	CollectItems(const FPassViewContext& InContext, const RViewWorkList& InViewList
+			, TArray<FPassItem>& OutItems) const override;
+		virtual BOOL32	IsItemParallel() const override { return FALSE; }
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
+	protected:
+		virtual void	SortItems(const FPassViewContext& InContext, TArray<FPassItem>& InOutItems) const override;
+	};
+
+	/*
+	* The engine driven tail passes. Each one owns its execution; the renderer only states the
+	* view and the command list, and what they differ in is their targets and their bindings.
+	* The sky is not here: it is an ordinary item pass that draws the sky proxy the view
+	* collected, like a base pass draws a mesh.
+	*/
+
+	// The directional shadow resolver: cascade shadows into the view's mask target.
+	class FDirectionalShadowMaskPass final : public FRenderPass
+	{
+	public:
+		explicit FDirectionalShadowMaskPass(RSceneRenderer* InRenderer);
+	public:
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
 	private:
 		RSceneRenderer*	Renderer;
 	};
 
-	/*
-	* The shadow depth pass. It is the same interface as FBasePass over a shadow view: the
-	* view supplies the frustum and the caster list, the pass supplies the atlas tile and the
-	* depth target. The only shadow specific code is the target setup and the item record loop.
-	*/
-	class FShadowPass final : public FRenderPass
+	// Deferred lighting: one additive full screen pass over the view's GBuffer.
+	class FLightingPass final : public FRenderPass
 	{
 	public:
-		explicit FShadowPass(RSceneRenderer* InRenderer);
+		explicit FLightingPass(RSceneRenderer* InRenderer);
 	public:
-		virtual ERenderPassStageType	GetStage() const override { return ERenderPassStageType::RENDER_PASS_STAGE_SHADOW; }
-		virtual BOOL32					ShouldUseView(const RViewProxy& InView) const override;
-		virtual void					BeginPass(FPassRecordContext& InContext) const override;
-		virtual void					RecordItems(FPassRecordContext& InContext, const TArray<FPassItem>& InItems, UINT32 InBegin, UINT32 InEnd) const override;
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
 	private:
 		RSceneRenderer*	Renderer;
 	};
 
-	/*
-	* The translucent water surface pass. It consumes the main camera view's primitive list
-	* after lighting and forward, sorts back to front, and records every prepared item through
-	* the primitive's own record sequence. It is currently recorded on the engine tail list,
-	* which is why it is prepared with the other passes but never scheduled as a stage.
-	*/
-	class FWaterSurfacePass final : public FRenderPass
+	// Forward geometry and the editor's debug primitives.
+	class FForwardPass final : public FRenderPass
 	{
 	public:
-		explicit FWaterSurfacePass(RSceneRenderer* InRenderer);
+		explicit FForwardPass(RSceneRenderer* InRenderer);
 	public:
-		virtual ERenderPassStageType	GetStage() const override { return ERenderPassStageType::RENDER_PASS_STAGE_TRANSLUCENT; }
-		virtual BOOL32					ShouldUseView(const RViewProxy& InView) const override;
-		virtual void					CollectItems(const FPassViewContext& InContext, const RViewPrimitiveList& InPrimitiveList, TArray<FPassItem>& OutItems) const override;
-		virtual BOOL32					IsItemParallel() const override { return FALSE; }
-		virtual void					BeginPass(FPassRecordContext& InContext) const override;
-		virtual void					EndPass(FPassRecordContext& InContext) const override;
-		virtual void					RecordItems(FPassRecordContext& InContext, const TArray<FPassItem>& InItems, UINT32 InBegin, UINT32 InEnd) const override;
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
+	private:
+		RSceneRenderer*	Renderer;
+	};
+
+	// The linear scene colour copy a translucent pass reads.
+	class FSceneColorCopyPass final : public FRenderPass
+	{
+	public:
+		explicit FSceneColorCopyPass(RSceneRenderer* InRenderer);
+	public:
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
+	private:
+		RSceneRenderer*	Renderer;
+	};
+
+	// The display referred copy a capture view hands to its consumer: the same transform the
+	// final output applies, written into the view's own target instead of the device's.
+	class FDisplayCopyPass final : public FRenderPass
+	{
+	public:
+		explicit FDisplayCopyPass(RSceneRenderer* InRenderer);
+	public:
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
+	private:
+		RSceneRenderer*	Renderer;
+	};
+
+	// The linear view depth a capture view hands to its consumer. It reads the view's depth and
+	// writes the distance along the view axis, which is what a thickness or a ground height is.
+	class FDepthLinearPass final : public FRenderPass
+	{
+	public:
+		explicit FDepthLinearPass(RSceneRenderer* InRenderer);
+	public:
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
+	private:
+		RSceneRenderer*	Renderer;
+	};
+
+	// The device output copy: the frame's last pass, and the only one that writes outside a view.
+	class FFinalOutputPass final : public FRenderPass
+	{
+	public:
+		explicit FFinalOutputPass(RSceneRenderer* InRenderer);
+	public:
+		virtual void	Dispatch(FPassViewContext& InContext) const override;
 	private:
 		RSceneRenderer*	Renderer;
 	};

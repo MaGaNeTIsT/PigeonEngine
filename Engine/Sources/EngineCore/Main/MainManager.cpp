@@ -4,6 +4,7 @@
 #include "PigeonBase/Object/World/WorldTickManager.h"
 #include <CoreMinimal.h>
 #include <Config/EngineConfig.h>
+#include <RenderConfig/RenderConfig.h>
 #include <RenderDevice/DeviceD3D11.h>
 #include <RenderDevice/DeviceD3D12.h>
 #include <RHI/IRRHIDevice.h>
@@ -18,6 +19,13 @@
 #include "PigeonBase/Object/World/WorldManager.h"
 
 #include "Development/Message/Message.h"
+// The log macros are no-ops outside the editor build, but they still have to come from this
+// header: EMainManager reports restarts and device loss through them in every configuration.
+#include "../Editor/EditorLogManager.h"
+
+#if !(ENGINE_SHIPPING_MODE)
+#include <Development/Console/WindowsConsoleManager.h>
+#endif
 
 #if ENGINE_EDITOR_ONLY
 #include "../../../EngineThirdParty/imGUI/Headers/imGUIManager.h"
@@ -125,13 +133,27 @@ namespace PigeonEngine
 	}
 	void EMainManager::Initialize()
 	{
+#if !(ENGINE_SHIPPING_MODE)
+		// First, so the initialization that follows has a console to appear in. The file sink
+		// is independent and unchanged.
+		DWindowsConsoleManager::GetManagerSingleton()->Initialize();
+#endif
+
 		// Opens the window every render resource has to live inside. Set before anything can
 		// create one; closed again at the very end of ShutDown, after the last resource is
 		// gone.
 		bEngineLifetimeActive = TRUE;
+		bDeviceLost = FALSE;
 
-		ClassTypeRegisterManager->DoRegister();
-		ClassFactoryRegisterManager->DoRegister();
+		// Class and factory metadata belongs to the process, not to one engine session. The
+		// register functions install factories and parent links that a restart must not install
+		// twice, so they run on the first Initialize only.
+		if (bClassTypesRegistered == FALSE)
+		{
+			ClassTypeRegisterManager->DoRegister();
+			ClassFactoryRegisterManager->DoRegister();
+			bClassTypesRegistered = TRUE;
+		}
 
 		MessageManager->Initialize();
 
@@ -145,6 +167,18 @@ namespace PigeonEngine
 			DeviceInitDesc.BackBufferCount	= 2u;
 			DeviceInitDesc.RefreshRateHz	= FrameRate;
 			DeviceInitDesc.bIsWindowed		= (bWindowed != FALSE);
+			DeviceInitDesc.DescriptorPools.RTVChunkSize		= RCommonSettings::RENDER_DESCRIPTOR_RTV_CHUNK_SIZE;
+			DeviceInitDesc.DescriptorPools.InitialRTVChunkNum	= RCommonSettings::RENDER_DESCRIPTOR_INITIAL_RTV_CHUNK_NUM;
+			DeviceInitDesc.DescriptorPools.DSVChunkSize		= RCommonSettings::RENDER_DESCRIPTOR_DSV_CHUNK_SIZE;
+			DeviceInitDesc.DescriptorPools.InitialDSVChunkNum	= RCommonSettings::RENDER_DESCRIPTOR_INITIAL_DSV_CHUNK_NUM;
+			DeviceInitDesc.DescriptorPools.PersistentSrvUavChunkSize		= RCommonSettings::RENDER_DESCRIPTOR_PERSISTENT_SRVUAV_CHUNK_SIZE;
+			DeviceInitDesc.DescriptorPools.InitialPersistentSrvUavChunkNum	= RCommonSettings::RENDER_DESCRIPTOR_INITIAL_PERSISTENT_SRVUAV_CHUNK_NUM;
+			DeviceInitDesc.DescriptorPools.PersistentSamplerChunkSize		= RCommonSettings::RENDER_DESCRIPTOR_PERSISTENT_SAMPLER_CHUNK_SIZE;
+			DeviceInitDesc.DescriptorPools.InitialPersistentSamplerChunkNum	= RCommonSettings::RENDER_DESCRIPTOR_INITIAL_PERSISTENT_SAMPLER_CHUNK_NUM;
+			DeviceInitDesc.DescriptorPools.BindlessSrvCapacity	= RCommonSettings::RENDER_DESCRIPTOR_BINDLESS_SRV_CAPACITY;
+			DeviceInitDesc.DescriptorPools.BindlessUavCapacity	= RCommonSettings::RENDER_DESCRIPTOR_BINDLESS_UAV_CAPACITY;
+			DeviceInitDesc.DescriptorPools.SlotSetArenaStride	= RCommonSettings::RENDER_DESCRIPTOR_SLOT_SET_ARENA_STRIDE;
+			DeviceInitDesc.DescriptorPools.SamplerHeapCapacity	= RCommonSettings::RENDER_DESCRIPTOR_SAMPLER_HEAP_CAPACITY;
 #if ENGINE_EDITOR_ONLY
 			// Opt-in through the engine setting: the validation layer turns every recorded
 			// command into a checked CPU call, which is exactly what makes a PSO / resource
@@ -300,9 +334,22 @@ namespace PigeonEngine
 
 		MessageManager->ShutDown();
 
+#if ENGINE_EDITOR_ONLY
+		// The editor log flushes itself when EditorManager shuts down, which runs before the
+		// renderer, the resource manager and the device. Everything those report afterwards -
+		// the descriptor high water line in particular - would stay in memory, so the final
+		// flush belongs to the end of the engine teardown.
+		EEditorLogManager::GetManagerSingleton()->WriteDownLogs();
+#endif
+
 		// Closes the lifetime window last: everything above is still allowed to release
 		// resources, anything after this point is not.
 		bEngineLifetimeActive = FALSE;
+
+#if !(ENGINE_SHIPPING_MODE)
+		// Last: the teardown above still logs, and those lines belong in the console too.
+		DWindowsConsoleManager::GetManagerSingleton()->ShutDown();
+#endif
 	}
 	void EMainManager::RegisterAssetManager(EManagerBase* InManager)
 	{
@@ -452,6 +499,12 @@ namespace PigeonEngine
 		// hand-off to the render thread rather than the game work alone.
 		PE_PROFILE_SCOPE(PROFILER_SCOPE_GAME_THREAD);
 
+		if ((RenderDevice) && (RenderDevice->IsDeviceLost() != FALSE))
+		{
+			HandleDeviceLost();
+			return;
+		}
+
 		// Async with render thread
 		GameTimer->Update();
 		WorldManager->GetWorld()->Tick(static_cast<FLOAT>(GameTimer->GetDeltaTime()));
@@ -497,7 +550,7 @@ namespace PigeonEngine
 			bPendingResize = FALSE;
 			if (RenderDevice->ResizeSwapChain(PendingResizeWidth, PendingResizeHeight))
 			{
-				SceneRenderer->ResizeRenderTargets(PendingResizeWidth, PendingResizeHeight);
+				SceneRenderer->RebuildTargets(PendingResizeWidth, PendingResizeHeight);
 				WorldManager->GetWorld()->UpdateCameraViewports(PendingResizeWidth, PendingResizeHeight);
 				const INT32 NewWidth  = static_cast<INT32>(PendingResizeWidth);
 				const INT32 NewHeight = static_cast<INT32>(PendingResizeHeight);
@@ -555,6 +608,94 @@ namespace PigeonEngine
 	{
 
 	}
+
+	BOOL32 EMainManager::RequestRestart(const EEngineRestartScopeType InScope)
+	{
+		if (bRestartRequested != FALSE)
+		{
+			// One request at a time: a second scope arriving before the boundary would only
+			// overwrite the first without telling its caller.
+			return FALSE;
+		}
+		bRestartRequested = TRUE;
+		PendingRestartScope = InScope;
+		PE_LOG_LOG(EString(PE_TEXT("[EMainManager] Restart requested: "))
+			+ ((InScope == EEngineRestartScopeType::ENGINE_RESTART_SCOPE_ENGINE)
+				? EString(PE_TEXT("engine"))
+				: EString(PE_TEXT("session")))
+			+ EString(PE_TEXT(".")));
+		return TRUE;
+	}
+
+	BOOL32 EMainManager::ProcessRestartRequest()
+	{
+		if (bRestartRequested == FALSE)
+		{
+			return TRUE;
+		}
+		bRestartRequested = FALSE;
+		const EEngineRestartScopeType Scope = PendingRestartScope;
+		if (Scope == EEngineRestartScopeType::ENGINE_RESTART_SCOPE_SESSION)
+		{
+			// The session layer only: the device, the renderer and every GPU resource stay.
+			Uninit();
+			Init();
+			PE_LOG_LOG(PE_TEXT("[EMainManager] Session restart complete."));
+			return TRUE;
+		}
+		// The engine layer: the same teardown the process uses on exit, followed by the same
+		// initialization it uses on start. ShutDown leaves the window and its size in place,
+		// so Initialize brings the renderer and the device back in that window.
+		PE_LOG_LOG(PE_TEXT("[EMainManager] Restarting the engine."));
+		Uninit();
+		ShutDown();
+		Initialize();
+		if (IsEngineLifetimeActive() == 0)
+		{
+			PE_LOG_ERROR(PE_TEXT("[EMainManager] Engine restart failed: initialization did not complete."));
+			return FALSE;
+		}
+		Init();
+		PE_LOG_LOG(PE_TEXT("[EMainManager] Engine restart complete."));
+		return TRUE;
+	}
+
+	void EMainManager::HandleDeviceLost()
+	{
+		if (bDeviceLost != FALSE)
+		{
+			return;
+		}
+		bDeviceLost = TRUE;
+		PE_LOG_ERROR(PE_TEXT("[EMainManager] The render device was lost; the engine is shutting down."));
+		if (RenderThread)
+		{
+			// Stop now rather than in ShutDown: the main loop leaves as soon as it observes
+			// the flag, and no further frame may be recorded against the lost device.
+			RenderThread->Stop();
+			delete RenderThread;
+			RenderThread = nullptr;
+		}
+	}
+
+#if ENGINE_EDITOR_ONLY
+	void EMainManager::SimulateDeviceLost()
+	{
+		if ((RenderDevice) && (RenderDevice->IsDeviceLost() == FALSE))
+		{
+			RenderDevice->SimulateDeviceLost();
+		}
+	}
+
+	void EMainManager::GetDescriptorStats(RRHIDescriptorStats& OutStats) const
+	{
+		OutStats = RRHIDescriptorStats{};
+		if (RenderDevice)
+		{
+			RenderDevice->GetDescriptorStats(OutStats);
+		}
+	}
+#endif
 
 #if ENGINE_EDITOR_ONLY
 	void EMainManager::EditorInit()

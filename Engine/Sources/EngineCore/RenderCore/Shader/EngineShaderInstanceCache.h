@@ -79,6 +79,9 @@ namespace PigeonEngine
 		* broken is still drawn and can be found in the frame instead of disappearing; the log
 		* names the material once. Null only when the error material cannot be assembled either,
 		* which means the program itself is broken and there is nothing left to substitute.
+		*
+		* A failed request is remembered, so a caller that ticks every frame gets the same
+		* substitute without rebuilding the job. A publication for the shader clears it.
 		*/
 		PE_NODISCARD const EShaderInstance* FindOrCreateMaterial(const EShaderAssemblyRequest& InRequest);
 		/*
@@ -106,7 +109,8 @@ namespace PigeonEngine
 		*/
 		PE_NODISCARD const EShaderInstance* RequireInstance(const EShaderAssemblyRequest& InRequest);
 		// Any thread: the material form of RequireInstance, including the engine error material
-		// substitution and the once-per-material failure report.
+		// substitution and the once-per-material failure report. A request whose assembly already
+		// failed answers with the remembered substitute instead of queueing the work again.
 		PE_NODISCARD const EShaderInstance* RequireMaterialInstance(const EShaderAssemblyRequest& InRequest);
 		/*
 		* Any thread: the instance of an already assembled material for another pass.
@@ -137,6 +141,9 @@ namespace PigeonEngine
 		* happened publishes anyway. It is part of the publication protocol rather than of the assembly
 		* because the publisher is not always this cache: an asset layer that rebuilt a shader asset
 		* itself publishes it here, and this is the one step that must not be forgotten then.
+		*
+		* A publication for this name also drops the remembered material failures for it, so a
+		* material that was fixed and rebuilt is assembled again on the next request.
 		*/
 		void	PublishShaderAssetSwap(const EName& InShaderName);
 		PE_NODISCARD UINT32	GetInstanceNum() const
@@ -175,6 +182,16 @@ namespace PigeonEngine
 			// a request lookup, which is what keeps every clone from resolving to the first one.
 			BOOL32					bIsLookupable = TRUE;
 		};
+
+		// A material request that cannot be assembled, with the substitute a draw should use.
+		// Null ErrorInstance means the error material failed too, which is still worth
+		// remembering: the request will not succeed until something is republished.
+		struct FFailedMaterial
+		{
+			EShaderAssemblyRequest	Request;
+			EString					RequestKey;
+			const EShaderInstance*	ErrorInstance = nullptr;
+		};
 	private:
 		// The load thread's bodies. Shared by the synchronous and the requested form so the two
 		// cannot drift apart.
@@ -194,6 +211,9 @@ namespace PigeonEngine
 		// The entry that owns an instance, or FALSE when the instance did not come from this cache.
 		// The caller holds TableMutex.
 		PE_NODISCARD BOOL32	FindEntryIndexLocked(const EShaderInstance* InInstance, UINT32& OutIndex) const;
+		// Remembered failure for InRequestKey. TRUE means OutInstance is the substitute to answer
+		// with, which may be null when the error material failed too.
+		PE_NODISCARD BOOL32	TryFindFailedMaterial(const EString& InRequestKey, const EShaderInstance*& OutInstance) const;
 	private:
 		TArray<FEntry>	Instances;
 		// Request hash -> entry indices. Owned copies are deliberately absent: they share a
@@ -202,6 +222,9 @@ namespace PigeonEngine
 		// Instance pointer -> entry index. This is what turns RequirePassInstance's search for
 		// the primary from a linear scan into one hash lookup, owned copies included.
 		THashMap<const EShaderInstance*, UINT32>	EntryIndexByInstance;
+		// Requests whose assembly failed, with the substitute each one answers with. Cleared for
+		// a shader when it is republished, so a material fixed on disk is retried.
+		TArray<FFailedMaterial>	FailedMaterials;
 		// Distinguishes owned copies of one material. Zero is reserved for a shared instance;
 		// a clone takes the next value so the pass instance derived from it cannot collide
 		// with its source's or with another clone's.

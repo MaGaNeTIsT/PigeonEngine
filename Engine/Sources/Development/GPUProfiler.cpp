@@ -1,9 +1,12 @@
 #include "GPUProfiler.h"
 
+// The marker fallback reaches BeginDebugMarker / EndDebugMarker, so the command list interface
+// is needed in every build rather than only the profiled one.
+#include <RHI/IRCommandList.h>
+
 #if ENGINE_ENABLE_GPU_PROFILER
 
 #include <RHI/IRRHIDevice.h>
-#include <RHI/IRCommandList.h>
 #include <Main/MainManager.h>
 #include <EngineCore/Editor/EditorLogManager.h>
 
@@ -30,7 +33,7 @@ namespace PigeonEngine
 		CurrentFrameSlot	= 0u;
 		bAnyFrameStarted	= FALSE;
 		DroppedResolveNum	= 0u;
-		PassStack.Empty();
+		ClearPassStacks();
 	}
 	void EGPUProfiler::ShutDown()
 	{
@@ -54,7 +57,7 @@ namespace PigeonEngine
 		bAnyFrameStarted	= FALSE;
 		DroppedResolveNum	= 0u;
 		ResetFrameRecords();
-		PassStack.Empty();
+		ClearPassStacks();
 	}
 
 	void EGPUProfiler::ResetFrameRecords()
@@ -112,7 +115,7 @@ namespace PigeonEngine
 		bAnyFrameStarted	= FALSE;
 		CurrentFrameSlot	= 0u;
 		DroppedResolveNum	= 0u;
-		PassStack.Empty();
+		ClearPassStacks();
 		return TRUE;
 	}
 
@@ -167,7 +170,7 @@ namespace PigeonEngine
 
 		Frame				= EFrameRecord();
 		Frame.SliceBegin	= CurrentFrameSlot * SLOTS_PER_FRAME;
-		PassStack.Empty();
+		ClearPassStacks();
 
 		// D3D11: open the disjoint before the first timestamp of the frame, so
 		// the frame bracket and every pass timestamp fall inside it.
@@ -223,91 +226,119 @@ namespace PigeonEngine
 			}
 		}
 
-		PassStack.Empty();
+		ClearPassStacks();
 	}
 
-	void EGPUProfiler::OnPassBegin(IRCommandList* InCmd, const CHAR* InName)
+	BOOL8 EGPUProfiler::OnPassBegin(IRCommandList* InCmd, const CHAR* InName)
 	{
-		if ((!InCmd) || (!InName) || (!Heap))
+		if ((!InCmd) || (!InName) || (!Heap) || (!bPassRecordingEnabled))
 		{
-			return;
+			return FALSE;
 		}
-		if (!bPassRecordingEnabled)
-		{
-			return;
-		}
-
-		EFrameRecord& Frame = Frames[CurrentFrameSlot];
-		if ((Frame.NextSlotInFrame + 1u) > SLOTS_PER_FRAME)
-		{
-			Frame.DroppedPassNum += 1u;
-			// Still open the GPU event and push a placeholder, so the matching
-			// OnPassEnd pops this pass rather than its parent.
-			InCmd->BeginGPUEvent(EString(InName));
-			EPassRecord DroppedRecord;
-			DroppedRecord.Name		= EName(InName);
-			DroppedRecord.SlotBegin	= INVALID_SLOT;
-			DroppedRecord.SlotEnd	= INVALID_SLOT;
-			PassStack.Add(DroppedRecord);
-			return;
-		}
-
-		const UINT32 Slot = Frame.SliceBegin + Frame.NextSlotInFrame;
-		Frame.NextSlotInFrame += 1u;
-
-		InCmd->WriteTimestamp(Heap, Slot);
-		InCmd->BeginGPUEvent(EString(InName));
 
 		EPassRecord Record;
-		Record.Name			= EName(InName);
-		Record.SlotBegin	= Slot;
-		Record.SlotEnd		= Slot;	// filled on End
-		PassStack.Add(Record);
+		Record.Name	= EName(InName);
+
+		BOOL8 bOverflow = FALSE;
+		{
+			EScopedLock ScopedLock(PassMutex);
+			TArray<EPassRecord>* Stack = PassStacks.FindValueAsPtr(InCmd);
+			if (!Stack)
+			{
+				PassStacks.Add(InCmd, TArray<EPassRecord>());
+				Stack = PassStacks.FindValueAsPtr(InCmd);
+			}
+			EFrameRecord& Frame = Frames[CurrentFrameSlot];
+			if ((!Stack) || ((Frame.NextSlotInFrame + 1u) > SLOTS_PER_FRAME))
+			{
+				Frame.DroppedPassNum += 1u;
+				// A placeholder keeps the matching OnPassEnd popping this pass rather than
+				// its parent; only the GPU event below survives.
+				Record.SlotBegin	= INVALID_SLOT;
+				Record.SlotEnd		= INVALID_SLOT;
+				if (Stack)
+				{
+					Stack->Add(Record);
+				}
+				bOverflow = TRUE;
+			}
+			else
+			{
+				Record.SlotBegin = Frame.SliceBegin + Frame.NextSlotInFrame;
+				Record.SlotEnd	 = Record.SlotBegin;
+				Frame.NextSlotInFrame += 1u;
+				Stack->Add(Record);
+			}
+		}
+
+		if (bOverflow != FALSE)
+		{
+			InCmd->BeginGPUEvent(EString(InName));
+			return TRUE;
+		}
+
+		InCmd->WriteTimestamp(Heap, Record.SlotBegin);
+		InCmd->BeginGPUEvent(EString(InName));
+		return TRUE;
 	}
 
-	void EGPUProfiler::OnPassEnd(IRCommandList* InCmd)
+	BOOL8 EGPUProfiler::OnPassEnd(IRCommandList* InCmd)
 	{
-		if ((!InCmd) || (!Heap))
+		if ((!InCmd) || (!Heap) || (!bPassRecordingEnabled))
 		{
-			return;
-		}
-		if (!bPassRecordingEnabled)
-		{
-			return;
-		}
-		const INT32 StackNum = PassStack.Num<INT32>();
-		if (StackNum <= 0)
-		{
-			return;	// stray End - silently drop
+			return FALSE;
 		}
 
-		EPassRecord Record = PassStack[StackNum - 1];
-		PassStack.RemoveAt(StackNum - 1);
-
-		if (Record.SlotBegin == INVALID_SLOT)
+		EPassRecord Record;
+		BOOL8 bOverflow = FALSE;
 		{
-			// Overflowed at Begin; only the GPU event is still open.
+			EScopedLock ScopedLock(PassMutex);
+			TArray<EPassRecord>* Stack = PassStacks.FindValueAsPtr(InCmd);
+			if ((!Stack) || (Stack->Num<INT32>() <= 0))
+			{
+				return FALSE;	// stray End - silently drop
+			}
+			const INT32 StackNum = Stack->Num<INT32>();
+			Record = (*Stack)[StackNum - 1];
+			Stack->RemoveAt(StackNum - 1);
+
+			if (Record.SlotBegin == INVALID_SLOT)
+			{
+				// Overflowed at Begin; only the GPU event is still open.
+				bOverflow = TRUE;
+			}
+			else
+			{
+				EFrameRecord& Frame = Frames[CurrentFrameSlot];
+				if ((Frame.NextSlotInFrame + 1u) > SLOTS_PER_FRAME)
+				{
+					Frame.DroppedPassNum += 1u;
+					bOverflow = TRUE;
+				}
+				else
+				{
+					Record.SlotEnd = Frame.SliceBegin + Frame.NextSlotInFrame;
+					Frame.NextSlotInFrame += 1u;
+					Frame.Passes.Add(Record);
+				}
+			}
+		}
+
+		if (bOverflow != FALSE)
+		{
 			InCmd->EndGPUEvent();
-			return;
+			return TRUE;
 		}
-
-		EFrameRecord& Frame = Frames[CurrentFrameSlot];
-		if ((Frame.NextSlotInFrame + 1u) > SLOTS_PER_FRAME)
-		{
-			// The slice ran out between Begin and End. Close the GPU event for
-			// symmetry but drop the timing record.
-			Frame.DroppedPassNum += 1u;
-			InCmd->EndGPUEvent();
-			return;
-		}
-
-		Record.SlotEnd = Frame.SliceBegin + Frame.NextSlotInFrame;
-		Frame.NextSlotInFrame += 1u;
 
 		InCmd->WriteTimestamp(Heap, Record.SlotEnd);
 		InCmd->EndGPUEvent();
+		return TRUE;
+	}
 
-		Frame.Passes.Add(Record);
+	void EGPUProfiler::ClearPassStacks()
+	{
+		EScopedLock ScopedLock(PassMutex);
+		PassStacks.Empty();
 	}
 
 	void EGPUProfiler::TryResolveFrame(UINT32 InFrameSlot)
@@ -358,6 +389,9 @@ namespace PigeonEngine
 		if (Frequency > 0u)
 		{
 			const DOUBLE InverseFrequency = 1.0 / static_cast<DOUBLE>(Frequency);
+			// One sample per pass name: a pass split across recorders produces one record per
+			// recorder, and the row the panel shows has to be their sum for the frame.
+			TMap<EName, DOUBLE> PassSeconds;
 			for (INT32 PassIndex = 0; PassIndex < Frame.Passes.Num<INT32>(); PassIndex++)
 			{
 				const EPassRecord& Pass = Frame.Passes[PassIndex];
@@ -373,7 +407,20 @@ namespace PigeonEngine
 				{
 					continue;	// wrap / glitch
 				}
-				EProfiler::GetManagerSingleton()->RecordGPUSample(Pass.Name, static_cast<DOUBLE>(TickEnd - TickBegin) * InverseFrequency);
+				const DOUBLE Seconds = static_cast<DOUBLE>(TickEnd - TickBegin) * InverseFrequency;
+				DOUBLE* Existing = PassSeconds.FindValueAsPtr(Pass.Name);
+				if (Existing)
+				{
+					*Existing += Seconds;
+				}
+				else
+				{
+					PassSeconds.Add(Pass.Name, Seconds);
+				}
+			}
+			for (TMap<EName, DOUBLE>::TIterator It = PassSeconds.Begin(); It != PassSeconds.End(); It++)
+			{
+				EProfiler::GetManagerSingleton()->RecordGPUSample(It->first, It->second);
 			}
 
 			if ((Frame.bHasFrameScope != FALSE)
@@ -425,13 +472,13 @@ namespace PigeonEngine
 	{
 
 	}
-	void EGPUProfiler::OnPassBegin(IRCommandList*, const CHAR*)
+	BOOL8 EGPUProfiler::OnPassBegin(IRCommandList*, const CHAR*)
 	{
-
+		return FALSE;
 	}
-	void EGPUProfiler::OnPassEnd(IRCommandList*)
+	BOOL8 EGPUProfiler::OnPassEnd(IRCommandList*)
 	{
-
+		return FALSE;
 	}
 	BOOL8 EGPUProfiler::EnsureHeap(IRRHIDevice*)
 	{
@@ -448,3 +495,48 @@ namespace PigeonEngine
 };
 
 #endif
+
+namespace PigeonEngine
+{
+
+	BOOL8 EGPUProfiler::OpenPassEvent(IRCommandList* InCommandList, const CHAR* InName)
+	{
+		if ((!InCommandList) || (!InName))
+		{
+			return FALSE;
+		}
+#if ENGINE_ENABLE_GPU_PROFILER
+		// The profiler writes the timestamps and opens the GPU event itself, so the marker below
+		// must not duplicate it.
+		if (EGPUProfiler::GetManagerSingleton()->OnPassBegin(InCommandList, InName) != FALSE)
+		{
+			return TRUE;
+		}
+#endif
+#if ENGINE_ENABLE_GPU_MARKERS
+		InCommandList->BeginDebugMarker(EString(InName));
+		return TRUE;
+#else
+		return FALSE;
+#endif
+	}
+
+	void EGPUProfiler::ClosePassEvent(IRCommandList* InCommandList, const BOOL8 InIsOpen)
+	{
+		if ((!InCommandList) || (InIsOpen == FALSE))
+		{
+			return;
+		}
+#if ENGINE_ENABLE_GPU_PROFILER
+		// TRUE means the profiler closed its own record and its own GPU event.
+		if (EGPUProfiler::GetManagerSingleton()->OnPassEnd(InCommandList) != FALSE)
+		{
+			return;
+		}
+#endif
+#if ENGINE_ENABLE_GPU_MARKERS
+		InCommandList->EndDebugMarker();
+#endif
+	}
+
+}	// namespace PigeonEngine

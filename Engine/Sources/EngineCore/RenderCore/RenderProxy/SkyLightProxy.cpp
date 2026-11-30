@@ -10,7 +10,9 @@
 #include <Pipeline/RPipelineStateCache.h>
 #include <Renderer/SceneRenderer.h>
 #include <Renderer/ScenePass.h>
+#include <Renderer/RenderPass.h>
 #include <Main/MainManager.h>
+#include <RenderResourceLifetime.h>
 #include <Core/Config/EngineConfig.h>
 #include "MeshSceneProxy.h"
 #include <Development/Profiler.h>
@@ -106,7 +108,7 @@ namespace PigeonEngine
 		// from the current program by their next user, so dropping is all this has to do.
 		PipelineState = nullptr;
 		PipelineStateProgram = nullptr;
-		SkyLightParameterBlock.ReleaseRenderResources();
+		SkyLightParameterBlock.ReleaseRenderResources(RRenderResourceManager::GetReleaseDevice());
 	}
 
 	RSkyLightSceneProxy::RSkyLightSceneProxy(PSkyLightComponent* InComponent)
@@ -115,6 +117,7 @@ namespace PigeonEngine
 		, PipelineState(nullptr), Component(InComponent)
 	{
 		CreateSkyAssets();
+		SetupWorkItemQualification();
 		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Create directional light scene proxy failed")), (!!Component));
 	}
 	RSkyLightSceneProxy::RSkyLightSceneProxy()
@@ -123,6 +126,7 @@ namespace PigeonEngine
 		, PipelineState(nullptr), Component(nullptr)
 	{
 		CreateSkyAssets();
+		SetupWorkItemQualification();
 	}
 	RSkyLightSceneProxy::RSkyLightSceneProxy(const RSkyLightSceneProxy& Other)
 		: RBaseSceneProxy(Other), TextureCubeAsset(Other.TextureCubeAsset), AdjustColor(Other.AdjustColor)
@@ -131,6 +135,7 @@ namespace PigeonEngine
 		, PipelineState(Other.PipelineState), Component(Other.Component)
 	{
 		CreateSkyAssets();
+		SetupWorkItemQualification();
 	}
 	RSkyLightSceneProxy::~RSkyLightSceneProxy()
 	{
@@ -153,12 +158,12 @@ namespace PigeonEngine
 		{
 			return nullptr;
 		}
-		const RTextureCubeResource* CubeRenderResource = TextureCubeAsset->GetRenderResource();
+		const RRHITextureCube* CubeRenderResource = TextureCubeAsset->GetRenderResource();
 		if (!CubeRenderResource)
 		{
 			return nullptr;
 		}
-		return CubeRenderResource->GetResolvedRHITexture();
+		return CubeRenderResource->Texture;
 	}
 	const Color3& RSkyLightSceneProxy::GetAdjustColor() const noexcept
 	{
@@ -219,8 +224,8 @@ namespace PigeonEngine
 	{
 		// No mesh in this test any more: the geometry is the engine's fullscreen triangle.
 		//
-		// Each term says why it failed before returning, because this is the predicate RenderSky
-		// pauses on: "render invalid" on its own does not say whether the program, one of its
+		// Each term says why it failed before returning, because this is the predicate the sky
+		// item reports on: "render invalid" on its own does not say whether the program, one of its
 		// stages, the cube asset or the cube's device object is what is missing - and on a back-end
 		// whose shaders have not been built yet it is the first of them. The report is deduplicated
 		// per reason, so a sky that stays broken costs one line rather than one per frame.
@@ -257,6 +262,42 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		return TRUE;
+	}
+	void RSkyLightSceneProxy::SetupWorkItemQualification()
+	{
+		// The environment is a work item like a mesh: the sky pass may draw it, no other pass
+		// may, and a shadow view never sees it. The view kinds are the declaration - a shadow
+		// view is a light's own frustum and has no environment in it.
+		FWorkItemQualification WorkItemQualification;
+		WorkItemQualification.CategoryMask	= static_cast<UINT64>(ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_SKY);
+		WorkItemQualification.ViewKindMask	= (1ull << static_cast<UINT64>(EViewKindType::VIEW_KIND_CAMERA))
+			| (1ull << static_cast<UINT64>(EViewKindType::VIEW_KIND_REFLECTION))
+			| (1ull << static_cast<UINT64>(EViewKindType::VIEW_KIND_CAPTURE));
+		WorkItemQualification.bIsCollectable	= TRUE;
+		SetQualification(WorkItemQualification);
+	}
+	void RSkyLightSceneProxy::PreparePassItems(const FPassViewContext& InContext
+		, const EShaderInstance* InViewShaderInstanceOverride, TArray<FPassItem>& OutItems)
+	{
+		// One item, no material: the sky's program, state and block belong to the proxy, so
+		// there is nothing per pass to resolve here.
+		(void)InContext;
+		(void)InViewShaderInstanceOverride;
+		FPassItem Item;
+		Item.WorkItem = this;
+		OutItems.Add(Item);
+	}
+	void RSkyLightSceneProxy::RecordPassItem(FPassViewContext& InContext, const FPassItem& InItem) const
+	{
+		(void)InItem;
+		if (!InContext.CommandList)
+		{
+			return;
+		}
+		// The draw path completes the lazy pipeline state build, which is a cache rather than a
+		// change of what this proxy is, so the const record phase may run it. The pass dispatch
+		// already opened the pass level record.
+		const_cast<RSkyLightSceneProxy*>(this)->Draw(InContext.CommandList, InContext.View);
 	}
 	void RSkyLightSceneProxy::BindRenderResource() const
 	{
@@ -374,7 +415,7 @@ namespace PigeonEngine
 			// yet, which is what every sky looks like for its first frames.
 			return;
 		}
-		const RTextureCubeResource* CubeRenderResource = TextureCubeAsset->GetRenderResource();
+		const RRHITextureCube* CubeRenderResource = TextureCubeAsset->GetRenderResource();
 		if (!CubeRenderResource)
 		{
 			// Not quiet, for the same reason the mesh path is not: the asset is held and its device
@@ -392,7 +433,7 @@ namespace PigeonEngine
 		// component declares it), so it is bound through that stage's own plan and lands on
 		// the register the compiler assigned rather than on a literal slot.
 		EShaderParameterSet Parameters;
-		Parameters.SetTexture(EName(), EName(PE_TEXT("EnvironmentCube")), CubeRenderResource->GetResolvedRHITexture());
+		Parameters.SetTexture(EName(), EName(PE_TEXT("EnvironmentCube")), CubeRenderResource->Texture);
 		BindShaderResources(InCommandList, Parameters, PixelEntry->BindingPlan, ERHIShaderStage::RHI_SHADER_STAGE_PIXEL
 			, EName(SHADER_BINDING_SCOPE_SKY));
 	}

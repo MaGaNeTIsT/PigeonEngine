@@ -24,8 +24,6 @@
 				{ "Name": "FoamAdvection", "Format": "float", "Default": [1.0], "Exposure": true },
 				{ "Name": "EvaporationDepth", "Format": "float", "Default": [0.0], "Exposure": true },
 				{ "Name": "FluxEnergy", "Format": "float", "Default": [1.0], "Exposure": true },
-				{ "Name": "PixelAnchor", "Format": "int2", "Default": [0, 0] },
-				{ "Name": "PixelSize", "Format": "int2", "Default": [0, 0] },
 				{ "Name": "OutlineStateWetHeightOffset", "Format": "float", "Default": [0.0] },
 				{ "Name": "OutlineNoWaterBlend", "Format": "float", "Default": [0.0], "Exposure": true },
 				{ "Name": "OutlineThickness", "Format": "float", "Default": [0.1], "Exposure": true },

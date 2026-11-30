@@ -3,7 +3,7 @@
 #include <CoreMinimal.h>
 #include <EngineCommon.h>
 #include <RenderCommon.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <BaseAsset.h>
 #include <AssetLoadManager.h>
 
@@ -475,22 +475,27 @@ namespace PigeonEngine
 	class EMeshRenderResource : public EObjectBase, public RRenderResourceInterface
 	{
 	public:
-		using TVertexResourceType = TMap<UINT8, TArray<RVertexBufferResource*>>;
+		using TVertexResourceType = TMap<UINT8, TArray<RRHIVertexBuffer*>>;
 	public:
 		virtual BOOL32	IsRenderResourceValid() const noexcept override;
-		virtual void	ReleaseRenderResource() noexcept override;
-		const RIndexBufferResource*				GetIndexRenderResource() const;
-		const TArray<RVertexBufferResource*>*	GetVertexRenderResource(const UINT8 InType) const;
+		virtual void	ReleaseGPU(IRRHIDevice* InDevice) noexcept override;
+		const RRHIIndexBuffer*				GetIndexRenderResource() const;
+		const TArray<RRHIVertexBuffer*>*	GetVertexRenderResource(const UINT8 InType) const;
 	public:
 		EMeshRenderResource();
-		EMeshRenderResource(const EMeshRenderResource& Other);
+		EMeshRenderResource(EMeshRenderResource&& InOutOther) noexcept;
+		EMeshRenderResource& operator=(EMeshRenderResource&& InOutOther) noexcept;
 		virtual ~EMeshRenderResource();
+		EMeshRenderResource(const EMeshRenderResource&) = delete;
+		EMeshRenderResource& operator=(const EMeshRenderResource&) = delete;
 	protected:
 		BOOL32	CreateIndexRenderResourceInternal(const EMesh* InMesh);
 		BOOL32	CreateVertexRenderResourceInternal(const EMesh* InMesh);
-		void	CopyRenderResourcesInternal(const EMeshRenderResource* Other);
+		// Transfers the handles and empties InOutOther, so its destructor has nothing left to
+		// hand back. One render resource owns one set of buffers; a copy would alias them.
+		void	MoveRenderResourcesInternal(EMeshRenderResource& InOutOther) noexcept;
 	protected:
-		RIndexBufferResource	IndexRenderResource;
+		RRHIIndexBuffer	IndexRenderResource;
 		TVertexResourceType		VertexRenderResources;
 	};
 
@@ -499,14 +504,15 @@ namespace PigeonEngine
 	public:
 		virtual BOOL32	IsRenderResourceValid() const noexcept override;
 		virtual BOOL32	InitRenderResource() noexcept override;
-		virtual void	ReleaseRenderResource() noexcept override;
-	public:
-		EStaticMeshRenderResource& operator=(const EStaticMeshRenderResource& Other);
+		virtual void	ReleaseGPU(IRRHIDevice* InDevice) noexcept override;
 	public:
 		EStaticMeshRenderResource();
 		EStaticMeshRenderResource(EStaticMesh* InMesh);
-		EStaticMeshRenderResource(const EStaticMeshRenderResource& Other);
+		EStaticMeshRenderResource(EStaticMeshRenderResource&& InOutOther) noexcept;
+		EStaticMeshRenderResource& operator=(EStaticMeshRenderResource&& InOutOther) noexcept;
 		virtual ~EStaticMeshRenderResource();
+		EStaticMeshRenderResource(const EStaticMeshRenderResource&) = delete;
+		EStaticMeshRenderResource& operator=(const EStaticMeshRenderResource&) = delete;
 	protected:
 		EStaticMesh* StaticMesh;
 	};
@@ -516,21 +522,21 @@ namespace PigeonEngine
 	public:
 		virtual BOOL32	IsRenderResourceValid() const noexcept override;
 		virtual BOOL32	InitRenderResource() noexcept override;
-		virtual void	ReleaseRenderResource() noexcept override;
-		const TArray<RVertexBufferResource>&	GetSkinRenderResource() const;
-	public:
-		ESkinnedMeshRenderResource& operator=(const ESkinnedMeshRenderResource& Other);
+		virtual void	ReleaseGPU(IRRHIDevice* InDevice) noexcept override;
+		const TArray<RRHIVertexBuffer>&	GetSkinRenderResource() const;
 	public:
 		ESkinnedMeshRenderResource();
 		ESkinnedMeshRenderResource(const class ESkeleton* InSkeleton, ESkinnedMesh* InMesh);
-		ESkinnedMeshRenderResource(const ESkinnedMeshRenderResource& Other);
+		ESkinnedMeshRenderResource(ESkinnedMeshRenderResource&& InOutOther) noexcept;
+		ESkinnedMeshRenderResource& operator=(ESkinnedMeshRenderResource&& InOutOther) noexcept;
 		virtual ~ESkinnedMeshRenderResource();
+		ESkinnedMeshRenderResource(const ESkinnedMeshRenderResource&) = delete;
+		ESkinnedMeshRenderResource& operator=(const ESkinnedMeshRenderResource&) = delete;
 	protected:
 		BOOL32	CreateSkinRenderResourceInternal();
-		void	CopySkinRenderResourcesInternal(const ESkinnedMeshRenderResource* Other);
 	protected:
 		ESkinnedMesh*					SkinnedMesh;
-		TArray<RVertexBufferResource>	SkinRenderResources;
+		TArray<RRHIVertexBuffer>	SkinRenderResources;
 	};
 
 	template<EMeshType _MeshType, typename TMeshResourceType, typename TMeshRenderResourceType>

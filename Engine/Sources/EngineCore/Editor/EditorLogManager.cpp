@@ -1,7 +1,7 @@
 #include "EditorLogManager.h"
 #if !(ENGINE_SHIPPING_MODE)
 #include "Base/Timer/Timer.h"
-#include <imgui.h>
+#include <Development/Console/WindowsConsoleManager.h>
 
 namespace PigeonEngine
 {
@@ -13,58 +13,51 @@ namespace PigeonEngine
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
 
-
-	ELog::ELog(ELogType InType, const EString& InLog, const EngineSystemTime::ESystemTime& InTimeStamp, const BOOL32 InIsShowInImGui)
-		:
-	Type(InType),
-	Log(InLog),
-	TimeStamp(InTimeStamp),
-	bShowInImGui(InIsShowInImGui)
+	static DConsoleTextType GetConsoleTextType(ELogType InType)
 	{
-	}
-
-	void ELog::PrintLog() const
-	{
-		EString LogStr = this->AsString();
-		if(Type == ELogType::ELT_LOG)
+		switch (InType)
 		{
-			ImGui::Text(*LogStr);
-		}
-		else
-		{
-			ImGui::TextColored(Type == ELogType::ELT_ERROR ? ImVec4(1.0f, 0.0f, 0.0f, 1.0f) : ImVec4(1.0f, 1.0f, 0.0f, 1.0f), *LogStr);
+		case ELogType::ELT_ERROR:
+			return DConsoleTextType::CONSOLE_TEXT_ERROR;
+		case ELogType::ELT_WARNING:
+			return DConsoleTextType::CONSOLE_TEXT_WARNING;
+		default:
+			return DConsoleTextType::CONSOLE_TEXT_NORMAL;
 		}
 	}
 
-	EString ELog::AsString() const
+	static EString FormatLogLine(ELogType InType, const EString& InLog, const EngineSystemTime::ESystemTime& InTimeStamp)
 	{
-		const EString TimeStampStr = EString("[") + this->TimeStamp.AsString() + EString("]");
+		const EString TimeStampStr = EString(PE_TEXT("[")) + InTimeStamp.AsString() + EString(PE_TEXT("]"));
 		EString Output;
-		if(Type == ELogType::ELT_LOG)
+		if (InType == ELogType::ELT_LOG)
 		{
-			Output = TimeStampStr + " " + EString("Logs:") + Log;
+			Output = TimeStampStr + EString(PE_TEXT(" ")) + EString(PE_TEXT("Logs:")) + InLog;
 		}
 		else
 		{
-			Output = TimeStampStr + " " + (Type == ELogType::ELT_ERROR ? EString("Error:") : EString("Warning:")) + Log;
+			Output = TimeStampStr + EString(PE_TEXT(" ")) + (InType == ELogType::ELT_ERROR ? EString(PE_TEXT("Error:")) : EString(PE_TEXT("Warning:"))) + InLog;
 		}
 		return Output;
 	}
 
 	EEditorLogManager::EEditorLogManager()
 	{
+
 	}
 
 	EEditorLogManager::~EEditorLogManager()
 	{
+
 	}
+
 	void EEditorLogManager::Initialize()
 	{
 		EManagerBase::Initialize();
 		EString TimeStamp = EngineSystemTime::Now().AsString();
-		TimeStamp = TimeStamp.Replace(":", "-");
-		TimeStamp = TimeStamp.Replace(" ", "_");
-		LogFilePath = EString(EBaseSettings::EDITOR_LOGS_PATH) + TimeStamp + EString("_Log.txt");
+		TimeStamp = TimeStamp.Replace(EString(PE_TEXT(":")), EString(PE_TEXT("-")));
+		TimeStamp = TimeStamp.Replace(EString(PE_TEXT(" ")), EString(PE_TEXT("_")));
+		LogFilePath = EString(EBaseSettings::EDITOR_LOGS_PATH) + TimeStamp + EString(PE_TEXT("_Log.txt"));
 	}
 
 	void EEditorLogManager::ShutDown()
@@ -84,61 +77,12 @@ namespace PigeonEngine
 	{
 	}
 
-	void EEditorLogManager::EditorInit()
-	{
-	}
-
-	void EEditorLogManager::EditorUpdate()
+	void EEditorLogManager::FlushLogs()
 	{
 		// Keeps the pending tail short without paying an append per line; a burst inside one frame
 		// is bounded by the batch size in AddALog.
-		{
-			EScopedLock LogScope(LogMutex);
-			this->WriteLogsToFile();
-		}
-
-		ImGui::Begin("PigeonLogs");
-		ImGui::BeginChild("PigeonLogsContent", ImVec2(0, 0), TRUE, ImGuiWindowFlags_::ImGuiWindowFlags_AlwaysHorizontalScrollbar);
-		{
-			// The render thread may be appending while this draws, so the list is walked
-			// under the same lock AddALog takes.
-			EScopedLock LogScope(LogMutex);
-
-			// Only the rows on screen are laid out. The window keeps the whole session, and laying
-			// all of it out on every frame is what made a verbose session cost tens of
-			// milliseconds per frame for the rest of its life.
-			const INT32 VisibleLogNum = this->VisibleLogIndices.Num<INT32>();
-
-			// A clipped row contributes no width, so the content width is accumulated as lines
-			// arrive: the horizontal scrollbar has to describe the log, not the visible slab.
-			for (INT32 Index = this->NumMeasuredVisibleLogs; Index < VisibleLogNum; Index++)
-			{
-				const EString Text = this->Logs[this->VisibleLogIndices[Index]]->AsString();
-				const FLOAT LineWidth = ImGui::CalcTextSize(*Text).x;
-				if (LineWidth > this->MaxVisibleLogWidth)
-				{
-					this->MaxVisibleLogWidth = LineWidth;
-				}
-			}
-			this->NumMeasuredVisibleLogs = VisibleLogNum;
-
-			ImGuiListClipper Clipper;
-			Clipper.Begin(VisibleLogNum, ImGui::GetTextLineHeightWithSpacing());
-			while (Clipper.Step())
-			{
-				for (INT32 Index = Clipper.DisplayStart; Index < Clipper.DisplayEnd; Index++)
-				{
-					this->Logs[this->VisibleLogIndices[Index]]->PrintLog();
-				}
-			}
-			Clipper.End();
-		}
-
-		// The rows above were clipped away before they could widen the content area.
-		ImGui::Dummy(ImVec2(this->MaxVisibleLogWidth, 0.0f));
-
-		ImGui::EndChild();
-		ImGui::End();
+		EScopedLock LogScope(LogMutex);
+		this->WriteLogsToFile();
 	}
 
 	// A block of lines costs one append instead of one per line. The shader compiler prints about
@@ -146,31 +90,29 @@ namespace PigeonEngine
 	// seconds on the log alone. The batch bounds what a killed process can lose.
 	PE_CONSTEXPR_STATIC INT32 EDITOR_LOG_FLUSH_BATCH_LINE_NUM = 64;
 
-	void EEditorLogManager::AddALog(ELogType Type, const EString& NewLog, const BOOL32 InIsShowInImGui)
+	void EEditorLogManager::AddALog(ELogType Type, const EString& NewLog)
 	{
-		// TSharedPtr<ELogType> NewLog = EMemory::MakeShared<ELogType>(Type, NewLog);
-		EScopedLock LogScope(LogMutex);
-		this->Logs.Add(EMemory::MakeShared<ELog>(Type, NewLog, EngineSystemTime::Now(), InIsShowInImGui));
-		if (InIsShowInImGui)
+		const EString Line = FormatLogLine(Type, NewLog, EngineSystemTime::Now());
 		{
-			// The window's own list, by index: a file only line never enters it, so the rows the
-			// clipper walks are exactly the rows it draws.
-			this->VisibleLogIndices.Add(this->Logs.Num<INT32>() - 1);
+			EScopedLock LogScope(LogMutex);
+			this->PendingLogLines.Add(Line);
+
+			// Write through, in batches: the log is the editor's only diagnostic channel, so an error
+			// is on disk at once, while ordinary lines cost one append per batch rather than per line.
+			if ((Type == ELogType::ELT_ERROR) || (this->PendingLogLines.Num<INT32>() >= EDITOR_LOG_FLUSH_BATCH_LINE_NUM))
+			{
+				this->WriteLogsToFile();
+			}
 		}
 
-		// Write through, in batches: the log is the editor's only diagnostic channel, so an error
-		// is on disk at once, while ordinary lines cost one append per batch rather than per line.
-		const INT32 PendingLogNum = this->Logs.Num<INT32>() - this->NumFlushedLogs;
-		if ((Type == ELogType::ELT_ERROR) || (PendingLogNum >= EDITOR_LOG_FLUSH_BATCH_LINE_NUM))
-		{
-			this->WriteLogsToFile();
-		}
+		// The console gets the complete stream. It costs no frame time, so there is no reason to
+		// keep the compiler progress out of it.
+		DWindowsConsoleManager::GetManagerSingleton()->WriteLine(Line, GetConsoleTextType(Type));
 	}
 
 	void EEditorLogManager::WriteLogsToFile()
 	{
-		const INT32 LogNum = this->Logs.Num<INT32>();
-		if (LogNum <= this->NumFlushedLogs)
+		if (this->PendingLogLines.Num<INT32>() == 0)
 		{
 			return;
 		}
@@ -179,25 +121,25 @@ namespace PigeonEngine
 		if (this->LogFilePath.Length() == 0u)
 		{
 			EString TimeStamp = EngineSystemTime::Now().AsString();
-			TimeStamp = TimeStamp.Replace(":", "-");
-			TimeStamp = TimeStamp.Replace(" ", "_");
-			this->LogFilePath = EString(EBaseSettings::EDITOR_LOGS_PATH) + TimeStamp + EString("_Log.txt");
+			TimeStamp = TimeStamp.Replace(EString(PE_TEXT(":")), EString(PE_TEXT("-")));
+			TimeStamp = TimeStamp.Replace(EString(PE_TEXT(" ")), EString(PE_TEXT("_")));
+			this->LogFilePath = EString(EBaseSettings::EDITOR_LOGS_PATH) + TimeStamp + EString(PE_TEXT("_Log.txt"));
 		}
 
 		EString Str;
-		for(INT32 Index = this->NumFlushedLogs; Index < LogNum; Index++)
+		for (INT32 Index = 0, LogNum = this->PendingLogLines.Num<INT32>(); Index < LogNum; Index++)
 		{
-			Str += this->Logs[Index]->AsString() + "\n";
+			Str += this->PendingLogLines[Index] + EString(PE_TEXT("\n"));
 		}
 
 		EFileHelper::SaveStringToFile(this->LogFilePath, Str, TRUE, TRUE);
-		this->NumFlushedLogs = LogNum;
+		this->PendingLogLines.SetNum(0);
 	}
 
 	void EEditorLogManager::WriteDownLogs()
 	{
-		// Everything but a possible tail is on disk already; the entries stay in memory so
-		// the log window keeps its history.
+		// Everything but a possible tail is on disk already; flush that tail before the file
+		// rotation below.
 		{
 			EScopedLock LogScope(LogMutex);
 			this->WriteLogsToFile();
@@ -210,33 +152,35 @@ namespace PigeonEngine
 		{
 			// Keep only files that match our naming pattern (contain "Log.txt")
 			TArray<EString> FilteredLogs;
-			for (INT32 i = 0, n = LogFiles.Num<INT32>(); i < n; i++)
+			const EString LogFileSuffix(PE_TEXT("Log.txt"));
+			for (INT32 Index = 0, FileNum = LogFiles.Num<INT32>(); Index < FileNum; Index++)
 			{
-				if (LogFiles[i].Contains("Log.txt"))
+				if (LogFiles[Index].Contains(LogFileSuffix))
 				{
-					FilteredLogs.Add(LogFiles[i]);
+					FilteredLogs.Add(LogFiles[Index]);
 				}
 			}
 
 			// Insertion sort ascending by filename (timestamp names -> oldest first)
-			for (INT32 i = 1, n = FilteredLogs.Num<INT32>(); i < n; i++)
+			for (INT32 Index = 1, FileNum = FilteredLogs.Num<INT32>(); Index < FileNum; Index++)
 			{
-				for (INT32 j = i; j > 0 && FilteredLogs[j] < FilteredLogs[j - 1]; j--)
+				for (INT32 InnerIndex = Index; InnerIndex > 0 && FilteredLogs[InnerIndex] < FilteredLogs[InnerIndex - 1]; InnerIndex--)
 				{
-					EString Tmp = FilteredLogs[j];
-					FilteredLogs[j] = FilteredLogs[j - 1];
-					FilteredLogs[j - 1] = Tmp;
+					EString Temp = FilteredLogs[InnerIndex];
+					FilteredLogs[InnerIndex] = FilteredLogs[InnerIndex - 1];
+					FilteredLogs[InnerIndex - 1] = Temp;
 				}
 			}
 
 			// Delete oldest entries beyond the limit
 			const INT32 MaxLogCount = 5;
 			const INT32 NumToDelete = FilteredLogs.Num<INT32>() - MaxLogCount;
-			for (INT32 i = 0; i < NumToDelete; i++)
+			for (INT32 Index = 0; Index < NumToDelete; Index++)
 			{
-				::DeleteFileA(*FilteredLogs[i]);
+				::DeleteFileA(*FilteredLogs[Index]);
 			}
 		}
 	}
-}
+
+}   // namespace PigeonEngine
 #endif

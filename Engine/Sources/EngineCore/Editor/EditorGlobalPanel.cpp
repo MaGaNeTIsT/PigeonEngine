@@ -120,6 +120,23 @@ namespace PigeonEngine
 			}
 		}
 
+		ImGui::Separator();
+
+		// The controlled restart: the main loop tears the engine down and brings it back in
+		// this window at its next frame boundary. The device and every GPU resource are
+		// recreated; the scene is reloaded by the normal Init path.
+		if (ImGui::Button("Restart Engine"))
+		{
+			MainManager->RequestRestart(EEngineRestartScopeType::ENGINE_RESTART_SCOPE_ENGINE);
+		}
+
+		if (ImGui::Button("Simulate Device Lost (Debug)"))
+		{
+			// The engine forwards this to whichever back-end is live and reports the loss
+			// through the normal detection path; the editor layer knows only the engine.
+			MainManager->SimulateDeviceLost();
+		}
+
 		ImGui::End();
 	}
 }

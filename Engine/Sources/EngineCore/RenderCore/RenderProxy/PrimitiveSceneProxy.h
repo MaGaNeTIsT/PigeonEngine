@@ -2,8 +2,7 @@
 
 #include <CoreMinimal.h>
 #include "BaseSceneProxy.h"
-#include <RenderResource.h>
-#include <RenderDevice/DeviceD3D11.h>
+#include <RHI/RHIResources.h>
 #include <Shader/ShaderEngineParameters.h>
 #include <Shader/ShaderParameter.h>
 #include <Shader/ShaderParameterBuffers.h>
@@ -43,14 +42,10 @@ namespace PigeonEngine
 		BOOL32			IsSceneProxyMovable() const;
 		BOOL32			IsSceneProxyCastShadow() const;
 		BOOL32			IsSceneProxyReceiveShadow() const;
-		// World space bounds of the geometry this proxy draws, used to cull it against a view
-		// frustum. FALSE means the proxy cannot state one; callers treat that as "may be
-		// visible" rather than hiding it.
-		virtual BOOL32	GetWorldBound(Vector3& OutMin, Vector3& OutMax) const;
 		// The shader instance the primitive reported for a pass, without resolving a pass slot.
 		PE_NODISCARD const EShaderInstance* FindReportedMaterialInstance(const UINT32 InSlotIndex, const EName& InPassName) const;
 		// The instance the primitive reported for the primary pass of its first slot. A view
-		// primitive list groups by it; the value is the same under every view.
+		// work list groups by it; the value is the same under every view.
 		PE_NODISCARD const EShaderInstance* GetReportedPrimaryMaterial() const { return ReportedPrimaryMaterial; }
 		// The base a pass specific instance derives from for one slot: the view's override
 		// when it selected one, otherwise the instance the primitive reported for that slot's
@@ -60,13 +55,22 @@ namespace PigeonEngine
 		PE_NODISCARD const EShaderInstance* ResolveBaseShaderInstance(const UINT32 InSlotIndex
 			, const EShaderInstance* InViewShaderInstanceOverride) const;
 	public:
-		// Filter inputs. A proxy states its category once; the central filter registry reads
-		// it together with the view and pass masks. The virtuals below are the object's own
-		// escape hatches for rules that are genuinely about this primitive.
-		PE_NODISCARD UINT64	GetPrimitiveCategoryMask() const { return PrimitiveCategoryMask; }
-		void				SetPrimitiveCategoryMask(const UINT64 InMask) { PrimitiveCategoryMask = InMask; }
-		virtual BOOL32		ShouldCollectInView(const RViewProxy& InView) const;
-		virtual BOOL32		ShouldDrawInPass(const FRenderPassDesc& InPassDesc) const;
+		// Filter inputs. A primitive is a work item (see RBaseSceneProxy): it states its category
+		// through SetPrimitiveCategoryMask and overrides the hooks its material draw model needs.
+		// The category is the data the view and pass masks are compared against.
+		PE_NODISCARD UINT64	GetPrimitiveCategoryMask() const { return Qualification.CategoryMask; }
+		void				SetPrimitiveCategoryMask(const UINT64 InMask) { Qualification.CategoryMask = InMask; }
+	public:
+		// World space bounds of the geometry this proxy draws, used to cull it against a view
+		// frustum. FALSE means the proxy cannot state one; callers treat that as "may be
+		// visible" rather than hiding it.
+		virtual BOOL32	GetWorldBound(Vector3& OutMin, Vector3& OutMax) const override;
+		virtual BOOL32	IsShadowCaster() const override;
+		virtual const EShaderInstance*	GetMaterialSortKey() const override;
+		// Prepare: resolve this primitive's material work for one pass. The pass filtered the
+		// item first; this appends the draw groups that pass will record.
+		virtual void	PreparePassItems(const FPassViewContext& InContext, const EShaderInstance* InViewShaderInstanceOverride
+			, TArray<FPassItem>& OutItems) override;
 	public:
 		void			SetPrimitiveSettings(const BOOL32 InIsMovable, const BOOL32 InIsCastShadow, const BOOL32 InIsReceiveShadow);
 		void			UpdatePrimitiveMatrices(const ERenderPrimitiveMatrices& InMatrices);
@@ -76,6 +80,10 @@ namespace PigeonEngine
 		virtual void	ApplyAssets(const FPrimitiveRenderAssetReport& InAssets);
 		virtual void	ApplyValues(const FShaderValueReport& InValues);
 		virtual void	ApplyRuntimePayload(const FPrimitiveRenderSnapshot& InSnapshot);
+		// A proxy that belongs to a scene-level system registers itself here. The scene only
+		// calls the hook; it does not know which proxy kinds exist.
+		virtual void	OnAddedToRenderScene(RScene& InScene);
+		virtual void	OnRemovedFromRenderScene(RScene& InScene);
 		PE_NODISCARD const ObjectIdentityType&	GetPrimitiveIdentity() const { return PrimitiveIdentity; }
 	public:
 		// Prepare: publish the per primitive draw block once for this frame.
@@ -86,11 +94,12 @@ namespace PigeonEngine
 		// InViewShaderInstanceOverride is the view's selection for the whole item, or null
 		// when the primitive's own per slot report is authoritative.
 		FPrimitivePassData*	EnsurePublishedPassData(const UINT32 InSlotIndex, const EName& InPassName
-			, const FRenderPassDesc& InPassDesc, const EShaderInstance* InViewShaderInstanceOverride, FFrameRenderData& InFrameData);
+			, const FRenderPassDesc& InPassDesc, const EShaderInstance* InViewShaderInstanceOverride
+			, FFrameRenderData& InFrameData, const EViewCullModeType InViewCullMode);
 	public:
 		// Record: replay one prepared item. The command list and the pass instance come from
 		// the context; nothing here reads a renderer or manager global.
-		void			RecordPassItem(FPassRecordContext& InContext, const FPassItem& InItem) const;
+		virtual void	RecordPassItem(FPassViewContext& InContext, const FPassItem& InItem) const override;
 		// A draw that cannot run is otherwise silent. Report one line per (primitive, pass,
 		// reason) so an object that stops appearing costs one line rather than one per frame.
 		void			ReportSkippedDraw(const EName& InPassName, const EString& InReason) const;
@@ -118,13 +127,17 @@ namespace PigeonEngine
 		// and uploaded during Prepare; this call only replays the binding plan.
 		BOOL32			BindShaderInstanceData(IRCommandList* InCommandList, const FPassItem& InItem) const;
 	protected:
-		// Pass data. Built on demand per (slot, pass), invalidated when the assets change.
-		PE_NODISCARD const FPrimitivePassData*	FindPrimitivePassData(const UINT32 InSlotIndex, const EName& InPassName) const;
+		// Pass data. Built on demand per (slot, pass, view cull mode), invalidated when the assets
+		// change.
+		PE_NODISCARD const FPrimitivePassData*	FindPrimitivePassData(const UINT32 InSlotIndex, const EName& InPassName
+			, const EViewCullModeType InViewCullMode) const;
 		PE_NODISCARD BOOL32						IsPrimitivePassDataCurrent(const FPrimitivePassData& InData
 			, const EShaderInstance* InBaseInstance, const BOOL32 InIsPrimaryPass) const;
 		FPrimitivePassData*						EnsurePrimitivePassData(const UINT32 InSlotIndex, const EName& InPassName
-			, const FRenderPassDesc& InPassDesc, const EShaderInstance* InViewShaderInstanceOverride);
-		void									DropPassSlot(const UINT32 InSlotIndex, const EName& InPassName);
+			, const FRenderPassDesc& InPassDesc, const EShaderInstance* InViewShaderInstanceOverride
+			, const EViewCullModeType InViewCullMode);
+		void									DropPassSlot(const UINT32 InSlotIndex, const EName& InPassName
+			, const EViewCullModeType InViewCullMode);
 		void									ReleasePassSlots();
 	protected:
 		// What a subclass supplies. All defaults describe a primitive with nothing to draw,
@@ -145,7 +158,7 @@ namespace PigeonEngine
 		// that shades uses it for the light lists and the environment, whose binding plan slots
 		// differ from the deferred lighting pass's. TRUE when it wrote a descriptor table of its
 		// own, which tells the record path that the next draw cannot reuse the material bindings.
-		virtual BOOL32	BindPassResources(IRCommandList* InCommandList, const FPassRecordContext& InContext
+		virtual BOOL32	BindPassResources(IRCommandList* InCommandList, const FPassViewContext& InContext
 			, const FPrimitivePassData& InData) const;
 		// The draw itself. The default is one indexed draw of the group.
 		PE_NODISCARD virtual BOOL32	DrawGeometry(IRCommandList* InCommandList, const FPrimitivePassData& InData
@@ -154,7 +167,6 @@ namespace PigeonEngine
 		BOOL32							IsMovable;
 		BOOL32							IsCastShadow;
 		BOOL32							IsReceiveShadow;
-		UINT64							PrimitiveCategoryMask;
 		ObjectIdentityType				PrimitiveIdentity;
 		FPrimitiveRenderAssetReport		Assets;
 		const EShaderInstance*			ReportedPrimaryMaterial = nullptr;

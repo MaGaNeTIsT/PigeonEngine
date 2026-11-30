@@ -206,12 +206,12 @@ namespace PigeonEngine
 			{
 				return nullptr;
 			}
-			const RTexture2DResource* TextureResource = ((TextureAsset != nullptr) ? TextureAsset->GetRenderResource() : nullptr);
+			const RRHITexture2D* TextureResource = ((TextureAsset != nullptr) ? TextureAsset->GetRenderResource() : nullptr);
 			if (!TextureResource)
 			{
 				return nullptr;
 			}
-			return TextureResource->GetResolvedRHITexture();
+			return TextureResource->Texture;
 		}
 
 		// The one shared instance of one scene material. Asking for it is what assembles the material -
@@ -461,6 +461,19 @@ namespace PigeonEngine
 #endif	// ENGINE_EDITOR_ONLY
 			return TRUE;
 		}
+	}
+
+	void ResetDemoSponzaSceneBuild()
+	{
+		// The containers hold pointers into the asset and instance caches, and those belong to the
+		// session that is ending. Only the state is cleared here: the objects it names are owned by
+		// their managers and released by the teardown that is already running.
+		_GSponzaSceneState.bBuilderStarted	= FALSE;
+		_GSponzaSceneState.bDone			= FALSE;
+		_GSponzaSceneState.bFailed			= FALSE;
+		_GSponzaSceneState.Objects.Empty();
+		_GSponzaSceneState.MeshAssets.Empty();
+		_GSponzaSceneState.Materials.Empty();
 	}
 
 	void BuildDemoSponzaScene(PWorld& InWorld)

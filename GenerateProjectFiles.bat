@@ -6,7 +6,7 @@ set EngineBuildFolder=%~dp0Build
 
 set DecompressLauncher=%~dp0ExtraTools\7z\x64\7za.exe
 
-:: Profiler instrumentation toggle — defaults ON. Flip to OFF for clean
+:: Profiler instrumentation toggle - defaults ON. Flip to OFF for clean
 :: perf-baseline builds. Shipping config always forces it off regardless.
 set EnableProfiler=ON
 

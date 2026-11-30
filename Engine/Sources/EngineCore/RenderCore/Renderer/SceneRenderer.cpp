@@ -1,11 +1,13 @@
 #include "SceneRenderer.h"
 #include "ScenePass.h"
-#include "ViewPrimitiveList.h"
+#include "ViewWorkList.h"
 #include <RenderCommon.h>
+#include <Renderer/ViewData/StandardViewData.h>
+#include <Renderer/ViewData/ViewDataRegistry.h>
 #include <algorithm>
-#include <RenderDevice/DeviceD3D11.h>
 #include <RHI/IRRHIDevice.h>
 #include <Main/MainManager.h>
+#include <RenderResourceLifetime.h>
 #include <ShaderAsset/ShaderAsset.h>
 #include <ShaderAsset/ShaderInstance.h>
 #include <Shader/ShaderAssetBinding.h>
@@ -22,6 +24,10 @@
 #include <RenderProxy/StaticMeshSceneProxy.h>
 #include <RenderProxy/SkeletalMeshSceneProxy.h>
 #include <RenderProxy/BezierGrassSceneProxy.h>
+#include <RenderProxy/WaterBodySceneProxy.h>
+#include <Renderer/Water/WaterGroundCapturePass.h>
+#include <Renderer/Water/WaterSimulationPass.h>
+#include <Renderer/Water/WaterRenderData.h>
 #include <MultiThread/Thread.h>
 // The diagnostics this file reports are written from code that runs in every configuration, and
 // the header itself is a no-op under ENGINE_SHIPPING_MODE, which is what keeps this include out of the
@@ -29,8 +35,8 @@
 #include <EngineCore/Editor/EditorLogManager.h>
 #if ENGINE_EDITOR_ONLY
 #include <cstdio>
-#include <RenderDevice/D3D12Native.h>
 #include <imGUI/Headers/imGUIManager.h>
+#include <PigeonBase/Object/Component/CameraAndLight/CaptureComponent.h>
 #endif	// ENGINE_EDITOR_ONLY
 
 namespace PigeonEngine
@@ -69,8 +75,8 @@ namespace PigeonEngine
 		// publisher.
 		{ EName(PE_TEXT("DirectionalShadowMask0")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_ONLY_ONE },
 		// Published by AddWaterLightingParameters for the water program: the scene colour copy
-		// the refraction term samples. The deferred lighting pass does not declare it.
-		{ EName(PE_TEXT("WaterRefractionColor")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_ONLY_ONE },
+		// a translucent pass samples. The deferred lighting pass does not declare it.
+		{ EName(PE_TEXT("SceneColorCopy")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_ONLY_ONE },
 		// The local light shadow term samples the atlas and the slot table from the same list this
 		// pass binds, and the mask pass publishes the same two names for its own draw.
 		{ EName(PE_TEXT("ShadowMapAtlas")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_OVERLAPPING },
@@ -115,6 +121,14 @@ namespace PigeonEngine
 	};
 	PE_REGISTER_SHADER_BINDING_CLAIMS(GCopyBindingClaims, EName(SHADER_BINDING_SCOPE_COPY));
 
+	static const FShaderBindingClaim GDepthLinearBindingClaims[] =
+	{
+		// The depth buffer is published by every pass that reconstructs from it for its own
+		// draw, so the name overlaps rather than belonging to one scope.
+		{ EName(PE_TEXT("DepthTexture")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_OVERLAPPING },
+	};
+	PE_REGISTER_SHADER_BINDING_CLAIMS(GDepthLinearBindingClaims, EName(SHADER_BINDING_SCOPE_DEPTH_LINEAR));
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<RSceneRenderer, EManagerBase>();
@@ -128,6 +142,61 @@ namespace PigeonEngine
 	* shader is never resolved from a name; the process wide instance cache owns the resulting
 	* instances, so the renderer keeps only the resolved programs.
 	*/
+	/*
+	* The pass mask a main camera gets when it states none. It is the deferred pipeline the
+	* renderer drives: everything the frame's default image needs, and not the depth pre-pass,
+	* which a view asks for only when it consumes depth itself.
+	*/
+	static UINT64 MakeEngineDefaultPassMask()
+	{
+		UINT64 Mask = 0ull;
+		Mask |= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_BASE));
+		Mask |= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_SKY));
+		Mask |= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_LIGHTING));
+		Mask |= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_FORWARD));
+		Mask |= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_DIRECTIONAL_SHADOW_MASK));
+		Mask |= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_WATER_SURFACE));
+		Mask |= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_SCENE_COLOR_COPY));
+		Mask |= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_FINAL_OUTPUT));
+		return Mask;
+	}
+
+	// Whether this pass selects work from the view's visible list. That read is what makes a
+	// pass an item pass, so the instance builder keys off the data instead of a class check.
+	static BOOL32 PassReadsVisibleWorkList(const FRenderPassDesc& InPassDesc)
+	{
+		const UINT32 WorkListKey = FVisibleWorkListId::GetKey();
+		for (UINT32 AccessIndex = 0u; AccessIndex < InPassDesc.DataAccessNum; AccessIndex++)
+		{
+			const FRenderDataAccess& Access = InPassDesc.DataAccesses[AccessIndex];
+			if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_VIEW)
+				&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_READ) && (Access.DataKey == WorkListKey))
+			{
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	// Whether any pass in the set writes the key.
+	static BOOL32 IsDataKeyProvided(const TArray<const FRenderPass*>& InPasses, const UINT32 InDataKey)
+	{
+		for (UINT32 PassIndex = 0u, PassNum = InPasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const FRenderPassDesc& PassDesc = InPasses[PassIndex]->GetPassDesc();
+			for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+			{
+				const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+				if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_VIEW)
+					&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_WRITE) && (Access.DataKey == InDataKey))
+				{
+					return TRUE;
+				}
+			}
+		}
+		return FALSE;
+	}
+
 	static const EShaderInstance* GetFullScreenProgramInstance()
 	{
 		EShaderAssemblyRequest Request;
@@ -140,18 +209,31 @@ namespace PigeonEngine
 		return REngineShaderInstanceCache::GetManagerSingleton()->FindOrCreate(Request);
 	}
 	/*
-	* The water refraction background copy. Same full-screen vertex shader as the display copy,
-	* with a name and a program of its own; the pixel shader copies the linear scene colour
-	* without applying the display transform, because the water material samples the result in
-	* the same frame.
+	* The linear scene colour copy. Same full-screen vertex shader as the display copy, with a
+	* name and a program of its own; the pixel shader copies the linear scene colour without
+	* applying the display transform, because a translucent pass samples the result in the same
+	* frame it writes the colour target.
 	*/
-	static const EShaderInstance* GetWaterRefractionCopyProgramInstance()
+	static const EShaderInstance* GetSceneColorCopyProgramInstance()
 	{
 		EShaderAssemblyRequest Request;
 		// A name of its own: the assembly cache keys on it, and a second program under the
 		// display copy's name would resolve to that assembly and its stage sources.
-		Request.ShaderName = EName(PE_TEXT("M_EngineWaterRefractionCopy"));
-		Request.ProgramName = EName(PE_TEXT("WaterRefractionCopy"));
+		Request.ShaderName = EName(PE_TEXT("M_EngineSceneColorCopy"));
+		Request.ProgramName = EName(PE_TEXT("SceneColorCopy"));
+		Request.VertexFactory = EShaderVertexFactoryType::FULLSCREEN;
+		Request.Profile.StreamProfile = SHADER_VERTEX_ATTRIBUTE_UV0;
+		Request.StageMask = ENGINE_SHADER_STAGE_MASK_GRAPHICS;
+
+		return REngineShaderInstanceCache::GetManagerSingleton()->FindOrCreate(Request);
+	}
+	// The linear view depth a capture hands out. A full screen triangle plus one pixel stage
+	// that reconstructs view z from the view's depth.
+	static const EShaderInstance* GetDepthLinearProgramInstance()
+	{
+		EShaderAssemblyRequest Request;
+		Request.ShaderName = EName(PE_TEXT("M_EngineDepthLinear"));
+		Request.ProgramName = EName(PE_TEXT("DepthLinear"));
 		Request.VertexFactory = EShaderVertexFactoryType::FULLSCREEN;
 		Request.Profile.StreamProfile = SHADER_VERTEX_ATTRIBUTE_UV0;
 		Request.StageMask = ENGINE_SHADER_STAGE_MASK_GRAPHICS;
@@ -254,54 +336,13 @@ namespace PigeonEngine
 		return REngineShaderInstanceCache::GetManagerSingleton()->RequireInstance(MakeEnvironmentBRDFRequest());
 	}
 
-	/*
-* A colour target a pass can actually write into: a texture the back-end created (the wrapper
-* falls back to itself when it holds no back-end texture, which is an object the command list
-* cannot resolve into a view) that carries the render target flag the pass's pipeline state
-* declares. Anything else would leave the pass's slot unbound and its draws landing nowhere,
-* so a pass checks its targets and says so instead of recording into nothing.
-*/
-static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
-{
-	if (!(InTexture.IsRenderResourceValid()))
-	{
-		return FALSE;
-	}
-	return (((InTexture.GetBindFlags() & static_cast<UINT8>(RBindFlagType::BIND_RENDER_TARGET)) != 0u) ? TRUE : FALSE);
-}
-
-	void RSceneRenderer::RViewLightBuffers::EnsureBuffers(IRRHIDevice* InRenderDevice)
-	{
-		if (!InRenderDevice)
-		{
-			return;
-		}
-		if (DirectionalLightBuffer.IsRenderResourceValid() == FALSE)
-		{
-			const UINT32 ElementSize = static_cast<UINT32>(sizeof(EDirectionalLightsGPU));
-			DirectionalLightBuffer.InitFromRHI(InRenderDevice
-				, RBufferDesc(static_cast<UINT64>(ElementSize) * RCommonSettings::RENDER_DIRECTIONAL_LIGHT_NUM_MAX
-					, RBindFlagType::BIND_SHADER_RESOURCE
-					, ElementSize
-					, RResourceMiscFlagType::RESOURCE_MISC_BUFFER_STRUCTURED));
-		}
-		if (LocalLightBuffer.IsRenderResourceValid() == FALSE)
-		{
-			const UINT32 ElementSize = static_cast<UINT32>(sizeof(ELocalLightsGPU));
-			LocalLightBuffer.InitFromRHI(InRenderDevice
-				, RBufferDesc(static_cast<UINT64>(ElementSize) * RCommonSettings::RENDER_LOCAL_LIGHT_NUM_MAX
-					, RBindFlagType::BIND_SHADER_RESOURCE
-					, ElementSize
-					, RResourceMiscFlagType::RESOURCE_MISC_BUFFER_STRUCTURED));
-		}
-	}
 	void RSceneRenderer::RLightLists::ReserveStaging()
 	{
 		DirectionalLightStaging.Reserve(RCommonSettings::RENDER_DIRECTIONAL_LIGHT_NUM_MAX);
 		LocalLightStaging.Reserve(RCommonSettings::RENDER_LOCAL_LIGHT_NUM_MAX);
 	}
 	void RSceneRenderer::RLightLists::UploadForView(IRRHIDevice* InRenderDevice
-		, RSceneRenderer::RViewLightBuffers& InOutBuffers
+		, RRHIStructuredBuffer& InOutDirectionalBuffer, RRHIStructuredBuffer& InOutLocalBuffer
 		, const RSceneRenderer::RShadowLightAddressMapType& InShadowAddresses)
 	{
 		if (!InRenderDevice)
@@ -343,33 +384,28 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 
 		if ((DirectionalLightCount > 0u) && (DirectionalLightStaging.Num() >= static_cast<INT32>(DirectionalLightCount)))
 		{
-			InOutBuffers.DirectionalLightBuffer.UploadDataViaRHI(InRenderDevice, DirectionalLightStaging.GetData()
+			InOutDirectionalBuffer.Upload(InRenderDevice, DirectionalLightStaging.GetData()
 				, static_cast<UINT32>(sizeof(EDirectionalLightsGPU)) * DirectionalLightCount, 0u);
 		}
 		if ((LocalLightCount > 0u) && (LocalLightStaging.Num() >= static_cast<INT32>(LocalLightCount)))
 		{
-			InOutBuffers.LocalLightBuffer.UploadDataViaRHI(InRenderDevice, LocalLightStaging.GetData()
+			InOutLocalBuffer.Upload(InRenderDevice, LocalLightStaging.GetData()
 				, static_cast<UINT32>(sizeof(ELocalLightsGPU)) * LocalLightCount, 0u);
 		}
 	}
 
 	RSceneRenderer::RSceneRenderer()
 		: Scene(nullptr), CurrentCommandList(nullptr), CurrentViewProxy(nullptr), FullScreenProgram(nullptr)
-		, WaterRefractionCopyProgram(nullptr), SceneLightingProgram(nullptr), ShadowMaskProgram(nullptr)
+		, SceneColorCopyProgram(nullptr), DepthLinearProgram(nullptr), SceneLightingProgram(nullptr), ShadowMaskProgram(nullptr)
 		, FinalOutputView(0u), NeedStencil(FALSE)
-		, EnvironmentSHPipelineState(nullptr), EnvironmentSHProgram(nullptr), EnvironmentSHBakedSource(nullptr)
+		, EnvironmentSHProgram(nullptr), EnvironmentSHBakedSource(nullptr)
 		, bIndirectLightingParamsReported(FALSE)
 		, PrefilteredEnvironmentMipCount(0u), PrefilteredEnvironmentResolutionExponent(0u)
 		, EnvironmentPrefilterBakedSource(nullptr), EnvironmentPrefilterBakedMean(0.f)
 		, EnvironmentBRDFLUTUAVView(nullptr), bEnvironmentBRDFLUTBaked(FALSE)
-		, EnvironmentPrefilterPipelineState(nullptr), EnvironmentBRDFPipelineState(nullptr)
 		, EnvironmentPrefilterProgram(nullptr), EnvironmentBRDFProgram(nullptr)
 		, EnvironmentPrefilterProgramInstance(nullptr), EnvironmentBRDFProgramInstance(nullptr)
 	{
-		for (UINT32 i = 0u; i < RPipelineStateType::PIPELINE_STATE_COUNT; i++)
-		{
-			PipelineStates[i] = nullptr;
-		}
 #if ENGINE_EDITOR_ONLY
 		{
 			DebugWireframePrimitiveManager = RDebugWireframePrimitiveManager::GetManagerSingleton();
@@ -382,6 +418,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 	}
 	void RSceneRenderer::Initialize()
 	{
+		// The view data registry first: the pass registry registers one filtered work list per
+		// item pass, and that registration extends the same table.
+		FRenderDataRegistry::Initialize();
+		FRenderPassRegistry::RegisterViewData();
+		RegisterWaterRenderData();
 #if ENGINE_EDITOR_ONLY
 		{
 			// The debug primitive frame is process wide state owned by the window renderer.
@@ -469,23 +510,9 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 					(PE_TEXT("RenderGraph: the sampler table has to be listed in register order.")),
 					(static_cast<UINT32>(SamplerConfigs[i].Type) == i));
 
-				IRRHISampler* OutSampler = nullptr;
-				if (!RenderDevice->CreateSampler(SamplerConfigs[i].State, &OutSampler) || !OutSampler)
+				if (Samplers[SamplerConfigs[i].Type].Create(RenderDevice, SamplerConfigs[i].State) == FALSE)
 				{
 					continue;
-				}
-				if (RenderDevice->GetBackendType() == ERHIBackendType::RHI_BACKEND_D3D11)
-				{
-					// D3D11 returns RSamplerResource*; lift the SamplerState into
-					// the by-value array slot and discard the heap wrapper.
-					RSamplerResource* D3D11Sampler = static_cast<RSamplerResource*>(OutSampler);
-					Samplers[SamplerConfigs[i].Type].SamplerState = D3D11Sampler->SamplerState;
-					delete D3D11Sampler;
-				}
-				else
-				{
-					// D3D12 (etc.): keep the abstract handle in the slot.
-					Samplers[SamplerConfigs[i].Type].RHISampler = OutSampler;
 				}
 			}
 		}
@@ -508,8 +535,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			FullScreenProgramInstance = GetFullScreenProgramInstance();
 			FullScreenProgram = (FullScreenProgramInstance ? FullScreenProgramInstance->GetProgram() : nullptr);
 
-			WaterRefractionCopyProgramInstance = GetWaterRefractionCopyProgramInstance();
-			WaterRefractionCopyProgram = (WaterRefractionCopyProgramInstance ? WaterRefractionCopyProgramInstance->GetProgram() : nullptr);
+			SceneColorCopyProgramInstance = GetSceneColorCopyProgramInstance();
+			SceneColorCopyProgram = (SceneColorCopyProgramInstance ? SceneColorCopyProgramInstance->GetProgram() : nullptr);
+
+			DepthLinearProgramInstance = GetDepthLinearProgramInstance();
+			DepthLinearProgram = (DepthLinearProgramInstance ? DepthLinearProgramInstance->GetProgram() : nullptr);
 
 			SceneLightingProgramInstance = GetSceneLightingProgramInstance();
 			SceneLightingProgram = (SceneLightingProgramInstance ? SceneLightingProgramInstance->GetProgram() : nullptr);
@@ -527,28 +557,25 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			EnvironmentBRDFProgram = (EnvironmentBRDFProgramInstance ? EnvironmentBRDFProgramInstance->GetProgram() : nullptr);
 		}
 
-		// Build the engine driven pass states from the pass table. Each pass states its own
-		// rasterizer / blend / depth / render targets in one place, so a pass and the state it
-		// runs with cannot drift apart.
-		//
-		// The state comes from the pipeline state cache, not from the device directly: that is
-		// what pairs the state with the root signature the pass program's reflection generated,
-		// so a pass never draws against a signature its shaders were not compiled for.
-		//
-		// A per primitive pass is deliberately not built here. Its shaders belong to the object
-		// that draws, so the object builds its own state from this pass and its own program -
-		// which is also where that state gets its signature from.
-		EnsureEnginePassPipelineStates();
-
 		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Check render scene is not normally released.")), (!Scene));
 		Scene = new RScene();
 
-		// The item pass objects and the recorder pool. The pool size leaves one core for the
+		// The pass objects and the recorder pool. The pool size leaves one core for the
 		// game thread and one for the render thread; the device clamps it to what it can
 		// actually record, and D3D11 answers one.
-		BasePassObject = EMemory::MakeUnique<FBasePass>(this);
-		ShadowPassObject = EMemory::MakeUnique<FShadowPass>(this);
-		WaterSurfacePassObject = EMemory::MakeUnique<FWaterSurfacePass>(this);
+		BasePassObject			= EMemory::MakeUnique<FItemPass>(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_BASE));
+		DepthPassObject			= EMemory::MakeUnique<FItemPass>(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_DEPTH));
+		WaterSurfacePassObject	= EMemory::MakeUnique<FWaterSurfacePass>();
+		WaterGroundCapturePassObject = EMemory::MakeUnique<FWaterGroundCapturePass>(this);
+		WaterSimulationPassObject = EMemory::MakeUnique<FWaterSimulationPass>(this);
+		SkyPassObject			= EMemory::MakeUnique<FItemPass>(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_SKY));
+		ShadowMaskPassObject	= EMemory::MakeUnique<FDirectionalShadowMaskPass>(this);
+		LightingPassObject		= EMemory::MakeUnique<FLightingPass>(this);
+		ForwardPassObject		= EMemory::MakeUnique<FForwardPass>(this);
+		SceneColorCopyPassObject = EMemory::MakeUnique<FSceneColorCopyPass>(this);
+		DisplayCopyPassObject	= EMemory::MakeUnique<FDisplayCopyPass>(this);
+		DepthLinearPassObject	= EMemory::MakeUnique<FDepthLinearPass>(this);
+		FinalOutputPassObject	= EMemory::MakeUnique<FFinalOutputPass>(this);
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (RenderDevice)
 		{
@@ -584,23 +611,13 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// and re-reading is all this may do, because a re-resolution that missed the cache would
 		// load, and this runs on the render thread.
 		FullScreenProgram = (FullScreenProgramInstance ? FullScreenProgramInstance->GetProgram() : nullptr);
-		WaterRefractionCopyProgram = (WaterRefractionCopyProgramInstance ? WaterRefractionCopyProgramInstance->GetProgram() : nullptr);
+		SceneColorCopyProgram = (SceneColorCopyProgramInstance ? SceneColorCopyProgramInstance->GetProgram() : nullptr);
+		DepthLinearProgram = (DepthLinearProgramInstance ? DepthLinearProgramInstance->GetProgram() : nullptr);
 		SceneLightingProgram = (SceneLightingProgramInstance ? SceneLightingProgramInstance->GetProgram() : nullptr);
 		ShadowMaskProgram = (ShadowMaskProgramInstance ? ShadowMaskProgramInstance->GetProgram() : nullptr);
 		EnvironmentSHProgram = (EnvironmentSHProgramInstance ? EnvironmentSHProgramInstance->GetProgram() : nullptr);
 		EnvironmentPrefilterProgram = (EnvironmentPrefilterProgramInstance ? EnvironmentPrefilterProgramInstance->GetProgram() : nullptr);
 		EnvironmentBRDFProgram = (EnvironmentBRDFProgramInstance ? EnvironmentBRDFProgramInstance->GetProgram() : nullptr);
-
-		// The pass states latch on those programs, and the environment bake latches its own: all of
-		// them are rebuilt from the programs above on the next frame that needs them.
-		for (UINT32 StateIndex = 0u; StateIndex < RPipelineStateType::PIPELINE_STATE_COUNT; StateIndex++)
-		{
-			PipelineStates[StateIndex] = nullptr;
-		}
-		bEnginePassStatesReady = FALSE;
-		EnvironmentSHPipelineState = nullptr;
-		EnvironmentPrefilterPipelineState = nullptr;
-		EnvironmentBRDFPipelineState = nullptr;
 
 		// The bakes remember what produced them, and a replaced environment program is a new
 		// producer: keeping the latch would leave a cube or table written by the previous
@@ -625,11 +642,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		* program it is next used with, so the cost of being wrong here is one rebuild and never a
 		* wrong layout.
 		*/
-		GlobalParameterBlock.ReleaseRenderResources();
-		IndirectLightingParameterBlock.ReleaseRenderResources();
-		ShadowMaskParameterBlock.ReleaseRenderResources();
-		EnvironmentPrefilterParameterBlock.ReleaseRenderResources();
-		EnvironmentBRDFParameterBlock.ReleaseRenderResources();
+		GlobalParameterBlock.ReleaseRenderResources(RRenderResourceManager::GetReleaseDevice());
+		IndirectLightingParameterBlock.ReleaseRenderResources(RRenderResourceManager::GetReleaseDevice());
+		ShadowMaskParameterBlock.ReleaseRenderResources(RRenderResourceManager::GetReleaseDevice());
+		EnvironmentPrefilterParameterBlock.ReleaseRenderResources(RRenderResourceManager::GetReleaseDevice());
+		EnvironmentBRDFParameterBlock.ReleaseRenderResources(RRenderResourceManager::GetReleaseDevice());
 
 		/*
 		* The modules below cache a program of their own. Each one re-derives it from the instance
@@ -650,83 +667,51 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		}
 #endif
 	}
-	void RSceneRenderer::EnsureEnginePassPipelineStates()
+	IRRHIPipelineState* RSceneRenderer::ResolveEnginePassPipelineState(const FRenderPass& InPass, const EShaderProgram& InProgram)
 	{
-		// Retry-able on purpose. A pass program only has device objects once the render thread has
-		// executed the creation commands its asset load queued, and this is first called from
-		// Initialize, which runs before that thread is started. A state that cannot be built yet
-		// therefore has to stay missing rather than be latched as missing forever: the lighting
-		// pass and the final blit both refuse to record without their state, so a one shot build
-		// here costs the whole session its image.
-		if (bEnginePassStatesReady != FALSE)
+		// The state comes from the cache, not from the device directly: that is what pairs the
+		// state with the root signature the program's reflection generated, so a pass never
+		// draws against a signature its shaders were not compiled for.
+		RGraphicsPipelineStateDesc PipelineStateDesc;
+		FRenderPassRegistry::FillPipelineStateDesc(InPass.GetPassDesc(), &InProgram, PipelineStateDesc);
+		IRRHIPipelineState* PipelineState = PipelineStateCache.GetOrCreateGraphics(PipelineStateDesc);
+		if (PipelineState == nullptr)
 		{
-			return;
-		}
-
-		// The engine driven passes carry their own program, so the programs they run are
-		// looked up by the name the pass table states.
-		TMap<EName, const EShaderProgram*> EnginePassPrograms;
-		if (SceneLightingProgram)
-		{
-			EnginePassPrograms.Add(EName(PE_TEXT("SceneLighting")), SceneLightingProgram);
-		}
-		if (FullScreenProgram)
-		{
-			EnginePassPrograms.Add(EName(PE_TEXT("Copy")), FullScreenProgram);
-		}
-		if (WaterRefractionCopyProgram)
-		{
-			EnginePassPrograms.Add(EName(PE_TEXT("WaterRefractionCopy")), WaterRefractionCopyProgram);
-		}
-		if (ShadowMaskProgram)
-		{
-			EnginePassPrograms.Add(EName(PE_TEXT("ShadowMask")), ShadowMaskProgram);
-		}
-
-		BOOL32 bAllReady = TRUE;
-		for (UINT32 PassIndex = 0u, PassNum = FRenderPassRegistry::GetPassNum(); PassIndex < PassNum; PassIndex++)
-		{
-			const FRenderPassDesc& PassDesc = FRenderPassRegistry::GetDesc(static_cast<ERenderPassType>(PassIndex));
-			if (PassDesc.PipelineStateSlot >= static_cast<UINT32>(RPipelineStateType::PIPELINE_STATE_COUNT))
+			// Reported once: a missing state keeps its pass out of the frame silently, which
+			// reads exactly like a pass that was skipped on purpose.
+			static BOOL32 bReportedMissingState = FALSE;
+			if (bReportedMissingState == FALSE)
 			{
-				continue;
-			}
-			if (PipelineStates[PassDesc.PipelineStateSlot])
-			{
-				continue;
-			}
-			if (PassDesc.bIsFullScreen == FALSE)
-			{
-				continue;
-			}
-
-			const EShaderProgram* PassProgram = nullptr;
-			if ((PassDesc.ProgramName == nullptr)
-				|| (!EnginePassPrograms.FindValue(EName(PassDesc.ProgramName), PassProgram))
-				|| (PassProgram == nullptr))
-			{
-				bAllReady = FALSE;
-				continue;
-			}
-
-			RGraphicsPipelineStateDesc PipelineStateDesc;
-			FRenderPassRegistry::FillPipelineStateDesc(PassDesc, PassProgram, PipelineStateDesc);
-			PipelineStates[PassDesc.PipelineStateSlot] = PipelineStateCache.GetOrCreateGraphics(PipelineStateDesc);
-			if (!(PipelineStates[PassDesc.PipelineStateSlot]))
-			{
-				bAllReady = FALSE;
+				bReportedMissingState = TRUE;
+				const FRenderPassDesc& PassDescription = InPass.GetPassDesc();
+				PE_LOG_ERROR(EString(PE_TEXT("[Renderer] No pipeline state for pass '"))
+					+ ((PassDescription.PassName != nullptr) ? EString(PassDescription.PassName) : EString(PE_TEXT("unknown")))
+					+ EString(PE_TEXT("'.")));
 			}
 		}
-		bEnginePassStatesReady = bAllReady;
+		return PipelineState;
 	}
 	void RSceneRenderer::ShutDown()
 	{
 		// The recorder pool goes first: a worker that is still parked must not observe the
 		// device or the frame data after they are released.
 		RecordScheduler.Shutdown();
+		// Requested views are the renderer's own; they are not in any remove command, so they
+		// are unregistered and released here, before the scene teardown.
+		ReleaseViewRequests();
 		BasePassObject.reset();
-		ShadowPassObject.reset();
+		DepthPassObject.reset();
 		WaterSurfacePassObject.reset();
+		WaterGroundCapturePassObject.reset();
+		WaterSimulationPassObject.reset();
+		SkyPassObject.reset();
+		ShadowMaskPassObject.reset();
+		LightingPassObject.reset();
+		ForwardPassObject.reset();
+		SceneColorCopyPassObject.reset();
+		DisplayCopyPassObject.reset();
+		DepthLinearPassObject.reset();
+		FinalOutputPassObject.reset();
 		FrameData.EndFrame();
 		FrameData.ReleaseAll();
 
@@ -736,33 +721,17 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		ReleaseSpecularIBLResources();
 		// The offscreen output is a device resource like the bakes above, so it goes before
 		// the device does. A window renderer never built one, so this is a no-op there.
-		OffscreenOutput.ReleaseRenderResource();
+		OffscreenOutput.ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 		OffscreenOutputSize = Vector2Int::Zero();
-		// The cache invalidates the states below; a renderer that comes back up must not keep
-		// the pointers from the previous device.
-		EnvironmentSHPipelineState = nullptr;
-		EnvironmentPrefilterPipelineState = nullptr;
-		EnvironmentBRDFPipelineState = nullptr;
 
 		// The shadow atlases and their slot buffers go with the views that own them, and before the
 		// device does: the textures are released through it so the destroy lands after the frames
 		// that still reference them.
 		ReleaseViewShadowStates();
 
-		if (ViewSceneTextures.Num() > 0)
-		{
-			for (TMap<ObjectIdentityType, RSceneTextures*>::TIterator It = ViewSceneTextures.Begin(); It != ViewSceneTextures.End(); It++)
-			{
-				RSceneTextures*& TempPtr = It->second;
-				if (TempPtr)
-				{
-					TempPtr->ReleaseResources();
-				}
-				delete (TempPtr);
-				TempPtr = nullptr;
-			}
-			ViewSceneTextures.Empty();
-		}
+		// The view data tables hold the scene targets, so they go with the views and before the
+		// device does.
+		ReleaseViewSceneData();
 
 		// Release pipeline states.
 		{
@@ -773,24 +742,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			{
 				PipelineStateCache.InvalidateAll();
 			}
-			// The pass states came from that cache, which owns them: the array only drops its
-			// pointers so they are not released twice.
-			for (UINT32 i = 0u; i < RPipelineStateType::PIPELINE_STATE_COUNT; i++)
-			{
-				PipelineStates[i] = nullptr;
-			}
 
-			// Release per-engine samplers. On D3D12 these are RD3D12Sampler
-			// objects held by Samplers[i].RHISampler; D3D11 stores the state
-			// directly in Samplers[i].SamplerState which the destructor handles.
-			for (UINT32 i = 0u; i < RSamplerType::SAMPLER_TYPE_COUNT; i++)
+			// Every sampler is a device object; the wrapper only holds the handle.
+			for (UINT32 SamplerIndex = 0u; SamplerIndex < RSamplerType::SAMPLER_TYPE_COUNT; SamplerIndex++)
 			{
-				if (Samplers[i].RHISampler)
-				{
-					RenderDevice->DestroyResource(Samplers[i].RHISampler);
-					Samplers[i].RHISampler = nullptr;
-				}
-				Samplers[i].SamplerState = nullptr;
+				Samplers[SamplerIndex].ReleaseGPU(RenderDevice);
 			}
 		}
 
@@ -823,15 +779,25 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 	{
 		return Scene;
 	}
-	void RSceneRenderer::ResizeRenderTargets(UINT32 InWidth, UINT32 InHeight)
+	void RSceneRenderer::RebuildTargets(UINT32 InWidth, UINT32 InHeight)
 	{
-		const Vector2Int NewSize(static_cast<INT32>(InWidth), static_cast<INT32>(InHeight));
-		for (TMap<ObjectIdentityType, RSceneTextures*>::TIterator It = ViewSceneTextures.Begin(); It != ViewSceneTextures.End(); It++)
+		// The views' viewports still hold the old size at this point, so the new one is stated
+		// here rather than read back: a target built at the old size would be bound against a
+		// viewport of the new size for the frame that follows.
+		if (!Scene)
 		{
-			RSceneTextures* SceneTextures = It->second;
-			if (SceneTextures)
+			return;
+		}
+		const Vector2Int NewSize(static_cast<INT32>(InWidth), static_cast<INT32>(InHeight));
+		TArray<RViewProxy*>& ViewProxies = Scene->GetViewProxies().SceneProxies;
+		for (INT32 ViewIndex = 0, ViewNum = ViewProxies.Num(); ViewIndex < ViewNum; ViewIndex++)
+		{
+			RViewProxy* ViewProxy = ViewProxies[ViewIndex];
+			// A capture view's size is authored, not the window's; resizing its targets here
+			// would bind a viewport neither the component nor its consumer asked for.
+			if ((ViewProxy) && (ViewProxy->GetViewKind() != EViewKindType::VIEW_KIND_CAPTURE))
 			{
-				SceneTextures->InitResources(NewSize, NeedStencil);
+				EnsureViewData(*ViewProxy, NewSize);
 			}
 		}
 	}
@@ -842,7 +808,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		{
 			// A renderer that goes back to the window owns no image of its own, and the
 			// target it built belongs to the configuration that is gone.
-			OffscreenOutput.ReleaseRenderResource();
+			OffscreenOutput.ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 			OffscreenOutputSize = Vector2Int::Zero();
 		}
 	}
@@ -856,7 +822,27 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		{
 			return nullptr;
 		}
-		return OffscreenOutput.GetResolvedRHITexture();
+		return OffscreenOutput.Texture;
+	}
+	IRRHITexture* RSceneRenderer::ResolveDeviceOutputTarget(RViewProxy& InView)
+	{
+		// One owner: the view the frame designated when it built its view set. Every other view
+		// gets null, so a second view that names the pass records nothing instead of writing a
+		// second copy.
+		if (InView.GetUniqueID() != FinalOutputView)
+		{
+			return nullptr;
+		}
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		if (!RenderDevice)
+		{
+			return nullptr;
+		}
+		if (IsWindowOutput() != FALSE)
+		{
+			return RenderDevice->GetFrameOutput()->GetColorTexture();
+		}
+		return ResolveOffscreenOutputTarget();
 	}
 	void RSceneRenderer::InitNewFrame()
 	{
@@ -875,6 +861,16 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 #endif
 		InitRendererSettings();
 
+		// The frame stamp both the view build and the record path use for the data table. It is
+		// this renderer's own counter rather than the device frame index, because the view build
+		// runs before the device frame begins.
+		BuildFrameIndex += 1ull;
+
+		// The views a Pass or a render thread system asked for exist before the frame builds
+		// its view set, so a capture requested by a pass is collected, culled and recorded in
+		// the same frame.
+		CollectViewRequests();
+
 		InitViews();
 
 		// The light lists are gathered after the views and before the frame's parameters are
@@ -882,6 +878,119 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// writes. They do not depend on any view: a light list is a global fact, and the per view
 		// shadow domains were already culled inside InitViews.
 		InitLights();
+	}
+	void RSceneRenderer::SubmitViewRequest(const FViewRequest& InRequest)
+	{
+		// A stage body runs after this frame's view set is built, so a request it submits is
+		// served by the next frame. That is the one frame latency the request contract states.
+		PendingViewRequests.Add(InRequest);
+	}
+	void RSceneRenderer::ReleaseViewRequest(const UINT64 InKey)
+	{
+		RViewProxy* ViewProxy = nullptr;
+		if (RequestedViews.FindValue(InKey, ViewProxy) == FALSE)
+		{
+			return;
+		}
+		RequestedViews.Remove(InKey);
+		delete ViewProxy;
+	}
+	void RSceneRenderer::CollectViewRequests()
+	{
+		if (Scene == nullptr)
+		{
+			return;
+		}
+		TArray<FViewRequest> Requests;
+		// The ones a stage body submitted during the previous frame.
+		for (UINT32 Index = 0u, Num = PendingViewRequests.Num<UINT32>(); Index < Num; Index++)
+		{
+			Requests.Add(PendingViewRequests[Index]);
+		}
+		PendingViewRequests.SetNum(0);
+
+		// The ones the pass objects declare for this frame. A world level pass can ask for a
+		// capture view just like an engine tail pass can.
+		FViewRequestContext Context;
+		Context.Renderer	= this;
+		Context.Scene		= Scene;
+		Context.FrameIndex	= BuildFrameIndex;
+		TArray<const FRenderPass*> PassObjects;
+		CollectPassObjects(PassObjects);
+		CollectFramePassObjects(PassObjects);
+		for (UINT32 Index = 0u, Num = PassObjects.Num<UINT32>(); Index < Num; Index++)
+		{
+			const FRenderPass* Pass = PassObjects[Index];
+			if (Pass != nullptr)
+			{
+				Pass->DeclareViewRequests(Context, Requests);
+			}
+		}
+		ApplyViewRequests(Requests);
+	}
+	void RSceneRenderer::ApplyViewRequests(const TArray<FViewRequest>& InRequests)
+	{
+		if (Scene == nullptr)
+		{
+			return;
+		}
+		for (UINT32 Index = 0u, Num = InRequests.Num<UINT32>(); Index < Num; Index++)
+		{
+			const FViewRequest& Request = InRequests[Index];
+			if (Request.Key == 0ull)
+			{
+				continue;
+			}
+			RViewProxy* ViewProxy = nullptr;
+			if (RequestedViews.FindValue(Request.Key, ViewProxy) == FALSE)
+			{
+				ViewProxy = nullptr;
+			}
+			if (ViewProxy == nullptr)
+			{
+				// One proxy per request, reused across frames so its targets and its parameter
+				// block survive while the request stays idle. The renderer owns it; it is not
+				// part of the scene's component driven view list.
+				ViewProxy = new RViewProxy();
+				RequestedViews.Add(Request.Key, ViewProxy);
+			}
+			ViewProxy->SetViewDescription(Request.Description);
+			if (Request.bRequestRender != FALSE)
+			{
+				ViewProxy->RequestRender();
+			}
+		}
+	}
+	void RSceneRenderer::CollectRenderViews(TArray<RViewProxy*>& OutViews) const
+	{
+		OutViews.SetNum(0);
+		if (Scene != nullptr)
+		{
+			TArray<RViewProxy*>& SceneViews = Scene->GetViewProxies().SceneProxies;
+			for (INT32 ViewIndex = 0, ViewNum = SceneViews.Num(); ViewIndex < ViewNum; ViewIndex++)
+			{
+				if (SceneViews[ViewIndex] != nullptr)
+				{
+					OutViews.Add(SceneViews[ViewIndex]);
+				}
+			}
+		}
+		for (TMap<UINT64, RViewProxy*>::TConstIterator It = RequestedViews.Begin(); It != RequestedViews.End(); It++)
+		{
+			if (It->second != nullptr)
+			{
+				OutViews.Add(It->second);
+			}
+		}
+	}
+	void RSceneRenderer::ReleaseViewRequests()
+	{
+		for (TMap<UINT64, RViewProxy*>::TIterator It = RequestedViews.Begin(); It != RequestedViews.End(); It++)
+		{
+			delete It->second;
+		}
+		RequestedViews.Empty();
+		PendingViewRequests.SetNum(0);
 	}
 	void RSceneRenderer::Render()
 	{
@@ -903,16 +1012,15 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// of that slice and are dropped instead of charged to it.
 		EGPUProfiler::GetManagerSingleton()->SetPassRecordingEnabled(static_cast<BOOL8>(IsWindowOutput()));
 
-		FrameData.BeginFrame(RenderDevice->GetCurrentFrameIndex());
+		const EGameTimer* GameTimer = EMainManager::GetManagerSingleton()->GetGameTimer();
+		const FLOAT FrameDeltaTime = ((GameTimer != nullptr) ? static_cast<FLOAT>(GameTimer->GetDeltaTime()) : 0.f);
+		FrameData.BeginFrame(RenderDevice->GetCurrentFrameIndex(), FrameDeltaTime);
 		FrameData.SetRenderDevice(RenderDevice);
+		FrameData.SetViewRequests(&RequestedViews);
 		RecordScheduler.BeginFrame(FrameData);
 
 		{
 			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_SETUP);
-
-			// The engine driven pass states are retried here, once per frame, because the first
-			// attempt (renderer Initialize) runs before the shader device objects exist.
-			EnsureEnginePassPipelineStates();
 
 			// The per view light lists, encoded and uploaded once the pass states above are known.
 			UploadLightListsForViews();
@@ -921,27 +1029,28 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			UpdateGlobalParameters();
 		}
 
-		// Prepare: build the pass instances, then collect and publish every item they consume.
+		// The window renderer owns the world simulation. Every enabled body's image lapses
+		// here and the simulation pass re-establishes it while it prepares, so a frame
+		// without that pass - removed, or gated off - cannot draw the previous frame's
+		// surface. A paused body is exempt: its frozen image is the state its author keeps.
+		if ((IsWindowOutput() != FALSE) && (Scene != nullptr))
+		{
+			Scene->GetWaterSimulationSystem().BeginFrameBodies();
+		}
+
+		// Prepare: the world level passes first. Their state is what a view pass such as the
+		// water surface reads while it collects its items, so they cannot run after it.
 		PassStatePlan.Reset();
 		FramePassInstances.SetNum(0);
+		WorldPassInstances.SetNum(0);
 		TArray<FPassViewInstance>& PassInstances = FramePassInstances;
 		{
 			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_FRAME);
+			BuildFramePassInstances(WorldPassInstances);
+			PrepareFramePasses(WorldPassInstances);
 			BuildPassInstances(PassInstances);
 			PreparePassInstances(PassInstances);
 			FrameData.EndPrepare();
-		}
-
-		// Record the simulation stage before anything is shaded. The stage has no items: its
-		// sync list dispatches the water simulation bodies in order, because the SWE passes
-		// depend on each other and their resource barriers are recorded there.
-		{
-			TArray<FRecordTask> SimulationTasks;
-			RecordScheduler.ExecuteStage(ERenderPassStageType::RENDER_PASS_STAGE_SIMULATION, SimulationTasks
-				, [this](IRCommandList* InList) -> void
-				{
-					RecordStageSync(ERenderPassStageType::RENDER_PASS_STAGE_SIMULATION, InList);
-				});
 		}
 
 		// Record the shadow stage: its sync list carries the frame's GPU setup and the atlas
@@ -969,17 +1078,12 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 				});
 		}
 
-		// The engine driven tail records on its own list index and executes after every item
-		// list. A separate allocator is what lets the tail list be recorded before the batch
-		// that already holds the shadow and base lists is submitted. D3D11 has a single
-		// immediate context, so every list there is the same wrapper and index 0 is the only
-		// valid one.
-		const UINT32 TailListIndex = ((RenderDevice->GetMaxRecordThreadNum() <= 1u)
-			? 0u : (RHI_MAX_RECORD_LIST_NUM - 1u));
-		IRCommandList* MainList = RenderDevice->AcquireCommandList(TailListIndex);
+		// The engine driven tail records on the frame tail scope and executes after every item
+		// list. The scope names the intent; the back-end picks the list and its record mode, so
+		// this call is the same on a single-list back-end and a multi-list one.
+		IRCommandList* MainList = RenderDevice->AcquireCommandList(ERHIRecordScopeType::RHI_RECORD_SCOPE_FRAME_TAIL);
 		if (MainList)
 		{
-			MainList->SetRecordMode(ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE);
 			CurrentCommandList = MainList;
 			{
 				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_FINAL_OUTPUT);
@@ -1014,70 +1118,81 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// whose frame is current instead of whichever recorded last.
 		EMainManager::GetManagerSingleton()->SetActiveSceneRenderer(PreviousActiveRenderer);
 	}
-	FBasePass::FBasePass(RSceneRenderer* InRenderer)
-		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_BASE))
-		, Renderer(InRenderer)
+	FItemPass::FItemPass(const FRenderPassDesc& InPassDesc)
+		: FRenderPass(InPassDesc)
 	{
-		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FBasePass: a pass needs its renderer.")), (Renderer != nullptr));
 	}
-	BOOL32 FBasePass::ShouldUseView(const RViewProxy& InView) const
-	{
-		return (((InView.GetViewKind() == EViewKindType::VIEW_KIND_CAMERA) && (InView.IsMainRenderView() != FALSE)) ? TRUE : FALSE);
-	}
-	void FBasePass::BeginPass(FPassRecordContext& InContext) const
-	{
-		Renderer->BeginItemPass(InContext);
-	}
-	void FBasePass::RecordItems(FPassRecordContext& InContext, const TArray<FPassItem>& InItems, const UINT32 InBegin, const UINT32 InEnd) const
-	{
-		Renderer->RecordItemRange(InContext, InItems, InBegin, InEnd);
-	}
-
-	FShadowPass::FShadowPass(RSceneRenderer* InRenderer)
-		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_SHADOW))
-		, Renderer(InRenderer)
-	{
-		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FShadowPass: a pass needs its renderer.")), (Renderer != nullptr));
-	}
-	BOOL32 FShadowPass::ShouldUseView(const RViewProxy& InView) const
-	{
-		return ((InView.GetViewKind() == EViewKindType::VIEW_KIND_SHADOW) ? TRUE : FALSE);
-	}
-	void FShadowPass::BeginPass(FPassRecordContext& InContext) const
-	{
-		Renderer->BeginItemPass(InContext);
-	}
-	void FShadowPass::RecordItems(FPassRecordContext& InContext, const TArray<FPassItem>& InItems, const UINT32 InBegin, const UINT32 InEnd) const
-	{
-		Renderer->RecordItemRange(InContext, InItems, InBegin, InEnd);
-	}
-
-	FWaterSurfacePass::FWaterSurfacePass(RSceneRenderer* InRenderer)
-		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_WATER_SURFACE))
-		, Renderer(InRenderer)
-	{
-		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FWaterSurfacePass: a pass needs its renderer.")), (Renderer != nullptr));
-	}
-	BOOL32 FWaterSurfacePass::ShouldUseView(const RViewProxy& InView) const
-	{
-		return (((InView.GetViewKind() == EViewKindType::VIEW_KIND_CAMERA) && (InView.IsMainRenderView() != FALSE)) ? TRUE : FALSE);
-	}
-	void FWaterSurfacePass::CollectItems(const FPassViewContext& InContext, const RViewPrimitiveList& InPrimitiveList
+	void FItemPass::CollectItems(const FPassViewContext& InContext, const RViewWorkList& InViewList
 		, TArray<FPassItem>& OutItems) const
 	{
-		FRenderPass::CollectItems(InContext, InPrimitiveList, OutItems);
-		if ((!InContext.View) || (OutItems.Num<UINT32>() < 2u))
+		FRenderPass::CollectItems(InContext, InViewList, OutItems);
+		SortItems(InContext, OutItems);
+	}
+	BOOL32 FItemPass::IsItemParallel() const
+	{
+		// The order is decided while collecting, before the scheduler splits the range, so a
+		// reordering pass still splits - except the translucent one, which overrides this.
+		return TRUE;
+	}
+	void FItemPass::SortItems(const FPassViewContext& InContext, TArray<FPassItem>& InOutItems) const
+	{
+		// Opaque geometry is order independent. A pass whose blending needs an order overrides.
+		(void)InContext;
+		(void)InOutItems;
+	}
+	void FItemPass::Dispatch(FPassViewContext& InContext) const
+	{
+		// One pass record per dispatch: a pass split across recorders produces one per recorder
+		// and the profiler sums them by name for the frame.
+		PE_GPU_PROFILER_SCOPE(InContext.CommandList, GetPassDesc().PassName);
+		InContext.BeginRender();
+		InContext.ForEachWorkItem([&InContext](const FPassItem& InItem) -> void
+		{
+			if (InItem.WorkItem)
+			{
+				InItem.WorkItem->RecordPassItem(InContext, InItem);
+			}
+		});
+		InContext.EndRender();
+	}
+
+	FWaterSurfacePass::FWaterSurfacePass()
+		: FItemPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_WATER_SURFACE))
+	{
+	}
+	void FWaterSurfacePass::CollectItems(const FPassViewContext& InContext, const RViewWorkList& InViewList
+		, TArray<FPassItem>& OutItems) const
+	{
+		FRenderPass::CollectItems(InContext, InViewList, OutItems);
+
+		// The body's prepared state is the gate: an invalid body has no image this frame, while
+		// a disabled one keeps the image it last produced, so it still passes.
+		for (UINT32 Index = 0u; Index < OutItems.Num<UINT32>();)
+		{
+			const RWaterBodySceneProxy* Body = static_cast<const RWaterBodySceneProxy*>(OutItems[Index].WorkItem);
+			if ((Body == nullptr) || (Body->GetBody().IsSimulationValid() == FALSE))
+			{
+				OutItems.RemoveAt(Index);
+				continue;
+			}
+			Index++;
+		}
+		SortItems(InContext, OutItems);
+	}
+	void FWaterSurfacePass::SortItems(const FPassViewContext& InContext, TArray<FPassItem>& InOutItems) const
+	{
+		if ((!InContext.View) || (InOutItems.Num<UINT32>() < 2u))
 		{
 			return;
 		}
 		// Alpha blending is not commutative, so the items go back to front. The primitive
 		// bounds centre is enough for water surfaces, which are large flat patches.
 		const Vector3 ViewLocation = InContext.View->GetWorldLocation();
-		std::sort(OutItems.GetData(), OutItems.GetData() + OutItems.Num<UINT32>()
+		std::sort(InOutItems.GetData(), InOutItems.GetData() + InOutItems.Num<UINT32>()
 			, [&ViewLocation](const FPassItem& InLeft, const FPassItem& InRight) -> BOOL32
 			{
-				const Vector3 LeftLocation = ((InLeft.Primitive != nullptr) ? InLeft.Primitive->GetWorldLocation() : Vector3::Zero());
-				const Vector3 RightLocation = ((InRight.Primitive != nullptr) ? InRight.Primitive->GetWorldLocation() : Vector3::Zero());
+				const Vector3 LeftLocation = ((InLeft.WorkItem != nullptr) ? InLeft.WorkItem->GetWorldLocation() : Vector3::Zero());
+				const Vector3 RightLocation = ((InRight.WorkItem != nullptr) ? InRight.WorkItem->GetWorldLocation() : Vector3::Zero());
 				const Vector3 LeftDelta = LeftLocation - ViewLocation;
 				const Vector3 RightDelta = RightLocation - ViewLocation;
 				const FLOAT LeftDistance = (LeftDelta.x * LeftDelta.x) + (LeftDelta.y * LeftDelta.y) + (LeftDelta.z * LeftDelta.z);
@@ -1085,20 +1200,125 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 				return ((LeftDistance > RightDistance) ? TRUE : FALSE);
 			});
 	}
-	void FWaterSurfacePass::BeginPass(FPassRecordContext& InContext) const
+
+	// ---- engine driven tail passes ----
+
+
+
+
+	FDirectionalShadowMaskPass::FDirectionalShadowMaskPass(RSceneRenderer* InRenderer)
+		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_DIRECTIONAL_SHADOW_MASK))
+		, Renderer(InRenderer)
 	{
-		Renderer->BeginItemPass(InContext);
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FDirectionalShadowMaskPass: a pass needs its renderer.")), (Renderer != nullptr));
 	}
-	void FWaterSurfacePass::EndPass(FPassRecordContext& InContext) const
+	void FDirectionalShadowMaskPass::Dispatch(FPassViewContext& InContext) const
 	{
-		Renderer->EndItemPass(InContext);
-	}
-	void FWaterSurfacePass::RecordItems(FPassRecordContext& InContext, const TArray<FPassItem>& InItems
-		, const UINT32 InBegin, const UINT32 InEnd) const
-	{
-		Renderer->RecordItemRange(InContext, InItems, InBegin, InEnd);
+		Renderer->RecordDirectionalShadowMaskPass(InContext);
 	}
 
+	FLightingPass::FLightingPass(RSceneRenderer* InRenderer)
+		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_LIGHTING))
+		, Renderer(InRenderer)
+	{
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FLightingPass: a pass needs its renderer.")), (Renderer != nullptr));
+	}
+	void FLightingPass::Dispatch(FPassViewContext& InContext) const
+	{
+		Renderer->RecordLightingPass(InContext);
+	}
+
+	FForwardPass::FForwardPass(RSceneRenderer* InRenderer)
+		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_FORWARD))
+		, Renderer(InRenderer)
+	{
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FForwardPass: a pass needs its renderer.")), (Renderer != nullptr));
+	}
+	void FForwardPass::Dispatch(FPassViewContext& InContext) const
+	{
+		Renderer->RecordForwardPass(InContext);
+	}
+
+	FSceneColorCopyPass::FSceneColorCopyPass(RSceneRenderer* InRenderer)
+		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_SCENE_COLOR_COPY))
+		, Renderer(InRenderer)
+	{
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FSceneColorCopyPass: a pass needs its renderer.")), (Renderer != nullptr));
+	}
+	void FSceneColorCopyPass::Dispatch(FPassViewContext& InContext) const
+	{
+		Renderer->RecordSceneColorCopyPass(InContext);
+	}
+
+	FDisplayCopyPass::FDisplayCopyPass(RSceneRenderer* InRenderer)
+		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_DISPLAY_COPY))
+		, Renderer(InRenderer)
+	{
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FDisplayCopyPass: a pass needs its renderer.")), (Renderer != nullptr));
+	}
+	void FDisplayCopyPass::Dispatch(FPassViewContext& InContext) const
+	{
+		Renderer->RecordDisplayCopyPass(InContext);
+	}
+
+	FDepthLinearPass::FDepthLinearPass(RSceneRenderer* InRenderer)
+		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_DEPTH_LINEAR))
+		, Renderer(InRenderer)
+	{
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FDepthLinearPass: a pass needs its renderer.")), (Renderer != nullptr));
+	}
+	void FDepthLinearPass::Dispatch(FPassViewContext& InContext) const
+	{
+		Renderer->RecordDepthLinearPass(InContext);
+	}
+
+	FFinalOutputPass::FFinalOutputPass(RSceneRenderer* InRenderer)
+		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_FINAL_OUTPUT))
+		, Renderer(InRenderer)
+	{
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FFinalOutputPass: a pass needs its renderer.")), (Renderer != nullptr));
+	}
+	void FFinalOutputPass::Dispatch(FPassViewContext& InContext) const
+	{
+		Renderer->RecordFinalOutputPass(InContext);
+	}
+
+	void RSceneRenderer::BuildShadowInstances(RViewProxy& InParentView, TArray<FPassViewInstance>& OutInstances)
+	{
+		RViewShadowState** ShadowStatePtr = ViewShadowStates.FindValueAsPtr(InParentView.GetUniqueID());
+		if ((ShadowStatePtr == nullptr) || (*ShadowStatePtr == nullptr) || ((*ShadowStatePtr)->bBuiltThisFrame == FALSE))
+		{
+			return;
+		}
+		RViewShadowState* ShadowState = *ShadowStatePtr;
+		IRRHITexture* AtlasTexture = ShadowState->Atlas.GetTexture();
+		if (AtlasTexture == nullptr)
+		{
+			return;
+		}
+		for (UINT32 ShadowIndex = 0u, ShadowNum = ShadowState->ShadowViews.Num<UINT32>(); ShadowIndex < ShadowNum; ShadowIndex++)
+		{
+			RShadowViewProxy* ShadowView = ShadowState->ShadowViews[ShadowIndex];
+			if ((ShadowView == nullptr) || (ShadowView->IsUsedThisFrame() == FALSE))
+			{
+				continue;
+			}
+			// The tile is the view's depth data, exposed through the view's own domain rather
+			// than allocated by the table; the instance builder resolves it like any target.
+			ShadowView->SetDepthTarget(AtlasTexture);
+			EnsureViewData(*ShadowView);
+			if (DepthPassObject->ShouldUseView(*ShadowView) == FALSE)
+			{
+				continue;
+			}
+			FPassViewInstance ShadowInstance;
+			if (BuildItemPassInstance(*DepthPassObject, *ShadowView, ShadowView->GetViewDataTable()
+				, ShadowInstance, ERenderPassStageType::RENDER_PASS_STAGE_SHADOW) != FALSE)
+			{
+				OutInstances.Add(ShadowInstance);
+			}
+		}
+	}
 	void RSceneRenderer::BuildPassInstances(TArray<FPassViewInstance>& OutInstances)
 	{
 		OutInstances.SetNum(0);
@@ -1107,141 +1327,53 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			return;
 		}
 
-		// Shadow views: one pass instance per used shadow view. The atlas transition and clear
-		// are stage state, declared once per atlas, not once per tile.
-		for (RViewShadowStateMapType::TIterator StateIt = ViewShadowStates.Begin(); StateIt != ViewShadowStates.End(); StateIt++)
+		// Scene views: every enabled pass of the view, in the dependency-closed order. Only a
+		// pass that selects work from the visible list gets an instance; an engine driven pass
+		// resolves its own targets inside Dispatch. A view's shadow views are built inside its
+		// own iteration, because their depth belongs to that view's shadow state.
+		TArray<const FRenderPass*> ViewPasses;
+		TArray<RViewProxy*> ViewProxies;
+		CollectRenderViews(ViewProxies);
+		for (INT32 ViewIndex = 0, ViewNum = ViewProxies.Num(); ViewIndex < ViewNum; ViewIndex++)
 		{
-			RViewShadowState* ShadowState = StateIt->second;
-			if ((!ShadowState) || (ShadowState->SlotNum <= 1u) || (ShadowState->bBuiltThisFrame == FALSE))
+			RViewProxy* ViewProxy = ViewProxies[ViewIndex];
+			// A view that records no frame this time builds no instance; its prepared items
+			// would otherwise reach the stage tasks and draw an image nobody asked for.
+			if ((!ViewProxy) || (ViewProxy->ShouldRenderThisFrame() == FALSE))
 			{
 				continue;
 			}
-			IRRHITexture* AtlasTexture = ShadowState->Atlas.GetTexture();
-			if (!AtlasTexture)
-			{
-				continue;
-			}
-			PassStatePlan.AddTransition(ERenderPassStageType::RENDER_PASS_STAGE_SHADOW, AtlasTexture
-				, ERHIResourceState::RHI_RESOURCE_STATE_DEPTH_WRITE);
-			FRHIClear AtlasClear;
-			AtlasClear.Resource		= AtlasTexture;
-			AtlasClear.ClearFlags	= 0x1u;
-			AtlasClear.ClearDepth	= RCommonSettings::RENDER_DEPTH_FAR;
-			PassStatePlan.AddClear(ERenderPassStageType::RENDER_PASS_STAGE_SHADOW, AtlasClear);
 
-			for (UINT32 ViewIndex = 0u, ViewNum = ShadowState->ShadowViews.Num<UINT32>(); ViewIndex < ViewNum; ViewIndex++)
+			// The view's shadow views. Their depth pass runs in SHADOW, before this view's own
+			// base stage, and each one draws into its parent atlas tile through its external
+			// depth data.
+			BuildShadowInstances(*ViewProxy, OutInstances);
+
+			BuildViewPassSet(*ViewProxy, ViewPasses);
+			if (ViewPasses.Num<UINT32>() == 0u)
 			{
-				RShadowViewProxy* ShadowView = ShadowState->ShadowViews[ViewIndex];
-				if ((!ShadowView) || (ShadowView->IsUsedThisFrame() == FALSE))
+				continue;
+			}
+			const EViewport& Viewport = ViewProxy->GetRenderViewport();
+			EnsureViewDataForPasses(*ViewProxy, ViewPasses
+				, Vector2Int(static_cast<INT32>(Viewport.Width), static_cast<INT32>(Viewport.Height)));
+			FRenderDataTable& ViewData = ViewProxy->GetViewDataTable();
+			for (UINT32 PassIndex = 0u; PassIndex < ViewPasses.Num<UINT32>(); PassIndex++)
+			{
+				const FRenderPass* Pass = ViewPasses[PassIndex];
+				const FRenderPassDesc& PassDesc = Pass->GetPassDesc();
+				if (PassDesc.Stage == ERenderPassStageType::RENDER_PASS_STAGE_SHADOW)
+				{
+					continue;
+				}
+				if (PassReadsVisibleWorkList(PassDesc) == FALSE)
 				{
 					continue;
 				}
 				FPassViewInstance Instance;
-				Instance.Pass		= ShadowPassObject.get();
-				Instance.View		= ShadowView;
-				Instance.ViewData	= FrameData.EnsureView(*ShadowView);
-				Instance.Targets.DepthTarget	= AtlasTexture;
-				Instance.Targets.Viewport		= ShadowView->GetAtlasTile();
-				const EViewport& Tile = Instance.Targets.Viewport;
-				Instance.Targets.Scissor		= ERect(Tile.TopLeftX, Tile.TopLeftY, Tile.TopLeftX + Tile.Width, Tile.TopLeftY + Tile.Height);
-				Instance.Targets.ClearDepth		= RCommonSettings::RENDER_DEPTH_FAR;
-				OutInstances.Add(Instance);
-			}
-		}
-
-		// Main camera views: one base pass instance each.
-		TArray<RViewProxy*>& ViewProxies = Scene->GetViewProxies().SceneProxies;
-		for (INT32 ViewIndex = 0, ViewNum = ViewProxies.Num(); ViewIndex < ViewNum; ViewIndex++)
-		{
-			RViewProxy* ViewProxy = ViewProxies[ViewIndex];
-			if ((!ViewProxy) || (ViewProxy->IsMainRenderView() == FALSE))
-			{
-				continue;
-			}
-			RSceneTextures* SceneTextures = ViewSceneTextures[ViewProxy->GetUniqueID()];
-			if (!SceneTextures)
-			{
-				continue;
-			}
-			FPassViewInstance Instance;
-			Instance.Pass		= BasePassObject.get();
-			Instance.View		= ViewProxy;
-			Instance.ViewData	= FrameData.EnsureView(*ViewProxy);
-			Instance.Targets.Viewport = ViewProxy->GetRenderViewport();
-			const EViewport& Viewport = Instance.Targets.Viewport;
-			Instance.Targets.Scissor = ERect(Viewport.TopLeftX, Viewport.TopLeftY, Viewport.TopLeftX + Viewport.Width, Viewport.TopLeftY + Viewport.Height);
-			Instance.Targets.ClearDepth = 1.0f;
-
-				IRRHITexture* BaseTargets[7] =
+				if (BuildItemPassInstance(*Pass, *ViewProxy, ViewData, Instance, PassDesc.Stage) != FALSE)
 				{
-					SceneTextures->SceneColor.GetResolvedRHITexture(),
-					SceneTextures->GBufferA.GetResolvedRHITexture(),
-					SceneTextures->GBufferB.GetResolvedRHITexture(),
-					SceneTextures->GBufferC.GetResolvedRHITexture(),
-					SceneTextures->GBufferD.GetResolvedRHITexture(),
-					SceneTextures->GBufferE.GetResolvedRHITexture(),
-					SceneTextures->GBufferF.GetResolvedRHITexture()
-				};
-				BOOL32 bTargetsUsable = TRUE;
-				for (UINT32 TargetIndex = 0u; TargetIndex < 7u; TargetIndex++)
-				{
-					if (!BaseTargets[TargetIndex])
-					{
-						bTargetsUsable = FALSE;
-						break;
-					}
-				}
-				if ((bTargetsUsable == FALSE) || (!SceneTextures->SceneDepthStencil.GetResolvedRHITexture()))
-				{
-					PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("BasePass: a scene target is not a usable render target.")));
-					continue;
-				}
-				Instance.Targets.RenderTargetCount = 7u;
-			for (UINT32 TargetIndex = 0u; TargetIndex < 7u; TargetIndex++)
-			{
-				Instance.Targets.RenderTargets[TargetIndex] = BaseTargets[TargetIndex];
-				Instance.Targets.ClearColors[TargetIndex] = Color4(0.f, 0.f, 0.f, 0.f);
-				PassStatePlan.AddTransition(ERenderPassStageType::RENDER_PASS_STAGE_BASE, BaseTargets[TargetIndex]
-					, ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET);
-				FRHIClear ColorClear;
-				ColorClear.Resource		= BaseTargets[TargetIndex];
-				ColorClear.ClearFlags	= 0u;
-				ColorClear.ClearColor	= Color4(0.f, 0.f, 0.f, 0.f);
-				PassStatePlan.AddClear(ERenderPassStageType::RENDER_PASS_STAGE_BASE, ColorClear);
-			}
-			Instance.Targets.DepthTarget = SceneTextures->SceneDepthStencil.GetResolvedRHITexture();
-			PassStatePlan.AddTransition(ERenderPassStageType::RENDER_PASS_STAGE_BASE, Instance.Targets.DepthTarget
-				, ERHIResourceState::RHI_RESOURCE_STATE_DEPTH_WRITE);
-			FRHIClear DepthClear;
-			DepthClear.Resource		= Instance.Targets.DepthTarget;
-			DepthClear.ClearFlags	= 0x1u;
-			DepthClear.ClearDepth	= 1.0f;
-			PassStatePlan.AddClear(ERenderPassStageType::RENDER_PASS_STAGE_BASE, DepthClear);
-
-			OutInstances.Add(Instance);
-
-			// The water surface pass is prepared with the base pass but recorded on the tail
-			// list, after lighting. Its instance carries the scene colour and depth it draws
-			// into; the items are collected from the same view list and sorted back to front.
-			if (WaterSurfacePassObject)
-			{
-				IRRHITexture* WaterColorTarget = SceneTextures->SceneColor.GetResolvedRHITexture();
-				IRRHITexture* WaterDepthTarget = SceneTextures->SceneDepthStencil.GetResolvedRHITexture();
-				if ((WaterColorTarget) && (WaterDepthTarget))
-				{
-					FPassViewInstance WaterInstance;
-					WaterInstance.Pass		= WaterSurfacePassObject.get();
-					WaterInstance.View		= ViewProxy;
-					WaterInstance.ViewData	= FrameData.EnsureView(*ViewProxy);
-					WaterInstance.Targets.Viewport = ViewProxy->GetRenderViewport();
-					const EViewport& WaterViewport = WaterInstance.Targets.Viewport;
-					WaterInstance.Targets.Scissor = ERect(WaterViewport.TopLeftX, WaterViewport.TopLeftY
-						, WaterViewport.TopLeftX + WaterViewport.Width, WaterViewport.TopLeftY + WaterViewport.Height);
-					WaterInstance.Targets.RenderTargetCount = 1u;
-					WaterInstance.Targets.RenderTargets[0] = WaterColorTarget;
-					WaterInstance.Targets.DepthTarget = WaterDepthTarget;
-					WaterInstance.Targets.ClearDepth = 1.0f;
-					OutInstances.Add(WaterInstance);
+					OutInstances.Add(Instance);
 				}
 			}
 		}
@@ -1265,7 +1397,16 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			Context.FrameData	= &FrameData;
 			Context.PassDesc	= &(Instance.Pass->GetPassDesc());
 			Context.Targets		= Instance.Targets;
-			Instance.Pass->CollectItems(Context, Instance.View->GetPrimitiveList(), Instance.Items);
+			Context.SceneData	= &(Instance.View->GetViewDataTable());
+			Context.FrameSceneData = &(FrameData.GetFrameDataTable());
+			Context.Renderer	= this;
+			// The item passes read the view's visible work list through its data table, which is
+			// what makes the list a piece of view data instead of a member every pass reaches for.
+			RViewWorkList* VisibleWorkList = Context.GetWorkListByKey(FVisibleWorkListId::GetKey());
+			if (VisibleWorkList != nullptr)
+			{
+				Instance.Pass->CollectItems(Context, *VisibleWorkList, Instance.Items);
+			}
 			Instance.Pass->PrepareItems(FrameData, Instance.Items);
 
 			// The view and global blocks are consumed by the engine tail as well as by the item
@@ -1278,12 +1419,12 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 				EnsureGlobalParameterBlock(RenderDevice, *FallbackProgram);
 				Instance.View->EnsureParameterBlock(RenderDevice, *FallbackProgram);
 			}
-			if (Instance.Pass->GetStage() == ERenderPassStageType::RENDER_PASS_STAGE_SHADOW)
+			if (Instance.Stage == ERenderPassStageType::RENDER_PASS_STAGE_SHADOW)
 			{
 				ShadowItemNum += Instance.Items.Num<UINT32>();
 				ShadowViewNum += 1u;
 			}
-			else if (Instance.Pass->GetStage() == ERenderPassStageType::RENDER_PASS_STAGE_BASE)
+			else if (Instance.Stage == ERenderPassStageType::RENDER_PASS_STAGE_BASE)
 			{
 				BaseItemNum += Instance.Items.Num<UINT32>();
 			}
@@ -1302,7 +1443,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		for (UINT32 InstanceIndex = 0u, InstanceNum = InInstances.Num<UINT32>(); InstanceIndex < InstanceNum; InstanceIndex++)
 		{
 			const FPassViewInstance& Instance = InInstances[InstanceIndex];
-			if ((!Instance.Pass) || (Instance.Pass->GetStage() != InStage))
+			if ((!Instance.Pass) || (Instance.Stage != InStage))
 			{
 				continue;
 			}
@@ -1340,32 +1481,26 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			return;
 		}
 
-		if (InStage == ERenderPassStageType::RENDER_PASS_STAGE_SIMULATION)
+		if (InStage == ERenderPassStageType::RENDER_PASS_STAGE_SHADOW)
 		{
-			// The simulation stage is executed first, so its sync list opens the GPU profile
-			// frame. Only the window renderer owns that frame: an offscreen renderer records
-			// inside the same device frame and must not advance the process wide slot.
+			// The first executed stage opens the GPU profile frame. Only the window renderer
+			// owns that frame: an offscreen renderer records inside the same device frame and
+			// must not advance the process wide slot.
 			if (IsWindowOutput() != FALSE)
 			{
 				PE_GPU_PROFILER_BEGIN_FRAME(InCommandList);
 			}
-			PE_GPU_PROFILER_PASS_BEGIN(InCommandList, PE_TEXT("WaterSimulation"));
-			RenderWaterSimulation(InCommandList);
-			PE_GPU_PROFILER_PASS_END(InCommandList);
-			return;
-		}
-
-		if (InStage == ERenderPassStageType::RENDER_PASS_STAGE_SHADOW)
-		{
 			// The environment bakes and the renderer wide sampler table are recorded here:
 			// they must run before any draw that samples them, and this list executes before
 			// the whole frame's item lists.
 			CurrentCommandList = InCommandList;
 			for (UINT32 SamplerIndex = 0u; SamplerIndex < RSamplerType::SAMPLER_TYPE_COUNT; SamplerIndex++)
 			{
-				IRRHISampler* SamplerPtr = Samplers[SamplerIndex].RHISampler
-					? Samplers[SamplerIndex].RHISampler
-					: static_cast<IRRHISampler*>(&Samplers[SamplerIndex]);
+				IRRHISampler* SamplerPtr = Samplers[SamplerIndex].Sampler;
+				if (!SamplerPtr)
+				{
+					continue;
+				}
 				InCommandList->SetSampler(ERHIShaderStage::RHI_SHADER_STAGE_VERTEX, SamplerIndex, SamplerPtr);
 				InCommandList->SetSampler(ERHIShaderStage::RHI_SHADER_STAGE_PIXEL, SamplerIndex, SamplerPtr);
 				InCommandList->SetSampler(ERHIShaderStage::RHI_SHADER_STAGE_COMPUTE, SamplerIndex, SamplerPtr);
@@ -1380,11 +1515,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		for (UINT32 TransitionIndex = 0u, TransitionNum = StageState.Transitions.Num<UINT32>(); TransitionIndex < TransitionNum; TransitionIndex++)
 		{
 			const FRHITransition& Transition = StageState.Transitions[TransitionIndex];
-			if ((!Transition.Resource) || (Transition.Resource->GetCurrentState() == Transition.After))
+			if (!Transition.Resource)
 			{
 				continue;
 			}
-			InCommandList->ResourceBarrier(Transition.Resource, Transition.Resource->GetCurrentState(), Transition.After);
+			InCommandList->SetResourceState(Transition.Resource, Transition.After);
 		}
 		for (UINT32 ClearIndex = 0u, ClearNum = StageState.Clears.Num<UINT32>(); ClearIndex < ClearNum; ClearIndex++)
 		{
@@ -1405,198 +1540,97 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		}
 	}
 
-	void RSceneRenderer::RenderWaterSimulation(IRCommandList* InCommandList)
+	void RSceneRenderer::RecordSceneColorCopyPass(FPassViewContext& InContext)
 	{
-		if ((!InCommandList) || (!Scene))
+		if ((InContext.CommandList == nullptr) || (InContext.SceneData == nullptr))
 		{
 			return;
 		}
-		// The body proxies are not collected into any view; they live in the scene's primitive
-		// list and are dispatched here, once per frame, before the shadow and base stages.
-		const FRenderPassDesc& PassDescription = FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_SWE_INTEGRATE);
-		const TArray<RPrimitiveSceneProxy*>& Primitives = Scene->GetPrimitives();
-		const UINT64 WaterSimulationCategory = static_cast<UINT64>(ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_WATER_SIMULATION);
-		for (UINT32 Index = 0u, Num = Primitives.Num<UINT32>(); Index < Num; Index++)
-		{
-			RPrimitiveSceneProxy* Primitive = Primitives[Index];
-			if ((Primitive) && ((Primitive->GetPrimitiveCategoryMask() & WaterSimulationCategory) != 0ull))
-			{
-				Primitive->RecordCompute(InCommandList, PassDescription);
-			}
-		}
-	}
+		FRenderDataTable& ViewData = *(InContext.SceneData);
+		IRRHITexture* CopyTarget = InContext.GetTexture<FSceneColorCopyTag>();
+		IRRHITexture* SceneColorSource = InContext.GetTexture<FSceneColorTag>();
+		IRRHIPipelineState* CopyState = ((SceneColorCopyProgram != nullptr)
+			? ResolveEnginePassPipelineState(*SceneColorCopyPassObject.get(), *SceneColorCopyProgram)
+			: nullptr);
+		ViewData.MarkWritten(FSceneColorCopyId::GetKey(), FALSE);
 
-	void RSceneRenderer::RenderWaterSurface(IRCommandList* InCommandList, RViewProxy* InViewProxy, RSceneTextures* InSceneTextures)
-	{
-		if ((!InCommandList) || (!InViewProxy) || (!WaterSurfacePassObject))
+		// The copy exists for the draw that samples it. When the translucent pass of this view
+		// selected no work there is no consumer, and the frame pays for no copy.
+		BOOL32 bHasConsumer = FALSE;
+		for (UINT32 InstanceIndex = 0u, InstanceNum = FramePassInstances.Num<UINT32>(); InstanceIndex < InstanceNum; InstanceIndex++)
 		{
-			return;
-		}
-		FPassViewInstance* WaterInstance = nullptr;
-		for (UINT32 Index = 0u, Num = FramePassInstances.Num<UINT32>(); Index < Num; Index++)
-		{
-			FPassViewInstance& Candidate = FramePassInstances[Index];
-			if ((Candidate.Pass == WaterSurfacePassObject.get()) && (Candidate.View == InViewProxy))
+			FPassViewInstance& Candidate = FramePassInstances[InstanceIndex];
+			if ((Candidate.Pass == WaterSurfacePassObject.get()) && (Candidate.View == InContext.View)
+				&& (Candidate.Items.Num<UINT32>() > 0u))
 			{
-				WaterInstance = &Candidate;
+				bHasConsumer = TRUE;
 				break;
 			}
 		}
-		if ((!WaterInstance) || (WaterInstance->Items.Num<UINT32>() == 0u))
+		if (bHasConsumer == FALSE)
 		{
 			return;
 		}
-
-		// The water material samples the scene colour behind it for refraction, and a draw cannot
-		// sample the target it writes. Copy the colour into the view's linear refraction target
-		// first; the copy stays in scene referred luminance so the material can blend it with the
-		// water's own scattering term before the display transform.
-		IRRHITexture* RefractionTarget = ((InSceneTextures)
-			? InSceneTextures->WaterRefractionColor.GetResolvedRHITexture() : nullptr);
-		IRRHITexture* SceneColorSource = ((InSceneTextures)
-			? InSceneTextures->SceneColor.GetResolvedRHITexture() : nullptr);
-		IRRHIPipelineState* CopyState = PipelineStates[PIPELINE_STATE_WATER_REFRACTION_COPY];
-		if (InSceneTextures)
+		if ((CopyState == nullptr) || (SceneColorCopyProgram == nullptr)
+			|| (CopyTarget == nullptr) || (SceneColorSource == nullptr))
 		{
-			InSceneTextures->bWaterRefractionValid = FALSE;
-		}
-		if ((CopyState != nullptr) && (WaterRefractionCopyProgram != nullptr)
-			&& (RefractionTarget != nullptr) && (SceneColorSource != nullptr))
-		{
-			const ERHIResourceState SceneColorState = SceneColorSource->GetCurrentState();
-			if (SceneColorState != ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE)
+			// A consumer exists, so a missing piece is a real gap rather than "no work".
+			// Reported once: a frame without the copy repeats this every frame.
+			static BOOL32 bReportedCopyUnavailable = FALSE;
+			if (bReportedCopyUnavailable == FALSE)
 			{
-				InCommandList->ResourceBarrier(SceneColorSource, SceneColorState, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
+				bReportedCopyUnavailable = TRUE;
+				PE_LOG_ERROR(EString(PE_TEXT("[Renderer] SceneColorCopy has a consumer but cannot record: state "))
+					+ ((CopyState != nullptr) ? EString(PE_TEXT("ok")) : EString(PE_TEXT("missing")))
+					+ EString(PE_TEXT(", program "))
+					+ ((SceneColorCopyProgram != nullptr) ? EString(PE_TEXT("ok")) : EString(PE_TEXT("missing")))
+					+ EString(PE_TEXT(", target "))
+					+ ((CopyTarget != nullptr) ? EString(PE_TEXT("ok")) : EString(PE_TEXT("missing")))
+					+ EString(PE_TEXT(", source "))
+					+ ((SceneColorSource != nullptr) ? EString(PE_TEXT("ok")) : EString(PE_TEXT("missing")))
+					+ EString(PE_TEXT(".")));
 			}
-			const ERHIResourceState RefractionState = RefractionTarget->GetCurrentState();
-			if (RefractionState != ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET)
-			{
-				InCommandList->ResourceBarrier(RefractionTarget, RefractionState, ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET);
-			}
-
-			RRHIRenderPassDesc CopyPass;
-			CopyPass.RenderTargetCount		= 1u;
-			CopyPass.RenderTargets[0].Target = RefractionTarget;
-			CopyPass.RenderTargets[0].LoadOp = ERHILoadOp::RHI_LOAD_OP_DONT_CARE;
-			CopyPass.RenderTargets[0].StoreOp = ERHIStoreOp::RHI_STORE_OP_STORE;
-			CopyPass.DepthStencil.Target	= nullptr;
-			CopyPass.PassName				= PE_TEXT("WaterRefractionCopy");
-			// The tail list records with EXTERNAL state and the transitions above, exactly like
-			// the water pass that follows on the same list.
-			CopyPass.bStatePrepared			= TRUE;
-			InCommandList->BeginRenderPass(CopyPass);
-
-			InCommandList->SetPipelineState(CopyState);
-			BindEngineParameters(InCommandList, *WaterRefractionCopyProgram, InViewProxy);
-			FullScreenTriangle.BindPrimitiveBuffers(InCommandList, *WaterRefractionCopyProgram);
-			const EShaderStageEntry* PixelEntry = ResolveShaderStageEntry(*WaterRefractionCopyProgram, EShaderStageType::SHADER_STAGE_PIXEL);
-			if (PixelEntry)
-			{
-				EShaderParameterSet Parameters;
-				Parameters.SetTexture(EName(), EName(PE_TEXT("CopySourceTexture")), SceneColorSource);
-				BindShaderResources(InCommandList, Parameters, PixelEntry->BindingPlan
-					, ERHIShaderStage::RHI_SHADER_STAGE_PIXEL, EName(SHADER_BINDING_SCOPE_COPY));
-			}
-			InCommandList->DrawIndexed(FullScreenTriangle.GetIndexCount(), 1u, 0u, 0, 0u);
-			InCommandList->EndRenderPass();
-
-			const ERHIResourceState CopiedState = RefractionTarget->GetCurrentState();
-			if (CopiedState != ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE)
-			{
-				InCommandList->ResourceBarrier(RefractionTarget, CopiedState, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
-			}
-			if (InSceneTextures)
-			{
-				InSceneTextures->bWaterRefractionValid = TRUE;
-			}
+			return;
 		}
 
-		// The pass instance was prepared with the base pass, but it is recorded after the
-		// forward pass, on the same immediate tail list. State the two targets it needs here;
-		// BeginItemPass assumes the stage sync list already did this, and there is no sync
-		// list for a pass recorded on the tail.
-		IRRHITexture* ColorTarget = WaterInstance->Targets.RenderTargets[0];
-		if (ColorTarget)
-		{
-			const ERHIResourceState ColorState = ColorTarget->GetCurrentState();
-			if (ColorState != ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET)
-			{
-				InCommandList->ResourceBarrier(ColorTarget, ColorState, ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET);
-			}
-		}
-		IRRHITexture* DepthTarget = WaterInstance->Targets.DepthTarget;
-		if (DepthTarget)
-		{
-			const ERHIResourceState DepthState = DepthTarget->GetCurrentState();
-			if (DepthState != ERHIResourceState::RHI_RESOURCE_STATE_DEPTH_WRITE)
-			{
-				InCommandList->ResourceBarrier(DepthTarget, DepthState, ERHIResourceState::RHI_RESOURCE_STATE_DEPTH_WRITE);
-			}
-		}
+		// The material samples the scene colour behind the surface, and a draw cannot sample the
+		// target it writes, so the colour is copied into the view's linear copy target first.
+		// The copy stays in scene referred luminance so the material can blend it with its own
+		// scattering term before the display transform.
+		FPassTargets Targets;
+		Targets.RenderTargetCount		= 1u;
+		Targets.RenderTargets[0]		= CopyTarget;
+		Targets.RenderTargetLoadOps[0]	= ERHILoadOp::RHI_LOAD_OP_DONT_CARE;
+		Targets.Viewport = InContext.View->GetRenderViewport();
+		const EViewport& Viewport = Targets.Viewport;
+		Targets.Scissor = ERect(Viewport.TopLeftX, Viewport.TopLeftY, Viewport.TopLeftX + Viewport.Width, Viewport.TopLeftY + Viewport.Height);
 
-		FPassRecordContext Context;
-		Context.CommandList		= InCommandList;
-		Context.Instance		= WaterInstance;
-		Context.FrameData		= &FrameData;
-		Context.FrameIndex		= FrameData.GetFrameIndex();
-		PE_GPU_PROFILER_PASS_BEGIN(InCommandList, PE_TEXT("WaterSurface"));
-		WaterInstance->Pass->BeginPass(Context);
-		WaterInstance->Pass->RecordItems(Context, WaterInstance->Items, 0u, WaterInstance->Items.Num<UINT32>());
-		WaterInstance->Pass->EndPass(Context);
-		PE_GPU_PROFILER_PASS_END(InCommandList);
+		// The copy reads the scene colour and writes the copy target. Both are declared; the
+		// RHI decides whether a transition is needed.
+		InContext.CommandList->SetResourceState(SceneColorSource, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
+		InContext.CommandList->SetResourceState(CopyTarget, ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET);
+		InContext.BeginRender(Targets, PE_TEXT("SceneColorCopy"));
+		{
+			EShaderParameterSet Parameters;
+			Parameters.SetTexture(EName(), EName(PE_TEXT("CopySourceTexture")), SceneColorSource);
+			DrawFullScreen(InContext.CommandList, *SceneColorCopyProgram, CopyState, InContext.View, nullptr
+				, Parameters, EName(SHADER_BINDING_SCOPE_COPY));
+		}
+		InContext.EndRender();
+
+		// The material samples it next; the RHI cannot know that from the pass.
+		InContext.CommandList->SetResourceState(CopyTarget, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
+		ViewData.MarkWritten(FSceneColorCopyId::GetKey(), TRUE);
 	}
 
-	void RSceneRenderer::BeginItemPass(FPassRecordContext& InContext) const
+	void FWaterSurfacePass::Dispatch(FPassViewContext& InContext) const
 	{
-		if ((!InContext.CommandList) || (!InContext.Instance))
+		if (InContext.CommandList == nullptr)
 		{
 			return;
 		}
-		const FPassTargets& Targets = InContext.Instance->Targets;
-		RRHIRenderPassDesc Pass;
-		Pass.RenderTargetCount = Targets.RenderTargetCount;
-		for (UINT32 TargetIndex = 0u; TargetIndex < Targets.RenderTargetCount; TargetIndex++)
-		{
-			Pass.RenderTargets[TargetIndex].Target		= Targets.RenderTargets[TargetIndex];
-			Pass.RenderTargets[TargetIndex].LoadOp		= ERHILoadOp::RHI_LOAD_OP_LOAD;
-			Pass.RenderTargets[TargetIndex].StoreOp		= ERHIStoreOp::RHI_STORE_OP_STORE;
-			Pass.RenderTargets[TargetIndex].ClearColor	= Targets.ClearColors[TargetIndex];
-		}
-		Pass.DepthStencil.Target		= Targets.DepthTarget;
-		Pass.DepthStencil.DepthLoadOp	= ERHILoadOp::RHI_LOAD_OP_LOAD;
-		Pass.DepthStencil.DepthStoreOp	= ERHIStoreOp::RHI_STORE_OP_STORE;
-		Pass.DepthStencil.StencilLoadOp	= ERHILoadOp::RHI_LOAD_OP_DONT_CARE;
-		Pass.DepthStencil.StencilStoreOp = ERHIStoreOp::RHI_STORE_OP_DONT_CARE;
-		Pass.DepthStencil.ClearDepth	= Targets.ClearDepth;
-		Pass.DepthStencil.ClearStencil	= Targets.ClearStencil;
-		// A worker list must not enter the shared GPU profiler pass stack. The stage sync list
-		// carries the frame bracket; the CPU scopes carry the per pass attribution.
-		Pass.PassName					= nullptr;
-		Pass.bStatePrepared				= TRUE;
-		InContext.CommandList->BeginRenderPass(Pass);
-		InContext.CommandList->SetViewports(&Targets.Viewport, 1u);
-		InContext.CommandList->SetScissorRects(&Targets.Scissor, 1u);
-	}
-
-	void RSceneRenderer::EndItemPass(FPassRecordContext& InContext) const
-	{
-		if (InContext.CommandList)
-		{
-			InContext.CommandList->EndRenderPass();
-		}
-	}
-
-	void RSceneRenderer::RecordItemRange(FPassRecordContext& InContext, const TArray<FPassItem>& InItems
-		, const UINT32 InBegin, const UINT32 InEnd) const
-	{
-		for (UINT32 ItemIndex = InBegin; ItemIndex < InEnd; ItemIndex++)
-		{
-			const FPassItem& Item = InItems[ItemIndex];
-			if (Item.Primitive)
-			{
-				Item.Primitive->RecordPassItem(InContext, Item);
-			}
-		}
+		// The base dispatch opens the pass record under this pass's registry name.
+		FItemPass::Dispatch(InContext);
 	}
 
 	void RSceneRenderer::RecordViewTailPasses(IRCommandList* InCommandList)
@@ -1605,63 +1639,160 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		{
 			return;
 		}
-		TArray<RViewProxy*>& ViewProxies = Scene->GetViewProxies().SceneProxies;
+		TArray<RViewProxy*> ViewProxies;
+		CollectRenderViews(ViewProxies);
+
+		// The views that record a frame, with the pass set each runs. A view that does not
+		// record (an idle capture view) contributes nothing.
+		TArray<RViewProxy*> RenderViews;
+		TArray<TArray<const FRenderPass*>> ViewPassSets;
 		for (INT32 ViewIndex = 0, ViewNum = ViewProxies.Num(); ViewIndex < ViewNum; ViewIndex++)
 		{
 			RViewProxy* ViewProxy = ViewProxies[ViewIndex];
-			if ((!ViewProxy) || (ViewProxy->IsMainRenderView() == FALSE))
+			if ((ViewProxy == nullptr) || (ViewProxy->ShouldRenderThisFrame() == FALSE))
 			{
 				continue;
 			}
-			const EViewport& Viewport = ViewProxy->GetRenderViewport();
-			const EViewport NewViewport(Viewport.TopLeftX, Viewport.TopLeftY, Viewport.Width, Viewport.Height, Viewport.MinDepth, Viewport.MaxDepth);
-			InCommandList->SetViewports(&NewViewport, 1u);
-			const ERect ViewScissor(Viewport.TopLeftX, Viewport.TopLeftY, Viewport.TopLeftX + Viewport.Width, Viewport.TopLeftY + Viewport.Height);
-			InCommandList->SetScissorRects(&ViewScissor, 1u);
-
-			RSceneTextures* SceneTextures = ViewSceneTextures[ViewProxy->GetUniqueID()];
-			CurrentViewProxy = ViewProxy;
-
-			// The sky writes into the base pass MRT. In a single list the base pass left those
-			// targets bound; here the base items live on other lists, so the tail binds the
-			// same targets again before the sky draw. The stage sync list already transitioned
-			// them, hence bStatePrepared.
-			if (SceneTextures)
+			TArray<const FRenderPass*>& ViewPasses = ViewPassSets.AddDefaultGetRef();
+			BuildViewPassSet(*ViewProxy, ViewPasses);
+			if (ViewPasses.Num<UINT32>() == 0u)
 			{
-				RRHIRenderPassDesc SkyPass;
-				SkyPass.RenderTargetCount = 7u;
-				IRRHITexture* SkyTargets[7] =
-				{
-					SceneTextures->SceneColor.GetResolvedRHITexture(),
-					SceneTextures->GBufferA.GetResolvedRHITexture(),
-					SceneTextures->GBufferB.GetResolvedRHITexture(),
-					SceneTextures->GBufferC.GetResolvedRHITexture(),
-					SceneTextures->GBufferD.GetResolvedRHITexture(),
-					SceneTextures->GBufferE.GetResolvedRHITexture(),
-					SceneTextures->GBufferF.GetResolvedRHITexture()
-				};
-				for (UINT32 TargetIndex = 0u; TargetIndex < 7u; TargetIndex++)
-				{
-					SkyPass.RenderTargets[TargetIndex].Target	= SkyTargets[TargetIndex];
-					SkyPass.RenderTargets[TargetIndex].LoadOp	= ERHILoadOp::RHI_LOAD_OP_LOAD;
-					SkyPass.RenderTargets[TargetIndex].StoreOp	= ERHIStoreOp::RHI_STORE_OP_STORE;
-				}
-				SkyPass.DepthStencil.Target		= SceneTextures->SceneDepthStencil.GetResolvedRHITexture();
-				SkyPass.DepthStencil.DepthLoadOp	= ERHILoadOp::RHI_LOAD_OP_LOAD;
-				SkyPass.DepthStencil.DepthStoreOp	= ERHIStoreOp::RHI_STORE_OP_STORE;
-				SkyPass.PassName				= nullptr;
-				SkyPass.bStatePrepared			= TRUE;
-				InCommandList->BeginRenderPass(SkyPass);
-				RenderSky(ViewProxy);
-				InCommandList->EndRenderPass();
+				ViewPassSets.Pop();
+				continue;
 			}
+			RenderViews.Add(ViewProxy);
+		}
 
-			RenderDirectionalShadowMask(ViewProxy, SceneTextures);
-			RenderLighting(ViewProxy, SceneTextures);
-			RenderForward(ViewProxy, SceneTextures);
-			RenderWaterSurface(InCommandList, ViewProxy, SceneTextures);
+		// Stage major: every pass of one stage across every view runs before the next stage, so
+		// a pass that consumes another view's output is recorded after the stage producing it.
+		// The item stages (shadow, base) already ran on their own lists.
+		for (UINT32 StageIndex = static_cast<UINT32>(ERenderPassStageType::RENDER_PASS_STAGE_DEPTH_LINEAR)
+			; StageIndex < static_cast<UINT32>(ERenderPassStageType::RENDER_PASS_STAGE_COUNT); StageIndex++)
+		{
+			const ERenderPassStageType Stage = static_cast<ERenderPassStageType>(StageIndex);
+			if (Stage == ERenderPassStageType::RENDER_PASS_STAGE_SIMULATION)
+			{
+				// A world level stage: it runs once, between the passes whose stages bracket it,
+				// instead of once per view. It belongs to no view, so no view block is current.
+				CurrentViewProxy = nullptr;
+				for (UINT32 WorldIndex = 0u, WorldNum = WorldPassInstances.Num<UINT32>(); WorldIndex < WorldNum; WorldIndex++)
+				{
+					const FFramePassInstance& WorldInstance = WorldPassInstances[WorldIndex];
+					if ((WorldInstance.Pass == nullptr) || (WorldInstance.Stage != Stage))
+					{
+						continue;
+					}
+					FPassViewContext PassContext;
+					PassContext.FrameData		= &FrameData;
+					PassContext.FrameSceneData	= &(FrameData.GetFrameDataTable());
+					PassContext.Renderer		= this;
+					PassContext.CommandList		= InCommandList;
+					PassContext.RecorderIndex	= 0u;
+					PassContext.FrameIndex		= FrameData.GetFrameIndex();
+					PassContext.StateCache.CommandList = InCommandList;
+					WorldInstance.Pass->Dispatch(PassContext);
+				}
+				continue;
+			}
+			for (UINT32 ViewIndex = 0u, ViewNum = RenderViews.Num<UINT32>(); ViewIndex < ViewNum; ViewIndex++)
+			{
+				RViewProxy* ViewProxy = RenderViews[ViewIndex];
+				const TArray<const FRenderPass*>& ViewPasses = ViewPassSets[ViewIndex];
+
+				const EViewport& Viewport = ViewProxy->GetRenderViewport();
+				const EViewport NewViewport(Viewport.TopLeftX, Viewport.TopLeftY, Viewport.Width, Viewport.Height, Viewport.MinDepth, Viewport.MaxDepth);
+				InCommandList->SetViewports(&NewViewport, 1u);
+				const ERect ViewScissor(Viewport.TopLeftX, Viewport.TopLeftY, Viewport.TopLeftX + Viewport.Width, Viewport.TopLeftY + Viewport.Height);
+				InCommandList->SetScissorRects(&ViewScissor, 1u);
+				CurrentViewProxy = ViewProxy;
+
+				FPassViewContext Context;
+				Context.View			= ViewProxy;
+				Context.FrameData		= &FrameData;
+				Context.SceneData		= &(ViewProxy->GetViewDataTable());
+				Context.FrameSceneData	= &(FrameData.GetFrameDataTable());
+				Context.Renderer		= this;
+				Context.CommandList		= InCommandList;
+				Context.RecorderIndex	= 0u;
+				Context.FrameIndex		= FrameData.GetFrameIndex();
+				Context.StateCache.CommandList = InCommandList;
+
+				for (UINT32 PassIndex = 0u; PassIndex < ViewPasses.Num<UINT32>(); PassIndex++)
+				{
+					const FRenderPass* Pass = ViewPasses[PassIndex];
+					const FRenderPassDesc& PassDescription = Pass->GetPassDesc();
+					if (PassDescription.Stage != Stage)
+					{
+						continue;
+					}
+					FPassViewContext PassContext = Context;
+					// An item pass records the work the prepare phase selected for it; everything
+					// else resolves its own targets and bindings inside Dispatch. A pass reaches
+					// this loop only because the view's set contains it - the mask or the
+					// dependency closure put it there - so it runs.
+					FPassViewInstance* Instance = FindPassInstance(Pass, ViewProxy);
+					if (Instance != nullptr)
+					{
+						if (Instance->Items.Num<UINT32>() == 0u)
+						{
+							// An item pass with no selected work records nothing, and whatever
+							// samples its output finds the "not written" state instead.
+							continue;
+						}
+						PassContext.Instance		= Instance;
+						PassContext.ViewData		= Instance->ViewData;
+						PassContext.Targets			= Instance->Targets;
+						PassContext.WorkItems		= &(Instance->Items);
+						PassContext.WorkItemBegin	= 0u;
+						PassContext.WorkItemEnd		= Instance->Items.Num<UINT32>();
+					}
+					Pass->Dispatch(PassContext);
+				}
+			}
 		}
 		CurrentViewProxy = nullptr;
+
+#if ENGINE_EDITOR_ONLY
+		// The capture image exists now. Converting it here keeps the bindless registration on
+		// the render thread, which is where the device is allowed to be touched.
+		for (UINT32 ViewIndex = 0u, ViewNum = RenderViews.Num<UINT32>(); ViewIndex < ViewNum; ViewIndex++)
+		{
+			RViewProxy* ViewProxy = RenderViews[ViewIndex];
+			PCaptureComponent* CaptureComponent = ViewProxy->GetCaptureComponent();
+			if ((ViewProxy->GetViewKind() != EViewKindType::VIEW_KIND_CAPTURE) || (CaptureComponent == nullptr))
+			{
+				continue;
+			}
+			IRRHITexture* OutputTexture = ResolveCaptureOutputTexture(*ViewProxy);
+			CaptureComponent->SetOutputTextureId(((OutputTexture != nullptr) ? EngineTextureToImgui(OutputTexture) : ImTextureID_Invalid));
+		}
+#endif
+	}
+	IRRHITexture* RSceneRenderer::ResolveCaptureOutputTexture(RViewProxy& InView)
+	{
+		static const EViewOutputRoleType RolesByPriority[] =
+		{
+			EViewOutputRoleType::VIEW_OUTPUT_ROLE_SCENE_COLOR_DISPLAY,
+			EViewOutputRoleType::VIEW_OUTPUT_ROLE_SCENE_COLOR,
+			EViewOutputRoleType::VIEW_OUTPUT_ROLE_SCENE_COLOR_COPY,
+			EViewOutputRoleType::VIEW_OUTPUT_ROLE_DEPTH_LINEAR,
+			EViewOutputRoleType::VIEW_OUTPUT_ROLE_DEPTH
+		};
+		FRenderDataTable& ViewData = InView.GetViewDataTable();
+		for (UINT32 RoleIndex = 0u; RoleIndex < PE_ARRAYSIZE(RolesByPriority); RoleIndex++)
+		{
+			const EViewOutputRoleType Role = RolesByPriority[RoleIndex];
+			if ((InView.GetCaptureOutputMask() & GetViewOutputRoleMask(Role)) == 0u)
+			{
+				continue;
+			}
+			IRRHITexture* Texture = ViewData.GetTexture(GetViewOutputRoleDataKey(Role));
+			if (Texture != nullptr)
+			{
+				return Texture;
+			}
+		}
+		return nullptr;
 	}
 
 	void RSceneRenderer::RecordTailPasses(IRCommandList* InCommandList)
@@ -1671,11 +1802,10 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			return;
 		}
 
-		// The shading belongs to the view; the overlay belongs to the window. An offscreen
-		// renderer records the same shading and copy, and stops before the overlay.
+		// The shading belongs to the view; the overlay belongs to the window. The final output
+		// is the last pass of a view that owns the device output, so it is already part of the
+		// per view order recorded here.
 		RecordViewTailPasses(InCommandList);
-
-		FinalOutputPass();
 #if ENGINE_EDITOR_ONLY
 		if (IsWindowOutput() != FALSE)
 		{
@@ -1726,15 +1856,14 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		const UINT32 FrameIndex = RenderDevice ? RenderDevice->GetCurrentFrameIndex() : 0u;
 		WriteShaderUIntArray(Parameters, BlockName, EName(SHADER_FIELD_FRAME_INDEX), &FrameIndex, 1u);
 
-		// The frame's flag word. Bit 0 says the shadow mask program has device objects this frame,
+		// The frame's flag word. Bit 0 says the shadow mask program is available this frame,
 		// so the resolver runs for every view that has shadow data. Whether one particular view
 		// actually produced a mask is a per view fact and travels in that view's light list: a
 		// light with no shadow address is skipped before any mask is sampled, which is what keeps
 		// this one frame wide bit honest for any number of views. The rest of the word is
 		// reserved and written as zero.
 		UINT32 RenderFlags[4] = { 0u, 0u, 0u, 0u };
-		if ((ShadowMaskProgram != nullptr)
-			&& (PipelineStates[RPipelineStateType::PIPELINE_STATE_DIRECTIONAL_SHADOW_MASK] != nullptr))
+		if (ShadowMaskProgram != nullptr)
 		{
 			RenderFlags[0] |= SHADER_RENDER_FLAG_DIRECTIONAL_SHADOW_MASK_VALID;
 		}
@@ -1774,6 +1903,69 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			InView->BindParameters(InCommandList, InProgram);
 		}
 	}
+	void RSceneRenderer::DrawFullScreen(IRCommandList* InCommandList, const EShaderProgram& InProgram
+		, IRRHIPipelineState* InPipelineState, const RViewProxy* InView
+		, const TFunction<void(IRCommandList*, const EShaderProgram&)>& InBindExtra
+		, const EShaderParameterSet& InParameters, const EName& InBindingScope)
+	{
+		if ((!InCommandList) || (!InPipelineState))
+		{
+			return;
+		}
+		InCommandList->SetPipelineState(InPipelineState);
+		BindEngineParameters(InCommandList, InProgram, InView);
+		if (InBindExtra.IsValid() != FALSE)
+		{
+			InBindExtra(InCommandList, InProgram);
+		}
+		FullScreenTriangle.BindPrimitiveBuffers(InCommandList, InProgram);
+
+		// Every name lands on the register the program's own pixel stage reflection put it at.
+		// A name the plan does not carry is a resource the compiler culled, and binding it
+		// would land on another resource's register.
+		const EShaderStageEntry* PixelEntry = ResolveShaderStageEntry(InProgram, EShaderStageType::SHADER_STAGE_PIXEL);
+		if (PixelEntry)
+		{
+			BindShaderResources(InCommandList, InParameters, PixelEntry->BindingPlan
+				, ERHIShaderStage::RHI_SHADER_STAGE_PIXEL, InBindingScope);
+		}
+		InCommandList->DrawIndexed(FullScreenTriangle.GetIndexCount(), 1u, 0u, 0, 0u);
+	}
+	BOOL32 RSceneRenderer::DispatchCompute(IRCommandList* InCommandList, const EShaderProgram& InProgram
+		, const EShaderParameterSet& InParameters, const UINT32 InDispatchX, const UINT32 InDispatchY, const UINT32 InDispatchZ
+		, const EName& InBindingScope
+		, const TFunction<void(IRCommandList*, const EShaderProgram&)>& InBindExtra)
+	{
+		if ((InCommandList == nullptr) || (InDispatchX == 0u) || (InDispatchY == 0u) || (InDispatchZ == 0u))
+		{
+			return FALSE;
+		}
+		// A compute program carries no fixed function state, so its state is the program alone.
+		// It still goes through the cache, which is what pairs it with the root signature the
+		// program's reflection generated.
+		IRRHIPipelineState* ComputeState = PipelineStateCache.GetOrCreateCompute(InProgram);
+		if (ComputeState == nullptr)
+		{
+			return FALSE;
+		}
+		InCommandList->SetPipelineState(ComputeState);
+		// The blocks every dispatch shares, bound after the state for the same reason every
+		// other draw binds them after it: switching a signature voids the root bindings.
+		BindEngineParameters(InCommandList, InProgram, CurrentViewProxy);
+		if (InBindExtra.IsValid() != FALSE)
+		{
+			InBindExtra(InCommandList, InProgram);
+		}
+		// Resources go by name through the compute stage's own plan, so neither a register nor
+		// a slot is written down at the call site.
+		if (BindShaderResources(InCommandList, InParameters, InProgram
+			, ENGINE_SHADER_STAGE_MASK_COMPUTE, InBindingScope) == FALSE)
+		{
+			return FALSE;
+		}
+		InCommandList->Dispatch(InDispatchX, InDispatchY, InDispatchZ);
+		return TRUE;
+	}
 	IRRHITexture* RSceneRenderer::ResolveOffscreenOutputTarget()
 	{
 		RViewProxy* OutputView = FindViewProxy(FinalOutputView);
@@ -1789,7 +1981,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			&& (OffscreenOutputSize.x == static_cast<INT32>(OutputWidth))
 			&& (OffscreenOutputSize.y == static_cast<INT32>(OutputHeight)))
 		{
-			return OffscreenOutput.GetResolvedRHITexture();
+			return OffscreenOutput.Texture;
 		}
 
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
@@ -1799,14 +1991,12 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		}
 
 		// The format comes from the final output pass row unless the owner named one: a
-		// pipeline change to that row then moves the target with it, instead of leaving the
-		// copy drawing into a target the state was not built for.
-		const RFormatType OutputFormat = ((OutputDescription.OffscreenFormat != RFormatType::FORMAT_UNKNOWN)
-			? OutputDescription.OffscreenFormat
-			: FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_FINAL_OUTPUT).RenderTargetFormats[0]);
+		// The sink is a view data item now: the owner view resolved it when the frame's data was
+		// built, and both output kinds - the back buffer and the offscreen target - arrive here.
+		const RFormatType OutputFormat = FDeviceOutputTag::Format;
 
-		OffscreenOutput.ReleaseRenderResource();
-		if (OffscreenOutput.InitFromRHI(RenderDevice,
+		OffscreenOutput.ReleaseGPU(RenderDevice);
+		if (OffscreenOutput.Create(RenderDevice,
 			RTextureDesc(OutputWidth, OutputHeight,
 				RBindFlagType::BIND_RENDER_TARGET | RBindFlagType::BIND_SHADER_RESOURCE,
 				OutputFormat)) == FALSE)
@@ -1817,20 +2007,86 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// The recorded size only moves once the target was built: a failed creation is then
 		// retried by the next frame instead of being remembered as done.
 		OffscreenOutputSize = Vector2Int(static_cast<INT32>(OutputWidth), static_cast<INT32>(OutputHeight));
-		return OffscreenOutput.GetResolvedRHITexture();
+		return OffscreenOutput.Texture;
 	}
 
-	void RSceneRenderer::FinalOutputPass()
+	void RSceneRenderer::RecordDisplayCopy(FPassViewContext& InContext, const FRenderPass& InPass, IRRHITexture* InTarget, const CHAR* InPassName)
 	{
-		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
-		if (!RenderDevice)
+		if ((InContext.CommandList == nullptr) || (InTarget == nullptr) || (FullScreenProgram == nullptr))
+		{
+			return;
+		}
+		// The state carries the copy program's signature, so the blocks the shader reads are
+		// bound after it, never before.
+		IRRHIPipelineState* DisplayCopyState = ResolveEnginePassPipelineState(InPass, *FullScreenProgram);
+		if (DisplayCopyState == nullptr)
+		{
+			return;
+		}
+
+		RRHIRenderPassDesc Pass;
+		Pass.RenderTargetCount				= 1u;
+		Pass.RenderTargets[0].Target		= InTarget;
+		Pass.RenderTargets[0].LoadOp		= ERHILoadOp::RHI_LOAD_OP_DONT_CARE;
+		Pass.RenderTargets[0].StoreOp		= ERHIStoreOp::RHI_STORE_OP_STORE;
+		Pass.DepthStencil.Target			= nullptr;
+		Pass.PassName						= InPassName;
+		InContext.CommandList->BeginRenderPass(Pass);
+
+		// D3D12 has no implicit viewport / scissor from OMSetRenderTargets
+		// (D3D11 inherits them from the bound RT). Set both explicitly to
+		// the target extents so the FullScreenTriangle actually covers the
+		// framebuffer; without this the draw clip-rejects and the target
+		// keeps whatever it held before.
+		const FLOAT OutputWidth  = static_cast<FLOAT>(InTarget->GetWidth());
+		const FLOAT OutputHeight = static_cast<FLOAT>(InTarget->GetHeight());
+		const EViewport FullViewport(0.f, 0.f, OutputWidth, OutputHeight, 0.f, 1.f);
+		InContext.CommandList->SetViewports(&FullViewport, 1u);
+		const ERect FullScissor(0.f, 0.f, OutputWidth, OutputHeight);
+		InContext.CommandList->SetScissorRects(&FullScissor, 1u);
+
+		// The blit belongs to a view: it reads that view's scene colour and it applies that
+		// view's exposure, so the view block has to be published and bound here. BasePass
+		// clears the current view when it finishes, so the blit cannot count on it still being
+		// set - and an unbound ViewParams reads as whatever the last user of that root left
+		// behind, which for exposure is a stale gain rather than a neutral one.
+		EShaderParameterSet Parameters;
+		if (InContext.View != nullptr)
+		{
+			// The last pass wrote the scene colour as a render target; the blit samples it,
+			// so it has to be readable before the view is bound. The next frame's base pass
+			// transitions it back through its own render pass. A source without a back-end
+			// texture would make the view bind below a silent no-op, and the copy would
+			// sample whatever the slot held before.
+			IRRHITexture* DisplaySource = InContext.GetTexture<FSceneColorTag>();
+			if (DisplaySource != nullptr)
+			{
+				TransitionToShaderReadable(DisplaySource);
+				Parameters.SetTexture(EName(), EName(PE_TEXT("CopySourceTexture")), DisplaySource);
+			}
+			else
+			{
+				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Display copy: the scene colour source is not a usable texture.")));
+			}
+		}
+		DrawFullScreen(InContext.CommandList, *FullScreenProgram, DisplayCopyState, InContext.View
+			, nullptr, Parameters, EName(SHADER_BINDING_SCOPE_COPY));
+
+		InContext.CommandList->EndRenderPass();
+	}
+
+	void RSceneRenderer::RecordFinalOutputPass(FPassViewContext& InContext)
+	{
+		if ((InContext.CommandList == nullptr) || (InContext.SceneData == nullptr))
 		{
 			return;
 		}
 
 		// The final copy belongs to the output view: it reads that view's scene colour and
-		// applies that view's exposure. A window renderer writes the back buffer; an
-		// offscreen renderer writes the target it owns at the same viewport size.
+		// applies that view's exposure. The sink is the view's device output data - the window
+		// back buffer or the renderer's offscreen target - resolved by the renderer while the
+		// frame's data was built. A view that does not own it has no entry, so it records
+		// nothing.
 		//
 		// The pass does not clear: the copy covers every pixel of its target, and the editor
 		// overlay draws over the back buffer afterwards, so a clear would only be a full
@@ -1838,89 +2094,13 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// which is a DXGI resource whose optimized clear value the engine cannot register
 		// (D3D12 #820). A frame with no output view has no copy either, so the target keeps
 		// its previous contents instead of a defined grey.
-		IRRHITexture* OutputTarget = ((IsWindowOutput() != FALSE)
-			? RenderDevice->GetCurrentBackBuffer()
-			: ResolveOffscreenOutputTarget());
+		IRRHITexture* OutputTarget = InContext.GetTexture<FDeviceOutputTag>();
 		if (!OutputTarget)
 		{
 			return;
 		}
 
-		RRHIRenderPassDesc Pass;
-		Pass.RenderTargetCount				= 1u;
-		Pass.RenderTargets[0].Target		= OutputTarget;
-		Pass.RenderTargets[0].LoadOp		= ERHILoadOp::RHI_LOAD_OP_DONT_CARE;
-		Pass.RenderTargets[0].StoreOp		= ERHIStoreOp::RHI_STORE_OP_STORE;
-		Pass.DepthStencil.Target			= nullptr;
-		Pass.PassName						= PE_TEXT("FinalOutput");
-		CurrentCommandList->BeginRenderPass(Pass);
-
-		// D3D12 has no implicit viewport / scissor from OMSetRenderTargets
-		// (D3D11 inherits them from the bound RT). Set both explicitly to
-		// the target extents so the FullScreenTriangle actually covers the
-		// framebuffer; without this the draw clip-rejects and the target
-		// keeps whatever it held before.
-		const FLOAT OutputWidth  = static_cast<FLOAT>(OutputTarget->GetWidth());
-		const FLOAT OutputHeight = static_cast<FLOAT>(OutputTarget->GetHeight());
-		const EViewport FullViewport(0.f, 0.f, OutputWidth, OutputHeight, 0.f, 1.f);
-		CurrentCommandList->SetViewports(&FullViewport, 1u);
-		const ERect FullScissor(0.f, 0.f, OutputWidth, OutputHeight);
-		CurrentCommandList->SetScissorRects(&FullScissor, 1u);
-
-		// The blit belongs to a view: it reads that view's scene colour and it applies that
-		// view's exposure, so the view block has to be published and bound here. BasePass
-		// clears the current view when it finishes, so the blit cannot count on it still being
-		// set - and an unbound ViewParams reads as whatever the last user of that root left
-		// behind, which for exposure is a stale gain rather than a neutral one.
-		CurrentViewProxy = FindViewProxy(FinalOutputView);
-
-		// The state carries the copy program's signature, so the blocks the shader reads are
-		// bound after it, never before.
-		IRRHIPipelineState* FinalOutputState = PipelineStates[PIPELINE_STATE_FINAL_OUTPUT];
-		if ((FinalOutputState) && (FullScreenProgram))
-		{
-			CurrentCommandList->SetPipelineState(FinalOutputState);
-			BindEngineParameters(CurrentCommandList, *FullScreenProgram, CurrentViewProxy);
-
-			FullScreenTriangle.BindPrimitiveBuffers(CurrentCommandList, *FullScreenProgram);
-			if (FinalOutputView != 0u)
-			{
-				// The last pass wrote the scene colour as a render target; the blit samples it,
-				// so it has to be readable before the view is bound. The next frame's base pass
-				// transitions it back through its own render pass. A source without a back-end
-				// texture would make the view bind below a silent no-op, and the copy would
-				// sample whatever the slot held before.
-				RSceneTextures* FinalSceneTextures = ViewSceneTextures[FinalOutputView];
-				if (FinalSceneTextures && (FinalSceneTextures->SceneColor.IsRenderResourceValid() != FALSE))
-				{
-					IRRHITexture* FinalSource = FinalSceneTextures->SceneColor.GetResolvedRHITexture();
-					TransitionToShaderReadable(FinalSource);
-
-					// The source lands on the register the copy program's own reflection put it
-					// at, read from the pixel stage's binding plan. A literal slot would agree
-					// with that reflection only until the next binding is added to the program.
-					const EShaderStageEntry* PixelEntry = ResolveShaderStageEntry(*FullScreenProgram, EShaderStageType::SHADER_STAGE_PIXEL);
-					if (PixelEntry)
-					{
-						EShaderParameterSet Parameters;
-						Parameters.SetTexture(EName(), EName(PE_TEXT("CopySourceTexture")), FinalSource);
-						BindShaderResources(CurrentCommandList, Parameters
-							, PixelEntry->BindingPlan, ERHIShaderStage::RHI_SHADER_STAGE_PIXEL
-							, EName(SHADER_BINDING_SCOPE_COPY));
-					}
-				}
-				else
-				{
-					PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FinalOutput: the scene colour source is not a usable texture.")));
-				}
-			}
-			CurrentCommandList->DrawIndexed(FullScreenTriangle.GetIndexCount(), 1u, 0u, 0, 0u);
-		}
-		// Leaving the view published would make the next frame's first draw bind a view that is
-		// no longer the one being recorded.
-		CurrentViewProxy = nullptr;
-
-		CurrentCommandList->EndRenderPass();
+		RecordDisplayCopy(InContext, *FinalOutputPassObject.get(), OutputTarget, PE_TEXT("FinalOutput"));
 
 		if (IsWindowOutput() != FALSE)
 		{
@@ -1928,9 +2108,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			// Non-editor build: nothing follows FinalOutput, so flip the back buffer straight
 			// to PRESENT here. Editor build defers this to ImGuiPass, which needs the buffer
 			// in RENDER_TARGET to overlay UI.
-			CurrentCommandList->ResourceBarrier(OutputTarget,
-				ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET,
-				ERHIResourceState::RHI_RESOURCE_STATE_PRESENT);
+			InContext.CommandList->SetResourceState(OutputTarget, ERHIResourceState::RHI_RESOURCE_STATE_PRESENT);
 #endif
 		}
 		else
@@ -1940,13 +2118,96 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			TransitionToShaderReadable(OutputTarget);
 		}
 	}
+	void RSceneRenderer::RecordDisplayCopyPass(FPassViewContext& InContext)
+	{
+		if ((InContext.CommandList == nullptr) || (InContext.SceneData == nullptr))
+		{
+			return;
+		}
+		FRenderDataTable& ViewData = *(InContext.SceneData);
+		ViewData.MarkWritten(FSceneColorDisplayId::GetKey(), FALSE);
+		IRRHITexture* DisplayTarget = InContext.GetTexture<FSceneColorDisplayTag>();
+		if (DisplayTarget == nullptr)
+		{
+			// A capture view asked for the display colour and the target did not survive
+			// creation; the consumer would sample an unbound slot, so the pass reports instead.
+			static BOOL32 bReportedDisplayUnavailable = FALSE;
+			if (bReportedDisplayUnavailable == FALSE)
+			{
+				bReportedDisplayUnavailable = TRUE;
+				PE_LOG_ERROR(EString(PE_TEXT("[Renderer] DisplayCopy has no usable target.")));
+			}
+			return;
+		}
+
+		RecordDisplayCopy(InContext, *DisplayCopyPassObject.get(), DisplayTarget, PE_TEXT("DisplayCopy"));
+
+		// The editor and the water simulation sample the image later in the same frame, so it
+		// has to be readable before the list is submitted.
+		TransitionToShaderReadable(DisplayTarget);
+		ViewData.MarkWritten(FSceneColorDisplayId::GetKey(), TRUE);
+	}
+	void RSceneRenderer::RecordDepthLinearPass(FPassViewContext& InContext)
+	{
+		if ((InContext.CommandList == nullptr) || (InContext.View == nullptr)
+			|| (InContext.SceneData == nullptr) || (DepthLinearProgram == nullptr))
+		{
+			return;
+		}
+		FRenderDataTable& ViewData = *(InContext.SceneData);
+		ViewData.MarkWritten(FDepthLinearId::GetKey(), FALSE);
+		IRRHITexture* LinearTarget = InContext.GetTexture<FDepthLinearTag>();
+		IRRHITexture* DepthSource = InContext.GetTexture<FSceneDepthStencilTag>();
+		IRRHIPipelineState* LinearState = ResolveEnginePassPipelineState(*DepthLinearPassObject.get(), *DepthLinearProgram);
+		if ((LinearState == nullptr) || (LinearTarget == nullptr) || (DepthSource == nullptr))
+		{
+			// The consumer samples this image later, so a missing piece is a real gap rather
+			// than "no work". Reported once, because a frame without the pass repeats it.
+			static BOOL32 bReportedDepthLinearUnavailable = FALSE;
+			if (bReportedDepthLinearUnavailable == FALSE)
+			{
+				bReportedDepthLinearUnavailable = TRUE;
+				PE_LOG_ERROR(EString(PE_TEXT("[Renderer] DepthLinear cannot record: state "))
+					+ ((LinearState != nullptr) ? EString(PE_TEXT("ok")) : EString(PE_TEXT("missing")))
+					+ EString(PE_TEXT(", target "))
+					+ ((LinearTarget != nullptr) ? EString(PE_TEXT("ok")) : EString(PE_TEXT("missing")))
+					+ EString(PE_TEXT(", source "))
+					+ ((DepthSource != nullptr) ? EString(PE_TEXT("ok")) : EString(PE_TEXT("missing")))
+					+ EString(PE_TEXT(".")));
+			}
+			return;
+		}
+
+		FPassTargets Targets;
+		Targets.RenderTargetCount		= 1u;
+		Targets.RenderTargets[0]		= LinearTarget;
+		Targets.RenderTargetLoadOps[0]	= ERHILoadOp::RHI_LOAD_OP_DONT_CARE;
+		Targets.Viewport = InContext.View->GetRenderViewport();
+		const EViewport& Viewport = Targets.Viewport;
+		Targets.Scissor = ERect(Viewport.TopLeftX, Viewport.TopLeftY, Viewport.TopLeftX + Viewport.Width, Viewport.TopLeftY + Viewport.Height);
+
+		TransitionDepthToShaderReadable(DepthSource);
+		InContext.CommandList->SetResourceState(LinearTarget, ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET);
+		InContext.BeginRender(Targets, PE_TEXT("DepthLinear"));
+		{
+			EShaderParameterSet Parameters;
+			Parameters.SetTexture(EName(), EName(PE_TEXT("DepthTexture")), DepthSource);
+			DrawFullScreen(InContext.CommandList, *DepthLinearProgram, LinearState, InContext.View, nullptr
+				, Parameters, EName(SHADER_BINDING_SCOPE_DEPTH_LINEAR));
+		}
+		InContext.EndRender();
+
+		// The consumer samples it later in the same frame.
+		TransitionToShaderReadable(LinearTarget);
+		ViewData.MarkWritten(FDepthLinearId::GetKey(), TRUE);
+	}
 #if ENGINE_EDITOR_ONLY
 	void RSceneRenderer::ImGuiPass()
 	{
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (!RenderDevice || !CurrentCommandList) { return; }
 
-		IRRHITexture* BackBuffer = RenderDevice->GetCurrentBackBuffer();
+		IRRHITexture* BackBuffer = RenderDevice->GetFrameOutput()->GetColorTexture();
 		if (!BackBuffer) { return; }
 
 		// Overlay editor UI onto the backbuffer. LoadOp = LOAD preserves the
@@ -1971,9 +2232,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 
 		// Transition the backbuffer to PRESENT now that the last draw of the
 		// frame has landed. Mirrors the non-editor branch in FinalOutputPass.
-		CurrentCommandList->ResourceBarrier(BackBuffer,
-			ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET,
-			ERHIResourceState::RHI_RESOURCE_STATE_PRESENT);
+		CurrentCommandList->SetResourceState(BackBuffer, ERHIResourceState::RHI_RESOURCE_STATE_PRESENT);
 	}
 #endif
 	void RSceneRenderer::TransitionToShaderReadable(IRRHITexture* InTexture)
@@ -1982,12 +2241,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		{
 			return;
 		}
-		const ERHIResourceState CurrentState = InTexture->GetCurrentState();
-		if (CurrentState == ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE)
-		{
-			return;
-		}
-		CurrentCommandList->ResourceBarrier(InTexture, CurrentState, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
+		CurrentCommandList->SetResourceState(InTexture, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
 	}
 	void RSceneRenderer::TransitionDepthToShaderReadable(IRRHITexture* InTexture)
 	{
@@ -2001,35 +2255,37 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		const ERHIResourceState ReadState = static_cast<ERHIResourceState>(
 			static_cast<UINT16>(ERHIResourceState::RHI_RESOURCE_STATE_DEPTH_READ)
 			| static_cast<UINT16>(ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE));
-		const ERHIResourceState CurrentState = InTexture->GetCurrentState();
-		if (CurrentState == ReadState)
-		{
-			return;
-		}
-		CurrentCommandList->ResourceBarrier(InTexture, CurrentState, ReadState);
+		CurrentCommandList->SetResourceState(InTexture, ReadState);
 	}
-	void RSceneRenderer::RenderLighting(const RViewProxy* InViewProxy, RSceneTextures* InSceneTextures)
+	void RSceneRenderer::RecordLightingPass(FPassViewContext& InContext)
 	{
 		// The pass owns its state, and the state carries the signature the lighting program's
 		// reflection generated. Nothing can be bound before it, so the pass is skipped when the
 		// state could not be built rather than recorded against a signature it does not own.
 		const EShaderProgram* LightingProgram = SceneLightingProgram;
-		IRRHIPipelineState* LightingState = PipelineStates[PIPELINE_STATE_LIGHTING];
-		if ((!LightingProgram) || (!LightingState))
+		if ((!LightingProgram) || (!InContext.CommandList)
+			|| (!InContext.View) || (!InContext.SceneData))
 		{
 			return;
 		}
+		IRRHIPipelineState* LightingState = ResolveEnginePassPipelineState(*LightingPassObject.get(), *LightingProgram);
+		if (!LightingState)
+		{
+			return;
+		}
+		FRenderDataTable& ViewData = *(InContext.SceneData);
+		IRRHITexture* SceneColorTarget = ViewData.GetTexture<FSceneColorTag>();
+		IRRHITexture* DepthTarget = ViewData.GetTexture<FSceneDepthStencilTag>();
 
 		// The mask this pass reads is this view's own. A view without one is shaded unshadowed:
 		// its light list carries no shadow addresses, so the shader never samples, and binding
 		// nothing here leaves the plan's null fill in a register nothing reads.
-		const BOOL32 bHasShadowMask = ((InViewProxy != nullptr)
-			&& (IsDirectionalShadowMaskAvailable(InViewProxy->GetUniqueID()) != FALSE)) ? TRUE : FALSE;
+		const BOOL32 bHasShadowMask = IsDirectionalShadowMaskAvailable(InContext.View->GetUniqueID());
 
 		// The pass blends into the scene colour target the base pass filled, so that target has
 		// to be usable: a pass recorded against a target it cannot write would add nothing and
 		// the frame would come out unlit.
-		if (!IsUsableColorTarget(InSceneTextures->SceneColor))
+		if (SceneColorTarget == nullptr)
 		{
 			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Lighting: the scene colour target is not a usable render target.")));
 			return;
@@ -2037,38 +2293,22 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 
 		RRHIRenderPassDesc Pass;
 		Pass.RenderTargetCount			= 1u;
-		Pass.RenderTargets[0].Target	= InSceneTextures->SceneColor.GetResolvedRHITexture();
+		Pass.RenderTargets[0].Target	= SceneColorTarget;
 		Pass.RenderTargets[0].LoadOp	= ERHILoadOp::RHI_LOAD_OP_LOAD;	// additive blend onto base pass colour
 		Pass.RenderTargets[0].StoreOp	= ERHIStoreOp::RHI_STORE_OP_STORE;
 		Pass.DepthStencil.Target		= nullptr;
 		Pass.PassName					= PE_TEXT("Lighting");
-		CurrentCommandList->BeginRenderPass(Pass);
-
-		CurrentCommandList->SetPipelineState(LightingState);
-
-		// The shared blocks belong to the pass that draws it, not to whatever ran before: the
-		// state above brought its own signature, which voided anything an earlier pass had left
-		// bound. The light counts travel in the per frame block, so they land with the rest of
-		// it instead of at a root written down here.
-		BindEngineParameters(CurrentCommandList, *LightingProgram, InViewProxy);
-
-		// The environment's brightness and tint, which are this renderer's block and not the sky's:
-		// they travel with the coefficients the bake produced, and the pass that shades reads them
-		// beside those coefficients. Bound here rather than by the renderer's engine parameter call
-		// because they belong to this pass alone.
-		BindIndirectLightingParameters(CurrentCommandList, *LightingProgram);
-
-		FullScreenTriangle.BindPrimitiveBuffers(CurrentCommandList, *LightingProgram);
+		InContext.CommandList->BeginRenderPass(Pass);
 
 		// The GBuffers and the depth buffer were render targets until now, so the pass has to
 		// put them into a state a pixel shader may read before it binds them. The next frame's
 		// base pass transitions them back through its own LoadOp=CLEAR render pass.
-		TransitionToShaderReadable(InSceneTextures->GBufferA.GetResolvedRHITexture());
-		TransitionToShaderReadable(InSceneTextures->GBufferB.GetResolvedRHITexture());
-		TransitionToShaderReadable(InSceneTextures->GBufferC.GetResolvedRHITexture());
-		TransitionToShaderReadable(InSceneTextures->GBufferD.GetResolvedRHITexture());
-		TransitionToShaderReadable(InSceneTextures->GBufferE.GetResolvedRHITexture());
-		TransitionDepthToShaderReadable(InSceneTextures->SceneDepthStencil.GetResolvedRHITexture());
+		TransitionToShaderReadable(ViewData.GetTexture<FGBufferATag>());
+		TransitionToShaderReadable(ViewData.GetTexture<FGBufferBTag>());
+		TransitionToShaderReadable(ViewData.GetTexture<FGBufferCTag>());
+		TransitionToShaderReadable(ViewData.GetTexture<FGBufferDTag>());
+		TransitionToShaderReadable(ViewData.GetTexture<FGBufferETag>());
+		TransitionDepthToShaderReadable(DepthTarget);
 
 		// Every texture the lighting program declares lands on the register its own reflection
 		// put it at, read from the pixel stage's binding plan: the GBuffer targets this pass
@@ -2080,95 +2320,88 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// writes that target, and a resource cannot be sampled by the draw that writes it. The base
 		// pass's emission reaches the frame through this pass's additive blend instead, so every
 		// slot this list fills is a texture the pass actually reads.
+		EShaderParameterSet Parameters;
+		Parameters.SetTexture(EName(), EName(PE_TEXT("DepthTexture")), DepthTarget);
+		Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferATexture")), ViewData.GetTexture<FGBufferATag>());
+		Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferBTexture")), ViewData.GetTexture<FGBufferBTag>());
+		Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferCTexture")), ViewData.GetTexture<FGBufferCTag>());
+		Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferDTexture")), ViewData.GetTexture<FGBufferDTag>());
+		Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferETexture")), ViewData.GetTexture<FGBufferETag>());
+		// This view's two light lists. The staging is frame wide, but the shadow address each
+		// element carries indexes this view's slot table, so the encoded bytes are this view's
+		// own. The counts that bound the loops travel in GlobalParams and are the same for
+		// every view. The buffers are the view's data entries, filled before the frame records.
+		RRHIStructuredBuffer* DirectionalList = ViewData.GetBuffer(FDirectionalLightListId::GetKey());
+		RRHIStructuredBuffer* LocalList = ViewData.GetBuffer(FLocalLightListId::GetKey());
+		if ((DirectionalList != nullptr) && (LocalList != nullptr))
 		{
-			const EShaderStageEntry* PixelEntry = ResolveShaderStageEntry(*LightingProgram, EShaderStageType::SHADER_STAGE_PIXEL);
-			if (PixelEntry)
+			Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("DirectionalLights")), DirectionalList);
+			Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("LocalLights")), LocalList);
+		}
+		// The environment's coefficients, written by the bake this frame and read here as the
+		// indirect term's irradiance. A pass that has no sky, or a frame where the bake could
+		// not be recorded, leaves the slot to the resource set's null fill - a null view reads
+		// as zero coefficients, which is the environment contributing nothing, rather than as
+		// whatever a previous pass left there.
+		Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("EnvironmentSH")), &EnvironmentSHBuffer);
+		// The split sum's two halves. Until the prefilter and the LUT have run, the engine
+		// defaults stand in: a black cube and a black table mean the specular term is zero,
+		// which is a defined "no environment reflection yet" rather than a stale descriptor.
+		// The cube default is the one the shader's TextureCube can sample: a 2D array
+		// default would be a view whose dimension the declaration cannot use.
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		if (RenderDevice)
+		{
+			IRRHITexture* PrefilteredTexture = RenderDevice->GetDefaultTexture(RDefaultBindingTextureType::DEFAULT_BINDING_TEXTURE_CUBE);
+			if ((EnvironmentPrefilterBakedSource != nullptr) && (PrefilteredEnvironmentCube.IsRenderResourceValid() != FALSE))
 			{
-				EShaderParameterSet Parameters;
-				Parameters.SetTexture(EName(), EName(PE_TEXT("DepthTexture")), InSceneTextures->SceneDepthStencil.GetResolvedRHITexture());
-				Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferATexture")), InSceneTextures->GBufferA.GetResolvedRHITexture());
-				Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferBTexture")), InSceneTextures->GBufferB.GetResolvedRHITexture());
-				Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferCTexture")), InSceneTextures->GBufferC.GetResolvedRHITexture());
-				Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferDTexture")), InSceneTextures->GBufferD.GetResolvedRHITexture());
-				Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferETexture")), InSceneTextures->GBufferE.GetResolvedRHITexture());
-				// This view's two light lists. The staging is frame wide, but the shadow address
-				// each element carries indexes this view's slot table, so the encoded bytes are
-				// this view's own. The counts that bound the loops travel in GlobalParams and are
-				// the same for every view. Looked up rather than created: the buffers are built
-				// before the frame records, and creating one here would create a device resource
-				// in the middle of a command list.
-				RViewLightBuffers** ViewBuffersPtr = ((InViewProxy != nullptr)
-					? ViewLightBuffers.FindValueAsPtr(InViewProxy->GetUniqueID()) : nullptr);
-				if ((ViewBuffersPtr != nullptr) && (*ViewBuffersPtr != nullptr))
-				{
-					Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("DirectionalLights")), &(*ViewBuffersPtr)->DirectionalLightBuffer);
-					Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("LocalLights")), &(*ViewBuffersPtr)->LocalLightBuffer);
-				}
-				// The environment's coefficients, written by the bake this frame and read here as the
-				// indirect term's irradiance. A pass that has no sky, or a frame where the bake could
-				// not be recorded, leaves the slot to the resource set's null fill - a null view reads
-				// as zero coefficients, which is the environment contributing nothing, rather than as
-				// whatever a previous pass left there.
-				Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("EnvironmentSH")), &EnvironmentSHBuffer);
-				// The split sum's two halves. Until the prefilter and the LUT have run, the engine
-				// defaults stand in: a black cube and a black table mean the specular term is zero,
-				// which is a defined "no environment reflection yet" rather than a stale descriptor.
-				// The cube default is the one the shader's TextureCube can sample: a 2D array
-				// default would be a view whose dimension the declaration cannot use.
-				IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
-				if (RenderDevice)
-				{
-					IRRHITexture* PrefilteredTexture = RenderDevice->GetDefaultTexture(RDefaultBindingTextureType::DEFAULT_BINDING_TEXTURE_CUBE);
-					if ((EnvironmentPrefilterBakedSource != nullptr) && (PrefilteredEnvironmentCube.IsRenderResourceValid() != FALSE))
-					{
-						PrefilteredTexture = PrefilteredEnvironmentCube.Texture;
-					}
-					IRRHITexture* BRDFLUTTexture = RenderDevice->GetDefaultTexture(RDefaultBindingTextureType::DEFAULT_BINDING_TEXTURE_2D);
-					if ((bEnvironmentBRDFLUTBaked != FALSE) && (EnvironmentBRDFLUT.IsRenderResourceValid() != FALSE))
-					{
-						BRDFLUTTexture = EnvironmentBRDFLUT.Texture;
-					}
-					Parameters.SetTexture(EName(), EName(PE_TEXT("PrefilteredEnvironmentCube")), PrefilteredTexture);
-					Parameters.SetTexture(EName(), EName(PE_TEXT("EnvironmentBRDFLUT")), BRDFLUTTexture);
-				}
-				// This view's directional shadow mask. A view without one leaves the name out:
-				// its light list carries no shadow address, so the shader never samples the
-				// channel and the plan's null fill lands in a register nothing reads.
-				if ((bHasShadowMask != FALSE)
-					&& (InSceneTextures->DirectionalShadowMask.IsRenderResourceValid() != FALSE))
-				{
-					Parameters.SetTexture(EName(), EName(PE_TEXT("DirectionalShadowMask0"))
-						, InSceneTextures->DirectionalShadowMask.GetResolvedRHITexture());
-				}
-				// The atlas and the slot table the local light shadow term samples. Bound from
-				// this view's state, like the mask: a slot index addresses one view's table, and
-				// the atlas is the one that view's caster pass filled. A view without usable
-				// shadow data leaves both unbound, and its light list has no address to sample.
-				RViewShadowState** ShadowStatePtr = ((InViewProxy != nullptr)
-					? ViewShadowStates.FindValueAsPtr(InViewProxy->GetUniqueID()) : nullptr);
-				if ((bHasShadowMask != FALSE) && (ShadowStatePtr != nullptr) && (*ShadowStatePtr != nullptr))
-				{
-					IRRHITexture* AtlasTexture = (*ShadowStatePtr)->Atlas.GetTexture();
-					if (AtlasTexture)
-					{
-						Parameters.SetTexture(EName(), EName(PE_TEXT("ShadowMapAtlas")), AtlasTexture);
-						Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("ShadowSlots")), &(*ShadowStatePtr)->SlotBuffer);
-					}
-				}
-				BindShaderResources(CurrentCommandList, Parameters
-					, PixelEntry->BindingPlan, ERHIShaderStage::RHI_SHADER_STAGE_PIXEL
-					, EName(SHADER_BINDING_SCOPE_LIGHTING));
+				PrefilteredTexture = PrefilteredEnvironmentCube.Texture;
+			}
+			IRRHITexture* BRDFLUTTexture = RenderDevice->GetDefaultTexture(RDefaultBindingTextureType::DEFAULT_BINDING_TEXTURE_2D);
+			if ((bEnvironmentBRDFLUTBaked != FALSE) && (EnvironmentBRDFLUT.IsRenderResourceValid() != FALSE))
+			{
+				BRDFLUTTexture = EnvironmentBRDFLUT.Texture;
+			}
+			Parameters.SetTexture(EName(), EName(PE_TEXT("PrefilteredEnvironmentCube")), PrefilteredTexture);
+			Parameters.SetTexture(EName(), EName(PE_TEXT("EnvironmentBRDFLUT")), BRDFLUTTexture);
+		}
+		// This view's directional shadow mask. A view without one leaves the name out:
+		// its light list carries no shadow address, so the shader never samples the
+		// channel and the plan's null fill lands in a register nothing reads.
+		IRRHITexture* ShadowMaskTarget = ViewData.GetTexture<FDirectionalShadowMaskTag>();
+		if ((bHasShadowMask != FALSE) && (ShadowMaskTarget != nullptr))
+		{
+			Parameters.SetTexture(EName(), EName(PE_TEXT("DirectionalShadowMask0")), ShadowMaskTarget);
+		}
+		// The atlas and the slot table the local light shadow term samples. Bound from
+		// this view's state, like the mask: a slot index addresses one view's table, and
+		// the atlas is the one that view's caster pass filled. A view without usable
+		// shadow data leaves both unbound, and its light list has no address to sample.
+		RViewShadowState** ShadowStatePtr = ((InContext.View != nullptr)
+			? ViewShadowStates.FindValueAsPtr(InContext.View->GetUniqueID()) : nullptr);
+		if ((bHasShadowMask != FALSE) && (ShadowStatePtr != nullptr) && (*ShadowStatePtr != nullptr))
+		{
+			IRRHITexture* AtlasTexture = (*ShadowStatePtr)->Atlas.GetTexture();
+			if (AtlasTexture)
+			{
+				Parameters.SetTexture(EName(), EName(PE_TEXT("ShadowMapAtlas")), AtlasTexture);
+				Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("ShadowSlots")), &(*ShadowStatePtr)->SlotBuffer);
 			}
 		}
+		// The indirect pair is this pass's own block; the tool binds it after the state and
+		// the shared blocks, which is where the old explicit sequence bound it too.
+		DrawFullScreen(InContext.CommandList, *LightingProgram, LightingState, InContext.View
+			, [this](IRCommandList* InList, const EShaderProgram& InProgram) -> void
+			{
+				BindIndirectLightingParameters(InList, InProgram);
+			}
+			, Parameters, EName(SHADER_BINDING_SCOPE_LIGHTING));
 
-		CurrentCommandList->DrawIndexed(FullScreenTriangle.GetIndexCount(), 1u, 0u, 0, 0u);
-
-		CurrentCommandList->EndRenderPass();
+		InContext.CommandList->EndRenderPass();
 	}
 	BOOL32 RSceneRenderer::IsDirectionalShadowMaskAvailable(const ObjectIdentityType InViewIdentity)
 	{
-		if ((!Scene) || (!ShadowMaskProgram)
-			|| (!PipelineStates[RPipelineStateType::PIPELINE_STATE_DIRECTIONAL_SHADOW_MASK]))
+		if ((!Scene) || (!ShadowMaskProgram))
 		{
 			return FALSE;
 		}
@@ -2189,34 +2422,39 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 
 		// The resolver reads the view's depth and normal and writes the view's mask target, so
 		// all three have to be usable.
-		if (ViewSceneTextures.ContainsKey(InViewIdentity) == FALSE)
+		RViewProxy* ViewProxy = FindViewProxy(InViewIdentity);
+		if (ViewProxy == nullptr)
 		{
 			return FALSE;
 		}
-		RSceneTextures* SceneTextures = ViewSceneTextures[InViewIdentity];
-		if ((!SceneTextures) || (SceneTextures->DirectionalShadowMask.IsRenderResourceValid() == FALSE)
-			|| (SceneTextures->GBufferB.IsRenderResourceValid() == FALSE)
-			|| (SceneTextures->SceneDepthStencil.IsRenderResourceValid() == FALSE))
+		FRenderDataTable& ViewData = ViewProxy->GetViewDataTable();
+		if ((ViewData.GetTexture<FDirectionalShadowMaskTag>() == nullptr)
+			|| (ViewData.GetTexture<FGBufferBTag>() == nullptr)
+			|| (ViewData.GetTexture<FSceneDepthStencilTag>() == nullptr))
 		{
 			return FALSE;
 		}
 		return TRUE;
 	}
-	void RSceneRenderer::RenderDirectionalShadowMask(const RViewProxy* InViewProxy, RSceneTextures* InSceneTextures)
+	void RSceneRenderer::RecordDirectionalShadowMaskPass(FPassViewContext& InContext)
 	{
-		if ((!CurrentCommandList) || (!InViewProxy) || (!InSceneTextures))
+		if ((!InContext.CommandList) || (!InContext.View) || (!InContext.SceneData))
 		{
 			return;
 		}
-		const ObjectIdentityType ViewIdentity = InViewProxy->GetUniqueID();
+		const ObjectIdentityType ViewIdentity = InContext.View->GetUniqueID();
 		if (IsDirectionalShadowMaskAvailable(ViewIdentity) == FALSE)
 		{
 			return;
 		}
 
 		const EShaderProgram* MaskProgram = ShadowMaskProgram;
-		IRRHIPipelineState* MaskState = PipelineStates[RPipelineStateType::PIPELINE_STATE_DIRECTIONAL_SHADOW_MASK];
-		if ((!MaskProgram) || (!MaskState))
+		if (!MaskProgram)
+		{
+			return;
+		}
+		IRRHIPipelineState* MaskState = ResolveEnginePassPipelineState(*ShadowMaskPassObject.get(), *MaskProgram);
+		if (!MaskState)
 		{
 			return;
 		}
@@ -2226,10 +2464,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			return;
 		}
 
+		FRenderDataTable& ViewData = *(InContext.SceneData);
 		IRRHITexture* AtlasTexture	= ShadowState->Atlas.GetTexture();
-		IRRHITexture* MaskTarget	= InSceneTextures->DirectionalShadowMask.GetResolvedRHITexture();
-		IRRHITexture* NormalTarget	= InSceneTextures->GBufferB.GetResolvedRHITexture();
-		IRRHITexture* DepthTarget	= InSceneTextures->SceneDepthStencil.GetResolvedRHITexture();
+		IRRHITexture* MaskTarget	= ViewData.GetTexture<FDirectionalShadowMaskTag>();
+		IRRHITexture* NormalTarget	= ViewData.GetTexture<FGBufferBTag>();
+		IRRHITexture* DepthTarget	= ViewData.GetTexture<FSceneDepthStencilTag>();
 		if ((!AtlasTexture) || (!MaskTarget) || (!NormalTarget) || (!DepthTarget))
 		{
 			return;
@@ -2246,33 +2485,29 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		Pass.RenderTargets[0].StoreOp		= ERHIStoreOp::RHI_STORE_OP_STORE;
 		Pass.DepthStencil.Target			= nullptr;
 		Pass.PassName						= PE_TEXT("DirectionalShadowMask");
-		CurrentCommandList->BeginRenderPass(Pass);
+		InContext.CommandList->BeginRenderPass(Pass);
 
-		CurrentCommandList->SetPipelineState(MaskState);
-
-		// The shared blocks belong to the pass that draws it: the state above brought its own
-		// signature, which voided anything an earlier pass had left bound.
-		BindEngineParameters(CurrentCommandList, *MaskProgram, InViewProxy);
-
-		// The mask block: the reciprocal of the mask's pixel size, which is what the shader
-		// converts its own pixel coordinate with. The size is the scene textures' own, because
-		// the mask is created at the view's resolution.
-		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
-		if ((RenderDevice) && (ShadowMaskParameterBlock.EnsureInitialized(RenderDevice, *MaskProgram) != FALSE))
-		{
-			const Vector2Int& MaskSize = InSceneTextures->GetTextureSize();
-			const FLOAT InvMaskSize[2] =
+		// The mask block belongs to this pass alone: the reciprocal of the mask's pixel size,
+		// which is what the shader converts its own pixel coordinate with. The size is the view
+		// data table's own, because the mask is created at the view's resolution.
+		const TFunction<void(IRCommandList*, const EShaderProgram&)> BindMaskBlock =
+			[this, &ViewData](IRCommandList* InList, const EShaderProgram& InProgram) -> void
 			{
-				1.f / static_cast<FLOAT>(EMath::Max(MaskSize.x, 2)),
-				1.f / static_cast<FLOAT>(EMath::Max(MaskSize.y, 2)),
+				IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+				if ((RenderDevice) && (ShadowMaskParameterBlock.EnsureInitialized(RenderDevice, InProgram) != FALSE))
+				{
+					const Vector2Int& MaskSize = ViewData.GetSize();
+					const FLOAT InvMaskSize[2] =
+					{
+						1.f / static_cast<FLOAT>(EMath::Max(MaskSize.x, 2)),
+						1.f / static_cast<FLOAT>(EMath::Max(MaskSize.y, 2)),
+					};
+					WriteShaderFloatArray(ShadowMaskParameterBlock.GetParameters()
+						, EName(SHADER_BLOCK_SHADOW_MASK_PARAMS), EName(SHADER_FIELD_INV_MASK_SIZE), InvMaskSize, 2u);
+					ShadowMaskParameterBlock.Upload(RenderDevice);
+					ShadowMaskParameterBlock.Bind(InList, InProgram);
+				}
 			};
-			WriteShaderFloatArray(ShadowMaskParameterBlock.GetParameters()
-				, EName(SHADER_BLOCK_SHADOW_MASK_PARAMS), EName(SHADER_FIELD_INV_MASK_SIZE), InvMaskSize, 2u);
-			ShadowMaskParameterBlock.Upload(RenderDevice);
-			ShadowMaskParameterBlock.Bind(CurrentCommandList, *MaskProgram);
-		}
-
-		FullScreenTriangle.BindPrimitiveBuffers(CurrentCommandList, *MaskProgram);
 
 		// The depth and the normal were render targets until now, so the pass has to put them
 		// into a state a pixel shader may read before it binds them.
@@ -2282,79 +2517,41 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// Every name lands on the register the mask program's own reflection put it at. The atlas
 		// and the slot table are the shadow state's; the light list is the frame's, like every
 		// other pass that reads it.
-		const EShaderStageEntry* PixelEntry = ResolveShaderStageEntry(*MaskProgram, EShaderStageType::SHADER_STAGE_PIXEL);
-		if (PixelEntry)
+		EShaderParameterSet Parameters;
+		Parameters.SetTexture(EName(), EName(PE_TEXT("DepthTexture")), DepthTarget);
+		Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferBTexture")), NormalTarget);
+		Parameters.SetTexture(EName(), EName(PE_TEXT("ShadowMapAtlas")), AtlasTexture);
+		// This view's light list: the shadow addresses the resolver follows are the ones this
+		// view's slot table was built with. The buffer is the view's data entry.
+		RRHIStructuredBuffer* DirectionalList = ViewData.GetBuffer(FDirectionalLightListId::GetKey());
+		if (DirectionalList != nullptr)
 		{
-			EShaderParameterSet Parameters;
-			Parameters.SetTexture(EName(), EName(PE_TEXT("DepthTexture")), DepthTarget);
-			Parameters.SetTexture(EName(), EName(PE_TEXT("GBufferBTexture")), NormalTarget);
-			Parameters.SetTexture(EName(), EName(PE_TEXT("ShadowMapAtlas")), AtlasTexture);
-			// This view's light list: the shadow addresses the resolver follows are the ones this
-			// view's slot table was built with. The buffers are built before the frame records,
-			// so this is a lookup and not a creation.
-			RViewLightBuffers** ViewBuffersPtr = ViewLightBuffers.FindValueAsPtr(ViewIdentity);
-			if ((ViewBuffersPtr != nullptr) && (*ViewBuffersPtr != nullptr))
-			{
-				Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("DirectionalLights")), &(*ViewBuffersPtr)->DirectionalLightBuffer);
-			}
-			Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("ShadowSlots")), &ShadowState->SlotBuffer);
-			BindShaderResources(CurrentCommandList, Parameters
-				, PixelEntry->BindingPlan, ERHIShaderStage::RHI_SHADER_STAGE_PIXEL
-				, EName(SHADER_BINDING_SCOPE_SHADOW_MASK));
+			Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("DirectionalLights")), DirectionalList);
 		}
+		Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("ShadowSlots")), &ShadowState->SlotBuffer);
 
-		CurrentCommandList->DrawIndexed(FullScreenTriangle.GetIndexCount(), 1u, 0u, 0, 0u);
+		DrawFullScreen(InContext.CommandList, *MaskProgram, MaskState, InContext.View, BindMaskBlock
+			, Parameters, EName(SHADER_BINDING_SCOPE_SHADOW_MASK));
 
-		CurrentCommandList->EndRenderPass();
+		InContext.CommandList->EndRenderPass();
 
 		// The lighting pass samples the mask next, so it leaves the pass readable rather than
 		// leaving each consumer to state the same transition.
 		TransitionToShaderReadable(MaskTarget);
 	}
-	void RSceneRenderer::RenderSky(const RViewProxy* InViewProxy)
+
+	void RSceneRenderer::RecordForwardPass(FPassViewContext& InContext)
 	{
-		RSceneProxyMapping<RSkyLightSceneProxy>& SkyLights = Scene->GetSkyLightProxies();
-		const UINT32 SkyLightNum = SkyLights.GetSceneProxyCount();
-		if (SkyLightNum == 0u)
+		if ((!InContext.CommandList) || (!InContext.View) || (!InContext.SceneData))
 		{
 			return;
 		}
-
-		// Sky writes back to the same MRT bound by RenderBasePass; the only
-		// difference is rasterizer state (cull FRONT for inside-the-dome).
-		// The dome carries its own pipeline state, built from the sky pass and
-		// the engine sky program, and sets it inside its draw.
-		PE_GPU_PROFILER_PASS_BEGIN(CurrentCommandList, PE_TEXT("Sky"));
-
-		for (UINT32 SkyLightIndex = 0u; SkyLightIndex < SkyLightNum; SkyLightIndex++)
-		{
-			RSkyLightSceneProxy* SkyLight = SkyLights.SceneProxies[SkyLightIndex];
-#if ENGINE_EDITOR_ONLY
-			if (!SkyLight)
-			{
-				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Exist a null sky light proxy.")));
-				continue;
-			}
-			if (!(SkyLight->IsRenderValid()))
-			{
-				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Exist a render invalid sky light proxy.")));
-				continue;
-			}
-#endif
-			SkyLight->BindRenderResource();
-			SkyLight->Draw(CurrentCommandList, InViewProxy);
-#if ENGINE_EDITOR_ONLY
-			break;
-#endif
-		}
-
-		PE_GPU_PROFILER_PASS_END(CurrentCommandList);
-	}
-	void RSceneRenderer::RenderForward(const RViewProxy* InViewProxy, RSceneTextures* InSceneTextures)
-	{
+		FRenderDataTable& ViewData = *(InContext.SceneData);
+		IRRHITexture* SceneColorTarget = ViewData.GetTexture<FSceneColorTag>();
+		IRRHITexture* DepthTarget = ViewData.GetTexture<FSceneDepthStencilTag>();
 		// Same requirement as the lighting pass: the forward geometry lands on top of the scene
 		// colour it reads back, so a target it cannot write would drop the whole pass.
-		if (!IsUsableColorTarget(InSceneTextures->SceneColor))
+		if (SceneColorTarget == nullptr)
 		{
 			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Forward: the scene colour target is not a usable render target.")));
 			return;
@@ -2362,16 +2559,16 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 
 		RRHIRenderPassDesc Pass;
 		Pass.RenderTargetCount			= 1u;
-		Pass.RenderTargets[0].Target	= InSceneTextures->SceneColor.GetResolvedRHITexture();
+		Pass.RenderTargets[0].Target	= SceneColorTarget;
 		Pass.RenderTargets[0].LoadOp	= ERHILoadOp::RHI_LOAD_OP_LOAD;
 		Pass.RenderTargets[0].StoreOp	= ERHIStoreOp::RHI_STORE_OP_STORE;
-		Pass.DepthStencil.Target		= InSceneTextures->SceneDepthStencil.GetResolvedRHITexture();
+		Pass.DepthStencil.Target		= DepthTarget;
 		Pass.DepthStencil.DepthLoadOp	= ERHILoadOp::RHI_LOAD_OP_LOAD;
 		Pass.DepthStencil.DepthStoreOp	= ERHIStoreOp::RHI_STORE_OP_STORE;
 		Pass.DepthStencil.StencilLoadOp	= ERHILoadOp::RHI_LOAD_OP_LOAD;
 		Pass.DepthStencil.StencilStoreOp= ERHIStoreOp::RHI_STORE_OP_STORE;
 		Pass.PassName					= PE_TEXT("Forward");
-		CurrentCommandList->BeginRenderPass(Pass);
+		InContext.CommandList->BeginRenderPass(Pass);
 
 		// The debug primitives build and bind their own state, so the pass frames the targets
 		// and leaves the pipeline state to them. A renderer that does not own the debug
@@ -2379,17 +2576,17 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 #if ENGINE_EDITOR_ONLY
 		if (bRenderDebugWireframe != FALSE)
 		{
-			CurrentCommandList->SetPrimitiveTopology(RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_LINELIST);
-			DebugWireframePrimitiveManager->RenderPrimitives_RenderThread(CurrentCommandList, InViewProxy);
-			CurrentCommandList->SetPrimitiveTopology(RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			InContext.CommandList->SetPrimitiveTopology(RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_LINELIST);
+			DebugWireframePrimitiveManager->RenderPrimitives_RenderThread(InContext.CommandList, InContext.View);
+			InContext.CommandList->SetPrimitiveTopology(RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		}
 #endif
 
-		CurrentCommandList->EndRenderPass();
+		InContext.CommandList->EndRenderPass();
 	}
 	// Defined with the shadow views below. The base pass list uses the same grouping, and the
 	// definition sits there because both callers share it.
-	static void SortViewPrimitiveListByShaderInstance(RViewPrimitiveList& InOutDrawList);
+	static void SortViewWorkListByShaderInstance(RViewWorkList& InOutWorkList);
 
 	void RSceneRenderer::InitViews()
 	{
@@ -2428,8 +2625,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// The frame's caster union, before the shadow views that consume it. The scene commands
 		// above are what make it this frame's set of proxies.
 		CollectSceneCasterBounds();
-		TArray<RViewProxy*>& ViewProxies = Scene->GetViewProxies().SceneProxies;
+		TArray<RViewProxy*> ViewProxies;
+		CollectRenderViews(ViewProxies);
 		{
+			UINT32 FinalOutputOwnerNum = 0u;
+			UINT32 CaptureViewNum = 0u;
 			for (INT32 ViewIndex = 0, ViewNum = ViewProxies.Num(); ViewIndex < ViewNum; ViewIndex++)
 			{
 				RViewProxy* ViewProxy = ViewProxies[ViewIndex];
@@ -2440,11 +2640,59 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 					continue;
 				}
 #endif
-				ViewProxy->ResetPrimitiveList();
-				if (ViewProxy->IsMainRenderView())
+				ViewProxy->ResetVisibleWorkList();
+				// The frame's effective set starts from the description, or from the engine's
+				// default when this is the view that states none (the main camera). What follows
+				// are the frame's rules, applied to that derived value rather than to the request.
+				ViewProxy->BeginFrameRenderRequest(((ViewProxy->IsMainRenderView() != FALSE) ? MakeEngineDefaultPassMask() : 0ull));
+				if (ViewProxy->GetViewKind() == EViewKindType::VIEW_KIND_CAPTURE)
 				{
-					FinalOutputView = ViewProxy->GetUniqueID();
+					// The device output has exactly one owner, and a capture view produces view
+					// assets. A set that names it is an authoring mistake, not a second owner.
+					const UINT64 FinalOutputBit = (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_FINAL_OUTPUT));
+					if ((ViewProxy->GetEffectivePassMask() & FinalOutputBit) != 0ull)
+					{
+						ViewProxy->SetEffectivePassMask(ViewProxy->GetEffectivePassMask() & ~FinalOutputBit);
+						if (bCaptureViewOutputReported == FALSE)
+						{
+							bCaptureViewOutputReported = TRUE;
+							PE_LOG_ERROR(EString(PE_TEXT("[Renderer] A capture view names the final output pass; the device output stays with the camera view.")));
+						}
+					}
+					// Past the budget a capture view costs a full set of view targets and buys
+					// nothing, so it is dropped rather than silently sharing the budget.
+					if (CaptureViewNum >= RCommonSettings::RENDER_CAPTURE_VIEW_NUM_MAX)
+					{
+						ViewProxy->SetEffectivePassMask(0ull);
+						if (bCaptureViewCapReported == FALSE)
+						{
+							bCaptureViewCapReported = TRUE;
+							PE_LOG_WARN(EString(PE_TEXT("[Renderer] More capture views than the frame's budget of "))
+								+ ToString(RCommonSettings::RENDER_CAPTURE_VIEW_NUM_MAX) + EString(PE_TEXT("; the rest are skipped.")));
+						}
+					}
+					else
+					{
+						CaptureViewNum++;
+					}
 				}
+				if (ViewProxy->IsPassEnabled(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_FINAL_OUTPUT)) != FALSE)
+				{
+					// The owner is the view that runs the device output, not "the main view":
+					// a secondary view may own it and a main view may not.
+					if (FinalOutputOwnerNum == 0u)
+					{
+						FinalOutputView = ViewProxy->GetUniqueID();
+					}
+					FinalOutputOwnerNum++;
+				}
+			}
+			// The device output is a frame wide resource with one owner: two views producing it
+			// would record the same copy twice and the second would overwrite the first.
+			if ((ViewProxies.Num() > 0) && (FinalOutputOwnerNum != 1u) && (bFinalOutputOwnerReported == FALSE))
+			{
+				bFinalOutputOwnerReported = TRUE;
+				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("Exactly one view must own the final output pass.")));
 			}
 		}
 
@@ -2458,34 +2706,35 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 				continue;
 			}
 #endif
-			// This view's shadow views. Built before the view's own culling because a shadow view
-			// carries its own frustum and its own caster list, and before InitLights because the
-			// light lists carry the slot each light landed in.
+			// A view that records nothing collects nothing: an idle capture view owns no list,
+			// and its shadow data is not rebuilt either.
+			const BOOL32 bRendersThisFrame = ((ViewProxy->ShouldRenderThisFrame() != FALSE) && (ViewProxy->GetEffectivePassMask() != 0ull)) ? TRUE : FALSE;
+			if (bRendersThisFrame != FALSE)
 			{
-				InitShadowViews(ViewProxy);
-			}
+				// This view's shadow views. Built before the view's own culling because a shadow view
+				// carries its own frustum and its own caster list, and before InitLights because the
+				// light lists carry the slot each light landed in.
+				{
+					InitShadowViews(ViewProxy);
+				}
 
-			// The view's own list. A secondary view - an editor camera, a preview - is not shaded
-			// through the deferred pipeline, so its list would be built and never read.
-			if (ViewProxy->IsMainRenderView() != FALSE)
-			{
-				CollectViewPrimitiveList(*ViewProxy, ViewProxy->GetPrimitiveList());
+				// The view's own list. A view that runs no pass (an unconfigured secondary camera)
+				// would build a list nobody reads, so the pass mask decides instead of the view's
+				// role: any view that renders something collects once.
+				CollectViewWorkList(*ViewProxy, ViewProxy->GetVisibleWorkList());
 				// Opaque geometry is order independent, so the base pass list is grouped the same
 				// way a shadow view groups its casters: one material run costs one material bind,
 				// and on D3D12 the root / descriptor work then scales with the material count
 				// rather than with the draw count. The shadow path has always done this; the main
 				// view list was the one still arriving in scene order.
-				SortViewPrimitiveListByShaderInstance(ViewProxy->GetPrimitiveList());
+				SortViewWorkListByShaderInstance(ViewProxy->GetVisibleWorkList());
 			}
 
-			// Occlusion query
+			// Build this view's data table from the data its enabled passes read. It runs for an
+			// idle view too: its targets follow the view, so the frame it next renders into
+			// already has them.
 			{
-				ProcessOcclusionCull(ViewProxy);
-			}
-
-			// Build render passes
-			{
-				InitRenderPasses(ViewProxy);
+				EnsureViewData(*ViewProxy);
 			}
 		}
 
@@ -2523,48 +2772,35 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			return;
 		}
 
-		// One upload per main view, into that view's own buffers. A view whose shadow data is not
-		// usable gets the empty address table, which encodes every light as "casts no shadow" -
-		// the per view half of the frame wide flag the shader reads.
+		// One upload per view whose pass set reads the lists. The data table is the authority:
+		// the entries exist exactly when an enabled pass declares the read, so a view that
+		// shades uploads and a view that does not pays nothing - no pass type is named here.
 		const RShadowLightAddressMapType EmptyAddresses;
-		TArray<RViewProxy*>& ViewProxies = Scene->GetViewProxies().SceneProxies;
+		TArray<RViewProxy*> ViewProxies;
+		CollectRenderViews(ViewProxies);
 		for (UINT32 ViewIndex = 0u, ViewNum = ViewProxies.Num<UINT32>(); ViewIndex < ViewNum; ViewIndex++)
 		{
 			RViewProxy* ViewProxy = ViewProxies[ViewIndex];
-			if ((ViewProxy == nullptr) || (ViewProxy->IsMainRenderView() == FALSE))
+			if ((ViewProxy == nullptr) || (ViewProxy->ShouldRenderThisFrame() == FALSE))
+			{
+				continue;
+			}
+			FRenderDataTable& ViewData = ViewProxy->GetViewDataTable();
+			RRHIStructuredBuffer* DirectionalBuffer = ViewData.GetBuffer(FDirectionalLightListId::GetKey());
+			RRHIStructuredBuffer* LocalBuffer = ViewData.GetBuffer(FLocalLightListId::GetKey());
+			if ((DirectionalBuffer == nullptr) || (LocalBuffer == nullptr))
 			{
 				continue;
 			}
 			const ObjectIdentityType ViewIdentity = ViewProxy->GetUniqueID();
-			RViewLightBuffers* ViewBuffers = EnsureViewLightBuffers(ViewIdentity);
-			if (!ViewBuffers)
-			{
-				continue;
-			}
 			const RShadowLightAddressMapType* ViewAddresses = nullptr;
 			if (IsDirectionalShadowMaskAvailable(ViewIdentity) != FALSE)
 			{
 				ViewAddresses = ViewShadowAddresses.FindValueAsPtr(ViewIdentity);
 			}
-			LightLists.UploadForView(RenderDevice, *ViewBuffers
+			LightLists.UploadForView(RenderDevice, *DirectionalBuffer, *LocalBuffer
 				, ((ViewAddresses != nullptr) ? *ViewAddresses : EmptyAddresses));
 		}
-	}
-	RSceneRenderer::RViewLightBuffers* RSceneRenderer::EnsureViewLightBuffers(const ObjectIdentityType InViewIdentity)
-	{
-		if (ViewLightBuffers.ContainsKey(InViewIdentity) == FALSE)
-		{
-			ViewLightBuffers.Add(InViewIdentity, nullptr);
-		}
-		RViewLightBuffers* ViewBuffers = ViewLightBuffers[InViewIdentity];
-		if (!ViewBuffers)
-		{
-			ViewBuffers = new RViewLightBuffers();
-			IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
-			ViewBuffers->EnsureBuffers(RenderDevice);
-			ViewLightBuffers[InViewIdentity] = ViewBuffers;
-		}
-		return ViewBuffers;
 	}
 	void RSceneRenderer::GatherDirectionalLights()
 	{
@@ -2686,12 +2922,6 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			return;
 		}
 
-		if (!EnsureEnvironmentSHPipelineState())
-		{
-			ReportSkippedDraw(EString(PE_TEXT("the environment SH bake")), EString(PE_TEXT("its compute pipeline state could not be built for program '"))
-				+ EnvironmentSHProgram->GetShaderName().ToString() + EString(PE_TEXT("'")));
-			return;
-		}
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (!RenderDevice)
 		{
@@ -2700,7 +2930,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		if (EnvironmentSHBuffer.IsRenderResourceValid() == FALSE)
 		{
 			const UINT32 ElementSize = static_cast<UINT32>(sizeof(Vector4));
-			EnvironmentSHBuffer.InitFromRHI(RenderDevice
+			EnvironmentSHBuffer.Create(RenderDevice
 				, RBufferDesc(static_cast<UINT64>(ElementSize) * RCommonSettings::RENDER_ENVIRONMENT_SH_COEFFICIENT_NUM
 					// Both views: the bake writes it as an unordered access view and the lighting
 					// pass reads it as a shader resource view. A structured buffer's two views are
@@ -2719,64 +2949,47 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			{
 				ZeroCoefficients[CoefficientIndex] = Vector4(0.f, 0.f, 0.f, 0.f);
 			}
-			EnvironmentSHBuffer.UploadDataViaRHI(RenderDevice, ZeroCoefficients
+			EnvironmentSHBuffer.Upload(RenderDevice, ZeroCoefficients
 				, static_cast<UINT32>(sizeof(Vector4)) * RCommonSettings::RENDER_ENVIRONMENT_SH_COEFFICIENT_NUM, 0u);
 		}
-		IRRHIBuffer* CoefficientBuffer = EnvironmentSHBuffer.GetResolvedRHIBuffer();
+		IRRHIBuffer* CoefficientBuffer = EnvironmentSHBuffer.Buffer;
 		if (!CoefficientBuffer)
 		{
 			ReportSkippedDraw(EString(PE_TEXT("the environment SH bake")), EString(PE_TEXT("its coefficient buffer has no render resource")));
 			return;
 		}
-		const EShaderStageEntry* ComputeEntry = ResolveShaderStageEntry(*EnvironmentSHProgram, EShaderStageType::SHADER_STAGE_COMPUTE);
-		if (!ComputeEntry)
-		{
-			ReportSkippedDraw(EString(PE_TEXT("the environment SH bake")), EString(PE_TEXT("its compute program has no compute stage entry")));
-			return;
-		}
-
 		// A dispatch may only write from the unordered access state and the lighting pass may only
 		// read from the shader resource state, so a pair of transitions brackets the dispatch. The
 		// test before each one is what keeps a transition whose two states already match from
 		// being emitted, which the API refuses rather than ignores.
-		const ERHIResourceState StateBefore = CoefficientBuffer->GetCurrentState();
-		if (StateBefore != ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS)
-		{
-			CurrentCommandList->ResourceBarrier(CoefficientBuffer, StateBefore, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS);
-		}
+		CurrentCommandList->SetResourceState(CoefficientBuffer, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS);
 
 		// A bake is a one-shot compute pass; it gets a profiler bracket of its
 		// own so its cost is not folded into whichever frame happens to trigger
 		// it. Every early out above leaves before this point.
 		PE_GPU_PROFILER_PASS_BEGIN(CurrentCommandList, PE_TEXT("EnvironmentSH"));
 
-		CurrentCommandList->SetPipelineState(EnvironmentSHPipelineState);
-
 		// Bound by name through the compute stage's own plan, so neither a register nor a slot is
 		// written down here - the same rule the light lists follow on the pixel stage.
 		EShaderParameterSet Parameters;
 		Parameters.SetTexture(EName(), EName(PE_TEXT("EnvironmentCube")), SourceTexture);
 		Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("EnvironmentSHOutput")), &EnvironmentSHBuffer, TRUE);
-		const BOOL32 bShaderResourcesBound = BindShaderResources(CurrentCommandList, Parameters, ComputeEntry->BindingPlan
-			, ERHIShaderStage::RHI_SHADER_STAGE_COMPUTE, EName(SHADER_BINDING_SCOPE_ENVIRONMENT_SH));
 
 		// One threadgroup: the kernel hands one coefficient to each of nine lanes and lets each
 		// scan the whole sample set itself, so there is no reduction, no group shared memory and
 		// nothing here to size against the cubemap's resolution.
-		if (bShaderResourcesBound != FALSE)
-		{
-			CurrentCommandList->Dispatch(1u, 1u, 1u);
-		}
+		const BOOL32 bDispatched = DispatchCompute(CurrentCommandList, *EnvironmentSHProgram, Parameters
+			, 1u, 1u, 1u, EName(SHADER_BINDING_SCOPE_ENVIRONMENT_SH));
 
 		PE_GPU_PROFILER_PASS_END(CurrentCommandList);
 
-		CurrentCommandList->ResourceBarrier(CoefficientBuffer, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
+		CurrentCommandList->SetResourceState(CoefficientBuffer, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
 
-		if (bShaderResourcesBound == FALSE)
+		if (bDispatched == FALSE)
 		{
 			// The dispatch would have read an unbound cube and written zero coefficients, and the
 			// bake would then be marked done - the indirect term would stay black for the session.
-			ReportSkippedDraw(EString(PE_TEXT("the environment SH bake")), EString(PE_TEXT("its bindings could not be published")));
+			ReportSkippedDraw(EString(PE_TEXT("the environment SH bake")), EString(PE_TEXT("its state or bindings are not usable")));
 			return;
 		}
 		EnvironmentSHBakedSource = SourceTexture;
@@ -2786,48 +2999,6 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 #if ENGINE_EDITOR_ONLY
 		PE_LOG_LOG(EString(PE_TEXT("[SceneRenderer] Baked the environment SH from the sky's cube.")));
 #endif	// ENGINE_EDITOR_ONLY
-	}
-	BOOL32 RSceneRenderer::EnsureEnvironmentSHPipelineState()
-	{
-		if (EnvironmentSHPipelineState)
-		{
-			return TRUE;
-		}
-		if (!EnvironmentSHProgram)
-		{
-			return FALSE;
-		}
-		// A compute program carries no fixed function state, so unlike the passes in the pass
-		// table this state is the program alone. It still goes through the cache, which is what
-		// pairs it with the root signature the program's reflection generated.
-		EnvironmentSHPipelineState = PipelineStateCache.GetOrCreateCompute(*EnvironmentSHProgram);
-		return ((EnvironmentSHPipelineState != nullptr) ? TRUE : FALSE);
-	}
-	BOOL32 RSceneRenderer::EnsureEnvironmentPrefilterPipelineState()
-	{
-		if (EnvironmentPrefilterPipelineState)
-		{
-			return TRUE;
-		}
-		if (!EnvironmentPrefilterProgram)
-		{
-			return FALSE;
-		}
-		EnvironmentPrefilterPipelineState = PipelineStateCache.GetOrCreateCompute(*EnvironmentPrefilterProgram);
-		return ((EnvironmentPrefilterPipelineState != nullptr) ? TRUE : FALSE);
-	}
-	BOOL32 RSceneRenderer::EnsureEnvironmentBRDFPipelineState()
-	{
-		if (EnvironmentBRDFPipelineState)
-		{
-			return TRUE;
-		}
-		if (!EnvironmentBRDFProgram)
-		{
-			return FALSE;
-		}
-		EnvironmentBRDFPipelineState = PipelineStateCache.GetOrCreateCompute(*EnvironmentBRDFProgram);
-		return ((EnvironmentBRDFPipelineState != nullptr) ? TRUE : FALSE);
 	}
 	void RSceneRenderer::ReleaseSpecularIBLResources()
 	{
@@ -2850,21 +3021,19 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		}
 		PrefilteredEnvironmentUAVViews.Empty();
 
-		if (RenderDevice)
-		{
-			PrefilteredEnvironmentCube.Release(RenderDevice);
-			EnvironmentBRDFLUT.Release(RenderDevice);
-		}
-		else
-		{
-			PrefilteredEnvironmentCube.ReleaseRenderResource();
-			EnvironmentBRDFLUT.ReleaseRenderResource();
-		}
+		// ReleaseGPU drops the handles when the device is already gone, so one call covers both
+		// the shutdown and the device-alive windows.
+		PrefilteredEnvironmentCube.ReleaseGPU(RenderDevice);
+		EnvironmentBRDFLUT.ReleaseGPU(RenderDevice);
+		EnvironmentSHBuffer.ReleaseGPU(RenderDevice);
 
 		PrefilteredEnvironmentMipCount = 0u;
 		PrefilteredEnvironmentResolutionExponent = 0u;
 		EnvironmentPrefilterBakedSource = nullptr;
 		EnvironmentPrefilterBakedMean = 0.f;
+		// The coefficients live in the buffer above, so the baked source marker goes with it and
+		// a restarted renderer bakes again instead of keeping the previous device's answer.
+		EnvironmentSHBakedSource = nullptr;
 		bEnvironmentBRDFLUTBaked = FALSE;
 	}
 	BOOL32 RSceneRenderer::EnsurePrefilteredEnvironmentResources(IRRHIDevice* InRenderDevice, const UINT32 InResolutionExponent)
@@ -2892,7 +3061,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			}
 		}
 		PrefilteredEnvironmentUAVViews.Empty();
-		PrefilteredEnvironmentCube.Release(InRenderDevice);
+		PrefilteredEnvironmentCube.ReleaseGPU(InRenderDevice);
 		EnvironmentPrefilterBakedSource = nullptr;
 		EnvironmentPrefilterBakedMean = 0.f;
 
@@ -2931,7 +3100,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 					}
 				}
 				PrefilteredEnvironmentUAVViews.Empty();
-				PrefilteredEnvironmentCube.Release(InRenderDevice);
+				PrefilteredEnvironmentCube.ReleaseGPU(InRenderDevice);
 				PrefilteredEnvironmentResolutionExponent = 0u;
 				return FALSE;
 			}
@@ -2957,7 +3126,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			InRenderDevice->DestroyTextureUAVView(EnvironmentBRDFLUTUAVView);
 			EnvironmentBRDFLUTUAVView = nullptr;
 		}
-		EnvironmentBRDFLUT.Release(InRenderDevice);
+		EnvironmentBRDFLUT.ReleaseGPU(InRenderDevice);
 		bEnvironmentBRDFLUTBaked = FALSE;
 
 		// 256 x 256 is the usual size for a DFG table: the function is smooth, and the table is
@@ -2977,7 +3146,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		if ((InRenderDevice->CreateTextureUAVView(EnvironmentBRDFLUT.Texture, UAVDesc, &EnvironmentBRDFLUTUAVView) == FALSE)
 			|| (!EnvironmentBRDFLUTUAVView))
 		{
-			EnvironmentBRDFLUT.Release(InRenderDevice);
+			EnvironmentBRDFLUT.ReleaseGPU(InRenderDevice);
 			return FALSE;
 		}
 		return TRUE;
@@ -3008,18 +3177,12 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		{
 			return;
 		}
-		if ((EnsureEnvironmentBRDFPipelineState() == FALSE) || (EnsureBRDFLUTResources(RenderDevice) == FALSE))
+		if (EnsureBRDFLUTResources(RenderDevice) == FALSE)
 		{
 			// This bake runs once and leaves no other trace, so a failure that only skipped it
 			// would look from the picture exactly like a feature nobody implemented: the specular
 			// term would sample a black table and contribute zero.
-			ReportSkippedDraw(EString(PE_TEXT("the environment BRDF LUT")), EString(PE_TEXT("its pipeline state or lookup table could not be created")));
-			return;
-		}
-		const EShaderStageEntry* ComputeEntry = ResolveShaderStageEntry(*EnvironmentBRDFProgram, EShaderStageType::SHADER_STAGE_COMPUTE);
-		if (!ComputeEntry)
-		{
-			ReportSkippedDraw(EString(PE_TEXT("the environment BRDF LUT")), EString(PE_TEXT("its compute program has no compute stage entry")));
+			ReportSkippedDraw(EString(PE_TEXT("the environment BRDF LUT")), EString(PE_TEXT("its lookup table could not be created")));
 			return;
 		}
 		if (EnvironmentBRDFParameterBlock.EnsureInitialized(RenderDevice, *EnvironmentBRDFProgram) == FALSE)
@@ -3041,40 +3204,31 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		WriteShaderUIntArray(BlockParameters, BlockName, EName(PE_TEXT("SampleCount")), &SampleCount, 1u);
 		EnvironmentBRDFParameterBlock.Upload(RenderDevice);
 
-		const ERHIResourceState StateBefore = LUTTexture->GetCurrentState();
-		if (StateBefore != ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS)
-		{
-			CurrentCommandList->ResourceBarrier(LUTTexture, StateBefore, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS);
-		}
+		CurrentCommandList->SetResourceState(LUTTexture, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS);
 
 		// One-shot bake, bracketed like the SH bake. Every early out above
 		// leaves before this point.
 		PE_GPU_PROFILER_PASS_BEGIN(CurrentCommandList, PE_TEXT("EnvironmentBRDF"));
 
-		CurrentCommandList->SetPipelineState(EnvironmentBRDFPipelineState);
-		EnvironmentBRDFParameterBlock.Bind(CurrentCommandList, *EnvironmentBRDFProgram);
-
 		EShaderParameterSet Parameters;
 		Parameters.SetTextureUAV(EName(), EName(PE_TEXT("EnvironmentBRDFLUT")), EnvironmentBRDFLUTUAVView);
-		const BOOL32 bShaderResourcesBound = BindShaderResources(CurrentCommandList, Parameters, ComputeEntry->BindingPlan
-			, ERHIShaderStage::RHI_SHADER_STAGE_COMPUTE, EName(SHADER_BINDING_SCOPE_ENVIRONMENT_BRDF));
-
 		const UINT32 GroupNum = ((Resolution + 7u) / 8u);
-		if (bShaderResourcesBound != FALSE)
-		{
-			CurrentCommandList->Dispatch(GroupNum, GroupNum, 1u);
-		}
+		const BOOL32 bDispatched = DispatchCompute(CurrentCommandList, *EnvironmentBRDFProgram, Parameters
+			, GroupNum, GroupNum, 1u, EName(SHADER_BINDING_SCOPE_ENVIRONMENT_BRDF)
+			, [this](IRCommandList* InList, const EShaderProgram& InProgram) -> void
+			{
+				EnvironmentBRDFParameterBlock.Bind(InList, InProgram);
+			});
 
 		PE_GPU_PROFILER_PASS_END(CurrentCommandList);
 
-		CurrentCommandList->ResourceBarrier(LUTTexture
-			, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
+		CurrentCommandList->SetResourceState(LUTTexture, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
 
-		if (bShaderResourcesBound == FALSE)
+		if (bDispatched == FALSE)
 		{
 			// Same failure the prefilter guards against: a one-shot bake that dispatched against
 			// an unbound table would write nothing and then be marked done.
-			ReportSkippedDraw(EString(PE_TEXT("the environment BRDF LUT")), EString(PE_TEXT("its bindings could not be published")));
+			ReportSkippedDraw(EString(PE_TEXT("the environment BRDF LUT")), EString(PE_TEXT("its state or bindings are not usable")));
 			return;
 		}
 		bEnvironmentBRDFLUTBaked = TRUE;
@@ -3137,15 +3291,9 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			return;
 		}
 
-		if ((EnsureEnvironmentPrefilterPipelineState() == FALSE) || (EnsurePrefilteredEnvironmentResources(RenderDevice, ResolutionExponent) == FALSE))
+		if (EnsurePrefilteredEnvironmentResources(RenderDevice, ResolutionExponent) == FALSE)
 		{
-			ReportSkippedDraw(EString(PE_TEXT("the environment prefilter")), EString(PE_TEXT("its pipeline state or prefiltered cube could not be created")));
-			return;
-		}
-		const EShaderStageEntry* ComputeEntry = ResolveShaderStageEntry(*EnvironmentPrefilterProgram, EShaderStageType::SHADER_STAGE_COMPUTE);
-		if (!ComputeEntry)
-		{
-			ReportSkippedDraw(EString(PE_TEXT("the environment prefilter")), EString(PE_TEXT("its compute program has no compute stage entry")));
+			ReportSkippedDraw(EString(PE_TEXT("the environment prefilter")), EString(PE_TEXT("its prefiltered cube could not be created")));
 			return;
 		}
 		if (EnvironmentPrefilterParameterBlock.EnsureInitialized(RenderDevice, *EnvironmentPrefilterProgram) == FALSE)
@@ -3164,19 +3312,13 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			return;
 		}
 
-		const ERHIResourceState StateBefore = PrefilteredTexture->GetCurrentState();
-		if (StateBefore != ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS)
-		{
-			CurrentCommandList->ResourceBarrier(PrefilteredTexture, StateBefore, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS);
-		}
+		CurrentCommandList->SetResourceState(PrefilteredTexture, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS);
 
 		// One pass covers every mip: the bracket stays outside the loop so the
 		// frame shows a single "EnvironmentPrefilter" cost rather than a
 		// same-named row per mip. The loop only breaks, never returns, so the
 		// End below is always reached.
 		PE_GPU_PROFILER_PASS_BEGIN(CurrentCommandList, PE_TEXT("EnvironmentPrefilter"));
-
-		CurrentCommandList->SetPipelineState(EnvironmentPrefilterPipelineState);
 
 		const EName BlockName(PE_TEXT("PrefilterParams"));
 		const UINT32 BaseResolution = (1u << ResolutionExponent);
@@ -3204,27 +3346,27 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			WriteShaderUIntArray(BlockParameters, BlockName, EName(PE_TEXT("SampleCount")), &SampleCount, 1u);
 			WriteShaderScalar(BlockParameters, BlockName, EName(PE_TEXT("CubeMeanLuminance")), CubeMeanLuminance);
 			EnvironmentPrefilterParameterBlock.Upload(RenderDevice);
-			EnvironmentPrefilterParameterBlock.Bind(CurrentCommandList, *EnvironmentPrefilterProgram);
 
 			Parameters.SetTextureUAV(EName(), EName(PE_TEXT("PrefilteredEnvironmentCube")), PrefilteredEnvironmentUAVViews[MipIndex]);
-			if (BindShaderResources(CurrentCommandList, Parameters, ComputeEntry->BindingPlan
-				, ERHIShaderStage::RHI_SHADER_STAGE_COMPUTE, EName(SHADER_BINDING_SCOPE_ENVIRONMENT_PREFILTER)) == FALSE)
+			const UINT32 GroupNum = ((MipResolution + 7u) / 8u);
+			// The binding side refuses a set whose index driven resources have no index
+			// fields. Dispatching anyway would write nothing and then mark the bake as done,
+			// which is exactly the "prefiltered cube is black" state.
+			if (DispatchCompute(CurrentCommandList, *EnvironmentPrefilterProgram, Parameters
+				, GroupNum, GroupNum, 6u, EName(SHADER_BINDING_SCOPE_ENVIRONMENT_PREFILTER)
+				, [this](IRCommandList* InList, const EShaderProgram& InProgram) -> void
+				{
+					EnvironmentPrefilterParameterBlock.Bind(InList, InProgram);
+				}) == FALSE)
 			{
-				// The binding side refuses a set whose index driven resources have no index
-				// fields. Dispatching anyway would write nothing and then mark the bake as done,
-				// which is exactly the "prefiltered cube is black" state.
 				bAllMipsDispatched = FALSE;
 				break;
 			}
-
-			const UINT32 GroupNum = ((MipResolution + 7u) / 8u);
-			CurrentCommandList->Dispatch(GroupNum, GroupNum, 6u);
 		}
 
 		PE_GPU_PROFILER_PASS_END(CurrentCommandList);
 
-		CurrentCommandList->ResourceBarrier(PrefilteredTexture
-			, ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
+		CurrentCommandList->SetResourceState(PrefilteredTexture, ERHIResourceState::RHI_RESOURCE_STATE_SHADER_RESOURCE);
 
 		if ((bAllMipsDispatched == FALSE) || (PrefilteredEnvironmentMipCount == 0u))
 		{
@@ -3318,7 +3460,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		IndirectLightingParameterBlock.Upload(RenderDevice);
 		IndirectLightingParameterBlock.Bind(InCommandList, InProgram);
 	}
-	void RSceneRenderer::AddWaterLightingParameters(EShaderParameterSet& InOutOverrides, const RViewProxy* InView)
+	void RSceneRenderer::AddWaterLightingParameters(EShaderParameterSet& InOutOverrides, RViewProxy* InView)
 	{
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (!RenderDevice)
@@ -3330,13 +3472,33 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		// and were bound with the rest of the engine block before this call.
 		if (InView)
 		{
-			RViewLightBuffers** ViewBuffersPtr = ViewLightBuffers.FindValueAsPtr(InView->GetUniqueID());
-			if ((ViewBuffersPtr != nullptr) && (*ViewBuffersPtr != nullptr))
+			FRenderDataTable& ViewData = InView->GetViewDataTable();
+			RRHIStructuredBuffer* DirectionalList = ViewData.GetBuffer(FDirectionalLightListId::GetKey());
+			RRHIStructuredBuffer* LocalList = ViewData.GetBuffer(FLocalLightListId::GetKey());
+			if ((DirectionalList != nullptr) && (LocalList != nullptr))
 			{
-				InOutOverrides.SetStructuredBuffer(EName(), EName(PE_TEXT("DirectionalLights"))
-					, &(*ViewBuffersPtr)->DirectionalLightBuffer);
-				InOutOverrides.SetStructuredBuffer(EName(), EName(PE_TEXT("LocalLights"))
-					, &(*ViewBuffersPtr)->LocalLightBuffer);
+				InOutOverrides.SetStructuredBuffer(EName(), EName(PE_TEXT("DirectionalLights")), DirectionalList);
+				InOutOverrides.SetStructuredBuffer(EName(), EName(PE_TEXT("LocalLights")), LocalList);
+			}
+			// The water program shades in the lighting pass shape, so it reads the same shadow
+			// data the deferred pass does: the directional screen space mask and the local light
+			// atlas. A view without shadow data leaves the names out; its light list carries no
+			// shadow address, so those terms stay one instead of sampling an unbound view.
+			const BOOL32 bHasShadowMask = IsDirectionalShadowMaskAvailable(InView->GetUniqueID());
+			IRRHITexture* ShadowMaskTarget = ViewData.GetTexture<FDirectionalShadowMaskTag>();
+			if ((bHasShadowMask != FALSE) && (ShadowMaskTarget != nullptr))
+			{
+				InOutOverrides.SetTexture(EName(), EName(PE_TEXT("DirectionalShadowMask0")), ShadowMaskTarget);
+			}
+			RViewShadowState** ShadowStatePtr = ViewShadowStates.FindValueAsPtr(InView->GetUniqueID());
+			if ((bHasShadowMask != FALSE) && (ShadowStatePtr != nullptr) && (*ShadowStatePtr != nullptr))
+			{
+				IRRHITexture* AtlasTexture = (*ShadowStatePtr)->Atlas.GetTexture();
+				if (AtlasTexture)
+				{
+					InOutOverrides.SetTexture(EName(), EName(PE_TEXT("ShadowMapAtlas")), AtlasTexture);
+					InOutOverrides.SetStructuredBuffer(EName(), EName(PE_TEXT("ShadowSlots")), &(*ShadowStatePtr)->SlotBuffer);
+				}
 			}
 		}
 		InOutOverrides.SetStructuredBuffer(EName(), EName(PE_TEXT("EnvironmentSH")), &EnvironmentSHBuffer);
@@ -3356,24 +3518,20 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		InOutOverrides.SetTexture(EName(), EName(PE_TEXT("PrefilteredEnvironmentCube")), PrefilteredTexture);
 		InOutOverrides.SetTexture(EName(), EName(PE_TEXT("EnvironmentBRDFLUT")), BRDFLUTTexture);
 
-		// The refraction copy this view's water pass samples. It was recorded immediately before
-		// the pass, so the contents are this frame's pre-water scene colour.
+		// The scene colour copy this view's translucent pass samples. It was recorded immediately
+		// before the pass, so the contents are this frame's pre-water scene colour.
 		if (InView)
 		{
 			// Black when this frame did not record the copy: the material's luma test then emits
 			// no refraction correction instead of adding the previous frame's scene.
-			IRRHITexture* RefractionTexture = RenderDevice->GetDefaultTexture(RDefaultBindingTextureType::DEFAULT_BINDING_TEXTURE_2D);
-			RSceneTextures** SceneTexturesPtr = ViewSceneTextures.FindValueAsPtr(InView->GetUniqueID());
-			if ((SceneTexturesPtr != nullptr) && (*SceneTexturesPtr != nullptr)
-				&& ((*SceneTexturesPtr)->bWaterRefractionValid != FALSE))
+			IRRHITexture* CopyTexture = RenderDevice->GetDefaultTexture(RDefaultBindingTextureType::DEFAULT_BINDING_TEXTURE_2D);
+			FRenderDataTable& ViewData = InView->GetViewDataTable();
+			if ((ViewData.IsWritten(FSceneColorCopyId::GetKey()) != FALSE)
+				&& (ViewData.GetTexture<FSceneColorCopyTag>() != nullptr))
 			{
-				IRRHITexture* CopiedTexture = (*SceneTexturesPtr)->WaterRefractionColor.GetResolvedRHITexture();
-				if (CopiedTexture != nullptr)
-				{
-					RefractionTexture = CopiedTexture;
-				}
+				CopyTexture = ViewData.GetTexture<FSceneColorCopyTag>();
 			}
-			InOutOverrides.SetTexture(EName(), EName(PE_TEXT("WaterRefractionColor")), RefractionTexture);
+			InOutOverrides.SetTexture(EName(), EName(PE_TEXT("SceneColorCopy")), CopyTexture);
 		}
 	}
 	void RSceneRenderer::BindWaterIndirectLightingParameters(IRCommandList* InCommandList, const EShaderProgram& InProgram)
@@ -3405,23 +3563,35 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		const EName ResourceNames[] = { EName(PE_TEXT("DirectionalLights")), EName(PE_TEXT("LocalLights")) };
 		const UINT32 CppStrides[] = { static_cast<UINT32>(sizeof(EDirectionalLightsGPU)), static_cast<UINT32>(sizeof(ELocalLightsGPU)) };
 		// Every view has its own pair, built from the same descriptors, so one of them stands for
-		// all: the first entry that exists is the one compared. A frame with no view has no pair
-		// to check, and the stride comparison is skipped rather than reported as a mismatch.
-		const RViewLightBuffers* SampledBuffers = nullptr;
-		for (RViewLightBuffersMapType::TConstIterator BufferIt = ViewLightBuffers.Begin(); BufferIt != ViewLightBuffers.End(); BufferIt++)
+		// all: the first view whose data table holds them is the one compared. A frame with no
+		// such view has no pair to check, and the stride comparison is skipped rather than
+		// reported as a mismatch.
+		RRHIStructuredBuffer* SampledDirectional = nullptr;
+		RRHIStructuredBuffer* SampledLocal = nullptr;
 		{
-			if (BufferIt->second)
+			TArray<RViewProxy*> ViewProxies;
+			CollectRenderViews(ViewProxies);
+			for (UINT32 ViewIndex = 0u, ViewNum = ViewProxies.Num<UINT32>(); ViewIndex < ViewNum; ViewIndex++)
 			{
-				SampledBuffers = BufferIt->second;
-				break;
+				if (ViewProxies[ViewIndex] == nullptr)
+				{
+					continue;
+				}
+				FRenderDataTable& ViewData = ViewProxies[ViewIndex]->GetViewDataTable();
+				SampledDirectional = ViewData.GetBuffer(FDirectionalLightListId::GetKey());
+				SampledLocal = ViewData.GetBuffer(FLocalLightListId::GetKey());
+				if ((SampledDirectional != nullptr) && (SampledLocal != nullptr))
+				{
+					break;
+				}
 			}
 		}
 		const UINT32 GpuStrides[] =
 		{
-			((SampledBuffers != nullptr) && (SampledBuffers->DirectionalLightBuffer.IsRenderResourceValid() != FALSE))
-				? SampledBuffers->DirectionalLightBuffer.GetStructureByteStride() : 0u,
-			((SampledBuffers != nullptr) && (SampledBuffers->LocalLightBuffer.IsRenderResourceValid() != FALSE))
-				? SampledBuffers->LocalLightBuffer.GetStructureByteStride() : 0u
+			((SampledDirectional != nullptr) && (SampledDirectional->IsRenderResourceValid() != FALSE))
+				? SampledDirectional->StructureByteStride : 0u,
+			((SampledLocal != nullptr) && (SampledLocal->IsRenderResourceValid() != FALSE))
+				? SampledLocal->StructureByteStride : 0u
 		};
 
 		for (UINT32 NameIndex = 0u; NameIndex < PE_ARRAYSIZE(ResourceNames); NameIndex++)
@@ -3477,7 +3647,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 						+ ToString(ShaderStride) + EString(PE_TEXT(" bytes but the c++ element is "))
 						+ ToString(CppStride) + EString(PE_TEXT(" bytes. Compute/EnvironmentSH/EnvironmentSH.json and the bake's buffer have drifted apart.")));
 				}
-				const UINT32 GpuStride = ((EnvironmentSHBuffer.IsRenderResourceValid() != FALSE) ? EnvironmentSHBuffer.GetStructureByteStride() : 0u);
+				const UINT32 GpuStride = ((EnvironmentSHBuffer.IsRenderResourceValid() != FALSE) ? EnvironmentSHBuffer.StructureByteStride : 0u);
 				if ((GpuStride != 0u) && (GpuStride != CppStride))
 				{
 					PE_LOG_WARN(EString(PE_TEXT("[SceneRenderer] 'EnvironmentSHOutput': the buffer was created with a stride of "))
@@ -3516,10 +3686,6 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		}
 #endif	// ENGINE_EDITOR_ONLY
 	}
-	void RSceneRenderer::ProcessOcclusionCull(RViewProxy* InViewProxy)
-	{
-
-	}
 	RViewProxy* RSceneRenderer::FindViewProxy(const ObjectIdentityType InViewIdentity) noexcept
 	{
 		if (!Scene)
@@ -3535,23 +3701,680 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 				return ViewProxy;
 			}
 		}
+		// The views a request asked for are the renderer's own and are not in the scene list.
+		for (TMap<UINT64, RViewProxy*>::TIterator It = RequestedViews.Begin(); It != RequestedViews.End(); It++)
+		{
+			RViewProxy* ViewProxy = It->second;
+			if ((ViewProxy != nullptr) && (ViewProxy->GetUniqueID() == InViewIdentity))
+			{
+				return ViewProxy;
+			}
+		}
 		return nullptr;
 	}
-	void RSceneRenderer::InitRenderPasses(RViewProxy* InViewProxy)
+	void RSceneRenderer::EnsureViewData(RViewProxy& InView)
 	{
+		const EViewport& Viewport = InView.GetRenderViewport();
+		const Vector2Int ViewSize(static_cast<INT32>(Viewport.Width), static_cast<INT32>(Viewport.Height));
+		EnsureViewData(InView, ViewSize);
+	}
+	void RSceneRenderer::EnsureViewData(RViewProxy& InView, const Vector2Int& InViewSize)
+	{
+		TArray<const FRenderPass*> Passes;
+		BuildViewPassSet(InView, Passes);
+		EnsureViewDataForPasses(InView, Passes, InViewSize);
+	}
+	void RSceneRenderer::EnsureViewDataForPasses(RViewProxy& InView, const TArray<const FRenderPass*>& InPasses
+		, const Vector2Int& InViewSize)
+	{
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		if (RenderDevice == nullptr)
 		{
-			if (!(ViewSceneTextures.ContainsKey(InViewProxy->GetUniqueID())))
+			return;
+		}
+
+		// A view owns every piece its pass set refers to, read or write. Read only would drop a
+		// target like GBufferF, which the base pass writes as part of its MRT but no pass reads:
+		// the pass still has to draw into every slot it declares. A target supplied from outside
+		// the view (a shadow view's atlas tile) is named by no pass, so such a view owns nothing.
+		TArray<UINT32> DataKeys;
+		for (UINT32 PassIndex = 0u, PassNum = InPasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const FRenderPassDesc& PassDescription = InPasses[PassIndex]->GetPassDesc();
+			for (UINT32 AccessIndex = 0u; AccessIndex < PassDescription.DataAccessNum; AccessIndex++)
 			{
-				ViewSceneTextures.Add(InViewProxy->GetUniqueID(), nullptr);
+				const FRenderDataAccess& Access = PassDescription.DataAccesses[AccessIndex];
+				if (Access.Scope != ERenderDataScopeType::RENDER_DATA_SCOPE_VIEW)
+				{
+					continue;
+				}
+				if (DataKeys.Contains(Access.DataKey) == FALSE)
+				{
+					DataKeys.Add(Access.DataKey);
+				}
 			}
-			RSceneTextures* SceneTextures = ViewSceneTextures[InViewProxy->GetUniqueID()];
-			if (!SceneTextures)
+		}
+
+		// The images the view hands to its consumer. A depth target is an attachment no pass
+		// declares, so a capture view's role is the only thing that allocates one. A view that
+		// runs no pass produces no image, so its roles are not allocated either.
+		if (InView.GetEffectivePassMask() != 0ull)
+		{
+			for (UINT32 RoleIndex = 0u; RoleIndex < static_cast<UINT32>(EViewOutputRoleType::VIEW_OUTPUT_ROLE_COUNT); RoleIndex++)
 			{
-				SceneTextures = new RSceneTextures();
-				ViewSceneTextures[InViewProxy->GetUniqueID()] = SceneTextures;
+				const EViewOutputRoleType Role = static_cast<EViewOutputRoleType>(RoleIndex);
+				if ((InView.GetCaptureOutputMask() & GetViewOutputRoleMask(Role)) == 0u)
+				{
+					continue;
+				}
+				const UINT32 DataKey = GetViewOutputRoleDataKey(Role);
+				if ((DataKey != 0u) && (DataKeys.Contains(DataKey) == FALSE))
+				{
+					DataKeys.Add(DataKey);
+				}
 			}
-			const EViewport& RenderViewport = InViewProxy->GetRenderViewport();
-			SceneTextures->InitResources(Vector2Int(RenderViewport.Width, RenderViewport.Height), NeedStencil);
+		}
+
+		// The derived list each item pass reads: the view's visible list narrowed by that
+		// pass's own draw filter. It is view data so the filter runs once per frame per pass
+		// instead of once per item inside the pass's collection.
+		for (UINT32 PassIndex = 0u, PassNum = InPasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const UINT32 FilteredWorkListKey = FRenderPassRegistry::GetFilteredWorkListKey(InPasses[PassIndex]->GetPassDesc().Type);
+			if ((FilteredWorkListKey != 0u) && (DataKeys.Contains(FilteredWorkListKey) == FALSE))
+			{
+				DataKeys.Add(FilteredWorkListKey);
+			}
+		}
+
+		InView.GetViewDataTable().Ensure(DataKeys.GetData(), DataKeys.Num<UINT32>(), RenderDevice
+			, &InView, InViewSize, NeedStencil, this, BuildFrameIndex);
+	}
+	void RSceneRenderer::CollectPassObjects(TArray<const FRenderPass*>& OutPasses) const
+	{
+		OutPasses.SetNum(0);
+		if (BasePassObject) OutPasses.Add(BasePassObject.get());
+		if (DepthPassObject) OutPasses.Add(DepthPassObject.get());
+		if (WaterSurfacePassObject) OutPasses.Add(WaterSurfacePassObject.get());
+		if (SkyPassObject) OutPasses.Add(SkyPassObject.get());
+		if (ShadowMaskPassObject) OutPasses.Add(ShadowMaskPassObject.get());
+		if (LightingPassObject) OutPasses.Add(LightingPassObject.get());
+		if (ForwardPassObject) OutPasses.Add(ForwardPassObject.get());
+		if (SceneColorCopyPassObject) OutPasses.Add(SceneColorCopyPassObject.get());
+		if (DisplayCopyPassObject) OutPasses.Add(DisplayCopyPassObject.get());
+		if (DepthLinearPassObject) OutPasses.Add(DepthLinearPassObject.get());
+		if (FinalOutputPassObject) OutPasses.Add(FinalOutputPassObject.get());
+	}
+	void RSceneRenderer::CollectFramePassObjects(TArray<const FRenderPass*>& OutPasses) const
+	{
+		// Appends: the request collection walks the view passes and the world passes in one
+		// array, so both kinds declare their requests in the same pass.
+		if (WaterGroundCapturePassObject) OutPasses.Add(WaterGroundCapturePassObject.get());
+		if (WaterSimulationPassObject) OutPasses.Add(WaterSimulationPassObject.get());
+	}
+	static BOOL32 FramePassWritesKey(const TArray<const FRenderPass*>& InPasses, const UINT32 InDataKey)
+	{
+		for (UINT32 PassIndex = 0u, PassNum = InPasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const FRenderPassDesc& PassDesc = InPasses[PassIndex]->GetPassDesc();
+			for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+			{
+				const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+				if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+					&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_WRITE) && (Access.DataKey == InDataKey))
+				{
+					return TRUE;
+				}
+			}
+		}
+		return FALSE;
+	}
+	static const FRenderPass* FindFrameDependencyProducer(const TArray<const FRenderPass*>& InFramePasses, const UINT32 InDataKey)
+	{
+		for (UINT32 PassIndex = 0u, PassNum = InFramePasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const FRenderPass* Pass = InFramePasses[PassIndex];
+			if ((Pass == nullptr) || (Pass->GetPassDesc().bIsDependencyPass == FALSE))
+			{
+				continue;
+			}
+			const FRenderPassDesc& PassDesc = Pass->GetPassDesc();
+			for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+			{
+				const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+				if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+					&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_WRITE) && (Access.DataKey == InDataKey))
+				{
+					return Pass;
+				}
+			}
+		}
+		return nullptr;
+	}
+	static BOOL32 IsFrameDataExternal(const UINT32 InDataKey)
+	{
+		const UINT32 DescIndex = FRenderDataRegistry::FindIndexByKey(InDataKey);
+		if (DescIndex == GRenderDataInvalidIndex)
+		{
+			return TRUE;
+		}
+		return FRenderDataRegistry::GetDesc(DescIndex).bIsExternal;
+	}
+	// The pass list order: stage first, then the declared order, then the type. The frame pass
+	// list is sorted with it, so the read audit below asks the same question of a producer.
+	static BOOL32 FramePassSortsBefore(const FRenderPassDesc& InLeft, const FRenderPassDesc& InRight)
+	{
+		if (InLeft.Stage != InRight.Stage)
+		{
+			return ((InLeft.Stage < InRight.Stage) ? TRUE : FALSE);
+		}
+		if (InLeft.Order != InRight.Order)
+		{
+			return ((InLeft.Order < InRight.Order) ? TRUE : FALSE);
+		}
+		return ((InLeft.Type < InRight.Type) ? TRUE : FALSE);
+	}
+	void RSceneRenderer::BuildFramePassInstances(TArray<FFramePassInstance>& OutInstances)
+	{
+		OutInstances.SetNum(0);
+		if (!Scene)
+		{
+			return;
+		}
+
+		FFrameRenderContext Context;
+		Context.Renderer	= this;
+		Context.Scene		= Scene;
+		Context.FrameIndex	= BuildFrameIndex;
+		Context.DeltaTime	= FrameData.GetFrameDeltaTime();
+
+		TArray<const FRenderPass*> FramePassObjects;
+		CollectFramePassObjects(FramePassObjects);
+		TArray<const FRenderPass*> FramePasses;
+		for (UINT32 PassIndex = 0u, PassNum = FramePassObjects.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const FRenderPass* Pass = FramePassObjects[PassIndex];
+			if ((Pass != nullptr) && (Pass->ShouldRunFrame(Context) != FALSE))
+			{
+				FramePasses.Add(Pass);
+			}
+		}
+
+		// One frame scope read, with the desc that declared it: the audit below compares the
+		// producer's place in the pass order against the reader's.
+		struct FFrameReadAudit
+		{
+			UINT32					Key;
+			const FRenderPassDesc*	Reader;
+		};
+		// The frame reads every view pass set declares. A world level producer is pulled in when
+		// a read has no writer among the passes that already run.
+		TArray<UINT32> ViewFrameReads;
+		TArray<FFrameReadAudit> ViewReadAudits;
+		{
+			TArray<RViewProxy*> ViewProxies;
+			CollectRenderViews(ViewProxies);
+			for (UINT32 ViewIndex = 0u, ViewNum = ViewProxies.Num<UINT32>(); ViewIndex < ViewNum; ViewIndex++)
+			{
+				RViewProxy* View = ViewProxies[ViewIndex];
+				if ((View == nullptr) || (View->ShouldRenderThisFrame() == FALSE))
+				{
+					continue;
+				}
+				TArray<const FRenderPass*> ViewPasses;
+				BuildViewPassSet(*View, ViewPasses);
+				for (UINT32 PassIndex = 0u, PassNum = ViewPasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+				{
+					const FRenderPassDesc& PassDesc = ViewPasses[PassIndex]->GetPassDesc();
+					for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+					{
+					const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+					if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+						&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_READ))
+					{
+						if (ViewFrameReads.Contains(Access.DataKey) == FALSE)
+						{
+							ViewFrameReads.Add(Access.DataKey);
+						}
+						ViewReadAudits.Add({ Access.DataKey, &PassDesc });
+					}
+					}
+				}
+			}
+		}
+
+		BOOL32 bChanged = TRUE;
+		while (bChanged != FALSE)
+		{
+			bChanged = FALSE;
+			TArray<UINT32> RequiredKeys;
+			for (UINT32 PassIndex = 0u, PassNum = FramePasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+			{
+				const FRenderPassDesc& PassDesc = FramePasses[PassIndex]->GetPassDesc();
+				for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+				{
+					const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+					if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+						&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_READ)
+						&& (RequiredKeys.Contains(Access.DataKey) == FALSE))
+					{
+						RequiredKeys.Add(Access.DataKey);
+					}
+				}
+			}
+			for (UINT32 Index = 0u, Num = ViewFrameReads.Num<UINT32>(); Index < Num; Index++)
+			{
+				if (RequiredKeys.Contains(ViewFrameReads[Index]) == FALSE)
+				{
+					RequiredKeys.Add(ViewFrameReads[Index]);
+				}
+			}
+
+			for (UINT32 KeyIndex = 0u, KeyNum = RequiredKeys.Num<UINT32>(); KeyIndex < KeyNum; KeyIndex++)
+			{
+				const UINT32 Key = RequiredKeys[KeyIndex];
+				if ((FramePassWritesKey(FramePasses, Key) != FALSE) || (IsFrameDataExternal(Key) != FALSE))
+				{
+					continue;
+				}
+				const FRenderPass* Producer = FindFrameDependencyProducer(FramePassObjects, Key);
+				if ((Producer != nullptr) && (FramePasses.Contains(Producer) == FALSE))
+				{
+					FramePasses.Add(Producer);
+					bChanged = TRUE;
+				}
+			}
+		}
+
+		// The frame read audit: a non external frame read needs a producing pass in this frame
+		// that sorts before the reading pass. A read with no producer can never be served, and
+		// a producer that runs with or after its reader hands over the previous frame's value;
+		// both are pass table defects rather than frame state that might still arrive, so each
+		// key is reported once per session.
+		{
+			TArray<FFrameReadAudit> ReadAudits = ViewReadAudits;
+			for (UINT32 PassIndex = 0u, PassNum = FramePasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+			{
+				const FRenderPassDesc& PassDesc = FramePasses[PassIndex]->GetPassDesc();
+				for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+				{
+					const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+					if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+						&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_READ))
+					{
+						ReadAudits.Add({ Access.DataKey, &PassDesc });
+					}
+				}
+			}
+			for (UINT32 ReadIndex = 0u, ReadNum = ReadAudits.Num<UINT32>(); ReadIndex < ReadNum; ReadIndex++)
+			{
+				const FFrameReadAudit& Read = ReadAudits[ReadIndex];
+				if (IsFrameDataExternal(Read.Key) != FALSE)
+				{
+					continue;
+				}
+				// The defect does not move between frames, so the key is reported once.
+				static TArray<UINT32> ReportedKeys;
+				BOOL32 bReported = FALSE;
+				for (UINT32 KeyIndex = 0u, KeyNum = ReportedKeys.Num<UINT32>(); KeyIndex < KeyNum; KeyIndex++)
+				{
+					if (ReportedKeys[KeyIndex] == Read.Key)
+					{
+						bReported = TRUE;
+						break;
+					}
+				}
+				if (bReported != FALSE)
+				{
+					continue;
+				}
+				// The newest writer governs: a read between two writes is served correctly only
+				// when the later write also ran before it.
+				const FRenderPassDesc* NewestWriter = nullptr;
+				for (UINT32 PassIndex = 0u, PassNum = FramePasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+				{
+					const FRenderPassDesc& PassDesc = FramePasses[PassIndex]->GetPassDesc();
+					for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+					{
+						const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+						if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+							&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_WRITE)
+							&& (Access.DataKey == Read.Key)
+							&& ((NewestWriter == nullptr) || (FramePassSortsBefore(*NewestWriter, PassDesc) != FALSE)))
+						{
+							NewestWriter = &(PassDesc);
+						}
+					}
+				}
+				if (NewestWriter == nullptr)
+				{
+					PE_LOG_ERROR(EString(PE_TEXT("[Renderer] Frame data key '")) + ToString(Read.Key)
+						+ EString(PE_TEXT("' is read by a pass but no frame pass produces it and it is not external.")));
+					ReportedKeys.Add(Read.Key);
+				}
+				else if (FramePassSortsBefore(*NewestWriter, *(Read.Reader)) == FALSE)
+				{
+					PE_LOG_ERROR(EString(PE_TEXT("[Renderer] Frame data key '")) + ToString(Read.Key)
+						+ EString(PE_TEXT("' is written by a pass that does not run before the pass reading it.")));
+					ReportedKeys.Add(Read.Key);
+				}
+			}
+		}
+
+		std::sort(FramePasses.GetData(), FramePasses.GetData() + FramePasses.Num<UINT32>()
+			, [](const FRenderPass* InLeft, const FRenderPass* InRight) -> BOOL32
+			{
+				const FRenderPassDesc& Left = InLeft->GetPassDesc();
+				const FRenderPassDesc& Right = InRight->GetPassDesc();
+				if (Left.Stage != Right.Stage)
+				{
+					return ((Left.Stage < Right.Stage) ? TRUE : FALSE);
+				}
+				if (Left.Order != Right.Order)
+				{
+					return ((Left.Order < Right.Order) ? TRUE : FALSE);
+				}
+				return ((Left.Type < Right.Type) ? TRUE : FALSE);
+			});
+
+		// The frame data table holds exactly the keys these passes read or write, plus the frame
+		// reads the view passes declared. A marker entry costs nothing.
+		TArray<UINT32> FrameKeys;
+		for (UINT32 PassIndex = 0u, PassNum = FramePasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const FRenderPassDesc& PassDesc = FramePasses[PassIndex]->GetPassDesc();
+			for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+			{
+				const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+				if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME) && (FrameKeys.Contains(Access.DataKey) == FALSE))
+				{
+					FrameKeys.Add(Access.DataKey);
+				}
+			}
+		}
+		for (UINT32 Index = 0u, Num = ViewFrameReads.Num<UINT32>(); Index < Num; Index++)
+		{
+			if (FrameKeys.Contains(ViewFrameReads[Index]) == FALSE)
+			{
+				FrameKeys.Add(ViewFrameReads[Index]);
+			}
+		}
+
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		if ((RenderDevice != nullptr) && (FrameKeys.Num<UINT32>() > 0u))
+		{
+			FrameData.GetFrameDataTable().Ensure(FrameKeys.GetData(), FrameKeys.Num<UINT32>(), RenderDevice
+				, nullptr, Vector2Int(2, 2), NeedStencil, this, BuildFrameIndex);
+		}
+
+		for (UINT32 PassIndex = 0u, PassNum = FramePasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			FFramePassInstance Instance;
+			Instance.Pass	= FramePasses[PassIndex];
+			Instance.Data	= &(FrameData.GetFrameDataTable());
+			Instance.Stage	= Instance.Pass->GetPassDesc().Stage;
+			OutInstances.Add(Instance);
+		}
+	}
+	void RSceneRenderer::PrepareFramePasses(TArray<FFramePassInstance>& InOutInstances)
+	{
+		FFrameRenderContext Context;
+		Context.Renderer	= this;
+		Context.Scene		= Scene;
+		Context.FrameIndex	= BuildFrameIndex;
+		Context.DeltaTime	= FrameData.GetFrameDeltaTime();
+		for (UINT32 Index = 0u, Num = InOutInstances.Num<UINT32>(); Index < Num; Index++)
+		{
+			FFramePassInstance& Instance = InOutInstances[Index];
+			if (Instance.Pass != nullptr)
+			{
+				Instance.Pass->PrepareFrame(FrameData, Context);
+			}
+		}
+	}
+	FFramePassInstance* RSceneRenderer::FindFramePassInstance(const FRenderPass* InPass)
+	{
+		for (UINT32 Index = 0u, Num = WorldPassInstances.Num<UINT32>(); Index < Num; Index++)
+		{
+			if (WorldPassInstances[Index].Pass == InPass)
+			{
+				return &(WorldPassInstances[Index]);
+			}
+		}
+		return nullptr;
+	}
+	void RSceneRenderer::BuildViewPassSet(const RViewProxy& InView, TArray<const FRenderPass*>& OutPasses) const
+	{
+		OutPasses.SetNum(0);
+		TArray<const FRenderPass*> PassObjects;
+		CollectPassObjects(PassObjects);
+		for (UINT32 PassIndex = 0u, PassNum = PassObjects.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const FRenderPass* Pass = PassObjects[PassIndex];
+			if ((Pass != nullptr) && (Pass->ShouldUseView(InView) != FALSE))
+			{
+				OutPasses.Add(Pass);
+			}
+		}
+
+		// The images a view hands to its consumer are required keys too: a role no enabled pass
+		// writes is produced by the dependency pass that declares the write, which is how a
+		// capture view that asks for the display colour gets the display copy.
+		if (InView.GetEffectivePassMask() != 0ull)
+		{
+			for (UINT32 RoleIndex = 0u; RoleIndex < static_cast<UINT32>(EViewOutputRoleType::VIEW_OUTPUT_ROLE_COUNT); RoleIndex++)
+			{
+				const EViewOutputRoleType Role = static_cast<EViewOutputRoleType>(RoleIndex);
+				if ((InView.GetCaptureOutputMask() & GetViewOutputRoleMask(Role)) == 0u)
+				{
+					continue;
+				}
+				const UINT32 DataKey = GetViewOutputRoleDataKey(Role);
+				if ((DataKey == 0u) || (IsDataKeyProvided(OutPasses, DataKey) != FALSE))
+				{
+					continue;
+				}
+				const FRenderPass* Producer = FindDependencyProducer(DataKey);
+				if ((Producer != nullptr) && (OutPasses.Contains(Producer) == FALSE))
+				{
+					OutPasses.Add(Producer);
+				}
+			}
+		}
+
+		// Dependency closure: a read no enabled pass writes is produced by the dependency pass
+		// that declares the write, and that producer joins the set. Only dependency passes are
+		// added; a view asks for a regular pass through its mask.
+		for (UINT32 PassIndex = 0u; PassIndex < OutPasses.Num<UINT32>(); PassIndex++)
+		{
+			const FRenderPassDesc& PassDesc = OutPasses[PassIndex]->GetPassDesc();
+			for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+			{
+				const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+				if ((Access.Scope != ERenderDataScopeType::RENDER_DATA_SCOPE_VIEW)
+					|| (Access.Access != ERenderDataAccessType::RENDER_DATA_ACCESS_READ))
+				{
+					continue;
+				}
+				if (IsDataKeyProvided(OutPasses, Access.DataKey) != FALSE)
+				{
+					continue;
+				}
+				const FRenderPass* Producer = FindDependencyProducer(Access.DataKey);
+				if ((Producer != nullptr) && (OutPasses.Contains(Producer) == FALSE))
+				{
+					// A view that takes no shadows leaves the mask unwritten: the lighting pass
+					// binds no mask and its light list carries no shadow address.
+					if ((InView.GetViewDescription().bUseShadows == FALSE)
+						&& (Producer->GetPassDesc().Type == ERenderPassType::RENDER_PASS_TYPE_DIRECTIONAL_SHADOW_MASK))
+					{
+						continue;
+					}
+					OutPasses.Add(Producer);
+				}
+			}
+		}
+
+		// The execution order: the stage first (that is the tail order), then the pass's
+		// position inside the stage, then the type as a stable tie break.
+		std::sort(OutPasses.GetData(), OutPasses.GetData() + OutPasses.Num<UINT32>()
+			, [](const FRenderPass* InLeft, const FRenderPass* InRight) -> BOOL32
+			{
+				const FRenderPassDesc& Left = InLeft->GetPassDesc();
+				const FRenderPassDesc& Right = InRight->GetPassDesc();
+				if (Left.Stage != Right.Stage)
+				{
+					return ((Left.Stage < Right.Stage) ? TRUE : FALSE);
+				}
+				if (Left.Order != Right.Order)
+				{
+					return ((Left.Order < Right.Order) ? TRUE : FALSE);
+				}
+				return ((Left.Type < Right.Type) ? TRUE : FALSE);
+			});
+	}
+	const FRenderPass* RSceneRenderer::FindDependencyProducer(const UINT32 InDataKey) const
+	{
+		TArray<const FRenderPass*> PassObjects;
+		CollectPassObjects(PassObjects);
+		for (UINT32 PassIndex = 0u, PassNum = PassObjects.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
+		{
+			const FRenderPass* Pass = PassObjects[PassIndex];
+			if (Pass == nullptr)
+			{
+				continue;
+			}
+			const FRenderPassDesc& PassDesc = Pass->GetPassDesc();
+			if (PassDesc.bIsDependencyPass == FALSE)
+			{
+				continue;
+			}
+			for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+			{
+			const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+			if ((Access.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_VIEW)
+				&& (Access.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_WRITE) && (Access.DataKey == InDataKey))
+			{
+				return Pass;
+			}
+			}
+		}
+		return nullptr;
+	}
+	FPassViewInstance* RSceneRenderer::FindPassInstance(const FRenderPass* InPass, const RViewProxy* InView)
+	{
+		if (InPass == nullptr)
+		{
+			return nullptr;
+		}
+		for (UINT32 InstanceIndex = 0u, InstanceNum = FramePassInstances.Num<UINT32>(); InstanceIndex < InstanceNum; InstanceIndex++)
+		{
+			FPassViewInstance& Candidate = FramePassInstances[InstanceIndex];
+			if ((Candidate.Pass == InPass) && (Candidate.View == InView))
+			{
+				return &Candidate;
+			}
+		}
+		return nullptr;
+	}
+	BOOL32 RSceneRenderer::BuildItemPassInstance(const FRenderPass& InPass, RViewProxy& InView
+		, FRenderDataTable& InViewData, FPassViewInstance& OutInstance, const ERenderPassStageType InStage)
+	{
+		const FRenderPassDesc& PassDesc = InPass.GetPassDesc();
+		FPassTargets Targets;
+		Targets.Viewport = InView.GetRenderViewport();
+		const EViewport& Viewport = Targets.Viewport;
+		Targets.Scissor = ERect(Viewport.TopLeftX, Viewport.TopLeftY, Viewport.TopLeftX + Viewport.Width, Viewport.TopLeftY + Viewport.Height);
+		Targets.ClearDepth = 1.0f;
+
+		// The pass's written data, in declaration order, is its render target list. That makes
+		// the MRT layout a property of the description instead of a table keyed by pass type.
+		// The depth key is a write too, but an attachment rather than an MRT slot.
+		const UINT32 DepthKey = FSceneDepthStencilId::GetKey();
+		for (UINT32 AccessIndex = 0u; AccessIndex < PassDesc.DataAccessNum; AccessIndex++)
+		{
+			const FRenderDataAccess& Access = PassDesc.DataAccesses[AccessIndex];
+			if ((Access.Scope != ERenderDataScopeType::RENDER_DATA_SCOPE_VIEW)
+				|| (Access.Access != ERenderDataAccessType::RENDER_DATA_ACCESS_WRITE) || (Access.DataKey == DepthKey))
+			{
+				continue;
+			}
+			IRRHITexture* Target = InViewData.GetTexture(Access.DataKey);
+			if ((Target == nullptr) || (Targets.RenderTargetCount >= RHI_MAX_RENDER_TARGETS))
+			{
+				// The pass name is in the message because a missing target is a per pass fact:
+				// without it the report cannot say which pass lost its image.
+				PE_LOG_ERROR(EString(PE_TEXT("[Renderer] A pass target is not a usable render target. Pass: "))
+					+ ((PassDesc.PassName != nullptr) ? EString(PassDesc.PassName) : EString(PE_TEXT("unknown"))));
+				return FALSE;
+			}
+			Targets.RenderTargets[Targets.RenderTargetCount] = Target;
+			Targets.ClearColors[Targets.RenderTargetCount] = Color4(0.f, 0.f, 0.f, 0.f);
+			Targets.RenderTargetCount++;
+		}
+
+		// A pass that runs with depth states its bit count; the target is the depth data the
+		// pass writes, which the view either owns or supplies from its domain.
+		if (PassDesc.DepthBits != 0u)
+		{
+			Targets.DepthTarget = InViewData.GetTexture(DepthKey);
+			if (Targets.DepthTarget == nullptr)
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("[Renderer] A pass depth target is not a usable render target. Pass: "))
+					+ ((PassDesc.PassName != nullptr) ? EString(PassDesc.PassName) : EString(PE_TEXT("unknown"))));
+				return FALSE;
+			}
+		}
+
+		OutInstance.Pass		= &InPass;
+		OutInstance.View		= &InView;
+		OutInstance.ViewData	= FrameData.EnsureView(InView);
+		OutInstance.Stage		= InStage;
+		OutInstance.Targets		= Targets;
+
+		// A scheduler recorded stage owns the clear of what it writes: the stage sync list
+		// starts every target from a known value, which is what a later LOAD assumes.
+		if ((InStage == ERenderPassStageType::RENDER_PASS_STAGE_BASE)
+			|| (InStage == ERenderPassStageType::RENDER_PASS_STAGE_SHADOW))
+		{
+			for (UINT32 TargetIndex = 0u; TargetIndex < Targets.RenderTargetCount; TargetIndex++)
+			{
+				PassStatePlan.AddTransition(InStage, Targets.RenderTargets[TargetIndex]
+					, ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET);
+				FRHIClear ColorClear;
+				ColorClear.Resource		= Targets.RenderTargets[TargetIndex];
+				ColorClear.ClearFlags	= 0u;
+				ColorClear.ClearColor	= Color4(0.f, 0.f, 0.f, 0.f);
+				PassStatePlan.AddClear(InStage, ColorClear);
+			}
+			if (Targets.DepthTarget != nullptr)
+			{
+				PassStatePlan.AddTransition(InStage, Targets.DepthTarget
+					, ERHIResourceState::RHI_RESOURCE_STATE_DEPTH_WRITE);
+				FRHIClear DepthClear;
+				DepthClear.Resource		= Targets.DepthTarget;
+				DepthClear.ClearFlags	= 0x1u;
+				DepthClear.ClearDepth	= 1.0f;
+				PassStatePlan.AddClear(InStage, DepthClear);
+			}
+		}
+		return TRUE;
+	}
+	void RSceneRenderer::ReleaseViewSceneData()
+	{
+		if (!Scene)
+		{
+			return;
+		}
+		IRRHIDevice* RenderDevice = RRenderResourceManager::GetReleaseDevice();
+		TArray<RViewProxy*>& ViewProxies = Scene->GetViewProxies().SceneProxies;
+		for (INT32 ViewIndex = 0, ViewNum = ViewProxies.Num(); ViewIndex < ViewNum; ViewIndex++)
+		{
+			RViewProxy* ViewProxy = ViewProxies[ViewIndex];
+			if (ViewProxy)
+			{
+				ViewProxy->GetViewDataTable().Release(RenderDevice);
+			}
 		}
 	}
 	// ---------------------------------------------------------------------------
@@ -3628,7 +4451,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		return FALSE;
 	}
 	/*
-	* Fills one view's primitive list.
+	* Fills one view's visible work list.
 	*
 	* The list is the cull's output and every pass that draws the view consumes it. A shadow
 	* view adds the caster filter, because a primitive that does not cast is not part of that
@@ -3636,17 +4459,17 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 	* computed is not evidence of invisibility, and a caster dropped on a guess is a shadow that
 	* silently disappears from the frame.
 	*/
-	void RSceneRenderer::CollectViewPrimitiveList(const RViewProxy& InView, RViewPrimitiveList& OutPrimitiveList
-		, RViewPrimitiveBounds* OutBounds) const
+	void RSceneRenderer::CollectViewWorkList(const RViewProxy& InView, RViewWorkList& OutWorkList
+		, RViewWorkBounds* OutBounds) const
 	{
 		if (!Scene)
 		{
 			return;
 		}
 		const EFrustum& InViewFrustum = InView.GetViewFrustum();
-		// The frustum's own world AABB, used only to clip what a kept primitive contributes to
-		// the union. A caster larger than the shadow view (the ground plane is the usual one)
-		// would otherwise dominate the fit with geometry no receiver in this view can see.
+		// The frustum's own world AABB, used only to clip what a kept item contributes to the
+		// union. A caster larger than the shadow view (the ground plane is the usual one) would
+		// otherwise dominate the fit with geometry no receiver in this view can see.
 		Vector3 FrustumWorldMin(PE_FLOAT32_MAX, PE_FLOAT32_MAX, PE_FLOAT32_MAX);
 		Vector3 FrustumWorldMax(-PE_FLOAT32_MAX, -PE_FLOAT32_MAX, -PE_FLOAT32_MAX);
 		if (OutBounds)
@@ -3657,49 +4480,74 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 				FrustumWorldMax = MaxVector3(FrustumWorldMax, InViewFrustum.FarNearPlanePoint[CornerIndex]);
 			}
 		}
+
+		// The scene's primitives. Each one declares what it is and which view kinds and passes
+		// may use it; the collection decision itself lives in CollectWorkItem.
 		const TArray<RPrimitiveSceneProxy*>& Primitives = Scene->GetPrimitives();
 		for (UINT32 PrimitiveIndex = 0u, PrimitiveNum = Primitives.Num<UINT32>(); PrimitiveIndex < PrimitiveNum; PrimitiveIndex++)
 		{
-			RPrimitiveSceneProxy* Primitive = Primitives[PrimitiveIndex];
-			if (!Primitive)
+			CollectWorkItem(InView, Primitives[PrimitiveIndex], OutWorkList, OutBounds, FrustumWorldMin, FrustumWorldMax);
+		}
+
+		// The sky is a work item too, not a renderer special case. One environment is baked per
+		// frame and one draws, so the first valid sky light is the view's sky, and only a view
+		// that runs the sky pass collects it.
+		if (InView.IsPassEnabled(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_SKY)) != FALSE)
+		{
+			RSceneProxyMapping<RSkyLightSceneProxy>& SkyLights = Scene->GetSkyLightProxies();
+			for (UINT32 SkyLightIndex = 0u, SkyLightNum = SkyLights.GetSceneProxyCount(); SkyLightIndex < SkyLightNum; SkyLightIndex++)
 			{
-				continue;
-			}
-			// The view's kind, the view's masks, the primitive's own hooks and the global
-			// policy are one decision, made in the central filter. The frustum test below is
-			// the only part the filter leaves to the caller.
-			FRenderFilterContext FilterContext;
-			FilterContext.View		= &InView;
-			FilterContext.Primitive	= Primitive;
-			FilterContext.FrameIndex = FrameData.GetFrameIndex();
-			if (FRenderFilterRegistry::ShouldCollect(FilterContext) == FALSE)
-			{
-				continue;
-			}
-			Vector3 BoundMin;
-			Vector3 BoundMax;
-			const BOOL32 bHasBound = Primitive->GetWorldBound(BoundMin, BoundMax);
-			if ((bHasBound != FALSE)
-				&& (InViewFrustum.IntersectsWorldAABB(BoundMin, BoundMax) == FALSE))
-			{
-				continue;
-			}
-			OutPrimitiveList.Add(Primitive);
-			if (OutBounds)
-			{
-				if (bHasBound != FALSE)
+				RSkyLightSceneProxy* SkyLight = SkyLights.SceneProxies[SkyLightIndex];
+				if ((SkyLight != nullptr) && (SkyLight->IsRenderValid() != FALSE))
 				{
-					// The intersection of the primitive's bound and the frustum's own AABB. It
-					// contains every part of the primitive the view can reach, and it cannot be
-					// larger than the view itself.
-					const Vector3 ClippedMin = MaxVector3(BoundMin, FrustumWorldMin);
-					const Vector3 ClippedMax = MinVector3(BoundMax, FrustumWorldMax);
-					OutBounds->Add(ClippedMin, ClippedMax);
+					CollectWorkItem(InView, SkyLight, OutWorkList, OutBounds, FrustumWorldMin, FrustumWorldMax);
+					break;
 				}
-				else
-				{
-					OutBounds->MarkUnknown();
-				}
+			}
+		}
+	}
+
+	void RSceneRenderer::CollectWorkItem(const RViewProxy& InView, RBaseSceneProxy* InWorkItem
+		, RViewWorkList& OutList, RViewWorkBounds* OutBounds
+		, const Vector3& InFrustumWorldMin, const Vector3& InFrustumWorldMax) const
+	{
+		if (!InWorkItem)
+		{
+			return;
+		}
+		// The view's kind, the view's masks, the item's declaration and the global policy are
+		// one decision, made in the central filter. The frustum test below is the only part the
+		// filter leaves to the caller.
+		FRenderFilterContext FilterContext;
+		FilterContext.View		= &InView;
+		FilterContext.WorkItem	= InWorkItem;
+		FilterContext.FrameIndex = FrameData.GetFrameIndex();
+		if (FRenderFilterRegistry::ShouldCollect(FilterContext) == FALSE)
+		{
+			return;
+		}
+		Vector3 BoundMin;
+		Vector3 BoundMax;
+		const BOOL32 bHasBound = InWorkItem->GetWorldBound(BoundMin, BoundMax);
+		if ((bHasBound != FALSE)
+			&& (InView.GetViewFrustum().IntersectsWorldAABB(BoundMin, BoundMax) == FALSE))
+		{
+			return;
+		}
+		OutList.Add(InWorkItem);
+		if (OutBounds)
+		{
+			if (bHasBound != FALSE)
+			{
+				// The intersection of the item's bound and the frustum's own AABB. It contains
+				// every part of the item the view can reach, and cannot exceed the view itself.
+				const Vector3 ClippedMin = MaxVector3(BoundMin, InFrustumWorldMin);
+				const Vector3 ClippedMax = MinVector3(BoundMax, InFrustumWorldMax);
+				OutBounds->Add(ClippedMin, ClippedMax);
+			}
+			else
+			{
+				OutBounds->MarkUnknown();
 			}
 		}
 	}
@@ -3745,15 +4593,15 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 	* only pass does not depend on draw order, so the reorder is free and is what lets the draw
 	* path keep one material binding for the run.
 	*/
-	static void SortViewPrimitiveListByShaderInstance(RViewPrimitiveList& InOutDrawList)
+	static void SortViewWorkListByShaderInstance(RViewWorkList& InOutWorkList)
 	{
-		TArray<RViewPrimitiveItem>& Items = InOutDrawList.GetItems();
+		TArray<RViewWorkItem>& Items = InOutWorkList.GetItems();
 		if (Items.Num<UINT32>() <= 1u)
 		{
 			return;
 		}
 		std::sort(Items.GetData(), Items.GetData() + Items.Num<UINT32>()
-			, [](const RViewPrimitiveItem& InLeft, const RViewPrimitiveItem& InRight) -> bool
+			, [](const RViewWorkItem& InLeft, const RViewWorkItem& InRight) -> bool
 			{
 				const UINT64 LeftKey = static_cast<UINT64>(reinterpret_cast<SIZE_T>(InLeft.SortKey));
 				const UINT64 RightKey = static_cast<UINT64>(reinterpret_cast<SIZE_T>(InRight.SortKey));
@@ -3774,9 +4622,9 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 	* (first slot + face), and dropping a request would renumber the faces after it.
 	*/
 	static BOOL32 DoesViewFrustumReachPointFace(const RViewProxy& InView, const Vector3& InLightLocation
-		, const EViewDomainInfo& InFaceDomain)
+		, const FRenderViewDescription& InFaceDescription)
 	{
-		const Matrix4x4& InverseView = InFaceDomain.ViewMatrix.ViewPart.InverseViewMatrix;
+		const Matrix4x4& InverseView = InFaceDescription.ViewMatrix.ViewPart.InverseViewMatrix;
 		const Vector3 FaceForward(InverseView(2u, 0u), InverseView(2u, 1u), InverseView(2u, 2u));
 		const EFrustum& CameraFrustum = InView.GetViewFrustum();
 		for (UINT32 CornerIndex = 0u; CornerIndex < 8u; CornerIndex++)
@@ -3796,11 +4644,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 	* midpoint between the two planes is used, which makes the offset right at the middle of the
 	* light's range and slightly conservative at either end of it.
 	*/
-	static FLOAT ComputeShadowWorldTexelSize(const EShadowViewKindType InKind, const EViewDomainInfo& InDomain
+	static FLOAT ComputeShadowWorldTexelSize(const EShadowViewKindType InKind, const EFrustum& InFrustum
 		, const Vector3& InViewAnchor, const UINT32 InTileSize)
 	{
 		const FLOAT TileSize = static_cast<FLOAT>(EMath::Max(InTileSize, 1u));
-		const EFrustum& Frustum = InDomain.ViewFrustum;
+		const EFrustum& Frustum = InFrustum;
 		if (InKind == EShadowViewKindType::SHADOW_VIEW_KIND_DIRECTIONAL_CASCADE)
 		{
 			const FLOAT OrthographicWidth = Vector3::Length(Frustum.NearPlaneTopLeft - Frustum.NearPlaneTopRight);
@@ -3851,7 +4699,7 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			&& ((InBuild.Request.Index + 1u) < InBuild.Request.Count)) ? TRUE : FALSE;
 		const FLOAT BlendFraction = ((bBlends != FALSE) ? InSettings.CascadeBlendFraction : 0.f);
 		const FLOAT WorldTexelSize = ComputeShadowWorldTexelSize(InBuild.Request.Kind
-			, InView.GetShadowDomainInfo(), InView.GetWorldLocation(), InBuild.TileSize);
+			, InView.GetViewFrustum(), InView.GetWorldLocation(), InBuild.TileSize);
 		OutSlot.BiasParams = Vector4(InSettings.ConstantDepthBias, InSettings.SlopeScaledDepthBias
 			, InSettings.NormalOffsetTexels * WorldTexelSize, BlendFraction);
 	}
@@ -3996,12 +4844,17 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		{
 			return;
 		}
-		// Only a main render view is shaded through the deferred pipeline, so only it has a pass
-		// that samples a shadow. A secondary view - an editor camera, a preview - would otherwise
-		// pay for a full atlas and a caster pass that nothing in the frame reads.
-		if (InViewProxy->IsMainRenderView() == FALSE)
+		// A view pays for a shadow only when something it runs samples one. The resolved pass
+		// set answers that: the shadow mask pass is a dependency pass, so a view that reads the
+		// mask has it whether the mask bit is in its PassMask or the resolver added it. A view
+		// without any of that - an editor camera, a preview - builds no atlas and no casters.
 		{
-			return;
+			TArray<const FRenderPass*> ViewPasses;
+			BuildViewPassSet(*InViewProxy, ViewPasses);
+			if (ViewPasses.Contains(ShadowMaskPassObject.get()) == FALSE)
+			{
+				return;
+			}
 		}
 
 		const RShadowSettings* Settings = RShadowSettings::GetSingleton();
@@ -4170,13 +5023,11 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 					ShadowView->SetShadowViewKey(ViewKey);
 					ShadowState->AddShadowView(ShadowView);
 				}
-				EViewDomainInfo DomainInfo;
-				Vector3 ViewAnchor;
-				Quaternion ViewRotation;
+				FRenderViewDescription ShadowViewDescription;
 				if ((!Build.LightProxy)
 					|| (Build.LightProxy->BuildShadowViewDomain(*InViewProxy, Build.Request, Build.TileSize
 						, SceneCasterBounds, bSceneCasterBoundsComplete
-						, DomainInfo, ViewAnchor, ViewRotation) == FALSE))
+						, ShadowViewDescription) == FALSE))
 				{
 					// The slot was already counted, so it keeps its zeroed element and reads as
 					// invalid; renumbering here would move every later light's address.
@@ -4184,18 +5035,30 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 					NextSlot += 1u;
 					continue;
 				}
-				// The domain's viewport is the atlas tile, filled by the renderer rather than the
-				// light: the light knows the projection, the atlas knows where it may be written.
-				DomainInfo.RenderViewport = Build.Tile.Rect;
+				// The light states the projection; the renderer states where the view may be
+				// written and what it is. The viewport is the atlas tile.
+				ShadowViewDescription.ViewInfo.Viewport		= Build.Tile.Rect;
+				ShadowViewDescription.Kind					= EViewKindType::VIEW_KIND_SHADOW;
+				ShadowViewDescription.bIsMainView			= FALSE;
+				ShadowViewDescription.UpdateMode			= EViewUpdateModeType::VIEW_UPDATE_MODE_EVERY_FRAME;
+				ShadowViewDescription.EnabledPassMask		= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_DEPTH));
+				ShadowViewDescription.CullMode				= EViewCullModeType::VIEW_CULL_MODE_FRONT;
+				// A shadow view never collects debug, collision or editor only geometry, regardless
+				// of whether the editor currently draws those in a camera view.
+				ShadowViewDescription.PrimitiveCategoryMask	= ~(ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_DEBUG
+					| ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_COLLISION
+					| ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_EDITOR_ONLY);
+				ShadowViewDescription.bUseShadows			= FALSE;
+				ShadowViewDescription.CaptureOutputMask		= 0u;
 				ShadowView->SetupShadowView(Build.Request.Kind, Build.LightProxy, NextSlot
-					, Build.Request.Index, Build.Request.Count, DomainInfo, ViewAnchor, ViewRotation);
+					, Build.Request.Index, Build.Request.Count, ShadowViewDescription);
 				// After SetupShadowView, which resets the list: the cull fills the list this
 				// view's draws will read. A point face the camera cannot reach keeps that list
 				// empty: the slot is still valid with a cleared tile, so a receiver that somehow
 				// selected it reads "lit" rather than a stale caster.
 				const BOOL32 bFaceReachesCamera = ((Build.Request.Kind != EShadowViewKindType::SHADOW_VIEW_KIND_POINT_FACE)
 					|| (Build.LightProxy == nullptr)
-					|| (DoesViewFrustumReachPointFace(*InViewProxy, Build.LightProxy->GetWorldLocation(), DomainInfo) != FALSE)) ? TRUE : FALSE;
+					|| (DoesViewFrustumReachPointFace(*InViewProxy, Build.LightProxy->GetWorldLocation(), ShadowViewDescription) != FALSE)) ? TRUE : FALSE;
 				if (bFaceReachesCamera != FALSE)
 				{
 					// The list is filled here, once for this view, instead of being scanned
@@ -4204,8 +5067,8 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 					// fitted to the casters without changing which shadows reach the slice.
 					const BOOL32 bIsDirectionalCascade =
 						((Build.Request.Kind == EShadowViewKindType::SHADOW_VIEW_KIND_DIRECTIONAL_CASCADE) ? TRUE : FALSE);
-					RViewPrimitiveBounds DrawnBounds;
-					CollectViewPrimitiveList(*ShadowView, ShadowView->GetPrimitiveList(), &DrawnBounds);
+					RViewWorkBounds DrawnBounds;
+					CollectViewWorkList(*ShadowView, ShadowView->GetVisibleWorkList(), &DrawnBounds);
 					if ((bIsDirectionalCascade != FALSE) && (DrawnBounds.Bounds.IsValid) && (DrawnBounds.bComplete))
 					{
 						// The conservative box reached every caster; the cull kept the ones that
@@ -4213,12 +5076,12 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 						// casters instead of on empty space. The view keeps the domain otherwise:
 						// an incomplete union could clip a primitive the cull deliberately kept.
 						if (Build.LightProxy->RefitShadowViewDomain(*InViewProxy, Build.Request, Build.TileSize
-							, DrawnBounds.Bounds, DomainInfo) != FALSE)
+							, DrawnBounds.Bounds, ShadowViewDescription) != FALSE)
 						{
-							ShadowView->UpdateShadowViewDomain(DomainInfo);
+							ShadowView->UpdateShadowViewDomain(ShadowViewDescription);
 						}
 					}
-					SortViewPrimitiveListByShaderInstance(ShadowView->GetPrimitiveList());
+					SortViewWorkListByShaderInstance(ShadowView->GetVisibleWorkList());
 				}
 				FillShadowSlot(*ShadowView, Build, AtlasSize, *Settings, Slot);
 				NextSlot += 1u;
@@ -4291,15 +5154,6 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 			// state's slot table, and keeping it for a view that is gone would let a later view
 			// with a recycled identity read another view's slots.
 			ViewShadowAddresses.Remove(StaleViewIdentities[IdentityIndex]);
-			// Its light list buffers go with it, for the same reason.
-			RViewLightBuffers* ViewBuffers = ViewLightBuffers[StaleViewIdentities[IdentityIndex]];
-			if (ViewBuffers)
-			{
-				ViewBuffers->DirectionalLightBuffer.ReleaseRenderResource();
-				ViewBuffers->LocalLightBuffer.ReleaseRenderResource();
-				delete ViewBuffers;
-			}
-			ViewLightBuffers.Remove(StaleViewIdentities[IdentityIndex]);
 		}
 	}
 	void RSceneRenderer::ReleaseViewShadowStates()
@@ -4316,17 +5170,6 @@ static BOOL32 IsUsableColorTarget(const RRenderTexture2D& InTexture)
 		}
 		ViewShadowStates.Empty();
 		ViewShadowAddresses.Empty();
-		for (RViewLightBuffersMapType::TIterator BufferIt = ViewLightBuffers.Begin(); BufferIt != ViewLightBuffers.End(); BufferIt++)
-		{
-			RViewLightBuffers* ViewBuffers = BufferIt->second;
-			if (ViewBuffers)
-			{
-				ViewBuffers->DirectionalLightBuffer.ReleaseRenderResource();
-				ViewBuffers->LocalLightBuffer.ReleaseRenderResource();
-				delete ViewBuffers;
-			}
-		}
-		ViewLightBuffers.Empty();
 		// A renderer that comes back up has allocated nothing yet, so the first drop is worth
 		// reporting again rather than being swallowed by the previous session's report.
 		bShadowDropReported = FALSE;

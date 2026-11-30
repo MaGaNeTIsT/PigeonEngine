@@ -1,4 +1,4 @@
-﻿#include "World.h"
+#include "World.h"
 #include "../../../../Main/MainManager.h"
 #include "../../../../../../EngineThirdParty/JoltPhysics/Headers/PhysicsManager.h"
 #include <Renderer/RenderInterface.h>
@@ -8,6 +8,7 @@
 #include "PigeonBase/Object/Component/CameraAndLight/CameraComponent.h"
 #if ENGINE_EDITOR_ONLY
 #include <Editor/EditorLogManager.h>
+#include <Editor/ShaderParameterEditor.h>
 #endif
 
 
@@ -105,12 +106,12 @@ namespace PigeonEngine
 		this->EditorController->SetIsTickable(TRUE);
 		POBJ_DEBUGNAME_SET(this->EditorController, "EditorController");
 		// Set transform BEFORE AddActor so that BeginAddedToScene ->
-		// PCameraComponent::CreateRenderState -> RScene::AddCamera captures
-		// the real camera location/rotation when it builds the initial
-		// ERenderViewMatrices. Otherwise SetupProxy is called with identity
-		// and the first frame's view CB stays at identity until the
-		// SetActorLocation-triggered UpdateCamera lambda is drained - which
-		// can be a frame or more late.
+		// PCameraComponent::CreateRenderState -> RScene::AddCamera snapshots
+		// the real camera location/rotation when it builds the initial view
+		// description. Otherwise the proxy's first publish would carry the
+		// identity view matrix and the first frame's view block would stay at
+		// identity until the SetActorLocation-triggered UpdateCamera lambda is
+		// drained - which can be a frame or more late.
 		this->EditorController->SetActorLocation(Vector3(0.0f, 350.0f, -500.0f));
 		this->EditorController->SetActorRotation(MakeQuaternion(Euler(40.0f, 0.0f, 0.0f)));
 		this->AddActor(EditorController);
@@ -402,6 +403,7 @@ namespace PigeonEngine
 			return;
 		}
 		ImguiSelectedComponent->GenerateComponentDetail();
+		DrawEditorShaderParameterSection(*ImguiSelectedComponent);
 	}
 #endif
 };

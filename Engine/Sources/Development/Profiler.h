@@ -19,6 +19,10 @@
 //                             turn it on without the build system's say.
 //   ENGINE_ENABLE_CPU_PROFILER    - CPU-side scope timer + counter macros.
 //   ENGINE_ENABLE_GPU_PROFILER    - GPU timestamp queries + draw-event macros.
+//   ENGINE_ENABLE_GPU_MARKERS     - pass level debug markers. Independent of the timestamp
+//                             profiler: a capture needs the pass names even when no
+//                             timestamps are recorded, so every non-shipping build keeps
+//                             them and Shipping drops them.
 //
 // When a layer is off the matching PE_PROFILE_* / PE_GPU_EVENT_* macros
 // expand to literally nothing - the argument expression is not parsed for
@@ -32,6 +36,9 @@
 #endif
 #ifndef ENGINE_ENABLE_GPU_PROFILER
 #define ENGINE_ENABLE_GPU_PROFILER (ENGINE_ENABLE_PROFILER)
+#endif
+#ifndef ENGINE_ENABLE_GPU_MARKERS
+#define ENGINE_ENABLE_GPU_MARKERS (!ENGINE_SHIPPING_MODE)
 #endif
 
 #define PE_PROFILER_CONCAT_INNER(__Left, __Right)  __Left##__Right

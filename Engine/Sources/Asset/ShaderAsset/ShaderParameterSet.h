@@ -2,7 +2,7 @@
 
 #include <CoreMinimal.h>
 #include <EngineCommon.h>
-#include <RenderResource.h>
+#include <RHI/RHIResources.h>
 #include <ShaderAsset/ShaderReflection.h>
 
 namespace PigeonEngine
@@ -67,7 +67,7 @@ namespace PigeonEngine
 		// level at a time. When set, it wins over Texture for a UAV binding: the descriptor is
 		// the view's, not the whole resource's.
 		const IRRHITextureUAVView*		TextureUAV	= nullptr;
-		const RStructuredBuffer*		StructuredBuffer = nullptr;
+		const RRHIStructuredBuffer*		StructuredBuffer = nullptr;
 		EShaderSamplerDesc				Sampler;
 	public:
 		PE_NODISCARD BOOL32	IsResource() const noexcept
@@ -84,11 +84,16 @@ namespace PigeonEngine
 		BOOL32	SetUIntComponents(const UINT32* InValues, const UINT32 InNum);
 	};
 
+	// Element index of an override that applies to every element of an array field. A literal
+	// element index overrides one element and wins over this value inside the same set.
+	static constexpr UINT32 SHADER_PARAMETER_ELEMENT_ALL = 0xFFFFFFFFu;
+
 	struct EShaderParameterOverride
 	{
 	public:
 		EName					BlockName;
 		EName					FieldName;
+		UINT32					ElementIndex	= SHADER_PARAMETER_ELEMENT_ALL;
 		EShaderParameterValue	Value;
 	};
 
@@ -198,18 +203,34 @@ namespace PigeonEngine
 		BOOL32	SetFloatArray(const EName& InBlockName, const EName& InFieldName, const FLOAT* InValues, const UINT32 InScalarNum);
 		BOOL32	SetIntArray(const EName& InBlockName, const EName& InFieldName, const INT32* InValues, const UINT32 InScalarNum);
 		BOOL32	SetUIntArray(const EName& InBlockName, const EName& InFieldName, const UINT32* InValues, const UINT32 InScalarNum);
+		// Element forms of the array setters: the value lands on one array element instead of
+		// every element. InElementIndex has to be a valid element of the declared array.
+		BOOL32	SetFloatArrayElement(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex, const FLOAT* InValues, const UINT32 InScalarNum);
+		BOOL32	SetIntArrayElement(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex, const INT32* InValues, const UINT32 InScalarNum);
+		BOOL32	SetUIntArrayElement(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex, const UINT32* InValues, const UINT32 InScalarNum);
 		BOOL32	SetTexture(const EName& InBlockName, const EName& InFieldName, const IRRHITexture* InTexture);
 		BOOL32	SetTextureUAV(const EName& InBlockName, const EName& InFieldName, const IRRHITextureUAVView* InView);
 		BOOL32	SetSampler(const EName& InBlockName, const EName& InFieldName, const EShaderSamplerDesc& InSampler);
-		BOOL32	SetStructuredBuffer(const EName& InBlockName, const EName& InFieldName, const RStructuredBuffer* InBuffer, const BOOL32 InIsUAV = FALSE);
+		BOOL32	SetStructuredBuffer(const EName& InBlockName, const EName& InFieldName, const RRHIStructuredBuffer* InBuffer, const BOOL32 InIsUAV = FALSE);
 	public:
 		PE_NODISCARD BOOL32	HasOverride(const EName& InBlockName, const EName& InFieldName) const;
 		PE_NODISCARD const EShaderParameterValue*	FindOverride(const EName& InBlockName, const EName& InFieldName) const;
+		// The exact element override, or null when only a whole-field value exists. The panel
+		// uses this to show and reset individual array elements.
+		PE_NODISCARD const EShaderParameterValue*	FindElementOverride(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex) const;
 		// Resource parameters (texture / sampler / buffer / uav) have no meaningful
 		// block: the reflection reports them in a flat table, so binding them looks
-		// them up by resource name alone.
+		// them up by resource name alone. The lookup walks the parent chain, so a texture
+		// set on a material instance reaches the pass instance derived from it; the
+		// nearest set wins.
 		PE_NODISCARD const EShaderParameterValue*	FindResourceOverride(const EName& InFieldName) const;
 		BOOL32	RemoveOverride(const EName& InBlockName, const EName& InFieldName);
+		// Removes one element override. A whole-field override is left in place.
+		BOOL32	RemoveElementOverride(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex);
+		// Removes the whole-field override and every element override of the field.
+		BOOL32	RemoveAllOverrides(const EName& InBlockName, const EName& InFieldName);
+		// TRUE when this set holds a whole-field or element override for the field.
+		PE_NODISCARD BOOL32	HasAnyOverride(const EName& InBlockName, const EName& InFieldName) const;
 		PE_NODISCARD UINT32	GetOverrideNum() const { return Overrides.Num<UINT32>(); }
 		PE_NODISCARD const EShaderParameterOverride*	GetOverrideByIndex(const UINT32 InIndex) const;
 		// Overrides whose field does not exist in the current reflection. They are
@@ -228,6 +249,11 @@ namespace PigeonEngine
 		PE_NODISCARD UINT32	GetDirtyBufferNum() const;
 		PE_NODISCARD const EShaderParameterBuffer*	GetDirtyBufferByIndex(const UINT32 InIndex) const;
 	public:
+		// Effective scalars of one element, row major and without row padding. The value is
+		// reflection defaults, then the parent chain, then this set - the same order the
+		// buffer evaluation uses. InElementIndex == SHADER_PARAMETER_ELEMENT_ALL reads the
+		// value that applies to every element before element overrides.
+		BOOL32	EvaluateField(const EShaderReflectionField& InField, const UINT32 InElementIndex, TArray<UINT32>& OutScalars) const;
 		// Re-evaluates every buffer (defaults, parent chain, own overrides) whose cpu bytes
 		// are stale, which leaves the dirty flag set on everything it touched: uploading the
 		// result into the gpu buffers is the render side's job (RShaderParameterBuffers).
@@ -237,7 +263,7 @@ namespace PigeonEngine
 		// marked dirty as well, which is what an upload pass walks.
 		void	MarkDirty();
 	private:
-		EShaderParameterValue*		FindOrAddOverride(const EName& InBlockName, const EName& InFieldName);
+		EShaderParameterValue*		FindOrAddOverride(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex);
 		// TRUE when no stage of the program keeps this parameter: it was declared but the
 		// compiler removed it everywhere. A parameter that is live in at least one stage
 		// is writable, and a name no stage ever declared is not culled either - it goes
@@ -249,7 +275,11 @@ namespace PigeonEngine
 		void	RefreshOrphans(const EShaderProgram& InProgram);
 		BOOL32	EvaluateBuffer(const EShaderParameterBuffer& InBuffer, const EShaderProgram& InProgram);
 		BOOL32	ApplySetToBuffer(const EShaderParameterSet& InSet, const EShaderReflection& InReflection, EShaderParameterBuffer& InOutBuffer);
-		BOOL32	ApplyValueToBuffer(const EShaderReflectionField& InField, const EShaderParameterValue& InValue, EShaderParameterBuffer& InOutBuffer);
+		BOOL32	ApplyValueToBuffer(const EShaderReflectionField& InField, const EShaderParameterValue& InValue, const UINT32 InElementIndex, EShaderParameterBuffer& InOutBuffer);
+		// Word counterpart of ApplyValueToBuffer, used by EvaluateField. InOutScalars holds
+		// one element and has to be sized to the field format.
+		BOOL32	ApplyValueToWords(const EShaderReflectionField& InField, const EShaderParameterValue& InValue, TArray<UINT32>& InOutScalars) const;
+		BOOL32	ApplySetToWords(const EShaderParameterSet& InSet, const EShaderReflectionField& InField, const UINT32 InElementIndex, TArray<UINT32>& InOutScalars) const;
 		// Defaults are written straight from the reflection raw words instead of
 		// going through EShaderParameterValue: an array default easily carries more
 		// than SHADER_PARAMETER_VALUE_SCALAR_MAX scalars.

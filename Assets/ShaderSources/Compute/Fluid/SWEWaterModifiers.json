@@ -1,0 +1,56 @@
+{
+	"Name": "SWEWaterModifiers",
+	"Template": "Compute/Fluid/SWEWaterModifiers.hlsl",
+	"ConstantBuffers": [
+		{
+			"Name": "SWEParams",
+			"Slot": 0,
+			"Fields": [
+				{ "Name": "InverseResolutionX", "Format": "float", "Default": [0.0] },
+				{ "Name": "InverseResolutionZ", "Format": "float", "Default": [0.0] },
+				{ "Name": "ResolutionX", "Format": "float", "Default": [0.0] },
+				{ "Name": "ResolutionZ", "Format": "float", "Default": [0.0] },
+				{ "Name": "AreaLocationX", "Format": "float", "Default": [0.0] },
+				{ "Name": "AreaLocationZ", "Format": "float", "Default": [0.0] },
+				{ "Name": "AreaSizeX", "Format": "float", "Default": [1.0] },
+				{ "Name": "AreaSizeZ", "Format": "float", "Default": [1.0] },
+				{ "Name": "SimulationDeltaTime", "Format": "float", "Default": [0.0] },
+				{ "Name": "CaptureY", "Format": "float", "Default": [0.0] },
+				{ "Name": "ModifierCount", "Format": "uint", "Default": [0] },
+				{ "Name": "VelocityClamp", "Format": "float", "Default": [1000.0], "Exposure": true },
+				{ "Name": "MinWater", "Format": "float", "Default": [0.0001], "Exposure": true },
+				{ "Name": "FoamFadeSpeed", "Format": "float", "Default": [0.0], "Exposure": true },
+				{ "Name": "FoamShallowDepth", "Format": "float", "Default": [0.0], "Exposure": true },
+				{ "Name": "FoamShallowGenerate", "Format": "float", "Default": [0.0], "Exposure": true },
+				{ "Name": "FoamWaveGenerate", "Format": "float", "Default": [0.0], "Exposure": true },
+				{ "Name": "FluidTransportMax", "Format": "float", "Default": [1.0], "Exposure": true },
+				{ "Name": "FoamAdvection", "Format": "float", "Default": [1.0], "Exposure": true }
+			]
+		}
+	],
+	"Textures": [
+		{ "Name": "VelocityHeightFoamTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearClamp", "Slot": 0 },
+		{ "Name": "GroundTex", "Type": "2D", "Format": "float", "SamplerName": "SamplerLinearClamp", "Slot": 1 },
+		{ "Name": "WaterMask", "Type": "2D", "Format": "float", "SamplerName": "SamplerLinearClamp", "Slot": 2 }
+	],
+	"RWTextures": [
+		{ "Name": "OutVelocityHeightFoamTex", "Type": "2D", "Format": "float4", "Slot": 0 }
+	],
+	"Resources": [
+		{
+			"Name": "Modifiers",
+			"Type": "StructuredBuffer",
+			"Slot": 0,
+			"Struct": [
+				{ "Name": "TypeAndTime", "Format": "float4" },
+				{ "Name": "CenterAndSize", "Format": "float4" },
+				{ "Name": "VelocityAndRate", "Format": "float4" },
+				{ "Name": "Shape", "Format": "float4" },
+				{ "Name": "Swirl", "Format": "float4" }
+			]
+		}
+	],
+	"Replaces": [
+		{ "Name": "COMPUTE_BODY", "Element": "#include \"Compute/Fluid/SWEWaterModifiers.hlsl\"" }
+	]
+}

@@ -25,6 +25,32 @@ namespace PigeonEngine
 
 		PE_CONSTEXPR_STATIC		UINT32			RENDER_SHADOW_MAP_DEPTH_BIT			= 16u;
 
+		// Descriptor pools a D3D12-class back-end grows by chunks. The CPU-only RTV/DSV pools
+		// start with the initial chunk count and add chunks on demand; the chunk size is the
+		// allocation granularity, not a limit. These are device budgets, so the engine layer
+		// only passes them through and never interprets them.
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_RTV_CHUNK_SIZE			= 128u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_INITIAL_RTV_CHUNK_NUM		= 2u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_DSV_CHUNK_SIZE			= 128u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_INITIAL_DSV_CHUNK_NUM		= 1u;
+		// Persistent resource descriptors are CPU-only staging entries. They are copied into
+		// the shader-visible bindless or slot-set descriptor when a draw binds them, so this
+		// pool grows by chunks instead of reserving a fixed region of the shader-visible heap.
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_PERSISTENT_SRVUAV_CHUNK_SIZE			= 1024u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_INITIAL_PERSISTENT_SRVUAV_CHUNK_NUM	= 1u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_PERSISTENT_SAMPLER_CHUNK_SIZE			= 64u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_INITIAL_PERSISTENT_SAMPLER_CHUNK_NUM	= 1u;
+		// Shader-visible budgets: bindless read/write pools and the per-frame descriptor set
+		// arena. They are fixed at device creation because a shader indexes one heap.
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_BINDLESS_SRV_CAPACITY		= 24512u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_BINDLESS_UAV_CAPACITY		= 8192u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_SLOT_SET_ARENA_STRIDE		= 4096u;
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_SAMPLER_HEAP_CAPACITY		= 32u;
+
+		// Capture views a frame may run. Each one owns a full set of view targets, so the cap
+		// is memory rather than a scheduling limit; a view past it reports once and is skipped.
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_CAPTURE_VIEW_NUM_MAX			= 8u;
+
 		// Light list capacities.
 		//
 		// The two structured buffers are sized once at these maxima and never resized: a

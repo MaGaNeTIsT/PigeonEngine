@@ -56,7 +56,7 @@ namespace PigeonEngine
 			RShaderParameterBuffers* Buffers = new RShaderParameterBuffers();
 			if (!(Buffers->CreateFromParameterSet(RenderDevice, InstancePtr->GetParameters())))
 			{
-				Buffers->ReleaseRenderResource();
+				Buffers->ReleaseGPU(RenderDevice);
 				delete Buffers;
 				return;
 			}
@@ -65,7 +65,7 @@ namespace PigeonEngine
 				// Backstop: the reservation was outstanding when this command started, so a
 				// failure here means the slot went away while the buffers were built. Nothing
 				// could ever reach them again, so they are torn down here.
-				Buffers->ReleaseRenderResource();
+				Buffers->ReleaseGPU(RenderDevice);
 				delete Buffers;
 				return;
 			}

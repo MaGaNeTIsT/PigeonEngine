@@ -160,7 +160,7 @@ namespace PigeonEngine
 	{
 		return (MeshAsset ? MeshAsset->GetRenderResource() : nullptr);
 	}
-	const RVertexBufferResource* RSkeletalMeshSceneProxy::GetSkinVertexStream(const BOOL32 InIsIndexStream) const
+	const RRHIVertexBuffer* RSkeletalMeshSceneProxy::GetSkinVertexStream(const BOOL32 InIsIndexStream) const
 	{
 		const ESkinnedMeshRenderResource* MeshRenderResource = static_cast<const ESkinnedMeshRenderResource*>(GetMeshRenderResource());
 		if (!MeshRenderResource)
@@ -169,7 +169,7 @@ namespace PigeonEngine
 		}
 		// The pair is stored as (blend index, blend weight), which is the order the importer
 		// writes it in and the order the shader declares the two streams in.
-		const TArray<RVertexBufferResource>& SkinRenderResources = MeshRenderResource->GetSkinRenderResource();
+		const TArray<RRHIVertexBuffer>& SkinRenderResources = MeshRenderResource->GetSkinRenderResource();
 		const UINT32 StreamIndex = (InIsIndexStream ? 0u : 1u);
 		if (StreamIndex >= SkinRenderResources.Num<UINT32>())
 		{
@@ -206,9 +206,9 @@ namespace PigeonEngine
 		// - a literal pair would land on whatever else the program binds there. A program compiled
 		// without the skin streams has no such binding and binds nothing.
 		EShaderParameterSet& Parameters = const_cast<EShaderParameterSet&>(SkeletonParameters);
-		const RStructuredBuffer& MatrixBuffer = SkeletonRenderResource.GetRenderResource(
+		const RRHIStructuredBuffer& MatrixBuffer = SkeletonRenderResource.GetRenderResource(
 			ESkeletonRenderResource::SKELETON_RENDER_RESOURCE_MATRIX);
-		const RStructuredBuffer& InverseTransposeBuffer = SkeletonRenderResource.GetRenderResource(
+		const RRHIStructuredBuffer& InverseTransposeBuffer = SkeletonRenderResource.GetRenderResource(
 			ESkeletonRenderResource::SKELETON_RENDER_RESOURCE_INVERSE_TRANSPOSE_MATRIX);
 		Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("BoneMatrices")), &MatrixBuffer);
 		Parameters.SetStructuredBuffer(EName(), EName(PE_TEXT("BoneInverseTransposeMatrices")), &InverseTransposeBuffer);

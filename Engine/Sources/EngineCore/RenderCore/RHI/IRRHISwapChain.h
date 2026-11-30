@@ -14,8 +14,8 @@ namespace PigeonEngine
 	* window becomes an OS window, and that window needs a back buffer and a Present of its own.
 	*
 	* The main window's swap chain is not one of these. It is created by the device during
-	* Initialize and reached through IRRHIDevice::GetCurrentBackBuffer / Present; this interface
-	* covers the extra windows only, so the main path is untouched.
+	* Initialize and reached through IRRHIDevice::GetFrameOutput; this interface covers the
+	* extra windows only, so the main path is untouched.
 	*
 	* Ownership: IRRHIDevice::CreateSwapChainForWindow returns a chain the caller deletes. A
 	* chain must be released before the device it came from, and while no submitted command

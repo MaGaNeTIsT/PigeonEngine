@@ -222,6 +222,15 @@ namespace PigeonEngine
 		return &(MaterialSlots[InSlotIndex]);
 	}
 
+	const FPrimitiveNamedInstanceReport* FPrimitiveRenderAssetReport::GetNamedInstanceByIndex(const UINT32 InIndex) const
+	{
+		if (InIndex >= NamedInstances.Num<UINT32>())
+		{
+			return nullptr;
+		}
+		return &(NamedInstances[InIndex]);
+	}
+
 	const EShaderInstance* FPrimitiveRenderAssetReport::FindMaterialInstance(const UINT32 InSlotIndex, const EName& InPassName) const
 	{
 		const FPrimitiveMaterialSlotReport* Slot = GetMaterialSlot(InSlotIndex);

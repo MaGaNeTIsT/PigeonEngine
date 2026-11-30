@@ -5,12 +5,154 @@ namespace PigeonEngine
 {
 
 	// =====================================================================
+	// Wrapper create / upload / release
+	// =====================================================================
+
+	BOOL8 RRHIBufferResource::Create(IRRHIDevice* InDevice, const RBufferDesc& InDesc, const RRHISubresourceData* InInitialData) noexcept
+	{
+		if (!InDevice)
+		{
+			return FALSE;
+		}
+		RRHISubresourceData InitialData;
+		if (InInitialData)
+		{
+			InitialData = *InInitialData;
+		}
+		IRRHIBuffer* OutBuffer = nullptr;
+		if ((!InDevice->CreateBuffer(InDesc, InitialData, &OutBuffer)) || (!OutBuffer))
+		{
+			return FALSE;
+		}
+		Buffer				= OutBuffer;
+		ByteSize			= InDesc.ByteWidth;
+		StructureByteStride	= InDesc.StructureByteStride;
+		BindFlags			= InDesc.BindFlags;
+		return TRUE;
+	}
+
+	void RRHIBufferResource::Upload(IRRHIDevice* InDevice, const void* InData, UINT64 InSize, UINT64 InDestOffset) noexcept
+	{
+		if ((!InDevice) || (!Buffer) || (!InData) || (InSize == 0u))
+		{
+			return;
+		}
+		InDevice->UploadBuffer(Buffer, static_cast<const UINT8*>(InData), InSize, InDestOffset);
+	}
+
+	void RRHIBufferResource::ReleaseGPU(IRRHIDevice* InDevice) noexcept
+	{
+		if ((InDevice) && (Buffer))
+		{
+			InDevice->DestroyResource(Buffer);
+		}
+		Buffer = nullptr;
+	}
+
+	BOOL8 RRHITextureResource::Create(IRRHIDevice* InDevice, const RTextureDesc& InDesc, const Color4& InClearColor
+		, const RRHISubresourceData* InInitialSubresources, UINT32 InSubresourceCount) noexcept
+	{
+		if (!InDevice)
+		{
+			return FALSE;
+		}
+		const BOOL8 bHasFirstSubresource = ((InInitialSubresources != nullptr) && (InSubresourceCount > 0u)) ? TRUE : FALSE;
+		IRRHITexture* OutTexture = nullptr;
+		if ((!InDevice->CreateTexture(InDesc, InClearColor
+			, (bHasFirstSubresource != FALSE ? InInitialSubresources[0] : RRHISubresourceData()), &OutTexture))
+			|| (!OutTexture))
+		{
+			return FALSE;
+		}
+		Texture		= OutTexture;
+		Width		= InDesc.Width;
+		Height		= InDesc.Height;
+		MipLevels	= InDesc.MipLevels;
+		Format		= InDesc.BufferFormat;
+		BindFlags	= InDesc.BindFlags;
+		// Creation takes one subresource; the rest of a payload reaches the resource here.
+		for (UINT32 SubresourceIndex = 1u; (bHasFirstSubresource != FALSE) && (SubresourceIndex < InSubresourceCount); SubresourceIndex++)
+		{
+			InDevice->UploadTexture(Texture, &InInitialSubresources[SubresourceIndex], 1u, SubresourceIndex);
+		}
+		return TRUE;
+	}
+
+	void RRHITextureResource::ReleaseGPU(IRRHIDevice* InDevice) noexcept
+	{
+		if ((InDevice) && (Texture))
+		{
+			InDevice->DestroyResource(Texture);
+		}
+		Texture = nullptr;
+	}
+
+	BOOL8 RRHITextureCube::Create(IRRHIDevice* InDevice, const RTextureDesc& InDesc, const Color4& InClearColor
+		, const RRHISubresourceData* InFaceSubresources, UINT32 InFaceCount) noexcept
+	{
+		if (!InDevice)
+		{
+			return FALSE;
+		}
+		RTextureDesc CubeDesc = InDesc;
+		CubeDesc.MiscFlags = static_cast<UINT8>(static_cast<UINT8>(CubeDesc.MiscFlags)
+			| static_cast<UINT8>(RResourceMiscFlagType::RESOURCE_MISC_TEXTURECUBE));
+		// A cube is a six-slice 2D array. The faces arrive through UploadTexture, because
+		// the create call accepts one subresource while a cube has six.
+		CubeDesc.ArraySize = 6u;
+		const RRHISubresourceData NoInitialData;
+		IRRHITexture* OutTexture = nullptr;
+		if ((!InDevice->CreateTexture(CubeDesc, InClearColor, NoInitialData, &OutTexture)) || (!OutTexture))
+		{
+			return FALSE;
+		}
+		Texture		= OutTexture;
+		Width		= CubeDesc.Width;
+		Height		= CubeDesc.Height;
+		Size		= CubeDesc.Width;
+		MipLevels	= CubeDesc.MipLevels;
+		Format		= CubeDesc.BufferFormat;
+		BindFlags	= CubeDesc.BindFlags;
+		// Face f's first mip is subresource f * MipLevels: mips vary fastest inside a face.
+		if ((InFaceSubresources != nullptr) && (InFaceCount > 0u))
+		{
+			for (UINT32 FaceIndex = 0u; FaceIndex < InFaceCount; FaceIndex++)
+			{
+				InDevice->UploadTexture(Texture, &InFaceSubresources[FaceIndex], 1u, FaceIndex * CubeDesc.MipLevels);
+			}
+		}
+		return TRUE;
+	}
+
+	BOOL8 RRHISamplerHandle::Create(IRRHIDevice* InDevice, const RSamplerState& InDesc) noexcept
+	{
+		if (!InDevice)
+		{
+			return FALSE;
+		}
+		IRRHISampler* OutSampler = nullptr;
+		if ((!InDevice->CreateSampler(InDesc, &OutSampler)) || (!OutSampler))
+		{
+			return FALSE;
+		}
+		Sampler = OutSampler;
+		return TRUE;
+	}
+
+	void RRHISamplerHandle::ReleaseGPU(IRRHIDevice* InDevice) noexcept
+	{
+		if ((InDevice) && (Sampler))
+		{
+			InDevice->DestroyResource(Sampler);
+		}
+		Sampler = nullptr;
+	}
+
+	// =====================================================================
 	// IRRHIDevice high-level wrapper factories
 	// =====================================================================
-	// All factories follow the same pattern: build the corresponding
-	// RRHIxxxDesc / RRHIShaderDesc, call the virtual low-level Create
-	// method, populate the wrapper with the returned pointer + metadata.
-	// Back-end polymorphism happens once, in the low-level virtual call.
+	// These build the CPU payload a wrapper's metadata needs and forward to the single
+	// device create path above.
 
 	BOOL8 IRRHIDevice::CreateVertexBufferResource(const TArray<UINT8, UINT64>& InVertexData, UINT32 InVertexCount, UINT32 InStride, RRHIVertexBuffer& OutResource) noexcept
 	{
@@ -22,14 +164,12 @@ namespace PigeonEngine
 		const UINT32 ByteWidth = InVertexCount * InStride;
 		const RBufferDesc BufferDesc{ ByteWidth, RBindFlagType::BIND_VERTEX_BUFFER, InStride };
 		const RRHISubresourceData SubData{ (InVertexData.IsEmpty()) ? nullptr : (InVertexData.GetData()), (InVertexData.IsEmpty()) ? 0ull : (InVertexData.Num<UINT64>()), 0u, 0u };
-		IRRHIBuffer* OutBuffer{ nullptr };
-		if (!CreateBuffer(BufferDesc, SubData, &OutBuffer) || (!OutBuffer))
+		if (OutResource.Create(this, BufferDesc, &SubData) == FALSE)
 		{
 			return FALSE;
 		}
-		OutResource.Buffer			= OutBuffer;
-		OutResource.Stride			= InStride;
-		OutResource.VertexCount		= InVertexCount;
+		OutResource.Stride		= InStride;
+		OutResource.VertexCount	= InVertexCount;
 		return TRUE;
 	}
 
@@ -44,14 +184,12 @@ namespace PigeonEngine
 		const UINT32 ByteWidth = InIndexCount * Stride;
 		const RBufferDesc BufferDesc{ ByteWidth, RBindFlagType::BIND_INDEX_BUFFER, Stride };
 		const RRHISubresourceData SubData{ (InIndexData.IsEmpty()) ? nullptr : (InIndexData.GetData()), (InIndexData.IsEmpty()) ? 0ull : (InIndexData.Num<UINT64>()), 0u, 0u };
-		IRRHIBuffer* OutBuffer{ nullptr };
-		if (!CreateBuffer(BufferDesc, SubData, &OutBuffer) || (!OutBuffer))
+		if (OutResource.Create(this, BufferDesc, &SubData) == FALSE)
 		{
 			return FALSE;
 		}
-		OutResource.Buffer			= OutBuffer;
-		OutResource.IndexCount		= InIndexCount;
-		OutResource.Format			= InFormat;
+		OutResource.IndexCount	= InIndexCount;
+		OutResource.Format		= InFormat;
 		return TRUE;
 	}
 
@@ -60,15 +198,13 @@ namespace PigeonEngine
 		OutResource = RRHIConstantBuffer{};
 		// Round size up to 16-byte alignment (D3D11/D3D12 constant buffer rule).
 		const UINT64 AlignedSize = (InInitialData.Num<UINT64>() + 15ull) & (~(15ull));
-		RBufferDesc BufferDesc{ AlignedSize, RBindFlagType::BIND_CONSTANT_BUFFER, sizeof(float) };
+		const RBufferDesc BufferDesc{ AlignedSize, RBindFlagType::BIND_CONSTANT_BUFFER, sizeof(FLOAT) };
 		const RRHISubresourceData SubData{ (InInitialData.IsEmpty()) ? nullptr : (InInitialData.GetData()), (InInitialData.IsEmpty()) ? 0ull : (InInitialData.Num<UINT64>()), 0u, 0u };
-		IRRHIBuffer* OutBuffer{ nullptr };
-		if (!CreateBuffer(BufferDesc, SubData, &OutBuffer) || (!OutBuffer))
+		if (OutResource.Create(this, BufferDesc, &SubData) == FALSE)
 		{
 			return FALSE;
 		}
-		OutResource.Buffer			= OutBuffer;
-		OutResource.SizeInBytes		= AlignedSize;
+		OutResource.SizeInBytes = AlignedSize;
 		return TRUE;
 	}
 
@@ -80,57 +216,35 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		const UINT32 ByteWidth = InElementCount * InStride;
-		RBufferDesc BufferDesc{ ByteWidth, InBindFlags, InStride };
+		const RBufferDesc BufferDesc{ ByteWidth, InBindFlags, InStride, RResourceMiscFlagType::RESOURCE_MISC_BUFFER_STRUCTURED };
 		const RRHISubresourceData SubData{ (InInitialData.IsEmpty()) ? nullptr : (InInitialData.GetData()), (InInitialData.IsEmpty()) ? 0ull : (InInitialData.Num<UINT64>()), 0u, 0u };
-		IRRHIBuffer* OutBuffer{ nullptr };
-		if (!CreateBuffer(BufferDesc, SubData, &OutBuffer) || (!OutBuffer))
+		if (OutResource.Create(this, BufferDesc, &SubData) == FALSE)
 		{
 			return FALSE;
 		}
-		OutResource.Buffer				= OutBuffer;
-		OutResource.Stride				= InStride;
-		OutResource.ElementCount		= InElementCount;
+		OutResource.Stride			= InStride;
+		OutResource.ElementCount	= InElementCount;
 		return TRUE;
 	}
 
 	BOOL8 IRRHIDevice::CreateTexture2DResource(const RTextureDesc& InDesc, const Color4& InClearColor, const RRHISubresourceData& InInitialSubresources, RRHITexture2D& OutResource) noexcept
 	{
 		OutResource = RRHITexture2D{};
-		IRRHITexture* OutTexture{ nullptr };
-		if (!CreateTexture(InDesc, InClearColor, InInitialSubresources, &OutTexture) || (!OutTexture))
-		{
-			return FALSE;
-		}
-		OutResource.Texture			= OutTexture;
-		OutResource.Width			= InDesc.Width;
-		OutResource.Height			= InDesc.Height;
-		OutResource.MipLevels		= InDesc.MipLevels;
-		OutResource.Format			= InDesc.BufferFormat;
-		OutResource.BindFlags		= InDesc.BindFlags;
-		return TRUE;
+		const BOOL8 bHasSubresource = (InInitialSubresources.Data != nullptr) ? TRUE : FALSE;
+		return OutResource.Create(this, InDesc, InClearColor
+			, (bHasSubresource != FALSE ? &InInitialSubresources : nullptr), (bHasSubresource != FALSE ? 1u : 0u));
 	}
 
 	BOOL8 IRRHIDevice::CreateTextureCubeResource(const RTextureDesc& InDesc, const Color4& InClearColor, const RRHISubresourceData& InInitialSubresources, RRHITextureCube& OutResource) noexcept
 	{
 		OutResource = RRHITextureCube{};
-		if ((InDesc.MiscFlags & RResourceMiscFlagType::RESOURCE_MISC_TEXTURECUBE) == 0)
+		if ((static_cast<UINT8>(InDesc.MiscFlags) & static_cast<UINT8>(RResourceMiscFlagType::RESOURCE_MISC_TEXTURECUBE)) == 0u)
 		{
 			return FALSE;
 		}
-		IRRHITexture* OutTexture{ nullptr };
-		// Six faces are what makes the desc a cube; the back-ends slice the resource by it.
-		RTextureDesc CubeDesc = InDesc;
-		CubeDesc.ArraySize = 6u;
-		if (!CreateTexture(CubeDesc, InClearColor, InInitialSubresources, &OutTexture) || (!OutTexture))
-		{
-			return FALSE;
-		}
-		OutResource.Texture			= OutTexture;
-		OutResource.Size			= InDesc.Width;
-		OutResource.MipLevels		= InDesc.MipLevels;
-		OutResource.Format			= InDesc.BufferFormat;
-		OutResource.BindFlags		= InDesc.BindFlags;
-		return TRUE;
+		const BOOL8 bHasSubresource = (InInitialSubresources.Data != nullptr) ? TRUE : FALSE;
+		return OutResource.Create(this, InDesc, InClearColor
+			, (bHasSubresource != FALSE ? &InInitialSubresources : nullptr), (bHasSubresource != FALSE ? 1u : 0u));
 	}
 
 	BOOL8 IRRHIDevice::CreateRenderTexture2DResource(const RTextureDesc& InDesc, const Color4& InClearColor, RRHIRenderTexture2D& OutResource) noexcept
@@ -140,29 +254,13 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		IRRHITexture* OutTexture{ nullptr };
-		if (!CreateTexture(InDesc, InClearColor, {}, &OutTexture) || (!OutTexture))
-		{
-			return FALSE;
-		}
-		OutResource.Texture			= OutTexture;
-		OutResource.Width			= InDesc.Width;
-		OutResource.Height			= InDesc.Height;
-		OutResource.Format			= InDesc.BufferFormat;
-		OutResource.BindFlags		= InDesc.BindFlags;
-		return TRUE;
+		return OutResource.Create(this, InDesc, InClearColor);
 	}
 
 	BOOL8 IRRHIDevice::CreateSamplerResource(const RSamplerState& InDesc, RRHISamplerHandle& OutResource) noexcept
 	{
 		OutResource = RRHISamplerHandle{};
-		IRRHISampler* OutSampler = nullptr;
-		if (!CreateSampler(InDesc, &OutSampler) || (!OutSampler))
-		{
-			return FALSE;
-		}
-		OutResource.Sampler = OutSampler;
-		return TRUE;
+		return OutResource.Create(this, InDesc);
 	}
 
 	// =====================================================================
@@ -294,34 +392,5 @@ namespace PigeonEngine
 			DefaultByteAddressUnorderedAccessBuffer = nullptr;
 		}
 	}
-
-// Macro to keep all the trivial Release implementations consistent.
-// Each wrapper queues its IRRHIxxx pointer through the device's deferred
-// delete and clears the local handle so IsRenderResourceValid() reads
-// false afterwards.
-#define PE_RHI_RESOURCE_RELEASE_IMPL(__Type, __Field) \
-	void __Type::ReleaseRenderResource() noexcept\
-	{\
-		__Field = nullptr;\
-	}\
-	void __Type::Release(IRRHIDevice* InDevice) noexcept\
-	{\
-		if ((!!InDevice) && (!(!(__Field))))\
-		{\
-			InDevice->DestroyResource(__Field);\
-		}\
-		__Field = nullptr;\
-	}\
-
-	PE_RHI_RESOURCE_RELEASE_IMPL(RRHIVertexBuffer, Buffer)
-	PE_RHI_RESOURCE_RELEASE_IMPL(RRHIIndexBuffer, Buffer)
-	PE_RHI_RESOURCE_RELEASE_IMPL(RRHIConstantBuffer, Buffer)
-	PE_RHI_RESOURCE_RELEASE_IMPL(RRHIStructuredBuffer, Buffer)
-	PE_RHI_RESOURCE_RELEASE_IMPL(RRHITexture2D, Texture)
-	PE_RHI_RESOURCE_RELEASE_IMPL(RRHITextureCube, Texture)
-	PE_RHI_RESOURCE_RELEASE_IMPL(RRHIRenderTexture2D, Texture)
-	PE_RHI_RESOURCE_RELEASE_IMPL(RRHISamplerHandle, Sampler)
-
-#undef PE_RHI_RESOURCE_RELEASE_IMPL
 
 };

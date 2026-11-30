@@ -22,7 +22,7 @@ namespace PigeonEngine
 		{
 			// Released through the device, which defers the destroy until the GPU is done with the
 			// frames that still reference it.
-			DepthTexture.Release(InDevice);
+			DepthTexture.ReleaseGPU(InDevice);
 		}
 		AtlasSize	= 0u;
 		DepthBits	= 0u;
@@ -46,11 +46,7 @@ namespace PigeonEngine
 	}
 	void RShadowAtlas::Release(IRRHIDevice* InDevice)
 	{
-		if ((InDevice) && (DepthTexture.IsRenderResourceValid() != FALSE))
-		{
-			DepthTexture.Release(InDevice);
-		}
-		DepthTexture.ReleaseRenderResource();
+		DepthTexture.ReleaseGPU(InDevice);
 		Tiles.Empty();
 		AtlasSize	= 0u;
 		DepthBits	= 0u;
@@ -163,9 +159,9 @@ namespace PigeonEngine
 		{
 			return TRUE;
 		}
-		SlotBuffer.ReleaseRenderResource();
+		SlotBuffer.ReleaseGPU(InDevice);
 		const UINT32 ElementSize = static_cast<UINT32>(sizeof(EShadowSlotGPU));
-		if (SlotBuffer.InitFromRHI(InDevice
+		if (SlotBuffer.Create(InDevice
 			, RBufferDesc(static_cast<UINT64>(ElementSize) * RequiredNum
 				, RBindFlagType::BIND_SHADER_RESOURCE
 				, ElementSize
@@ -187,13 +183,13 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		SlotBuffer.UploadDataViaRHI(InDevice, SlotStaging.GetData()
+		SlotBuffer.Upload(InDevice, SlotStaging.GetData()
 			, static_cast<UINT32>(sizeof(EShadowSlotGPU)) * SlotNum, 0u);
 	}
 	void RViewShadowState::Release(IRRHIDevice* InDevice)
 	{
 		Atlas.Release(InDevice);
-		SlotBuffer.ReleaseRenderResource();
+		SlotBuffer.ReleaseGPU(InDevice);
 		SlotStaging.Empty();
 		SlotNum			= 0u;
 		SlotCapacity	= 0u;

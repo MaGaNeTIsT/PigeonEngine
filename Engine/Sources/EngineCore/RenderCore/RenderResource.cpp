@@ -37,9 +37,9 @@ namespace PigeonEngine
 		}
 		if (InRenderDevice->GetBackendType() == ERHIBackendType::RHI_BACKEND_D3D11)
 		{
-			// D3D11 backend's CreateBuffer wraps in a heap RBufferResource;
+			// D3D11 backend's CreateBuffer hands out a heap RRHIBufferD3D11;
 			// unwrap into this instance and destroy the wrapper.
-			RBufferResource* D3D11Buf = static_cast<RBufferResource*>(OutBuffer);
+			RRHIBufferD3D11* D3D11Buf = static_cast<RRHIBufferD3D11*>(OutBuffer);
 			Buffer = D3D11Buf->Buffer;
 			delete D3D11Buf;
 		}
@@ -93,11 +93,23 @@ namespace PigeonEngine
 			// bake ends up producing nothing but zeroes. The abstract desc states the same thing as
 			// BIND_UNORDERED_ACCESS, so the two descriptions of one resource cannot disagree.
 			const BOOL32 bGPUWritable = ((InDesc.BindFlags & static_cast<UINT8>(RBindFlagType::BIND_UNORDERED_ACCESS)) != 0u) ? TRUE : FALSE;
-			if (!RDeviceD3D11::GetDeviceSingleton()->CreateStructuredBuffer(*this
-				, RStructuredBufferDesc(static_cast<UINT32>(InDesc.StructureByteStride), ElementNum, bGPUWritable), LegacyPtr))
+			RRHIBufferD3D11 Created;
+			if (!RDeviceD3D11::GetDeviceSingleton()->CreateStructuredBuffer(Created
+				, RStructuredBufferDesc(static_cast<UINT32>(InDesc.StructureByteStride), ElementNum, bGPUWritable
+					, InDesc.CPUAccessFlags), LegacyPtr))
 			{
 				return FALSE;
 			}
+			// The factory filled its own native wrapper; move what it produced into this
+			// engine-side instance. The CPU access flags it keyed the usage selection off
+			// are engine-side state, so they are mirrored here.
+			Buffer				= Created.Buffer;
+			UnorderedAccessView	= Created.UnorderedAccessView;
+			ShaderResourceView	= Created.ShaderResourceView;
+			BindlessSRVIndex	= Created.BindlessSRVIndex;
+			BindlessUAVIndex	= Created.BindlessUAVIndex;
+			AccessMapRead		= (InDesc.CPUAccessFlags & RCPUAccessFlagType::CPU_ACCESS_READ) != 0;
+			AccessMapWrite		= (InDesc.CPUAccessFlags & RCPUAccessFlagType::CPU_ACCESS_WRITE) != 0;
 		}
 		else
 		{
@@ -151,10 +163,10 @@ namespace PigeonEngine
 		}
 		if (InRenderDevice->GetBackendType() == ERHIBackendType::RHI_BACKEND_D3D11)
 		{
-			// D3D11 backend returns RTexture2DResource* for SHADER_RESOURCE-only
+			// D3D11 backend returns RRHITextureD3D11* for SHADER_RESOURCE-only
 			// textures. Unwrap into this instance and destroy the wrapper.
-			RTexture2DResource* D3D11Tex = static_cast<RTexture2DResource*>(OutTexture);
-			Buffer             = D3D11Tex->Buffer;
+			RRHITextureD3D11* D3D11Tex = static_cast<RRHITextureD3D11*>(OutTexture);
+			Buffer             = D3D11Tex->Resource;
 			ShaderResourceView = D3D11Tex->ShaderResourceView;
 			Width              = D3D11Tex->Width;
 			Height             = D3D11Tex->Height;
@@ -213,8 +225,8 @@ namespace PigeonEngine
 		}
 		if (InRenderDevice->GetBackendType() == ERHIBackendType::RHI_BACKEND_D3D11)
 		{
-			RTextureCubeResource* D3D11Tex = static_cast<RTextureCubeResource*>(OutTexture);
-			Buffer             = D3D11Tex->Buffer;
+			RRHITextureD3D11* D3D11Tex = static_cast<RRHITextureD3D11*>(OutTexture);
+			Buffer             = D3D11Tex->Resource;
 			ShaderResourceView = D3D11Tex->ShaderResourceView;
 			Width              = D3D11Tex->Width;
 			Height             = D3D11Tex->Height;
@@ -258,10 +270,10 @@ namespace PigeonEngine
 		}
 		if (InRenderDevice->GetBackendType() == ERHIBackendType::RHI_BACKEND_D3D11)
 		{
-			// D3D11 backend returns RRenderTexture2D* for RT/DS/UAV-flagged
+			// D3D11 backend returns RRHITextureD3D11* for RT/DS/UAV-flagged
 			// textures (see RDeviceD3D11::CreateTexture). Unwrap into self.
-			RRenderTexture2D* D3D11Tex = static_cast<RRenderTexture2D*>(OutTexture);
-			Buffer              = D3D11Tex->Buffer;
+			RRHITextureD3D11* D3D11Tex = static_cast<RRHITextureD3D11*>(OutTexture);
+			Buffer              = D3D11Tex->Resource;
 			RenderTargetView    = D3D11Tex->RenderTargetView;
 			UnorderedAccessView = D3D11Tex->UnorderedAccessView;
 			ShaderResourceView  = D3D11Tex->ShaderResourceView;
@@ -482,16 +494,19 @@ namespace PigeonEngine
 	}
 	void RSceneTextures::ReleaseResources()
 	{
-		SceneDepthStencil.ReleaseRenderResource();
-		SceneColor.ReleaseRenderResource();
-		WaterRefractionColor.ReleaseRenderResource();
-		GBufferA.ReleaseRenderResource();
-		GBufferB.ReleaseRenderResource();
-		GBufferC.ReleaseRenderResource();
-		GBufferD.ReleaseRenderResource();
-		GBufferE.ReleaseRenderResource();
-		GBufferF.ReleaseRenderResource();
-		DirectionalShadowMask.ReleaseRenderResource();
+		// Hand the targets back through the device when it is still alive; a null device
+		// is the shutdown fallback that drops the handles without the back-end.
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		SceneDepthStencil.ReleaseGPU(RenderDevice);
+		SceneColor.ReleaseGPU(RenderDevice);
+		WaterRefractionColor.ReleaseGPU(RenderDevice);
+		GBufferA.ReleaseGPU(RenderDevice);
+		GBufferB.ReleaseGPU(RenderDevice);
+		GBufferC.ReleaseGPU(RenderDevice);
+		GBufferD.ReleaseGPU(RenderDevice);
+		GBufferE.ReleaseGPU(RenderDevice);
+		GBufferF.ReleaseGPU(RenderDevice);
+		DirectionalShadowMask.ReleaseGPU(RenderDevice);
 	}
 	const Vector2Int& RSceneTextures::GetTextureSize() const
 	{

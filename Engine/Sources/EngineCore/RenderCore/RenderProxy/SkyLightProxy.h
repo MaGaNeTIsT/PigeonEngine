@@ -67,6 +67,12 @@ namespace PigeonEngine
 		// here; the hook stays because the renderer calls it first.
 		void			BindRenderResource() const;
 		void			Draw(class IRCommandList* InCommandList, const class RViewProxy* InView);
+		// Work item: the sky is collected by a view and drawn by the sky pass exactly like a
+		// mesh is collected and drawn by the base pass. Its draw model is the engine's full
+		// screen triangle, so it contributes one item and records it as its own draw.
+		virtual void	PreparePassItems(const struct FPassViewContext& InContext
+			, const class EShaderInstance* InViewShaderInstanceOverride, TArray<struct FPassItem>& OutItems) override;
+		virtual void	RecordPassItem(struct FPassViewContext& InContext, const struct FPassItem& InItem) const override;
 		/*
 		* Render thread: the sky shader was replaced, so the process wide program is re-derived here
 		* and every proxy drops the state it built from the previous one (each proxy notices by
@@ -119,6 +125,9 @@ namespace PigeonEngine
 		// Resolves the sky program once per process. Kept as a static because every sky light
 		// draws the same program, and no sky light carries per instance state.
 		static void		CreateSkyAssets();
+		// What the sky declares to view collection: the environment category, the sky pass, and
+		// the view kinds that can see it. A shadow view never collects it.
+		void			SetupWorkItemQualification();
 	protected:
 		// The engine sky program: resolved from the process wide sky shader instance.
 		static const EShaderProgram*		SkyProgram;

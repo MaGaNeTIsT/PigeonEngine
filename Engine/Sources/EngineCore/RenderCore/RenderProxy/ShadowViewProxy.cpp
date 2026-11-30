@@ -1,6 +1,8 @@
 #include "ShadowViewProxy.h"
 #include "BaseSceneProxy.h"
 #include <Base/RTTI/RTTIManager.h>
+#include <Renderer/ScenePass.h>
+#include <Renderer/ViewData/StandardViewData.h>
 
 namespace PigeonEngine
 {
@@ -15,6 +17,11 @@ namespace PigeonEngine
 	RShadowViewProxy::RShadowViewProxy()
 	{
 		SetViewKind(EViewKindType::VIEW_KIND_SHADOW);
+		// Back faces carry the depth the receiver compares against, so a shadow caster renders
+		// front faces away instead of writing the surface that faces the light. The view runs
+		// the depth pass and nothing else; the atlas tile is the target the renderer gives it.
+		SetCullMode(EViewCullModeType::VIEW_CULL_MODE_FRONT);
+		SetEnabledPassMask(1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_DEPTH));
 	}
 	RShadowViewProxy::RShadowViewProxy(const RShadowViewProxy& Other)
 		: RViewProxy(Other)
@@ -24,7 +31,6 @@ namespace PigeonEngine
 		, CascadeIndex(Other.CascadeIndex)
 		, CascadeCount(Other.CascadeCount)
 		, ShadowViewKey(Other.ShadowViewKey)
-		, ShadowDomainInfo(Other.ShadowDomainInfo)
 		, bUsedThisFrame(FALSE)
 	{
 	}
@@ -33,40 +39,39 @@ namespace PigeonEngine
 	}
 	void RShadowViewProxy::SetupShadowView(const EShadowViewKindType InKind, const RBaseSceneProxy* InLightProxy
 		, const UINT32 InShadowSlot, const UINT32 InCascadeIndex, const UINT32 InCascadeCount
-		, const EViewDomainInfo& InDomainInfo
-		, const Vector3& InViewAnchor, const Quaternion& InViewRotation)
+		, const FRenderViewDescription& InDescription)
 	{
 		Kind			= InKind;
 		LightProxy		= InLightProxy;
 		ShadowSlot		= InShadowSlot;
 		CascadeIndex	= InCascadeIndex;
 		CascadeCount	= InCascadeCount;
-		ShadowDomainInfo = InDomainInfo;
 
-		// The anchor and rotation are what ViewParams publishes as ViewPosition/ViewDirection. A
-		// shadow view has no camera component, so it cannot go through UpdateMatrices: that path
-		// regenerates the frustum from a camera's world transform, and here the frustum was built
-		// by the light from its own projection.
-		SetProxyWorldTransform(InViewAnchor, InViewRotation, Vector3::One());
-		IsMainView			= FALSE;
-		SetViewKind(EViewKindType::VIEW_KIND_SHADOW);
-		// A shadow view never collects debug, collision or editor only geometry, regardless
-		// of whether the editor currently draws those in a camera view.
-		SetPrimitiveCategoryMask(~(ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_DEBUG | ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_COLLISION
-			| ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_EDITOR_ONLY));
-		ViewDomainInfo		= InDomainInfo;
-		MarkViewParametersDirty();
+		// The description carries the light's projection, its world space frustum, the atlas
+		// tile as the viewport and the light's anchor and orientation as the transform.
+		SetViewDescription(InDescription);
 		// The collection fills the list after this; a view that is reused from the previous
 		// frame must not keep the previous frame's primitives.
-		ResetPrimitiveList();
-		bUsedThisFrame		= TRUE;
+		ResetVisibleWorkList();
+		BeginFrameRenderRequest();
+		bUsedThisFrame	= TRUE;
 	}
-	void RShadowViewProxy::UpdateShadowViewDomain(const EViewDomainInfo& InDomainInfo)
+	void RShadowViewProxy::UpdateShadowViewDomain(const FRenderViewDescription& InDescription)
 	{
 		// The refit changes the projection around the same view, so the anchor and orientation
 		// stay as SetupShadowView installed them and the collected draw list stays valid.
-		ViewDomainInfo = InDomainInfo;
-		MarkViewParametersDirty();
+		SetViewDescription(InDescription);
+	}
+	BOOL32 RShadowViewProxy::ResolveExternalViewData(const UINT32 InDataKey, IRRHITexture*& OutTexture) const
+	{
+		// A shadow view owns no image: the depth it draws into is the parent atlas tile the
+		// renderer handed it, so the data table exposes that instead of allocating one.
+		if ((InDataKey != FSceneDepthStencilId::GetKey()) || (ExternalDepthTarget == nullptr))
+		{
+			return FALSE;
+		}
+		OutTexture = ExternalDepthTarget;
+		return TRUE;
 	}
 
 } // namespace PigeonEngine

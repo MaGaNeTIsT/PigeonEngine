@@ -7,6 +7,35 @@
 namespace PigeonEngine
 {
 
+	// An element setter can only store an index the declared array actually has. A name no
+	// stage declares stays writable: it takes the orphan path so a field removed from the
+	// source and put back keeps its authored value.
+	static BOOL32 IsElementIndexWritable(const EShaderProgram* InProgram, const EName& InBlockName
+		, const EName& InFieldName, const UINT32 InElementIndex)
+	{
+		if ((!InProgram) || (InElementIndex == SHADER_PARAMETER_ELEMENT_ALL))
+		{
+			return ((InElementIndex == SHADER_PARAMETER_ELEMENT_ALL) ? FALSE : TRUE);
+		}
+		for (UINT32 StageIndex = 0u, StageNum = InProgram->GetStageEntryNum(); StageIndex < StageNum; StageIndex++)
+		{
+			const EShaderStageEntry* StageEntry = InProgram->GetStageEntryByIndex(StageIndex);
+			if ((!StageEntry) || (!StageEntry->bValid))
+			{
+				continue;
+			}
+			const EShaderReflectionField* Field = StageEntry->Reflection.FindField(InBlockName, InFieldName);
+			if (!Field)
+			{
+				continue;
+			}
+			// One stage declaring the field is enough: the value layer keys by block and field,
+			// not by stage.
+			return ((InElementIndex < Field->GetElementNum()) ? TRUE : FALSE);
+		}
+		return TRUE;
+	}
+
 	// ---------------------------------------------------------------------------
 	// EShaderParameterValue
 	// ---------------------------------------------------------------------------
@@ -297,12 +326,13 @@ namespace PigeonEngine
 		return bHasCulledTarget;
 	}
 
-	EShaderParameterValue* EShaderParameterSet::FindOrAddOverride(const EName& InBlockName, const EName& InFieldName)
+	EShaderParameterValue* EShaderParameterSet::FindOrAddOverride(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex)
 	{
-		for (UINT32 OverrideIdx = 0u, OverrideNum = Overrides.Num<UINT32>(); OverrideIdx < OverrideNum; OverrideIdx++)
+		for (UINT32 OverrideIndex = 0u, OverrideNum = Overrides.Num<UINT32>(); OverrideIndex < OverrideNum; OverrideIndex++)
 		{
-			EShaderParameterOverride& Override = Overrides[OverrideIdx];
-			if ((Override.BlockName == InBlockName) && (Override.FieldName == InFieldName))
+			EShaderParameterOverride& Override = Overrides[OverrideIndex];
+			if ((Override.BlockName == InBlockName) && (Override.FieldName == InFieldName)
+				&& (Override.ElementIndex == InElementIndex))
 			{
 				return (&(Override.Value));
 			}
@@ -310,6 +340,7 @@ namespace PigeonEngine
 		EShaderParameterOverride NewOverride;
 		NewOverride.BlockName = InBlockName;
 		NewOverride.FieldName = InFieldName;
+		NewOverride.ElementIndex = InElementIndex;
 		Overrides.Add(NewOverride);
 		return (&(Overrides[Overrides.Num<UINT32>() - 1u].Value));
 	}
@@ -321,42 +352,96 @@ namespace PigeonEngine
 
 	const EShaderParameterValue* EShaderParameterSet::FindOverride(const EName& InBlockName, const EName& InFieldName) const
 	{
-		for (UINT32 OverrideIdx = 0u, OverrideNum = Overrides.Num<UINT32>(); OverrideIdx < OverrideNum; OverrideIdx++)
+		return FindElementOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
+	}
+
+	const EShaderParameterValue* EShaderParameterSet::FindElementOverride(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex) const
+	{
+		for (UINT32 OverrideIndex = 0u, OverrideNum = Overrides.Num<UINT32>(); OverrideIndex < OverrideNum; OverrideIndex++)
 		{
-			const EShaderParameterOverride& Override = Overrides[OverrideIdx];
-			if ((Override.BlockName == InBlockName) && (Override.FieldName == InFieldName))
+			const EShaderParameterOverride& Override = Overrides[OverrideIndex];
+			if ((Override.BlockName == InBlockName) && (Override.FieldName == InFieldName)
+				&& (Override.ElementIndex == InElementIndex))
 			{
 				return (&(Override.Value));
 			}
 		}
 		return nullptr;
+	}
+
+	BOOL32 EShaderParameterSet::HasAnyOverride(const EName& InBlockName, const EName& InFieldName) const
+	{
+		for (UINT32 OverrideIndex = 0u, OverrideNum = Overrides.Num<UINT32>(); OverrideIndex < OverrideNum; OverrideIndex++)
+		{
+			const EShaderParameterOverride& Override = Overrides[OverrideIndex];
+			if ((Override.BlockName == InBlockName) && (Override.FieldName == InFieldName))
+			{
+				return TRUE;
+			}
+		}
+		return FALSE;
 	}
 
 	const EShaderParameterValue* EShaderParameterSet::FindResourceOverride(const EName& InFieldName) const
 	{
-		for (UINT32 OverrideIdx = 0u, OverrideNum = Overrides.Num<UINT32>(); OverrideIdx < OverrideNum; OverrideIdx++)
+		// Resources follow the same parent chain as values: a material's texture reaches the
+		// pass instance derived from it because the instance's set names the material set as
+		// its parent. The nearest set wins, which is the evaluation order EvaluateBuffer uses.
+		static constexpr UINT32 ParentChainMaxDepth = 16u;
+		const EShaderParameterSet* IterSet = this;
+		for (UINT32 Depth = 0u; (IterSet != nullptr) && (Depth < ParentChainMaxDepth); Depth++)
 		{
-			const EShaderParameterOverride& Override = Overrides[OverrideIdx];
-			if ((Override.FieldName == InFieldName) && (Override.Value.IsResource()))
+			for (UINT32 OverrideIndex = 0u, OverrideNum = IterSet->Overrides.Num<UINT32>(); OverrideIndex < OverrideNum; OverrideIndex++)
 			{
-				return (&(Override.Value));
+				const EShaderParameterOverride& Override = IterSet->Overrides[OverrideIndex];
+				if ((Override.FieldName == InFieldName) && (Override.Value.IsResource()))
+				{
+					return (&(Override.Value));
+				}
 			}
+			IterSet = IterSet->Parent;
 		}
 		return nullptr;
 	}
 
-	BOOL32 EShaderParameterSet::RemoveOverride(const EName& InBlockName, const EName& InFieldName)	{
-		for (UINT32 OverrideIdx = 0u, OverrideNum = Overrides.Num<UINT32>(); OverrideIdx < OverrideNum; OverrideIdx++)
+	BOOL32 EShaderParameterSet::RemoveOverride(const EName& InBlockName, const EName& InFieldName)
+	{
+		return RemoveElementOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
+	}
+
+	BOOL32 EShaderParameterSet::RemoveElementOverride(const EName& InBlockName, const EName& InFieldName, const UINT32 InElementIndex)
+	{
+		for (UINT32 OverrideIndex = 0u, OverrideNum = Overrides.Num<UINT32>(); OverrideIndex < OverrideNum; OverrideIndex++)
 		{
-			const EShaderParameterOverride& Override = Overrides[OverrideIdx];
-			if ((Override.BlockName == InBlockName) && (Override.FieldName == InFieldName))
+			const EShaderParameterOverride& Override = Overrides[OverrideIndex];
+			if ((Override.BlockName == InBlockName) && (Override.FieldName == InFieldName)
+				&& (Override.ElementIndex == InElementIndex))
 			{
-				Overrides.RemoveAt(OverrideIdx);
+				Overrides.RemoveAt(OverrideIndex);
 				MarkDirty();
 				return TRUE;
 			}
 		}
 		return FALSE;
+	}
+
+	BOOL32 EShaderParameterSet::RemoveAllOverrides(const EName& InBlockName, const EName& InFieldName)
+	{
+		BOOL32 bRemoved = FALSE;
+		for (UINT32 OverrideIndex = Overrides.Num<UINT32>(); OverrideIndex > 0u; OverrideIndex--)
+		{
+			const EShaderParameterOverride& Override = Overrides[OverrideIndex - 1u];
+			if ((Override.BlockName == InBlockName) && (Override.FieldName == InFieldName))
+			{
+				Overrides.RemoveAt(OverrideIndex - 1u);
+				bRemoved = TRUE;
+			}
+		}
+		if (bRemoved != FALSE)
+		{
+			MarkDirty();
+		}
+		return bRemoved;
 	}
 
 	const EShaderParameterOverride* EShaderParameterSet::GetOverrideByIndex(const UINT32 InIndex) const
@@ -385,7 +470,7 @@ namespace PigeonEngine
 			// something nothing reads and nothing binds, so it is dropped silently.
 			return TRUE;
 		}
-		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName);
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
 		if (!Value)
 		{
 			return FALSE;
@@ -407,7 +492,7 @@ namespace PigeonEngine
 			// something nothing reads and nothing binds, so it is dropped silently.
 			return TRUE;
 		}
-		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName);
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
 		if (!Value)
 		{
 			return FALSE;
@@ -431,7 +516,7 @@ namespace PigeonEngine
 			// something nothing reads and nothing binds, so it is dropped silently.
 			return TRUE;
 		}
-		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName);
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
 		if (!Value)
 		{
 			return FALSE;
@@ -453,7 +538,84 @@ namespace PigeonEngine
 			// something nothing reads and nothing binds, so it is dropped silently.
 			return TRUE;
 		}
-		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName);
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
+		if (!Value)
+		{
+			return FALSE;
+		}
+		Value->Kind = EShaderParameterValueKindType::SHADER_PARAMETER_VALUE_KIND_VECTOR;
+		if (!Value->SetUIntComponents(InValues, InScalarNum))
+		{
+			return FALSE;
+		}
+		MarkDirty();
+		return TRUE;
+	}
+
+	BOOL32 EShaderParameterSet::SetFloatArrayElement(const EName& InBlockName, const EName& InFieldName
+		, const UINT32 InElementIndex, const FLOAT* InValues, const UINT32 InScalarNum)
+	{
+		if (IsParameterCulled(InBlockName, InFieldName))
+		{
+			return TRUE;
+		}
+		if (!IsElementIndexWritable(SourceProgram, InBlockName, InFieldName, InElementIndex))
+		{
+			return FALSE;
+		}
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, InElementIndex);
+		if (!Value)
+		{
+			return FALSE;
+		}
+		Value->Kind = ((InScalarNum > 1u)
+			? EShaderParameterValueKindType::SHADER_PARAMETER_VALUE_KIND_VECTOR
+			: EShaderParameterValueKindType::SHADER_PARAMETER_VALUE_KIND_SCALAR);
+		if (!Value->SetFloatComponents(InValues, InScalarNum))
+		{
+			return FALSE;
+		}
+		MarkDirty();
+		return TRUE;
+	}
+
+	BOOL32 EShaderParameterSet::SetIntArrayElement(const EName& InBlockName, const EName& InFieldName
+		, const UINT32 InElementIndex, const INT32* InValues, const UINT32 InScalarNum)
+	{
+		if (IsParameterCulled(InBlockName, InFieldName))
+		{
+			return TRUE;
+		}
+		if (!IsElementIndexWritable(SourceProgram, InBlockName, InFieldName, InElementIndex))
+		{
+			return FALSE;
+		}
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, InElementIndex);
+		if (!Value)
+		{
+			return FALSE;
+		}
+		Value->Kind = EShaderParameterValueKindType::SHADER_PARAMETER_VALUE_KIND_VECTOR;
+		if (!Value->SetIntComponents(InValues, InScalarNum))
+		{
+			return FALSE;
+		}
+		MarkDirty();
+		return TRUE;
+	}
+
+	BOOL32 EShaderParameterSet::SetUIntArrayElement(const EName& InBlockName, const EName& InFieldName
+		, const UINT32 InElementIndex, const UINT32* InValues, const UINT32 InScalarNum)
+	{
+		if (IsParameterCulled(InBlockName, InFieldName))
+		{
+			return TRUE;
+		}
+		if (!IsElementIndexWritable(SourceProgram, InBlockName, InFieldName, InElementIndex))
+		{
+			return FALSE;
+		}
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, InElementIndex);
 		if (!Value)
 		{
 			return FALSE;
@@ -475,7 +637,7 @@ namespace PigeonEngine
 			// something nothing reads and nothing binds, so it is dropped silently.
 			return TRUE;
 		}
-		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName);
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
 		if (!Value)
 		{
 			return FALSE;
@@ -493,7 +655,7 @@ namespace PigeonEngine
 		{
 			return TRUE;
 		}
-		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName);
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
 		if (!Value)
 		{
 			return FALSE;
@@ -515,7 +677,7 @@ namespace PigeonEngine
 			// something nothing reads and nothing binds, so it is dropped silently.
 			return TRUE;
 		}
-		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName);
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
 		if (!Value)
 		{
 			return FALSE;
@@ -527,7 +689,7 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	BOOL32 EShaderParameterSet::SetStructuredBuffer(const EName& InBlockName, const EName& InFieldName, const RStructuredBuffer* InBuffer, const BOOL32 InIsUAV)
+	BOOL32 EShaderParameterSet::SetStructuredBuffer(const EName& InBlockName, const EName& InFieldName, const RRHIStructuredBuffer* InBuffer, const BOOL32 InIsUAV)
 	{
 		if (IsParameterCulled(InBlockName, InFieldName))
 		{
@@ -535,7 +697,7 @@ namespace PigeonEngine
 			// something nothing reads and nothing binds, so it is dropped silently.
 			return TRUE;
 		}
-		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName);
+		EShaderParameterValue* Value = FindOrAddOverride(InBlockName, InFieldName, SHADER_PARAMETER_ELEMENT_ALL);
 		if (!Value)
 		{
 			return FALSE;
@@ -620,7 +782,8 @@ namespace PigeonEngine
 		}
 	}
 
-	BOOL32 EShaderParameterSet::ApplyValueToBuffer(const EShaderReflectionField& InField, const EShaderParameterValue& InValue, EShaderParameterBuffer& InOutBuffer)
+	BOOL32 EShaderParameterSet::ApplyValueToBuffer(const EShaderReflectionField& InField, const EShaderParameterValue& InValue
+		, const UINT32 InElementIndex, EShaderParameterBuffer& InOutBuffer)
 	{
 		// Resource typed values carry no bytes: they are bound through their register
 		// slot, which is the binding plan's business.
@@ -649,14 +812,23 @@ namespace PigeonEngine
 				+ ToString(WriteDesc.ScalarNum) + EString("; the extra values are ignored."));
 		}
 
-		// An array override writes the same value to every element: per element
-		// overrides are a follow up, the value struct would carry the element index.
-		for (UINT32 ElementIdx = 0u; ElementIdx < WriteDesc.ElementNum; ElementIdx++)
+		UINT32 FirstElement = 0u;
+		UINT32 LastElement = WriteDesc.ElementNum;
+		if (InElementIndex != SHADER_PARAMETER_ELEMENT_ALL)
 		{
-			const UINT32 ElementBase = WriteDesc.StartByteOffset + (WriteDesc.ElementStrideBytes * ElementIdx);
-			for (UINT32 RowIdx = 0u; RowIdx < WriteDesc.RowNum; RowIdx++)
+			if (InElementIndex >= WriteDesc.ElementNum)
 			{
-				const UINT32 ScalarStart = (RowIdx * WriteDesc.ColumnNum);
+				return FALSE;
+			}
+			FirstElement = InElementIndex;
+			LastElement = InElementIndex + 1u;
+		}
+		for (UINT32 ElementIndex = FirstElement; ElementIndex < LastElement; ElementIndex++)
+		{
+			const UINT32 ElementBase = WriteDesc.StartByteOffset + (WriteDesc.ElementStrideBytes * ElementIndex);
+			for (UINT32 RowIndex = 0u; RowIndex < WriteDesc.RowNum; RowIndex++)
+			{
+				const UINT32 ScalarStart = (RowIndex * WriteDesc.ColumnNum);
 				if (ScalarStart >= InValue.ScalarNum)
 				{
 					break;
@@ -666,7 +838,7 @@ namespace PigeonEngine
 				{
 					RowScalarNum = InValue.ScalarNum - ScalarStart;
 				}
-				const UINT32 RowByteOffset = ElementBase + (WriteDesc.RowStrideBytes * RowIdx);
+				const UINT32 RowByteOffset = ElementBase + (WriteDesc.RowStrideBytes * RowIndex);
 				const UINT32 RowWriteBytes = RowScalarNum * InField.Format.GetScalarByteSize();
 				if (!InOutBuffer.WriteRow(RowByteOffset, &(InValue.RawValue[ScalarStart]), RowWriteBytes))
 				{
@@ -679,6 +851,115 @@ namespace PigeonEngine
 			}
 		}
 		return TRUE;
+	}
+
+	BOOL32 EShaderParameterSet::ApplyValueToWords(const EShaderReflectionField& InField, const EShaderParameterValue& InValue, TArray<UINT32>& InOutScalars) const
+	{
+		if ((InValue.IsResource()) || (InField.bCompilerCulled))
+		{
+			return TRUE;
+		}
+		const UINT32 ScalarNum = InField.Format.GetScalarNum();
+		if ((ScalarNum == 0u) || (InOutScalars.Num<UINT32>() < ScalarNum))
+		{
+			return FALSE;
+		}
+		const UINT32 CopyNum = ((InValue.ScalarNum < ScalarNum) ? InValue.ScalarNum : ScalarNum);
+		for (UINT32 ScalarIndex = 0u; ScalarIndex < CopyNum; ScalarIndex++)
+		{
+			InOutScalars[ScalarIndex] = InValue.RawValue[ScalarIndex];
+		}
+		return TRUE;
+	}
+
+	BOOL32 EShaderParameterSet::ApplySetToWords(const EShaderParameterSet& InSet, const EShaderReflectionField& InField
+		, const UINT32 InElementIndex, TArray<UINT32>& InOutScalars) const
+	{
+		// Same order as ApplySetToBuffer: whole-field values first, element values second.
+		// The ALL read skips element values; an element read applies both, so element wins.
+		for (UINT32 PassIndex = 0u; PassIndex < 2u; PassIndex++)
+		{
+			const BOOL32 bElementPass = ((PassIndex == 1u) ? TRUE : FALSE);
+			if ((InElementIndex == SHADER_PARAMETER_ELEMENT_ALL) && (bElementPass != FALSE))
+			{
+				continue;
+			}
+			for (UINT32 OverrideIndex = 0u, OverrideNum = InSet.GetOverrideNum(); OverrideIndex < OverrideNum; OverrideIndex++)
+			{
+				const EShaderParameterOverride* Override = InSet.GetOverrideByIndex(OverrideIndex);
+				if (!Override)
+				{
+					continue;
+				}
+				if ((Override->BlockName != InField.BlockName) || (Override->FieldName != InField.Name))
+				{
+					continue;
+				}
+				const BOOL32 bIsElementOverride = ((Override->ElementIndex != SHADER_PARAMETER_ELEMENT_ALL) ? TRUE : FALSE);
+				if (bIsElementOverride != bElementPass)
+				{
+					continue;
+				}
+				if ((bIsElementOverride != FALSE) && (Override->ElementIndex != InElementIndex))
+				{
+					continue;
+				}
+				if (!ApplyValueToWords(InField, Override->Value, InOutScalars))
+				{
+					return FALSE;
+				}
+			}
+		}
+		return TRUE;
+	}
+
+	BOOL32 EShaderParameterSet::EvaluateField(const EShaderReflectionField& InField, const UINT32 InElementIndex, TArray<UINT32>& OutScalars) const
+	{
+		EShaderFieldWriteDesc WriteDesc;
+		if (!InField.BuildWriteDesc(WriteDesc))
+		{
+			return FALSE;
+		}
+		if ((InElementIndex != SHADER_PARAMETER_ELEMENT_ALL) && (InElementIndex >= WriteDesc.ElementNum))
+		{
+			return FALSE;
+		}
+		OutScalars.SetNum(WriteDesc.ScalarNum);
+		for (UINT32 ScalarIndex = 0u; ScalarIndex < WriteDesc.ScalarNum; ScalarIndex++)
+		{
+			OutScalars[ScalarIndex] = 0u;
+		}
+
+		// Defaults are element major. The ALL read uses element zero's defaults: it shows the
+		// value that applies to every element before element overrides.
+		const UINT32 DefaultElementIndex = ((InElementIndex == SHADER_PARAMETER_ELEMENT_ALL) ? 0u : InElementIndex);
+		for (UINT32 ScalarIndex = 0u; ScalarIndex < WriteDesc.ScalarNum; ScalarIndex++)
+		{
+			const UINT32 DefaultIndex = (DefaultElementIndex * WriteDesc.ScalarNum) + ScalarIndex;
+			if (DefaultIndex < InField.Default.Num<UINT32>())
+			{
+				OutScalars[ScalarIndex] = InField.Default[DefaultIndex];
+			}
+		}
+
+		// The parent chain farthest first, then this set - the order EvaluateBuffer uses.
+		static constexpr UINT32 ParentChainMaxDepth = 16u;
+		const EShaderParameterSet* ParentChain[ParentChainMaxDepth] = {};
+		UINT32 ParentDepth = 0u;
+		const EShaderParameterSet* IterSet = Parent;
+		while ((IterSet) && (ParentDepth < ParentChainMaxDepth))
+		{
+			ParentChain[ParentDepth++] = IterSet;
+			IterSet = IterSet->GetParent();
+		}
+		for (UINT32 ChainIndex = ParentDepth; ChainIndex > 0u; ChainIndex--)
+		{
+			if (!ApplySetToWords(*(ParentChain[ChainIndex - 1u]), InField, InElementIndex, OutScalars))
+			{
+				return FALSE;
+			}
+		}
+		return ApplySetToWords(*this, InField, InElementIndex, OutScalars);
 	}
 
 	BOOL32 EShaderParameterSet::ApplyDefaultToBuffer(const EShaderReflectionField& InField, EShaderParameterBuffer& InOutBuffer)
@@ -737,25 +1018,36 @@ namespace PigeonEngine
 
 	BOOL32 EShaderParameterSet::ApplySetToBuffer(const EShaderParameterSet& InSet, const EShaderReflection& InReflection, EShaderParameterBuffer& InOutBuffer)
 	{
-		for (UINT32 OverrideIdx = 0u, OverrideNum = InSet.GetOverrideNum(); OverrideIdx < OverrideNum; OverrideIdx++)
+		// Whole-field values first, then element values. An element override is more specific
+		// and wins inside one set; across sets the caller still applies the nearest last.
+		for (UINT32 PassIndex = 0u; PassIndex < 2u; PassIndex++)
 		{
-			const EShaderParameterOverride* Override = InSet.GetOverrideByIndex(OverrideIdx);
-			if (!Override)
+			const BOOL32 bElementPass = ((PassIndex == 1u) ? TRUE : FALSE);
+			for (UINT32 OverrideIndex = 0u, OverrideNum = InSet.GetOverrideNum(); OverrideIndex < OverrideNum; OverrideIndex++)
 			{
-				continue;
-			}
-			if (Override->BlockName != InOutBuffer.GetBlockName())
-			{
-				continue;
-			}
-			const EShaderReflectionField* Field = InReflection.FindField(Override->BlockName, Override->FieldName);
-			if (!Field)
-			{
-				continue;
-			}
-			if (!ApplyValueToBuffer(*Field, Override->Value, InOutBuffer))
-			{
-				return FALSE;
+				const EShaderParameterOverride* Override = InSet.GetOverrideByIndex(OverrideIndex);
+				if (!Override)
+				{
+					continue;
+				}
+				if (Override->BlockName != InOutBuffer.GetBlockName())
+				{
+					continue;
+				}
+				const BOOL32 bIsElementOverride = ((Override->ElementIndex != SHADER_PARAMETER_ELEMENT_ALL) ? TRUE : FALSE);
+				if (bIsElementOverride != bElementPass)
+				{
+					continue;
+				}
+				const EShaderReflectionField* Field = InReflection.FindField(Override->BlockName, Override->FieldName);
+				if (!Field)
+				{
+					continue;
+				}
+				if (!ApplyValueToBuffer(*Field, Override->Value, Override->ElementIndex, InOutBuffer))
+				{
+					return FALSE;
+				}
 			}
 		}
 		return TRUE;

@@ -165,7 +165,7 @@ const EShaderInstance* GetFallbackMeshShader(const EMesh* InMesh)
 		{
 			return FALSE;
 		}
-		const RIndexBufferResource* IndexRenderResource = MeshRenderResource->GetIndexRenderResource();
+		const RRHIIndexBuffer* IndexRenderResource = MeshRenderResource->GetIndexRenderResource();
 		if (!IndexRenderResource)
 		{
 			return FALSE;
@@ -234,16 +234,14 @@ const EShaderInstance* GetFallbackMeshShader(const EMesh* InMesh)
 			}
 			return FALSE;
 		}
-		const RIndexBufferResource*			IndexRenderResource	= MeshRenderResource->GetIndexRenderResource();
+		const RRHIIndexBuffer*			IndexRenderResource	= MeshRenderResource->GetIndexRenderResource();
 		if ((!IndexRenderResource) || (!IndexRenderResource->IsRenderResourceValid()))
 		{
 			ReportSkippedDraw(InOutData.PassName, EString(PE_TEXT("its mesh has no usable index buffer")));
 			return FALSE;
 		}
-		const ERHIIndexFormat IndexFormat = IndexRenderResource->UseShort
-			? ERHIIndexFormat::RHI_INDEX_FORMAT_UINT16
-			: ERHIIndexFormat::RHI_INDEX_FORMAT_UINT32;
-		IRRHIBuffer* IndexBuffer = const_cast<RIndexBufferResource*>(IndexRenderResource)->GetResolvedRHIBuffer();
+		const ERHIIndexFormat IndexFormat = IndexRenderResource->Format;
+		IRRHIBuffer* IndexBuffer = IndexRenderResource->Buffer;
 
 		// The binding a static mesh resolved does not change between draws. The record path
 		// only replays it, which is what keeps a shadow pass from walking the shader's input
@@ -282,7 +280,7 @@ const EShaderInstance* GetFallbackMeshShader(const EMesh* InMesh)
 			const BOOL32 IsSkinWeight = ((Layout.SemanticName >= RShaderSemanticType::SHADER_SEMANTIC_BLENDWEIGHT)
 				&& (Layout.SemanticName <= RShaderSemanticType::SHADER_SEMANTIC_BLENDWEIGHT15));
 
-			const RVertexBufferResource* VertexRenderResource = nullptr;
+			const RRHIVertexBuffer* VertexRenderResource = nullptr;
 			if (IsSkinIndex || IsSkinWeight)
 			{
 				VertexRenderResource = GetSkinVertexStream(IsSkinIndex);
@@ -291,7 +289,7 @@ const EShaderInstance* GetFallbackMeshShader(const EMesh* InMesh)
 			{
 				UINT32									ShaderSemanticSlot		= 0u;
 				const EVertexResourceType				VertexResource			= TranslateInputLayoutToVertexResource(Layout, ShaderSemanticSlot);
-				const TArray<RVertexBufferResource*>*	VertexRenderResources	= MeshRenderResource->GetVertexRenderResource(VertexResource);
+				const TArray<RRHIVertexBuffer*>*	VertexRenderResources	= MeshRenderResource->GetVertexRenderResource(VertexResource);
 				if ((VertexRenderResources) && (ShaderSemanticSlot < VertexRenderResources->Num<UINT32>()))
 				{
 					VertexRenderResource = (*VertexRenderResources)[ShaderSemanticSlot];
@@ -303,7 +301,7 @@ const EShaderInstance* GetFallbackMeshShader(const EMesh* InMesh)
 				// layout slot stays unbound and the shader was compiled for exactly that.
 				continue;
 			}
-			VertexBuffers[Layout.InputSlot] = const_cast<RVertexBufferResource*>(VertexRenderResource)->GetResolvedRHIBuffer();
+			VertexBuffers[Layout.InputSlot] = const_cast<RRHIVertexBuffer*>(VertexRenderResource)->Buffer;
 			VertexStrides[Layout.InputSlot] = VertexRenderResource->Stride;
 			VertexOffsets[Layout.InputSlot] = 0u;
 			bHasAnyStream = TRUE;
@@ -357,7 +355,7 @@ const EShaderInstance* GetFallbackMeshShader(const EMesh* InMesh)
 	{
 		return nullptr;
 	}
-	const RVertexBufferResource* RMeshSceneProxy::GetSkinVertexStream(const BOOL32 InIsIndexStream) const
+	const RRHIVertexBuffer* RMeshSceneProxy::GetSkinVertexStream(const BOOL32 InIsIndexStream) const
 	{
 		(void)InIsIndexStream;
 		return nullptr;

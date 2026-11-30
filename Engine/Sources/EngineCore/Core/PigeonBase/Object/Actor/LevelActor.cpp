@@ -21,6 +21,7 @@
 #include <PigeonBase/Object/Component/CameraAndLight/DirectionalLightComponent.h>
 #include <PigeonBase/Object/Component/CameraAndLight/PointLightComponent.h>
 #include <PigeonBase/Object/Component/CameraAndLight/SpotLightComponent.h>
+#include <PigeonBase/Object/Component/CameraAndLight/CaptureComponent.h>
 #include <PigeonBase/Object/Component/Primitive/SkyLightComponent.h>
 #include <PigeonBase/Object/Component/Primitive/StaticMeshComponent.h>
 #include <PigeonBase/Object/Component/Primitive/SkeletalMeshComponent.h>
@@ -155,7 +156,7 @@ namespace PigeonEngine
 		{
 			return FALSE;	// not imported yet: the component asks again on its next tick
 		}
-		const RTexture2DResource* TextureResource = (TextureAsset ? TextureAsset->GetRenderResource() : nullptr);
+		const RRHITexture2D* TextureResource = (TextureAsset ? TextureAsset->GetRenderResource() : nullptr);
 		if (!TextureResource)
 		{
 			// Imported, but the render thread has not built its gpu object yet: the creation runs as
@@ -167,7 +168,7 @@ namespace PigeonEngine
 		// reason.
 		EShaderParameterSet& Parameters = const_cast<EShaderParameterSet&>(InInstance->GetParameters());
 		return Parameters.SetTexture(EName(PE_TEXT(MATERIAL_DEMO_BLOCK)), EName(PE_TEXT(MATERIAL_DEMO_EMISSIVE_TEXTURE))
-			, TextureResource->GetResolvedRHITexture());
+			, TextureResource->Texture);
 	}
 
 	/*
@@ -637,11 +638,34 @@ namespace PigeonEngine
 		BuildDemoSponzaScene(*GetWorld());
 		// The water sample is independent of the Sponza build and waits on its own assets.
 		BuildDemoWaterScene(*GetWorld());
+
+		// One capture view for checking the component path. It stays a single persistent view with
+		// its own transform and targets; the detail panel's Capture button re-renders it in place.
+		{
+			PActor* CaptureActor = new PActor();
+			POBJ_DEBUGNAME_SET(CaptureActor, PE_TEXT("CaptureView"));
+			// Only a tickable child is reached by the parent's tick, and the component's render
+			// state update (which carries the capture request) runs from that tick.
+			CaptureActor->SetIsTickable(TRUE);
+			this->GetWorld()->AddActor(CaptureActor);
+			CaptureActor->SetActorLocation(Vector3(0.0f, 350.0f, -500.0f));
+			CaptureActor->SetActorRotation(MakeQuaternion(Euler(40.0f, 0.0f, 0.0f)));
+
+			PCaptureComponent* CaptureComp = new PCaptureComponent(512.f, 288.f);
+			CaptureComp->ApplyPreset(ECapturePresetType::CAPTURE_PRESET_SCENE_COLOR_DISPLAY);
+			CaptureActor->AddComponent(CaptureComp);
+		}
 	}
 
 	void PLevelActor::UserEndPlay()
 	{
-
+		// The demo builders keep their progress at file scope because a build spans frames, and
+		// that progress names assets and material instances of this level. The level owns the
+		// build - UserBeginPlay starts it - so it owns the teardown: when the level leaves the
+		// scene, the state goes with it and the next world starts both builds from their
+		// manifests instead of finding this session's "done" and adding nothing.
+		ResetDemoSponzaSceneBuild();
+		ResetDemoWaterSceneBuild();
 	}
 
 	void PLevelActor::UserTick(FLOAT deltaTime)

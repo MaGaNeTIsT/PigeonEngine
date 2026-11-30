@@ -1,6 +1,5 @@
 #include "MeshAsset.h"
 #include <Asset/AssetLoadManager.h>
-#include <RenderDevice/DeviceD3D11.h>
 #include <RHI/IRRHIDevice.h>
 #include <Main/MainManager.h>
 #include <SkeletonAsset/SkeletonAsset.h>
@@ -1113,22 +1112,33 @@ namespace PigeonEngine
 	EMeshRenderResource::EMeshRenderResource()
 	{
 	}
-	EMeshRenderResource::EMeshRenderResource(const EMeshRenderResource& Other)
+	EMeshRenderResource::EMeshRenderResource(EMeshRenderResource&& InOutOther) noexcept
 	{
-		CopyRenderResourcesInternal(&Other);
+		MoveRenderResourcesInternal(InOutOther);
+	}
+	EMeshRenderResource& EMeshRenderResource::operator=(EMeshRenderResource&& InOutOther) noexcept
+	{
+		if ((&InOutOther) != this)
+		{
+			ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
+			MoveRenderResourcesInternal(InOutOther);
+		}
+		return (*this);
 	}
 	EMeshRenderResource::~EMeshRenderResource()
 	{
-		ReleaseRenderResource();
+		// The registry releases through the device before it deletes, so this is normally empty;
+		// the device lookup covers a resource dropped from outside that path.
+		ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 	}
 	BOOL32 EMeshRenderResource::IsRenderResourceValid() const noexcept
 	{
 		if ((IndexRenderResource.IsRenderResourceValid()) && (VertexRenderResources.Num() > 0))
 		{
 			BOOL32 Result = TRUE;
-			for (TMap<UINT8, TArray<RVertexBufferResource*>>::TConstIterator It = VertexRenderResources.Begin(); It != VertexRenderResources.End(); It++)
+			for (TMap<UINT8, TArray<RRHIVertexBuffer*>>::TConstIterator It = VertexRenderResources.Begin(); It != VertexRenderResources.End(); It++)
 			{
-				const TArray<RVertexBufferResource*>& Buffers = It->second;
+				const TArray<RRHIVertexBuffer*>& Buffers = It->second;
 				if (const UINT32 BufferNum = Buffers.Num<UINT32>(); BufferNum > 0u)
 				{
 					for (UINT32 i = 0u; i < BufferNum; i++)
@@ -1144,36 +1154,33 @@ namespace PigeonEngine
 		}
 		return FALSE;
 	}
-	void EMeshRenderResource::ReleaseRenderResource() noexcept
+	void EMeshRenderResource::ReleaseGPU(IRRHIDevice* InDevice) noexcept
 	{
-		IndexRenderResource.ReleaseRenderResource();
+		IndexRenderResource.ReleaseGPU(InDevice);
 		if (VertexRenderResources.Num() > 0)
 		{
-			for (TMap<UINT8, TArray<RVertexBufferResource*>>::TIterator It = VertexRenderResources.Begin(); It != VertexRenderResources.End(); It++)
+			for (TVertexResourceType::TIterator It = VertexRenderResources.Begin(); It != VertexRenderResources.End(); It++)
 			{
-				TArray<RVertexBufferResource*>& Buffers = It->second;
-				if (const UINT32 BufferNum = Buffers.Num<UINT32>(); BufferNum > 0u)
+				TArray<RRHIVertexBuffer*>& Buffers = It->second;
+				for (UINT32 BufferIndex = 0u, BufferNum = Buffers.Num<UINT32>(); BufferIndex < BufferNum; BufferIndex++)
 				{
-					for (UINT32 i = 0u; i < BufferNum; i++)
+					if (Buffers[BufferIndex])
 					{
-						if (Buffers[i])
-						{
-							Buffers[i]->ReleaseRenderResource();
-							delete (Buffers[i]);
-							Buffers[i] = nullptr;
-						}
+						Buffers[BufferIndex]->ReleaseGPU(InDevice);
+						delete (Buffers[BufferIndex]);
+						Buffers[BufferIndex] = nullptr;
 					}
-					Buffers.Empty();
 				}
+				Buffers.Empty();
 			}
 			VertexRenderResources.Empty();
 		}
 	}
-	const RIndexBufferResource* EMeshRenderResource::GetIndexRenderResource() const
+	const RRHIIndexBuffer* EMeshRenderResource::GetIndexRenderResource() const
 	{
 		return (&IndexRenderResource);
 	}
-	const TArray<RVertexBufferResource*>* EMeshRenderResource::GetVertexRenderResource(const UINT8 InType) const
+	const TArray<RRHIVertexBuffer*>* EMeshRenderResource::GetVertexRenderResource(const UINT8 InType) const
 	{
 		return (VertexRenderResources.FindValueAsPtr(InType));
 	}
@@ -1181,18 +1188,18 @@ namespace PigeonEngine
 	{
 		if (const EIndexData* OutIndexData = nullptr; InMesh->GetIndexElement(OutIndexData))
 		{
+			IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 			if (IndexRenderResource.IsRenderResourceValid())
 			{
-				IndexRenderResource.ReleaseRenderResource();
+				IndexRenderResource.ReleaseGPU(RenderDevice);
 			}
-			IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 			UINT32 IndexType = static_cast<UINT32>(OutIndexData->PartType);
 			if ((IndexType & EVertexLayoutType::MESH_INDEX_FULL) != 0u)
 			{
-				IndexRenderResource.UseShort = FALSE;
+				IndexRenderResource.Format = ERHIIndexFormat::RHI_INDEX_FORMAT_UINT32;
 				IndexRenderResource.IndexCount = OutIndexData->ElementNum;
 				RRHISubresourceData SubData(reinterpret_cast<const UINT8*>(OutIndexData->Indices), 4u * OutIndexData->ElementNum, 0u, 0u);
-				if (!(IndexRenderResource.InitFromRHI(RenderDevice,
+				if (!(IndexRenderResource.Create(RenderDevice,
 					RBufferDesc((4u * OutIndexData->ElementNum), RBindFlagType::BIND_INDEX_BUFFER, 4u),
 					&SubData)))
 				{
@@ -1215,10 +1222,10 @@ namespace PigeonEngine
 					PE_CHECK((ENGINE_ASSET_ERROR), ("Mesh index type check failed, half index element num must lower than 65535u."), ((OutIndexData->Indices[i]) < 0xffffu));
 					TempIndices[i] = static_cast<UINT16>(OutIndexData->Indices[i]);
 				}
-				IndexRenderResource.UseShort = TRUE;
+				IndexRenderResource.Format = ERHIIndexFormat::RHI_INDEX_FORMAT_UINT16;
 				IndexRenderResource.IndexCount = OutIndexData->ElementNum;
 				RRHISubresourceData SubData(reinterpret_cast<const UINT8*>(TempIndices), 2u * OutIndexData->ElementNum, 0u, 0u);
-				if (!(IndexRenderResource.InitFromRHI(RenderDevice,
+				if (!(IndexRenderResource.Create(RenderDevice,
 					RBufferDesc((2u * OutIndexData->ElementNum), RBindFlagType::BIND_INDEX_BUFFER, 4u),
 					&SubData)))
 				{
@@ -1255,28 +1262,25 @@ namespace PigeonEngine
 #endif
 			return FALSE;
 		}
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (VertexRenderResources.Num() > 0)
 		{
-			for (TMap<UINT8, TArray<RVertexBufferResource*>>::TIterator It = VertexRenderResources.Begin(); It != VertexRenderResources.End(); It++)
+			for (TVertexResourceType::TIterator It = VertexRenderResources.Begin(); It != VertexRenderResources.End(); It++)
 			{
-				TArray<RVertexBufferResource*>& Buffers = It->second;
-				if (const UINT32 BufferNum = Buffers.Num<UINT32>(); BufferNum > 0u)
+				TArray<RRHIVertexBuffer*>& Buffers = It->second;
+				for (UINT32 BufferIndex = 0u, BufferNum = Buffers.Num<UINT32>(); BufferIndex < BufferNum; BufferIndex++)
 				{
-					for (UINT32 i = 0u; i < BufferNum; i++)
+					if (Buffers[BufferIndex])
 					{
-						if (Buffers[i])
-						{
-							Buffers[i]->ReleaseRenderResource();
-							delete (Buffers[i]);
-							Buffers[i] = nullptr;
-						}
+						Buffers[BufferIndex]->ReleaseGPU(RenderDevice);
+						delete (Buffers[BufferIndex]);
+						Buffers[BufferIndex] = nullptr;
 					}
-					Buffers.Empty();
 				}
+				Buffers.Empty();
 			}
 			VertexRenderResources.Empty();
 		}
-		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		BOOL32 FullyCreated = TRUE;
 
 		for (UINT8 VertexLayoutIndex = 0u, VertexLayoutNum = EVertexResourceType::VERTEX_RESOURCE_TYPE_COUNT; VertexLayoutIndex < VertexLayoutNum; VertexLayoutIndex++)
@@ -1284,20 +1288,20 @@ namespace PigeonEngine
 			EVertexLayoutType TempVertexLayout = TranslateVertexResourceTypeToVertexLayoutType(VertexLayoutIndex);
 			if (!(VertexRenderResources.ContainsKey(VertexLayoutIndex)))
 			{
-				VertexRenderResources.Add(VertexLayoutIndex, TArray<RVertexBufferResource*>());
+				VertexRenderResources.Add(VertexLayoutIndex, TArray<RRHIVertexBuffer*>());
 			}
-			TArray<RVertexBufferResource*>& TempVertexPartArray = VertexRenderResources[VertexLayoutIndex];
+			TArray<RRHIVertexBuffer*>& TempVertexPartArray = VertexRenderResources[VertexLayoutIndex];
 			for (UINT32 VertexPartIndex = 0u; VertexPartIndex < 4u; VertexPartIndex++)
 			{
 				TempVertexPartArray.Add(nullptr);
 				if (const EVertexData* TempVertexData = nullptr; InMesh->GetVertexElement(TempVertexLayout, VertexPartIndex, TempVertexData))
 				{
-					TempVertexPartArray[VertexPartIndex] = new RVertexBufferResource();
+					TempVertexPartArray[VertexPartIndex] = new RRHIVertexBuffer();
 					TempVertexPartArray[VertexPartIndex]->Stride = TempVertexData->Stride;
 
 					RRHISubresourceData SubData(reinterpret_cast<const UINT8*>(TempVertexData->Datas), TempVertexData->Stride * TempVertexData->ElementNum, 0u, 0u);
 
-					if (!(TempVertexPartArray[VertexPartIndex]->InitFromRHI(RenderDevice,
+					if (!(TempVertexPartArray[VertexPartIndex]->Create(RenderDevice,
 						RBufferDesc((TempVertexData->Stride * TempVertexData->ElementNum), RBindFlagType::BIND_VERTEX_BUFFER, 4u),
 						&SubData)))
 					{
@@ -1318,22 +1322,13 @@ namespace PigeonEngine
 		}
 		return FullyCreated;
 	}
-	void EMeshRenderResource::CopyRenderResourcesInternal(const EMeshRenderResource* Other)
+	void EMeshRenderResource::MoveRenderResourcesInternal(EMeshRenderResource& InOutOther) noexcept
 	{
-		if ((!Other) || (!(Other->IsRenderResourceValid())))
-		{
-			return;
-		}
-		IndexRenderResource = Other->IndexRenderResource;
-		if (Other->VertexRenderResources.Num() > 0)
-		{
-			for (TMap<UINT8, TArray<RVertexBufferResource*>>::TConstIterator It = Other->VertexRenderResources.Begin(); It != Other->VertexRenderResources.End(); It++)
-			{
-				const UINT8 Key = It->first;
-				const TArray<RVertexBufferResource*>& Buffers = It->second;
-				VertexRenderResources.Add(Key, Buffers);
-			}
-		}
+		// The handle is transferred, not shared: emptying the source leaves its destructor
+		// nothing to hand back. The vertex table moves as a whole and empties the source.
+		IndexRenderResource = InOutOther.IndexRenderResource;
+		InOutOther.IndexRenderResource.Buffer = nullptr;
+		VertexRenderResources = EMemory::Move(InOutOther.VertexRenderResources);
 	}
 
 	EStaticMeshRenderResource::EStaticMeshRenderResource()
@@ -1344,18 +1339,24 @@ namespace PigeonEngine
 		: StaticMesh(InMesh)
 	{
 	}
-	EStaticMeshRenderResource::EStaticMeshRenderResource(const EStaticMeshRenderResource& Other)
-		: EMeshRenderResource(Other), StaticMesh(Other.StaticMesh)
+	EStaticMeshRenderResource::EStaticMeshRenderResource(EStaticMeshRenderResource&& InOutOther) noexcept
+		: EMeshRenderResource(EMemory::Move(InOutOther)), StaticMesh(InOutOther.StaticMesh)
 	{
+		InOutOther.StaticMesh = nullptr;
 	}
 	EStaticMeshRenderResource::~EStaticMeshRenderResource()
 	{
-		ReleaseRenderResource();
+		ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 	}
-	EStaticMeshRenderResource& EStaticMeshRenderResource::operator=(const EStaticMeshRenderResource& Other)
+	EStaticMeshRenderResource& EStaticMeshRenderResource::operator=(EStaticMeshRenderResource&& InOutOther) noexcept
 	{
-		ReleaseRenderResource();
-		CopyRenderResourcesInternal(&Other);
+		if ((&InOutOther) != this)
+		{
+			ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
+			EMeshRenderResource::MoveRenderResourcesInternal(InOutOther);
+			StaticMesh = InOutOther.StaticMesh;
+			InOutOther.StaticMesh = nullptr;
+		}
 		return (*this);
 	}
 	BOOL32 EStaticMeshRenderResource::IsRenderResourceValid() const noexcept
@@ -1364,9 +1365,10 @@ namespace PigeonEngine
 	}
 	BOOL32 EStaticMeshRenderResource::InitRenderResource() noexcept
 	{
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (EMeshRenderResource::IsRenderResourceValid())
 		{
-			EMeshRenderResource::ReleaseRenderResource();
+			EMeshRenderResource::ReleaseGPU(RenderDevice);
 		}
 		if ((!!StaticMesh) && (StaticMesh->IsResourceValid()))
 		{
@@ -1382,10 +1384,10 @@ namespace PigeonEngine
 		}
 		return FALSE;
 	}
-	void EStaticMeshRenderResource::ReleaseRenderResource() noexcept
+	void EStaticMeshRenderResource::ReleaseGPU(IRRHIDevice* InDevice) noexcept
 	{
 		StaticMesh = nullptr;
-		EMeshRenderResource::ReleaseRenderResource();
+		EMeshRenderResource::ReleaseGPU(InDevice);
 	}
 
 	ESkinnedMeshRenderResource::ESkinnedMeshRenderResource()
@@ -1396,21 +1398,26 @@ namespace PigeonEngine
 		: SkinnedMesh(InMesh)
 	{
 	}
-	ESkinnedMeshRenderResource::ESkinnedMeshRenderResource(const ESkinnedMeshRenderResource& Other)
-		: EMeshRenderResource(Other), SkinnedMesh(Other.SkinnedMesh)
+	ESkinnedMeshRenderResource::ESkinnedMeshRenderResource(ESkinnedMeshRenderResource&& InOutOther) noexcept
+		: EMeshRenderResource(EMemory::Move(InOutOther)), SkinnedMesh(InOutOther.SkinnedMesh)
 	{
-		CopySkinRenderResourcesInternal(&Other);
+		SkinRenderResources = EMemory::Move(InOutOther.SkinRenderResources);
+		InOutOther.SkinnedMesh = nullptr;
 	}
 	ESkinnedMeshRenderResource::~ESkinnedMeshRenderResource()
 	{
-		ReleaseRenderResource();
+		ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 	}
-	ESkinnedMeshRenderResource& ESkinnedMeshRenderResource::operator=(const ESkinnedMeshRenderResource& Other)
+	ESkinnedMeshRenderResource& ESkinnedMeshRenderResource::operator=(ESkinnedMeshRenderResource&& InOutOther) noexcept
 	{
-		ReleaseRenderResource();
-		CopyRenderResourcesInternal(&Other);
-		SkinnedMesh		= Other.SkinnedMesh;
-		CopySkinRenderResourcesInternal(&Other);
+		if ((&InOutOther) != this)
+		{
+			ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
+			EMeshRenderResource::MoveRenderResourcesInternal(InOutOther);
+			SkinRenderResources = EMemory::Move(InOutOther.SkinRenderResources);
+			SkinnedMesh = InOutOther.SkinnedMesh;
+			InOutOther.SkinnedMesh = nullptr;
+		}
 		return (*this);
 	}
 	BOOL32 ESkinnedMeshRenderResource::IsRenderResourceValid() const noexcept
@@ -1428,9 +1435,10 @@ namespace PigeonEngine
 	}
 	BOOL32 ESkinnedMeshRenderResource::InitRenderResource() noexcept
 	{
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (EMeshRenderResource::IsRenderResourceValid())
 		{
-			EMeshRenderResource::ReleaseRenderResource();
+			EMeshRenderResource::ReleaseGPU(RenderDevice);
 		}
 		if ((!!SkinnedMesh) && (SkinnedMesh->IsResourceValid()))
 		{
@@ -1450,16 +1458,17 @@ namespace PigeonEngine
 		}
 		return FALSE;
 	}
-	void ESkinnedMeshRenderResource::ReleaseRenderResource() noexcept
+	void ESkinnedMeshRenderResource::ReleaseGPU(IRRHIDevice* InDevice) noexcept
 	{
-		SkinnedMesh	= nullptr;
-		for (INT32 i = 0, n = SkinRenderResources.Num(); i < n; i++)
+		SkinnedMesh = nullptr;
+		for (UINT32 SkinResourceIndex = 0u, SkinResourceNum = SkinRenderResources.Num<UINT32>(); SkinResourceIndex < SkinResourceNum; SkinResourceIndex++)
 		{
-			SkinRenderResources[i].ReleaseRenderResource();
+			SkinRenderResources[SkinResourceIndex].ReleaseGPU(InDevice);
 		}
-		EMeshRenderResource::ReleaseRenderResource();
+		SkinRenderResources.Empty();
+		EMeshRenderResource::ReleaseGPU(InDevice);
 	}
-	const TArray<RVertexBufferResource>& ESkinnedMeshRenderResource::GetSkinRenderResource() const
+	const TArray<RRHIVertexBuffer>& ESkinnedMeshRenderResource::GetSkinRenderResource() const
 	{
 		return SkinRenderResources;
 	}
@@ -1496,15 +1505,15 @@ namespace PigeonEngine
 #endif
 			return FALSE;
 		}
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (const UINT32 SkinRenderResourceNum = SkinRenderResources.Num<UINT32>(); SkinRenderResourceNum > 0u)
 		{
 			for (UINT32 SkinRenderResourceIndex = 0u; SkinRenderResourceIndex < SkinRenderResourceNum; SkinRenderResourceIndex++)
 			{
-				SkinRenderResources[SkinRenderResourceIndex].ReleaseRenderResource();
+				SkinRenderResources[SkinRenderResourceIndex].ReleaseGPU(RenderDevice);
 			}
 			SkinRenderResources.Empty();
 		}
-		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		BOOL32 FullyCreated = TRUE;
 		const ESkinnedMesh::ESkinPart& Skins = SkinnedMesh->GetSkinPart();
 		for (INT32 SkinIndex = 0u, SkinNum = Skins.Num(); SkinIndex < SkinNum; SkinIndex++)
@@ -1528,8 +1537,8 @@ namespace PigeonEngine
 				}
 				const UINT32 IndexStride = EffectBoneNum * sizeof(UINT16);	//We assum the number of bone can not greater than 65535u.
 				RRHISubresourceData SubData(reinterpret_cast<const UINT8*>(TempSkinIndexMem), IndexStride * SkinData.ElementNum, 0u, 0u);
-				RVertexBufferResource TempSkinIndexBufferResource;
-				if (!(TempSkinIndexBufferResource.InitFromRHI(RenderDevice,
+				RRHIVertexBuffer TempSkinIndexBufferResource;
+				if (!(TempSkinIndexBufferResource.Create(RenderDevice,
 					RBufferDesc(IndexStride * SkinData.ElementNum, RBindFlagType::BIND_VERTEX_BUFFER, 2u),
 					&SubData)))
 				{
@@ -1563,8 +1572,8 @@ namespace PigeonEngine
 				}
 				const UINT32 WeightStride = EffectBoneNum * sizeof(FLOAT);
 				RRHISubresourceData SubData(reinterpret_cast<const UINT8*>(TempSkinWeightMem), WeightStride * SkinData.ElementNum, 0u, 0u);
-				RVertexBufferResource TempSkinWeightBufferResource;
-				if (!(TempSkinWeightBufferResource.InitFromRHI(RenderDevice,
+				RRHIVertexBuffer TempSkinWeightBufferResource;
+				if (!(TempSkinWeightBufferResource.Create(RenderDevice,
 					RBufferDesc(WeightStride * SkinData.ElementNum, RBindFlagType::BIND_VERTEX_BUFFER, 4u),
 					&SubData)))
 				{
@@ -1584,20 +1593,6 @@ namespace PigeonEngine
 			}
 		}
 		return FullyCreated;
-	}
-	void ESkinnedMeshRenderResource::CopySkinRenderResourcesInternal(const ESkinnedMeshRenderResource* Other)
-	{
-		if ((!Other) || (!(Other->IsRenderResourceValid())))
-		{
-			return;
-		}
-		if (Other->SkinRenderResources.Num() > 0)
-		{
-			for (INT32 i = 0, n = Other->SkinRenderResources.Num(); i < n; i++)
-			{
-				SkinRenderResources.Add(Other->SkinRenderResources[i]);
-			}
-		}
 	}
 
 	EStaticMeshAsset::EStaticMeshAsset(const EString& InMeshPath, const EString& InMeshName
@@ -1650,7 +1645,7 @@ namespace PigeonEngine
 		Result = new EStaticMeshRenderResource(InResource);
 		if (!(Result->InitRenderResource()))
 		{
-			Result->ReleaseRenderResource();
+			Result->ReleaseGPU(EMainManager::GetManagerSingleton()->GetRenderDevice());
 			delete Result;
 			Result = nullptr;
 		}
@@ -1723,7 +1718,7 @@ namespace PigeonEngine
 		Result = new ESkinnedMeshRenderResource(nullptr, InResource);
 		if (!(Result->InitRenderResource()))
 		{
-			Result->ReleaseRenderResource();
+			Result->ReleaseGPU(EMainManager::GetManagerSingleton()->GetRenderDevice());
 			delete Result;
 			Result = nullptr;
 		}
