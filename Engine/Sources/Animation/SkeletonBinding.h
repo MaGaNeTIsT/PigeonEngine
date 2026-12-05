@@ -34,6 +34,17 @@ namespace PigeonEngine
 		void Unbind();
 
 		PE_NODISCARD BOOL32 IsValid() const;
+		/*
+		* Animation bone LOD: bones deeper than InDepth keep their skeleton bind transform and
+		* their curves are not sampled. 0 means every bone is active. The threshold is a bone
+		* hierarchy depth, not a count; the root is depth 0.
+		*/
+		void SetBoneLODDepth(INT32 InDepth);
+		PE_NODISCARD INT32 GetBoneLODDepth() const;
+		PE_NODISCARD BOOL32 IsBoneActive(INT32 InSkeletonBoneIndex) const;
+		// Empty means every bone is active (depth 0). The container builder treats an empty
+		// mask as the full skeleton, so this is also the LOD-disabled case.
+		PE_NODISCARD const TArray<BOOL32>& GetBoneActiveMask() const;
 		PE_NODISCARD const ESkeleton* GetSkeleton() const;
 		PE_NODISCARD const ESkeletonAnimation* GetAnimation() const;
 		PE_NODISCARD INT32 GetMissingBoneNum() const;
@@ -46,10 +57,19 @@ namespace PigeonEngine
 		PE_NODISCARD INT32 GetBoneIndex(INT32 InClipIndex, INT32 InCurveIndex) const;
 
 	private:
+		void RebuildBoneDepths();
+		void RebuildBoneLODMask();
+
+	private:
 		const ESkeleton*			Skeleton = nullptr;
 		const ESkeletonAnimation*	Animation = nullptr;
 		// One array per clip, parallel to ESkeletonAnimationClip::AnimationCurves.
 		TArray<TArray<INT32>>		ClipCurveBoneIndices;
+		// Hierarchy depth per skeleton bone, built once when the binding binds.
+		TArray<INT32>				BoneDepths;
+		// Parallel to the skeleton's bones; empty means every bone is active.
+		TArray<BOOL32>				BoneActive;
+		INT32						BoneLODDepth = 0;
 		INT32						MissingBoneNum = 0;
 	};
 

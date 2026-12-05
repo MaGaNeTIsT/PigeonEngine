@@ -2,7 +2,7 @@
 #include "DeviceD3D11.h"
 #include "PipelineStateD3D11.h"
 #include "D3D11Native.h"
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 #include <Development/GPUProfiler.h>
 
 namespace PigeonEngine

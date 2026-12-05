@@ -1,18 +1,96 @@
 #include "DirectionalLightComponent.h"
 #include <RenderProxy/LightSceneProxy.h>
 #include <PigeonBase/Object/World/World.h>
+#include <Reflection/Property.h>
 #include <Renderer/RenderInterface.h>
-
-#if ENGINE_EDITOR_ONLY
-#include <imgui.h>
-#endif
 
 namespace PigeonEngine
 {
 
+	static void SerializeCascadeShadowData(EArchive& InArchive, const CHAR* InName, ECascadeShadowData& InOutValue)
+	{
+		InArchive.BeginObject(InName);
+		InArchive.SerializeBool(PE_TEXT("UseShadow"), InOutValue.IsUseShadow);
+
+		UINT32 LayerCount = InOutValue.Layers.Num<UINT32>();
+		InArchive.BeginArray(PE_TEXT("Layers"), LayerCount);
+		if (!InArchive.IsSaving())
+		{
+			InOutValue.Layers.Empty();
+		}
+		for (UINT32 Index = 0u; Index < LayerCount; Index++)
+		{
+			const EString IndexKey = EString::FromInt(Index);
+			FLOAT Layer = InArchive.IsSaving() ? InOutValue.Layers[Index] : 0.f;
+			InArchive.SerializeFloat(*IndexKey, Layer);
+			if (!InArchive.IsSaving())
+			{
+				InOutValue.Layers.Add(Layer);
+			}
+		}
+		InArchive.EndArray();
+
+		UINT32 BorderCount = InOutValue.Borders.Num<UINT32>();
+		InArchive.BeginArray(PE_TEXT("Borders"), BorderCount);
+		if (!InArchive.IsSaving())
+		{
+			InOutValue.Borders.Empty();
+		}
+		for (UINT32 Index = 0u; Index < BorderCount; Index++)
+		{
+			const EString IndexKey = EString::FromInt(Index);
+			FLOAT Border = InArchive.IsSaving() ? InOutValue.Borders[Index] : 0.f;
+			InArchive.SerializeFloat(*IndexKey, Border);
+			if (!InArchive.IsSaving())
+			{
+				InOutValue.Borders.Add(Border);
+			}
+		}
+		InArchive.EndArray();
+
+		InArchive.EndObject();
+	}
+
+	static void RegisterCascadeShadowStruct()
+	{
+		const size_t StructHash = GetClassHashCode<ECascadeShadowData>();
+		const EString StructName(PE_TEXT("ECascadeShadowData"));
+		const UINT32 EditFlags = static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE);
+		AddStructBoolProperty(StructHash, StructName, PE_TEXT("IsUseShadow"), &ECascadeShadowData::IsUseShadow, EditFlags);
+		AddStructProperty(StructHash, StructName, PE_TEXT("Layers"), &ECascadeShadowData::Layers, EditFlags);
+		AddStructProperty(StructHash, StructName, PE_TEXT("Borders"), &ECascadeShadowData::Borders, EditFlags);
+	}
+
+	static void RegisterClassProperties()
+	{
+		const size_t ClassHash = GetClassHashCode<PDirectionalLightComponent>();
+		RegisterCascadeShadowStruct();
+		AddClassPropertyAccessors<PDirectionalLightComponent, FLOAT>(ClassHash, PE_TEXT("IlluminanceLux"),
+			[](const PDirectionalLightComponent* Component) -> FLOAT { return Component->GetIlluminanceLux(); },
+			[](PDirectionalLightComponent* Component, const FLOAT& Value) -> void { Component->SetIlluminanceLux(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PDirectionalLightComponent, FLOAT>(ClassHash, PE_TEXT("SourceAngleDegrees"),
+			[](const PDirectionalLightComponent* Component) -> FLOAT { return Component->GetSourceAngleDegrees(); },
+			[](PDirectionalLightComponent* Component, const FLOAT& Value) -> void { Component->SetSourceAngleDegrees(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyStructCustom<PDirectionalLightComponent, ECascadeShadowData>(ClassHash, PE_TEXT("CascadeShadowData"),
+			[](const PDirectionalLightComponent* Component) -> ECascadeShadowData
+			{
+				const ECascadeShadowData* Data = Component->GetCascadeShadowData();
+				return Data ? *Data : ECascadeShadowData();
+			},
+			[](PDirectionalLightComponent* Component, const ECascadeShadowData& Value) -> void
+			{
+				Component->SetCascadeShadowData(Value);
+			},
+			SerializeCascadeShadowData,
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+	}
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<PDirectionalLightComponent, PLightComponent>();
+		RegisterClassProperties();
 	}
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
@@ -72,6 +150,31 @@ namespace PigeonEngine
 		LightData.SourceAngleDegrees = EMath::Max(0.f, InSourceAngleDegrees);
 		MarkAsDirty(PLightUpdateState::LIGHT_UPDATE_STATE_DATA);
 	}
+	void PDirectionalLightComponent::SetCascadeShadowData(const ECascadeShadowData& InData)
+	{
+		if (!CascadeShadowData)
+		{
+			CascadeShadowData = new ECascadeShadowData();
+		}
+		// A cascade ladder has one fewer overlap border than slices. The editor can add a
+		// layer or remove a border independently, so repair the pairing here before the
+		// render side indexes Borders for every slice boundary.
+		ECascadeShadowData Normalized = InData;
+		if (Normalized.IsUseShadow)
+		{
+			const UINT32 ExpectedBorderNum = (Normalized.Layers.Num<UINT32>() > 0u) ? (Normalized.Layers.Num<UINT32>() - 1u) : 0u;
+			while (Normalized.Borders.Num<UINT32>() > ExpectedBorderNum)
+			{
+				Normalized.Borders.RemoveAt(Normalized.Borders.Num<UINT32>() - 1u);
+			}
+			while (Normalized.Borders.Num<UINT32>() < ExpectedBorderNum)
+			{
+				Normalized.Borders.Add(0.0f);
+			}
+		}
+		*CascadeShadowData = Normalized;
+		MarkAsDirty(PLightUpdateState::LIGHT_UPDATE_STATE_CASCADE);
+	}
 
 	// Render proxy functions START
 	RDirectionalLightSceneProxy* PDirectionalLightComponent::CreateSceneProxy()
@@ -82,43 +185,37 @@ namespace PigeonEngine
 	}
 	void PDirectionalLightComponent::AddToRenderScene()
 	{
-		this->GetWorld()->GetRenderScene()->AddDirectionalLight(this);
+		if (PWorld* World = this->GetWorld())
+		{
+			if (RSceneInterface* RenderScene = World->GetRenderScene())
+			{
+				RenderScene->AddDirectionalLight(this);
+			}
+		}
 	}
 	void PDirectionalLightComponent::RemoveFromRenderScene()
 	{
-		this->GetWorld()->GetRenderScene()->RemoveDirectionalLight(this);
+		// The guards mirror PLightComponent::DestroyRenderState's call site: a light that
+		// never joined a world is destroyed through the same path as one that did, and the
+		// unguarded dereference was the teardown crash for the first case.
+		if (PWorld* World = this->GetWorld())
+		{
+			if (RSceneInterface* RenderScene = World->GetRenderScene())
+			{
+				RenderScene->RemoveDirectionalLight(this);
+			}
+		}
 	}
 	void PDirectionalLightComponent::UpdateInRenderScene()
 	{
-		this->GetWorld()->GetRenderScene()->UpdateDirectionalLight(this);
-	}
-	// Render proxy functions END
-
-#if ENGINE_EDITOR_ONLY
-	void PDirectionalLightComponent::GenerateComponentDetail()
-	{
-		PLightComponent::GenerateComponentDetail();
-
-		if (ImGui::TreeNodeEx("Directional Light"))
+		if (PWorld* World = this->GetWorld())
 		{
-			// Perpendicular illuminance in lux. Daylight values: 100000 in direct sun, 10000 under
-			// overcast, 0.25 in full moonlight.
-			FLOAT TempIlluminance = GetIlluminanceLux();
-			if (ImGui::DragFloat("Illuminance", &TempIlluminance, 100.f, 0.f, 200000.f, "%.0f lux"))
+			if (RSceneInterface* RenderScene = World->GetRenderScene())
 			{
-				SetIlluminanceLux(TempIlluminance);
+				RenderScene->UpdateDirectionalLight(this);
 			}
-
-			// The angular diameter of the disc the light stands for - the sun's 0.53 degrees - which
-			// is the input both to the specular lobe's width and to a soft shadow's penumbra.
-			FLOAT TempSourceAngle = GetSourceAngleDegrees();
-			if (ImGui::DragFloat("Source angle", &TempSourceAngle, 0.01f, 0.f, 5.f, "%.2f deg"))
-			{
-				SetSourceAngleDegrees(TempSourceAngle);
-			}
-			ImGui::TreePop();
 		}
 	}
-#endif
+	// Render proxy functions END
 
 };

@@ -4,17 +4,47 @@
 #include <TextureAsset/TextureAsset.h>
 #include <PigeonBase/Object/World/World.h>
 #include <Renderer/RenderInterface.h>
-
-#if ENGINE_EDITOR_ONLY
-#include <imgui.h>
-#endif
+#include <Reflection/Property.h>
 
 namespace PigeonEngine
 {
 
+	static void RegisterClassProperties()
+	{
+		const size_t ClassHash = GetClassHashCode<PSkyLightComponent>();
+		AddClassAssetPropertyAccessors<PSkyLightComponent>(ClassHash, PE_TEXT("CubeMapAsset"),
+			[](const PSkyLightComponent* Component) -> EString { return Component->GetCubeMapAssetName(); },
+			[](PSkyLightComponent* Component, const EString& Value) -> void
+			{
+				if (Value.Length() > 0u)
+				{
+					Component->RequestCubeMapAsset(Value, nullptr);
+				}
+				else
+				{
+					Component->ClearCubeMapAsset();
+				}
+			},
+			EPropertyAssetType::CUBE_MAP,
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PSkyLightComponent, Color3>(ClassHash, PE_TEXT("LightAdjust"),
+			[](const PSkyLightComponent* Component) -> Color3 { return Component->GetLightAdjust(); },
+			[](PSkyLightComponent* Component, const Color3& Value) -> void { Component->SetLightAdjust(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PSkyLightComponent, FLOAT>(ClassHash, PE_TEXT("Intensity"),
+			[](const PSkyLightComponent* Component) -> FLOAT { return Component->GetIntensity(); },
+			[](PSkyLightComponent* Component, const FLOAT& Value) -> void { Component->SetIntensity(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PSkyLightComponent, UINT32>(ClassHash, PE_TEXT("PrefilterResolutionExponent"),
+			[](const PSkyLightComponent* Component) -> UINT32 { return Component->GetPrefilterResolutionExponent(); },
+			[](PSkyLightComponent* Component, const UINT32& Value) -> void { Component->SetPrefilterResolutionExponent(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+	}
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<PSkyLightComponent, PSceneComponent>();
+		RegisterClassProperties();
 	}
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
@@ -33,6 +63,14 @@ namespace PigeonEngine
 	const ETextureCubeAsset* PSkyLightComponent::GetCubeMapAsset() const
 	{
 		return CubeMapAsset;
+	}
+	const EString& PSkyLightComponent::GetCubeMapAssetName() const
+	{
+		if (CubeMapAsset)
+		{
+			return CubeMapAsset->GetAssetName();
+		}
+		return RequestedCubeMapAssetName;
 	}
 	const Color3& PSkyLightComponent::GetLightAdjust() const
 	{
@@ -72,6 +110,7 @@ namespace PigeonEngine
 	}
 	void PSkyLightComponent::RequestCubeMapAsset(const EString& InAssetName, const FAssetImportCubeSource* InImportSource)
 	{
+		RequestedCubeMapAssetName = InAssetName;
 		// Copied by value: the binding outlives this call.
 		FAssetImportCubeSource ImportSource;
 		if (InImportSource)
@@ -96,6 +135,11 @@ namespace PigeonEngine
 		{
 			AddDeferredApply(static_cast<TFunction<BOOL32()>&&>(Step));
 		}
+	}
+	void PSkyLightComponent::ClearCubeMapAsset()
+	{
+		RequestedCubeMapAssetName = EString();
+		SetCubeMapAsset(nullptr);
 	}
 	void PSkyLightComponent::SetLightAdjust(const Color3& InColor)
 	{
@@ -135,19 +179,40 @@ namespace PigeonEngine
 		PSceneComponent::CreateRenderState();
 		if (ShouldRender())
 		{
-			this->GetWorld()->GetRenderScene()->AddSkyLight(this);
+			if (PWorld* World = this->GetWorld())
+			{
+				if (RSceneInterface* RenderScene = World->GetRenderScene())
+				{
+					RenderScene->AddSkyLight(this);
+				}
+			}
 		}
 	}
 	void PSkyLightComponent::DestroyRenderState()
 	{
-		this->GetWorld()->GetRenderScene()->RemoveSkyLight(this);
+		// A component that never joined a world - or whose world already released its
+		// render scene - has nothing registered; the guard turns that teardown into a
+		// no-op instead of a null dereference.
+		if (PWorld* World = this->GetWorld())
+		{
+			if (RSceneInterface* RenderScene = World->GetRenderScene())
+			{
+				RenderScene->RemoveSkyLight(this);
+			}
+		}
 		PSceneComponent::DestroyRenderState();
 	}
 	void PSkyLightComponent::SendUpdateRenderState()
 	{
 		if (ShouldRender() && IsRenderStateDirty())
 		{
-			this->GetWorld()->GetRenderScene()->UpdateSkyLight(this);
+			if (PWorld* World = this->GetWorld())
+			{
+				if (RSceneInterface* RenderScene = World->GetRenderScene())
+				{
+					RenderScene->UpdateSkyLight(this);
+				}
+			}
 		}
 		PSceneComponent::SendUpdateRenderState();
 	}
@@ -178,64 +243,5 @@ namespace PigeonEngine
 		PSceneComponent::CleanMarkRenderStateDirty();
 	}
 	// Render proxy functions END
-
-#if ENGINE_EDITOR_ONLY
-	void PSkyLightComponent::GenerateComponentDetail()
-	{
-		PSceneComponent::GenerateComponentDetail();
-
-		if (ImGui::TreeNodeEx("Sky Light"))
-		{
-			// Linear tint and the environment's mean luminance. Both are applied where the
-			// environment is consumed - the sky pass, the indirect diffuse and the prefiltered
-			// specular - and neither is baked into the coefficients or the prefiltered chain, so
-			// a drag here costs a constant buffer and no dispatch.
-			const Color3& Tint = GetLightAdjust();
-			FLOAT TempTint[3] = { Tint.r, Tint.g, Tint.b };
-			if (ImGui::ColorEdit3("Tint", TempTint))
-			{
-				SetLightAdjust(Color3(TempTint[0], TempTint[1], TempTint[2]));
-			}
-
-			// A true mean: the render side divides the cube by its own mean linear luminance
-			// before applying this value, so 5000 here is 5000 cd/m2 of environment regardless
-			// of how the cube's texels happen to be scaled.
-			FLOAT TempIntensity = GetIntensity();
-			if (ImGui::DragFloat("Mean luminance", &TempIntensity, 10.f, 0.f, 20000.f, "%.1f cd/m2"))
-			{
-				SetIntensity(TempIntensity);
-			}
-
-			// The reference the normalisation uses. It is divided out, not multiplied in: a
-			// different cube with a different mean produces the same mean luminance.
-			if (CubeMeanLinearLuminance > 0.f)
-			{
-				ImGui::Text("Cube mean linear luminance: %.4f (divided out)", CubeMeanLinearLuminance);
-			}
-			else
-			{
-				ImGui::TextUnformatted("Cube mean linear luminance: unavailable (no cube or unsupported format).");
-			}
-
-			// The prefiltered chain's base resolution. Exposed as an exponent because the mip
-			// chain has to be a power of two; the resolution is shown next to it.
-			INT32 TempExponent = static_cast<INT32>(GetPrefilterResolutionExponent());
-			if (ImGui::DragInt("Prefilter resolution exponent", &TempExponent, 1, 4, 10, "2^%d"))
-			{
-				SetPrefilterResolutionExponent(static_cast<UINT32>(TempExponent));
-			}
-			const UINT32 PrefilterExponent = GetPrefilterResolutionExponent();
-			ImGui::Text("Prefiltered cube: %u x %u, %u mips", (1u << PrefilterExponent), (1u << PrefilterExponent), (PrefilterExponent + 1u));
-
-			if (ImGui::Button("Reset"))
-			{
-				SetLightAdjust(Color3::White());
-				SetIntensity(EEngineSettings::ENGINE_SKY_LUMINANCE);
-				SetPrefilterResolutionExponent(EEngineSettings::ENGINE_SKY_PREFILTER_RESOLUTION_EXPONENT);
-			}
-			ImGui::TreePop();
-		}
-	}
-#endif
 
 };

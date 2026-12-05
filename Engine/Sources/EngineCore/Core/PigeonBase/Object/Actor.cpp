@@ -1,18 +1,36 @@
 #include <PigeonBase/Object/Actor.h>
 
 #include "Component/SceneComponent.h"
+#include "Component/ActorComponent.h"
+#include "Component/Character/CharacterInputComponent.h"
+#include "Component/Character/MovementComponent.h"
 #include "World/World.h"
+#include <Development/EditorLogManager.h>
+#include <Reflection/Property.h>
 
-#if ENGINE_EDITOR_ONLY
-#include <imgui.h>
-#endif
 
 namespace PigeonEngine
 {
 
+#if ENGINE_EDITOR_ONLY
+	static void RegisterClassProperties()
+	{
+		// EDITOR_ONLY keeps the property out of SerializeObject: the level format already
+		// writes the actor Name as its own top-level field, so this row is a view onto the
+		// same value for the Details panel, not a second serialized copy.
+		AddClassPropertyAccessors<PActor, EString>(GetClassHashCode<PActor>(), PE_TEXT("Name"),
+			[](const PActor* InActor) -> EString { return POBJ_DEBUGNAME_GET(InActor); },
+			[](PActor* InActor, const EString& InName) -> void { POBJ_DEBUGNAME_SET(InActor, InName); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE) | static_cast<UINT32>(EPropertyFlagsType::EDITOR_ONLY));
+	}
+#endif
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<PActor, PObject>();
+#if ENGINE_EDITOR_ONLY
+		RegisterClassProperties();
+#endif
 	}
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
@@ -37,6 +55,25 @@ namespace PigeonEngine
 
 	PE_REGISTER_CLASS_FACTORY(&RegisterClassFactories);
 
+	// Root debug names carry exactly one "(Root)" suffix. The suffix is editor metadata and
+	// is written to level files, so installing a serialized root must normalize the name
+	// instead of appending to a suffix that is already present.
+	static EString StripRootDebugSuffix(const EString& InName)
+	{
+		const EString Suffix(PE_TEXT("(Root)"));
+		EString Result = InName;
+		while ((Result.Length() >= Suffix.Length()) && (Result.Right(Suffix.Length()) == Suffix))
+		{
+			Result = Result.Left(Result.Length() - Suffix.Length());
+		}
+		return Result;
+	}
+
+	static EString EnsureRootDebugName(const EString& InName)
+	{
+		return StripRootDebugSuffix(InName) + EString(PE_TEXT("(Root)"));
+	}
+
 	PActor::PActor()
 	{
 		if(!RootComponent)
@@ -47,6 +84,10 @@ namespace PigeonEngine
 
 	PActor::~PActor()
 	{
+		// Destroy() empties the component list before the memory goes away; a raw delete
+		// bypasses that and leaks every component. Catch it here rather than leaking
+		// silently.
+		PE_CHECK(ENGINE_ACTOR_ERROR, "PActor was deleted without Destroy()", (RootComponent == nullptr) && (Components.Num() == 0));
 	}
 
 	void PActor::Init()
@@ -69,82 +110,118 @@ namespace PigeonEngine
 
 	void PActor::Tick(FLOAT deltaTime)
 	{
-		this->RootComponent->TickRender();
-		if (!IsTickable())// if actor is not tickable will skip tick and fixed tick of components and child actors.
+		// The scheduler owns component and child-actor entries. This entry is only the
+		// actor's own user logic, and the actor flag gates it without affecting components.
+		if (IsTickable())
 		{
-			return;
+			UserTick(deltaTime);
 		}
-		for (PActorComponent* Component : Components)
-		{
-			if (Component && Component->IsTickable())
-			{
-				Component->Tick(deltaTime);
-			}
-		}
-		// By index rather than by reference: a tick may spawn actors - a scene builder does exactly
-		// that - and appending to ChildrenActors reallocates the array, so a range over it would keep
-		// a reference into the buffer the reallocation freed. An index into the live array cannot
-		// dangle, and re-reading the count lets an actor spawned during this tick be ticked by it.
-		for (UINT32 ChildIndex = 0u, NumChildren = ChildrenActors.Num<UINT32>(); ChildIndex < NumChildren; ChildIndex++)
-		{
-			PActor* Child = ChildrenActors[ChildIndex];
-			if (Child && Child->IsTickable())
-			{
-				Child->Tick(deltaTime);
-			}
-		}
-		UserTick(deltaTime);
 	}
 
-	void PActor::FixedTick(FLOAT deltaTime)
+	void PActor::SetIsTickable(const BOOL32& bTickable)
 	{
-		if (!IsTickable())// if actor is not tickable will skip tick and fixed tick of components and child actors.
+		PObject::SetIsTickable(bTickable);
+		if (bTickable)
+		{
+			RegisterSelfTickDomains();
+		}
+		else
+		{
+			UnregisterSelfTickDomains();
+		}
+	}
+
+	void PActor::SetTickPriority(const INT32& InPriority)
+	{
+		PObject::SetTickPriority(InPriority);
+		PWorld* World = GetWorld();
+		if (!World)
 		{
 			return;
 		}
-		for (PActorComponent* Component : Components)
+		FWorldTickScheduler& Scheduler = World->GetTickScheduler();
+		Scheduler.SetPriority(VariableTickHandle, InPriority);
+#if ENGINE_EDITOR_ONLY
+		Scheduler.SetPriority(EditorTickHandle, InPriority);
+#endif
+	}
+
+	void PActor::RegisterSelfTickDomains()
+	{
+		PWorld* World = GetWorld();
+		if ((!World) || (!IsTickable()))
 		{
-			if (Component && Component->IsTickable())
-			{
-				Component->FixedTick(deltaTime);
-			}
+			return;
 		}
-		// Same reason as Tick: a fixed tick may spawn actors too, so the list is walked by index.
+		FWorldTickScheduler& Scheduler = World->GetTickScheduler();
+		if (!VariableTickHandle.IsValid())
+		{
+			VariableTickHandle = Scheduler.RegisterActor(*this, ETickDomain::VARIABLE, GetTickPriority());
+		}
+#if ENGINE_EDITOR_ONLY
+		if (!EditorTickHandle.IsValid())
+		{
+			EditorTickHandle = Scheduler.RegisterActor(*this, ETickDomain::EDITOR, GetTickPriority());
+		}
+#endif
+	}
+
+	void PActor::UnregisterSelfTickDomains()
+	{
+		PWorld* World = GetWorld();
+		if (!World)
+		{
+			return;
+		}
+		FWorldTickScheduler& Scheduler = World->GetTickScheduler();
+		Scheduler.Unregister(VariableTickHandle);
+#if ENGINE_EDITOR_ONLY
+		Scheduler.Unregister(EditorTickHandle);
+#endif
+	}
+
+	void PActor::TickRenderTree()
+	{
+		if (!bRenderTreeDirty)
+		{
+			return;
+		}
+		// Clear before walking: a deferred apply or a render-state send during this pass may
+		// dirty the actor again, and that work must be visible on the next frame.
+		bRenderTreeDirty = FALSE;
+		if (RootComponent)
+		{
+			RootComponent->TickRender();
+		}
 		for (UINT32 ChildIndex = 0u, NumChildren = ChildrenActors.Num<UINT32>(); ChildIndex < NumChildren; ChildIndex++)
 		{
 			PActor* Child = ChildrenActors[ChildIndex];
-			if (Child && Child->IsTickable())
+			if (Child)
 			{
-				Child->FixedTick(deltaTime);
+				Child->TickRenderTree();
 			}
+		}
+	}
+
+	void PActor::MarkRenderTreeDirty()
+	{
+		if (bRenderTreeDirty)
+		{
+			return;
+		}
+		bRenderTreeDirty = TRUE;
+		if (AttachedParentActor)
+		{
+			AttachedParentActor->MarkRenderTreeDirty();
 		}
 	}
 
 #if ENGINE_EDITOR_ONLY
 	void PActor::EditorTick(FLOAT deltaTime)
 	{
-		this->RootComponent->TickRender();
-		if(!IsTickable())
-		{
-			return;
-		}
-		for (PActorComponent* Component : Components)
-		{
-			if (Component && Component->IsTickable())
-			{
-				Component->EditorTick(deltaTime);
-			}
-		}
-		// Same reason as Tick: the editor tick is the one a scene builder runs inside, so this is
-		// exactly the loop that can be reallocated under itself.
-		for (UINT32 ChildIndex = 0u, NumChildren = ChildrenActors.Num<UINT32>(); ChildIndex < NumChildren; ChildIndex++)
-		{
-			PActor* Child = ChildrenActors[ChildIndex];
-			if (Child && Child->IsTickable())
-			{
-				Child->EditorTick(deltaTime);
-			}
-		}
+		// Actor self editor logic only. Component and child-actor editor entries are
+		// scheduled independently; subclasses keep their existing overrides.
+		(void)deltaTime;
 	}
 #endif
 
@@ -156,7 +233,7 @@ namespace PigeonEngine
 	void PActor::DetachFromParentActor()
 	{
 		PE_CHECK(ENGINE_ACTOR_ERROR, "This actor belong to no world", this->GetWorld() != nullptr);
-		ETransform WolrdTrans = this->GetActorWorldTransform();
+		const ETransform WorldTrans = this->GetActorWorldTransform();
 		if(this->AttachedParentActor)
 		{
 			this->AttachedParentActor->ChildrenActors.Remove(this);
@@ -164,9 +241,11 @@ namespace PigeonEngine
 		}
 		this->RootComponent->DetachFromParentComponent();
 		this->GetWorld()->AddActor(this);
-		this->SetActorLocation(WolrdTrans.GetLocation_Local());
-		this->SetActorRotation(WolrdTrans.GetRotation_Local());
-		this->SetActorScale(WolrdTrans.GetScaling_Local());
+		// Re-home under the world root and keep the world transform: the root actor's
+		// transform is part of the parent chain now, so the local one has to be recomputed
+		// against it (setting the world values as local ones was only correct when the
+		// root actor happened to be at identity).
+		this->RootComponent->SetComponentWorldTransform(WorldTrans);
 	}
 
 	void PActor::AttachToActor(PActor* Parent, const ETransform& RelativeTransform)
@@ -174,26 +253,60 @@ namespace PigeonEngine
 		PActor::AttachActorToActor(this, Parent, RelativeTransform);
 	}
 
+	void PActor::AttachToActor(PActor* Parent, EAttachmentRuleType InRule, const ETransform& RelativeTransform)
+	{
+		PActor::AttachActorToActor(this, Parent, InRule, RelativeTransform);
+	}
+
 	void PActor::AttachActorTo(PActor* Child, const ETransform& RelativeTransform)
 	{
 		PActor::AttachActorToActor(Child, this, RelativeTransform);
 	}
 
+	void PActor::AttachActorTo(PActor* Child, EAttachmentRuleType InRule, const ETransform& RelativeTransform)
+	{
+		PActor::AttachActorToActor(Child, this, InRule, RelativeTransform);
+	}
+
 	void PActor::AttachActorToActor(PActor* Child, PActor* Parent, const ETransform& RelativeTransform)
+	{
+		// Historic overload: keep whatever transform the child already has.
+		PActor::AttachActorToActor(Child, Parent, EAttachmentRuleType::KEEP_CURRENT, RelativeTransform);
+	}
+
+	void PActor::AttachActorToActor(PActor* Child, PActor* Parent, EAttachmentRuleType InRule, const ETransform& RelativeTransform)
 	{
 		PE_CHECK(ENGINE_ACTOR_ERROR, "You are attaching an actor to itself", Child != Parent);
 		PE_CHECK(ENGINE_ACTOR_ERROR, "Something is nullptr when attaching actor to actor", Child && Parent && Child->GetRootComponent() && Parent->GetRootComponent());
+
+		// Cycle check on the actor chain: the tick and transform walks recurse actor
+		// parents, so attaching an ancestor below its own descendant is an infinite
+		// loop, not a misplacement. Refused with a warning - not a check - because it is
+		// recoverable (the engine keeps the current hierarchy) and the framework sanity
+		// check exercises this exact path.
+		for (const PActor* Ancestor = Parent; Ancestor; Ancestor = Ancestor->GetAttachedParentActor())
+		{
+			if (Ancestor == Child)
+			{
+				PE_LOG_WARN(EString(PE_TEXT("AttachActorToActor: refused, the new parent is a descendant of the child.")));
+				return;
+			}
+		}
 
 		if(Child->AttachedParentActor)
 		{
 			Child->AttachedParentActor->ChildrenActors.Remove(Child);
 		}
-		PSceneComponent::AttachComponentToComponent(Child->GetRootComponent(), Parent->GetRootComponent(), RelativeTransform);
+		PSceneComponent::AttachComponentToComponent(Child->GetRootComponent(), Parent->GetRootComponent(), InRule, RelativeTransform);
 		if(!Parent->ChildrenActors.Contains(Child))
 		{
 			Parent->ChildrenActors.Add(Child);
 		}
 		Child->AttachedParentActor = Parent;
+		// The actor and its whole subtree just changed scene transform; make sure the parent
+		// walk reaches it even if the child's flag was already set before the attach.
+		Child->MarkRenderTreeDirty();
+		Parent->MarkRenderTreeDirty();
 	}
 
 	TArray<PActor*> PActor::GetAllActorsAttached(BOOL8 bRecursive) const
@@ -260,6 +373,70 @@ namespace PigeonEngine
 		}
 	}
 
+	BOOL32 PActor::ShouldSerializeToLevel() const
+	{
+		if (bIsTransientForLevel != FALSE)
+		{
+			return FALSE;
+		}
+		// Only classes with an on-disk identity can be created again on load. Concrete actors
+		// are registered in SerializableClassRegistry; editor-only helpers are not.
+		const CHAR* StableName = GetClassStableName(GetClassHashCode(this));
+		return ((StableName) && (StableName[0] != '\0')) ? TRUE : FALSE;
+	}
+
+	void PActor::SetIsTransientForLevel(const BOOL32& InIsTransient)
+	{
+		bIsTransientForLevel = InIsTransient;
+	}
+
+	BOOL32 PActor::IsTransientForLevel() const
+	{
+		return bIsTransientForLevel;
+	}
+
+	void PActor::PrepareForDeserialize()
+	{
+		// The class factory constructs a playable default actor, including its root and any
+		// components a subclass constructor creates. A level file owns the actor's complete
+		// component set, so the loader clears all construction-created components before
+		// installing the serialized ones. Subclasses that cache other constructor state
+		// override this and reset those caches around the base call.
+		ClearComponents();
+	}
+
+	void PActor::PostDeserialize()
+	{
+		// The base actor has no runtime state to rebuild after its components are installed.
+	}
+
+	void PActor::ReplaceRootComponentForLoad(PSceneComponent* NewRoot)
+	{
+		PE_CHECK(ENGINE_ACTOR_ERROR, "Replacing root component with a nullptr", NewRoot != nullptr);
+		PE_CHECK(ENGINE_ACTOR_ERROR, "Replacing a root component requires PrepareForDeserialize first", RootComponent == nullptr);
+		if ((!NewRoot) || (RootComponent != nullptr))
+		{
+			return;
+		}
+		// The loader calls PrepareForDeserialize before installing a serialized root. This
+		// method only adopts the file's root; it never interprets a pre-existing root as a
+		// construction default.
+		NewRoot->SetOwnerActor(this);
+		if (!Components.Contains(NewRoot))
+		{
+			Components.Add(NewRoot);
+		}
+		this->RootComponent = NewRoot;
+		this->RootComponent->SetOwnerActor(this);
+		POBJ_DEBUGNAME_SET(this->RootComponent, EnsureRootDebugName(POBJ_DEBUGNAME_GET(this->RootComponent)));
+		MarkRenderTreeDirty();
+	}
+
+	TArray<PActorComponent*> PActor::GetAllComponents() const
+	{
+		return Components;
+	}
+
 	void PActor::SetRootComponent(PSceneComponent* NewRoot)
 	{
 		PE_CHECK(ENGINE_ACTOR_ERROR, "You are setting root component with a nullptr", NewRoot != nullptr);
@@ -273,20 +450,20 @@ namespace PigeonEngine
 		if (RootComponent)
 		{
 			trans = RootComponent->Transform;
-			TSet<PSceneComponent*> TempComponents = RootComponent->ChildrenComponents;
+			TArray<PSceneComponent*> TempComponents = RootComponent->ChildrenComponents;
 			for (PSceneComponent* Component : TempComponents)
 			{
 				Component->AttachToComponent(NewRoot);
 			}
 			this->RootComponent->AttachToComponent(NewRoot);
-			POBJ_DEBUGNAME_SET(this->RootComponent, (POBJ_DEBUGNAME_GET(this->RootComponent)).Replace("(Root)", ""));
+			POBJ_DEBUGNAME_SET(this->RootComponent, StripRootDebugSuffix(POBJ_DEBUGNAME_GET(this->RootComponent)));
 			this->RootComponent->SetComponentTransform(ETransform());
 			this->RootComponent = nullptr;
 		}
 
 		this->RootComponent = NewRoot;
 		this->RootComponent->SetOwnerActor(this);
-		POBJ_DEBUGNAME_SET(this->RootComponent, (POBJ_DEBUGNAME_GET(this->RootComponent)) + "(Root)");
+		POBJ_DEBUGNAME_SET(this->RootComponent, EnsureRootDebugName(POBJ_DEBUGNAME_GET(this->RootComponent)));
 		this->RootComponent->SetComponentTransform(trans);
 
 		if(this->GetWorld())
@@ -298,6 +475,8 @@ namespace PigeonEngine
 			this->RootComponent->OnAddedToScene(this->GetWorld());
 		}
 
+		// The component list changed (possibly from the constructor, before any world).
+		MarkRenderTreeDirty();
 	}
 
 	Vector3 PActor::GetActorLocation() const
@@ -387,12 +566,30 @@ namespace PigeonEngine
 	{
 		PE_CHECK(ENGINE_ACTOR_ERROR, "Adding null component", NewComponent != nullptr );
 
+		// Ownership is exclusive: a component that already belongs to another actor would
+		// be destroyed twice, once per owner. Assigning the owner here for every
+		// component - not just scene components - also removes the trap where
+		// PPhysicsComponent::Init dereferenced a null owner because only the scene path
+		// set one.
+		if (PActor* CurrentOwner = NewComponent->GetOwnerActor())
+		{
+			if (CurrentOwner != this)
+			{
+				PE_CHECK(ENGINE_ACTOR_ERROR, "Component already belongs to another actor", FALSE);
+				return;
+			}
+		}
+		else
+		{
+			NewComponent->SetOwnerActor(this);
+		}
 
 		if(PSceneComponent* SceneComp = dynamic_cast<PSceneComponent*>(NewComponent))
 		{
 			AttachComponentToActor(SceneComp, this, RelativeTransform);
 		}
 		this->Components.Add(NewComponent);
+		this->MarkRenderTreeDirty();
 		if (this->GetWorld())
 		{
 			if (!NewComponent->IsInitialized())
@@ -423,20 +620,57 @@ namespace PigeonEngine
 		return nullptr;
 	}
 
-	void PActor::DestoyComponent(PActorComponent* Component)
+	void PActor::DestroyComponent(PActorComponent* Component)
 	{
-		PE_CHECK(ENGINE_ACTOR_ERROR, "You are destroy a component doesn't belonged to this", !Components.Contains(Component));
+		PE_CHECK(ENGINE_ACTOR_ERROR, "Destroying a null component", Component != nullptr);
+		// Not contained means one of two things, and neither may run Destroy: the
+		// component belongs to another actor, or it was already destroyed and removed
+		// from this list. The old assertion here was inverted - it fired on the normal
+		// case and stayed silent on the dangerous one.
+		if (!Components.Contains(Component))
+		{
+			PE_LOG_WARN(EString(PE_TEXT("DestroyComponent: component is not in this actor's list, skipped.")));
+			return;
+		}
+		// With a world, destruction defers to its pending-destroy queue: a caller inside
+		// a tick, a physics callback or UserEndPlay cannot know whether some loop still
+		// holds this component. Without one (teardown, detached actor), destroy now.
+		if (PWorld* World = GetWorld())
+		{
+			World->DestroyComponent(Component);
+			return;
+		}
 		Component->Destroy();
+	}
+
+	void PActor::RemoveComponentReference(PActorComponent* Component)
+	{
+		// The component's OnPreDelete calls this as its final destroy step, so the list
+		// never keeps a pointer to memory that is about to go away.
+		Components.Remove(Component);
 	}
 
 	void PActor::ClearComponents()
 	{
-		for (PActorComponent* Component : Components)
+		// Snapshot + destroy-roots-only: a scene component whose ParentComponent is set
+		// dies with that parent (its ClearChildren destroys it recursively), so calling
+		// Destroy on it here as well would destroy it twice. Whether a parent happens to
+		// sort before its child in the pointer-ordered set is heap luck, which is exactly
+		// why the old loop double-freed only sometimes.
+		TArray<PActorComponent*> ComponentsSnapshot = Components;
+		for (UINT32 Index = 0u, Num = ComponentsSnapshot.Num<UINT32>(); Index < Num; Index++)
 		{
-			if (Component && Component != RootComponent)
+			PActorComponent* Component = ComponentsSnapshot[Index];
+			if (!Component || (Component == RootComponent))
 			{
-				Component->Destroy();
+				continue;
 			}
+			PSceneComponent* SceneComponent = dynamic_cast<PSceneComponent*>(Component);
+			if (SceneComponent && SceneComponent->GetParentComponent())
+			{
+				continue;
+			}
+			Component->Destroy();
 		}
 		if (RootComponent)
 		{
@@ -452,8 +686,11 @@ namespace PigeonEngine
 		return this->RootComponent->GetComponentBound();
 	}
 
-	void PActor::Destroy()
+	void PActor::OnDestroy()
 	{
+		// RemovedFromScene already ran (the orchestrator calls it first), so UserEndPlay
+		// and every component's scene cleanup happened while the object was still whole.
+		// What is left is structural teardown.
 		if(AttachedParentActor)
 		{
 			AttachedParentActor->ChildrenActors.Remove(this);
@@ -462,21 +699,18 @@ namespace PigeonEngine
 
 		DestroyActorsAttached();
 		ClearComponents();
-		if (GetWorld())
-		{
-			RemovedFromScene();
-		}
-		PObject::Destroy();
 	}
 
 	void PActor::BeginAddedToScene(PWorld* World)
 	{
 		const BOOL32 bWasAddedToScene = IsAddedToScene();
 		PObject::BeginAddedToScene(World);
+		MarkRenderTreeDirty();
 		for (PActorComponent* Component : Components)
 		{
 			Component->OnAddedToScene(this->GetWorld());
 		}
+		RegisterSelfTickDomains();
 		for (PActor* Child : ChildrenActors)
 		{
 			Child->BeginAddedToScene(this->GetWorld());
@@ -489,6 +723,17 @@ namespace PigeonEngine
 
 	void PActor::RemovedFromScene()
 	{
+		// Unregister before the early-return: a repeated removal may still have a live
+		// scheduler handle even though the scene membership flag is already clear.
+		UnregisterSelfTickDomains();
+		// The world pointer is still set at entry (PObject::RemovedFromScene clears it at
+		// the end of this chain), so this is the one spot every destroy path funnels
+		// through where the world's actor registry can be cleaned - including direct
+		// Destroy() calls that never went through PWorld::RemoveActor.
+		if (PWorld* World = GetWorld())
+		{
+			World->UnregisterActor(this);
+		}
 		if (!IsAddedToScene())
 		{
 			return;
@@ -526,47 +771,5 @@ namespace PigeonEngine
 		return this->RootComponent;
 	}
 
-#if ENGINE_EDITOR_ONLY
-
-	void PActor::GenerateWorldOutline(const PActor* WorldCurrentSelectedActor)
-	{
-		BOOL8 bSelectedActor	= WorldCurrentSelectedActor == this;
-		ImGuiTreeNodeFlags TreeNodeFlag = (ChildrenActors.Num() > 0 ? ImGuiTreeNodeFlags_None : ImGuiTreeNodeFlags_Leaf);
-
-		ImGui::PushID((void*)this);
-		BOOL8 bTreeNodeExpand	= ImGui::TreeNodeEx("##node", TreeNodeFlag);
-		ImGui::SameLine();
-		BOOL8 bSelected			= ImGui::Selectable(*(POBJ_DEBUGNAME_GET(this)), &bSelectedActor);
-		ImGui::PopID();
-
-		if (bTreeNodeExpand)
-		{
-			// child actors
-			for (PActor* Element : ChildrenActors)
-			{
-				Element->GenerateWorldOutline(WorldCurrentSelectedActor);
-			}
-			ImGui::TreePop();
-		}
-
-		if (bSelected)
-		{
-			this->GetWorld()->SetSelectedActor(this);
-		}
-	}
-
-	void PActor::GenerateDetails(const PActorComponent* WorldCurrentSelectedComponent)
-	{
-		if(RootComponent)
-		{
-			BOOL8 bTreeNodeExpand = ImGui::TreeNodeEx("Components", ImGuiTreeNodeFlags_DefaultOpen);
-			if (bTreeNodeExpand)
-			{
-				RootComponent->GenerateComponentOutline(WorldCurrentSelectedComponent);
-				ImGui::TreePop();
-			}
-		}
-	}
-#endif
 
 };

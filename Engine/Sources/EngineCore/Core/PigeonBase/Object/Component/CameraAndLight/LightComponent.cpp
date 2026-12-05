@@ -1,18 +1,49 @@
 #include "LightComponent.h"
 #include <RenderProxy/LightSceneProxy.h>
 #include <PigeonBase/Object/World/World.h>
+#include <Reflection/Property.h>
 #include <Renderer/RenderInterface.h>
-
-#if ENGINE_EDITOR_ONLY
-#include <imgui.h>
-#endif
 
 namespace PigeonEngine
 {
 
+	static void RegisterClassProperties()
+	{
+		const size_t LightClassHash = GetClassHashCode<PLightComponent>();
+		AddClassPropertyAccessors<PLightComponent, Color3>(LightClassHash, PE_TEXT("LightColor"),
+			[](const PLightComponent* Component) -> Color3 { return Component->GetLightColor(); },
+			[](PLightComponent* Component, const Color3& Value) -> void { Component->SetLightColor(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		// CastShadow and ShadowMapSize share one setter. Each property preserves the other's
+		// current value, so load order does not matter.
+		AddClassBoolPropertyAccessors<PLightComponent>(LightClassHash, PE_TEXT("CastShadow"),
+			[](const PLightComponent* Component) -> BOOL32 { return Component->IsLightCastShadow(); },
+			[](PLightComponent* Component, const BOOL32& Value) -> void { Component->SetShadowMapSize(Value, Component->GetShadowMapSize()); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PLightComponent, Vector2Int>(LightClassHash, PE_TEXT("ShadowMapSize"),
+			[](const PLightComponent* Component) -> Vector2Int { return Component->GetShadowMapSize(); },
+			[](PLightComponent* Component, const Vector2Int& Value) -> void { Component->SetShadowMapSize(Component->IsLightCastShadow(), Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+
+		const size_t LocalLightClassHash = GetClassHashCode<PLocalLightComponent>();
+		AddClassPropertyAccessors<PLocalLightComponent, FLOAT>(LocalLightClassHash, PE_TEXT("LuminousIntensityCandela"),
+			[](const PLocalLightComponent* Component) -> FLOAT { return Component->GetLuminousIntensityCandela(); },
+			[](PLocalLightComponent* Component, const FLOAT& Value) -> void { Component->SetLuminousIntensityCandela(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PLocalLightComponent, FLOAT>(LocalLightClassHash, PE_TEXT("AttenuationRadiusMeters"),
+			[](const PLocalLightComponent* Component) -> FLOAT { return Component->GetAttenuationRadiusMeters(); },
+			[](PLocalLightComponent* Component, const FLOAT& Value) -> void { Component->SetAttenuationRadiusMeters(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PLocalLightComponent, FLOAT>(LocalLightClassHash, PE_TEXT("SourceRadiusMeters"),
+			[](const PLocalLightComponent* Component) -> FLOAT { return Component->GetSourceRadiusMeters(); },
+			[](PLocalLightComponent* Component, const FLOAT& Value) -> void { Component->SetSourceRadiusMeters(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+	}
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<PLightComponent, PSceneComponent>();
+		RegisterClassProperties();
 	}
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
@@ -166,62 +197,37 @@ namespace PigeonEngine
 	}
 	void PLocalLightComponent::AddToRenderScene()
 	{
-		this->GetWorld()->GetRenderScene()->AddLocalLight(this);
+		if (PWorld* World = this->GetWorld())
+		{
+			if (RSceneInterface* RenderScene = World->GetRenderScene())
+			{
+				RenderScene->AddLocalLight(this);
+			}
+		}
 	}
 	void PLocalLightComponent::RemoveFromRenderScene()
 	{
-		this->GetWorld()->GetRenderScene()->RemoveLocalLight(this);
+		// The guards mirror PLightComponent::DestroyRenderState's call site: a light that
+		// never joined a world is destroyed through the same path as one that did, and the
+		// unguarded dereference was the teardown crash for the first case.
+		if (PWorld* World = this->GetWorld())
+		{
+			if (RSceneInterface* RenderScene = World->GetRenderScene())
+			{
+				RenderScene->RemoveLocalLight(this);
+			}
+		}
 	}
 	void PLocalLightComponent::UpdateInRenderScene()
 	{
-		this->GetWorld()->GetRenderScene()->UpdateLocalLight(this);
+		if (PWorld* World = this->GetWorld())
+		{
+			if (RSceneInterface* RenderScene = World->GetRenderScene())
+			{
+				RenderScene->UpdateLocalLight(this);
+			}
+		}
 	}
 	// Render proxy functions END
-
-#if ENGINE_EDITOR_ONLY
-	void PLightComponent::GenerateComponentDetail()
-	{
-		PSceneComponent::GenerateComponentDetail();
-
-		if (ImGui::TreeNodeEx("Light"))
-		{
-			// Normalized chromaticity rather than a magnitude: how bright the light is belongs to
-			// its own unit-explicit field, which each type draws below.
-			const Color3& Color = GetLightColor();
-			FLOAT TempColor[3] = { Color.r, Color.g, Color.b };
-			if (ImGui::ColorEdit3("Color", TempColor))
-			{
-				SetLightColor(Color3(TempColor[0], TempColor[1], TempColor[2]));
-			}
-			ImGui::TreePop();
-		}
-	}
-	void PLocalLightComponent::GenerateComponentDetail()
-	{
-		PLightComponent::GenerateComponentDetail();
-
-		if (ImGui::TreeNodeEx("Local Light"))
-		{
-			// No upper clamp: passing 0 for both bounds is ImGui's "unbounded" idiom (it treats
-			// min == max == 0 as no range), and the setter still refuses a negative value. A local
-			// light is physically far below the sun at daylight exposure, so a scene that wants it
-			// visible has to be able to author a larger number here.
-			FLOAT TempIntensity = GetLuminousIntensityCandela();
-			if (ImGui::DragFloat("Luminous intensity", &TempIntensity, 10.f, 0.f, 0.f, "%.0f cd"))
-			{
-				SetLuminousIntensityCandela(TempIntensity);
-			}
-
-			// The cutoff that bounds the shading cost, not the light's size: the falloff is inverse
-			// square out to here and zero past it.
-			FLOAT TempRadius = GetAttenuationRadiusMeters();
-			if (ImGui::DragFloat("Attenuation radius", &TempRadius, 1.f, 0.001f, 5000.f, "%.1f m"))
-			{
-				SetAttenuationRadiusMeters(TempRadius);
-			}
-			ImGui::TreePop();
-		}
-	}
-#endif
 
 }   // namespace PigeonEngine

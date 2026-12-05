@@ -7,6 +7,11 @@ set(ENGINE_PROJECT_NAME PigeonEngine)
 
 project(${ENGINE_PROJECT_NAME} VERSION 1.0 LANGUAGES CXX)
 
+#Solution folders. The FOLDER target property is ignored unless this global property is on, so
+#without it every third party target shows up at the solution root. Turning it on also moves
+#ALL_BUILD and ZERO_CHECK under CMakePredefinedTargets.
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
 if(MSVC)
 	set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${ENGINE_PROJECT_NAME})
 endif()
@@ -117,9 +122,22 @@ configure_file(
 	${BASE_CONFIG_SOURCE_DIR}/BaseConfig.h.in
 	${CONFIGS_BINARY_DIR}/BaseConfig.h
 )
+# ImGUIEngine.ini is runtime state: ImGui creates and rewrites it with the current docking
+# layout. Seed the committed layout only when the runtime file is absent, so a clean Build
+# starts from the checked-in layout but a CMake re-configure never overwrites the user's
+# current layout.
+if (NOT EXISTS "${CONFIGS_BINARY_DIR}/ImGUIEngine.ini")
+	configure_file(
+		${BASE_CONFIG_SOURCE_DIR}/ImGUIEngine.ini
+		${CONFIGS_BINARY_DIR}/ImGUIEngine.ini
+		COPYONLY
+	)
+endif()
+# Settings templates are copied for runs whose working directory is the build tree;
+# the runtime only writes the *.user.json sibling, never the template.
 configure_file(
-	${BASE_CONFIG_SOURCE_DIR}/ImGUIEngine.ini
-	${CONFIGS_BINARY_DIR}/ImGUIEngine.ini
+	${BASE_CONFIG_SOURCE_DIR}/EditorSettings.default.json
+	${CONFIGS_BINARY_DIR}/EditorSettings.default.json
 	COPYONLY
 )
 
@@ -265,6 +283,21 @@ target_include_directories(${ENGINE_PROJECT_NAME} PRIVATE
 )
 target_link_libraries(${ENGINE_PROJECT_NAME} PRIVATE ${JOLT_PROJECT_NAME})
 
+#Pigeon Engine Third Party Recast Navigation
+#The upstream module split is kept as four targets so a module can be refreshed by copying
+#that one directory. All four sit in the ThirdParty/RecastNavigation solution folder.
+#The engine's navigation wrapper is the only place that includes these headers.
+add_subdirectory(${THIRD_PARTY_SOURCE_DIR}/RecastNavigation/)
+target_include_directories(${ENGINE_PROJECT_NAME} PRIVATE
+	${THIRD_PARTY_SOURCE_DIR}/RecastNavigation/
+)
+target_link_libraries(${ENGINE_PROJECT_NAME} PRIVATE
+	Recast
+	Detour
+	DetourCrowd
+	DetourTileCache
+)
+
 #Output Settings
 foreach(CONFIG IN LISTS CMAKE_CONFIGURATION_TYPES)
 	string(TOUPPER ${CONFIG} CONFIG_UPPER)
@@ -304,6 +337,12 @@ list(FILTER ENGINE_PROJECT_HEADERS_H EXCLUDE REGEX ${BASE_SOURCE_DIR}/Sources/De
 list(FILTER ENGINE_PROJECT_HEADERS_HPP EXCLUDE REGEX ${BASE_SOURCE_DIR}/Sources/Development/Editor/ShaderCompiler)
 list(FILTER ENGINE_PROJECT_HEADERS_C EXCLUDE REGEX ${BASE_SOURCE_DIR}/Sources/Development/Editor/ShaderCompiler)
 list(FILTER ENGINE_PROJECT_HEADERS_CPP EXCLUDE REGEX ${BASE_SOURCE_DIR}/Sources/Development/Editor/ShaderCompiler)
+
+# Exclude the retained legacy sources: their whole files are block comments
+list(FILTER ENGINE_PROJECT_HEADERS_H EXCLUDE REGEX ${BASE_SOURCE_DIR}/Sources/OldEngineCode)
+list(FILTER ENGINE_PROJECT_HEADERS_HPP EXCLUDE REGEX ${BASE_SOURCE_DIR}/Sources/OldEngineCode)
+list(FILTER ENGINE_PROJECT_HEADERS_C EXCLUDE REGEX ${BASE_SOURCE_DIR}/Sources/OldEngineCode)
+list(FILTER ENGINE_PROJECT_HEADERS_CPP EXCLUDE REGEX ${BASE_SOURCE_DIR}/Sources/OldEngineCode)
 
 file(GLOB_RECURSE ENGINE_IMGUI_HEADERS_H ${THIRD_PARTY_SOURCE_DIR}/imgui/*.h)
 file(GLOB_RECURSE ENGINE_IMGUI_HEADERS_HPP ${THIRD_PARTY_SOURCE_DIR}/imgui/*.hpp)

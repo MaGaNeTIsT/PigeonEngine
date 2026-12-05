@@ -1,0 +1,25 @@
+{
+  "Name": "Goblin_RetargetGraph",
+  "Description": "CC0 Male Mannequin walk retargeted to the shorter Goblin rig through a Retarget source node.",
+  "Skeleton": "Goblin_Male_Skeleton",
+  "Animation": "",
+  "Parameters": [],
+  "Nodes": [
+    {
+      "Name": "GoblinWalk",
+      "Type": "Retarget",
+      "SourceAnimation": "MaleMannequin_Movement",
+      "Clip": "Walk",
+      "SourceSkeleton": "MaleMannequin_Skeleton",
+      "Retarget": "MaleMannequin_To_Goblin",
+      "Loop": "Repeat",
+      "Rate": 1.0
+    },
+    {
+      "Name": "Output",
+      "Type": "Output",
+      "Inputs": ["GoblinWalk"]
+    }
+  ],
+  "Output": "Output"
+}

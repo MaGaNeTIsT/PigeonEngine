@@ -31,6 +31,9 @@ namespace PigeonEngine
 		void	SetDuration(FLOAT InDuration);
 		void	SetEnabled(BOOL32 InIsEnabled);
 
+		PE_NODISCARD const FWaterModifierDescription&	GetDescription() const noexcept { return Description; }
+		void											SetDescription(const FWaterModifierDescription& InDescription);
+
 	public:
 		virtual const EName&	GetRenderProxyTypeName() const override;
 		virtual BOOL32			BuildRenderSnapshot(FPrimitiveRenderSnapshot& OutSnapshot) const override;

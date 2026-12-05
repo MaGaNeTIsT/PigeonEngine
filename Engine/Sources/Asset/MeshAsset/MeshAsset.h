@@ -524,6 +524,11 @@ namespace PigeonEngine
 		virtual BOOL32	InitRenderResource() noexcept override;
 		virtual void	ReleaseGPU(IRRHIDevice* InDevice) noexcept override;
 		const TArray<RRHIVertexBuffer>&	GetSkinRenderResource() const;
+		// Runtime-only compact palette: only mesh bind-pose slots referenced by a non-zero skin
+		// weight are uploaded. The GPU index stream is remapped to these slots; the CPU skin
+		// data keeps its authored slot numbers.
+		PE_NODISCARD UINT32	GetCompactBoneNum() const;
+		PE_NODISCARD USHORT	GetCompactSlot(USHORT InMeshSlot) const;
 	public:
 		ESkinnedMeshRenderResource();
 		ESkinnedMeshRenderResource(const class ESkeleton* InSkeleton, ESkinnedMesh* InMesh);
@@ -534,9 +539,15 @@ namespace PigeonEngine
 		ESkinnedMeshRenderResource& operator=(const ESkinnedMeshRenderResource&) = delete;
 	protected:
 		BOOL32	CreateSkinRenderResourceInternal();
+		BOOL32	BuildCompactSkinPalette(const ESkinnedMesh* InMesh);
+		void	ClearCompactSkinPalette();
 	protected:
 		ESkinnedMesh*					SkinnedMesh;
 		TArray<RRHIVertexBuffer>	SkinRenderResources;
+		// 0xFFFF marks a mesh bind-pose slot no skin weight references.
+		TArray<USHORT>					MeshSlotToCompact;
+		TArray<USHORT>					CompactToMeshSlot;
+		UINT32							CompactBoneNum = 0u;
 	};
 
 	template<EMeshType _MeshType, typename TMeshResourceType, typename TMeshRenderResourceType>

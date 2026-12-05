@@ -1,8 +1,6 @@
 #include "AnimationStateMachine.h"
 
-#include "AnimInstance.h"
-
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 
 namespace PigeonEngine
 {
@@ -36,6 +34,7 @@ namespace PigeonEngine
 		SkeletonName = EString();
 		AnimationAssetName = EString();
 		SourceJson = EString();
+		bInertializationEnabled = FALSE;
 		Parameters.Empty();
 		States.Empty();
 		Transitions.Empty();
@@ -83,7 +82,8 @@ namespace PigeonEngine
 		}
 		for (INT32 StateIndex = 0; StateIndex < States.Num(); StateIndex++)
 		{
-			if (States[StateIndex].ClipName.Length() <= 0u)
+			if ((States[StateIndex].ClipName.Length() <= 0u)
+				&& (States[StateIndex].AnimGraphName.Length() <= 0u))
 			{
 				return FALSE;
 			}
@@ -125,7 +125,9 @@ namespace PigeonEngine
 		return Result;
 	}
 
-	BOOL32 EAnimStateMachineInstance::SetMachine(const EAnimStateMachine* InMachine)
+	BOOL32 EAnimStateMachineInstance::SetMachine(const EAnimStateMachine* InMachine, FAnimParameterBlock& InOutParameters
+		, const TArray<FAnimParameterInit>* InAdditionalParameters, BOOL32 bInInitializeParameters
+		, const TMap<EString, EString>* InParameterNameMap)
 	{
 		Clear();
 		if ((!InMachine) || (!InMachine->IsValid()))
@@ -134,16 +136,100 @@ namespace PigeonEngine
 		}
 
 		Machine = InMachine;
-		FloatValues.SetNum(Machine->Parameters.Num());
-		BoolValues.SetNum(Machine->Parameters.Num());
-		TriggerValues.SetNum(Machine->Parameters.Num());
+		auto MapParameterName = [InParameterNameMap](const EString& InName) -> EString
+		{
+			if (InParameterNameMap)
+			{
+				if (const EString* MappedName = InParameterNameMap->FindValueAsPtr(InName))
+				{
+					return *MappedName;
+				}
+			}
+			return InName;
+		};
+		TArray<FAnimParameterInit> MachineParameterInits;
+		MachineParameterInits.SetNum(Machine->Parameters.Num());
 		for (INT32 ParameterIndex = 0; ParameterIndex < Machine->Parameters.Num(); ParameterIndex++)
 		{
 			const EAnimStateMachineParameter& Parameter = Machine->Parameters[ParameterIndex];
-			FloatValues[ParameterIndex] = Parameter.DefaultFloat;
-			BoolValues[ParameterIndex] = Parameter.DefaultBool;
-			TriggerValues[ParameterIndex] = FALSE;
+			FAnimParameterInit& Init = MachineParameterInits[ParameterIndex];
+			Init.Name = MapParameterName(Parameter.Name);
+			Init.Type = ((Parameter.Type == ANIM_PARAM_FLOAT) ? EAnimParameterValueType::Float
+				: ((Parameter.Type == ANIM_PARAM_BOOL) ? EAnimParameterValueType::Bool : EAnimParameterValueType::Trigger));
+			Init.DefaultFloat = Parameter.DefaultFloat;
+			Init.DefaultBool = Parameter.DefaultBool;
 		}
+
+		if (bInInitializeParameters != FALSE)
+		{
+			TArray<FAnimParameterInit> ParameterInits = MachineParameterInits;
+			TMap<EString, EAnimParameterValueType> SeenParameters;
+			for (INT32 ParameterIndex = 0; ParameterIndex < ParameterInits.Num(); ParameterIndex++)
+			{
+				if (ParameterInits[ParameterIndex].Name.Length() > 0u)
+				{
+					SeenParameters.Add(ParameterInits[ParameterIndex].Name, ParameterInits[ParameterIndex].Type);
+				}
+			}
+			if (InAdditionalParameters)
+			{
+				for (INT32 ParameterIndex = 0; ParameterIndex < InAdditionalParameters->Num(); ParameterIndex++)
+				{
+					FAnimParameterInit Parameter = (*InAdditionalParameters)[ParameterIndex];
+					Parameter.Name = MapParameterName(Parameter.Name);
+					if ((Parameter.Name.Length() <= 0u) || (SeenParameters.ContainsKey(Parameter.Name)))
+					{
+						continue;
+					}
+					SeenParameters.Add(Parameter.Name, Parameter.Type);
+					ParameterInits.Add(Parameter);
+				}
+			}
+			InOutParameters.Initialize(ParameterInits);
+		}
+		else
+		{
+			// A root graph already initialized the block. Add only declarations it does not
+			// provide yet; existing values and indices stay untouched.
+			TArray<FAnimParameterInit> MissingParameters;
+			TMap<EString, BOOL32> SeenNames;
+			for (INT32 ParameterIndex = 0; ParameterIndex < MachineParameterInits.Num(); ParameterIndex++)
+			{
+				const FAnimParameterInit& Parameter = MachineParameterInits[ParameterIndex];
+				if ((Parameter.Name.Length() > 0u) && (InOutParameters.FindIndex(Parameter.Name) < 0)
+					&& (!SeenNames.ContainsKey(Parameter.Name)))
+				{
+					SeenNames.Add(Parameter.Name, TRUE);
+					MissingParameters.Add(Parameter);
+				}
+			}
+			if (InAdditionalParameters)
+			{
+				for (INT32 ParameterIndex = 0; ParameterIndex < InAdditionalParameters->Num(); ParameterIndex++)
+				{
+					FAnimParameterInit Parameter = (*InAdditionalParameters)[ParameterIndex];
+					Parameter.Name = MapParameterName(Parameter.Name);
+					if ((Parameter.Name.Length() > 0u) && (InOutParameters.FindIndex(Parameter.Name) < 0)
+						&& (!SeenNames.ContainsKey(Parameter.Name)))
+					{
+						SeenNames.Add(Parameter.Name, TRUE);
+						MissingParameters.Add(Parameter);
+					}
+				}
+			}
+			if (MissingParameters.Num() > 0)
+			{
+				InOutParameters.AppendParameters(MissingParameters);
+			}
+		}
+
+		ParameterBlockIndices.SetNum(Machine->Parameters.Num());
+		for (INT32 ParameterIndex = 0; ParameterIndex < Machine->Parameters.Num(); ParameterIndex++)
+		{
+			ParameterBlockIndices[ParameterIndex] = InOutParameters.FindIndex(
+				MapParameterName(Machine->Parameters[ParameterIndex].Name));
+		}
+		Parameters = &InOutParameters;
 		CurrentStateIndex = -1;
 		TimeInState = 0.0f;
 		bEntryPending = TRUE;
@@ -154,11 +240,10 @@ namespace PigeonEngine
 	void EAnimStateMachineInstance::Clear()
 	{
 		Machine = nullptr;
+		Parameters = nullptr;
+		ParameterBlockIndices.Empty();
 		CurrentStateIndex = -1;
 		TimeInState = 0.0f;
-		FloatValues.Empty();
-		BoolValues.Empty();
-		TriggerValues.Empty();
 		bEntryPending = FALSE;
 		bEnterStateFailureLogged = FALSE;
 	}
@@ -178,86 +263,63 @@ namespace PigeonEngine
 		return TimeInState;
 	}
 
+	FAnimParameterBlock* EAnimStateMachineInstance::GetParameters() const
+	{
+		return Parameters;
+	}
+
 	void EAnimStateMachineInstance::SetFloat(const EString& InName, FLOAT InValue)
 	{
-		if (!Machine)
+		if (Parameters)
 		{
-			return;
-		}
-		const INT32 ParameterIndex = Machine->FindParameter(InName);
-		if ((ParameterIndex >= 0) && (ParameterIndex < FloatValues.Num())
-			&& (Machine->Parameters[ParameterIndex].Type == ANIM_PARAM_FLOAT))
-		{
-			FloatValues[ParameterIndex] = InValue;
+			Parameters->SetFloat(InName, InValue);
 		}
 	}
 
 	void EAnimStateMachineInstance::SetBool(const EString& InName, BOOL32 InValue)
 	{
-		if (!Machine)
+		if (Parameters)
 		{
-			return;
-		}
-		const INT32 ParameterIndex = Machine->FindParameter(InName);
-		if ((ParameterIndex >= 0) && (ParameterIndex < BoolValues.Num())
-			&& (Machine->Parameters[ParameterIndex].Type == ANIM_PARAM_BOOL))
-		{
-			BoolValues[ParameterIndex] = InValue;
+			Parameters->SetBool(InName, InValue);
 		}
 	}
 
 	void EAnimStateMachineInstance::SetTrigger(const EString& InName)
 	{
-		if (!Machine)
+		if (Parameters)
 		{
-			return;
-		}
-		const INT32 ParameterIndex = Machine->FindParameter(InName);
-		if ((ParameterIndex >= 0) && (ParameterIndex < TriggerValues.Num())
-			&& (Machine->Parameters[ParameterIndex].Type == ANIM_PARAM_TRIGGER))
-		{
-			TriggerValues[ParameterIndex] = TRUE;
+			Parameters->SetTrigger(InName);
 		}
 	}
 
 	FLOAT EAnimStateMachineInstance::GetFloat(const EString& InName) const
 	{
-		if (!Machine)
+		if (!Parameters)
 		{
 			return 0.0f;
 		}
-		const INT32 ParameterIndex = Machine->FindParameter(InName);
-		if ((ParameterIndex >= 0) && (ParameterIndex < FloatValues.Num()))
-		{
-			return FloatValues[ParameterIndex];
-		}
-		return 0.0f;
+		return Parameters->GetFloat(Parameters->FindIndex(InName));
 	}
 
 	BOOL32 EAnimStateMachineInstance::GetBool(const EString& InName) const
 	{
-		if (!Machine)
+		if (!Parameters)
 		{
 			return FALSE;
 		}
-		const INT32 ParameterIndex = Machine->FindParameter(InName);
-		if ((ParameterIndex >= 0) && (ParameterIndex < BoolValues.Num()))
-		{
-			return BoolValues[ParameterIndex];
-		}
-		return FALSE;
+		return Parameters->GetBool(Parameters->FindIndex(InName));
 	}
 
-	BOOL32 EAnimStateMachineInstance::Update(EAnimInstance& InAnimInstance, FLOAT InDeltaSeconds)
+	BOOL32 EAnimStateMachineInstance::Update(IAnimStateMachinePlayback& InPlayback, FLOAT InDeltaSeconds)
 	{
-		if ((!Machine) || (!Machine->IsValid()) || (!InAnimInstance.GetSkeletalMeshComponent()))
+		if ((!Machine) || (!Machine->IsValid()) || (!InPlayback.IsPlaybackReady()))
 		{
 			return FALSE;
 		}
 
 		if (bEntryPending)
 		{
-			if (EnterState(InAnimInstance, Machine->EntryStateIndex, 0.0f))
+			if (EnterState(InPlayback, Machine->EntryStateIndex, 0.0f))
 			{
 				bEntryPending = FALSE;
 				bEnterStateFailureLogged = FALSE;
@@ -287,7 +349,16 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			if (TimeInState < Transition.MinTimeInState)
+			FLOAT RequiredMinTime = Transition.MinTimeInState;
+			if (Transition.bUseSourceClipDuration != FALSE)
+			{
+				const FLOAT SourceDuration = InPlayback.GetStateClipDurationSeconds();
+				if (SourceDuration > 0.0f)
+				{
+					RequiredMinTime = SourceDuration;
+				}
+			}
+			if (TimeInState < RequiredMinTime)
 			{
 				continue;
 			}
@@ -306,7 +377,7 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
-		if (!EnterState(InAnimInstance, BestTransition->ToStateIndex, BestTransition->BlendSeconds))
+		if (!EnterState(InPlayback, BestTransition->ToStateIndex, BestTransition->BlendSeconds))
 		{
 			if (!bEnterStateFailureLogged)
 			{
@@ -323,7 +394,7 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	BOOL32 EAnimStateMachineInstance::EnterState(EAnimInstance& InAnimInstance, INT32 InStateIndex, FLOAT InBlendSeconds)
+	BOOL32 EAnimStateMachineInstance::EnterState(IAnimStateMachinePlayback& InPlayback, INT32 InStateIndex, FLOAT InBlendSeconds)
 	{
 		if ((!Machine) || (InStateIndex < 0) || (InStateIndex >= Machine->States.Num()))
 		{
@@ -331,7 +402,7 @@ namespace PigeonEngine
 		}
 
 		const EAnimStateMachineState& State = Machine->States[InStateIndex];
-		if (!InAnimInstance.Play(State.ClipName, State.LoopMode, State.PlayRate, InBlendSeconds))
+		if (!InPlayback.PlayState(State, InBlendSeconds))
 		{
 			return FALSE;
 		}
@@ -346,14 +417,20 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
-		const EAnimStateMachineParameter& Parameter = Machine->Parameters[InCondition.ParameterIndex];
-		if (Parameter.Type == ANIM_PARAM_FLOAT)
+		if ((!Parameters) || (InCondition.ParameterIndex >= ParameterBlockIndices.Num()))
 		{
-			if (InCondition.ParameterIndex >= FloatValues.Num())
-			{
-				return FALSE;
-			}
-			const FLOAT ParameterValue = FloatValues[InCondition.ParameterIndex];
+			return FALSE;
+		}
+		const INT32 BlockIndex = ParameterBlockIndices[InCondition.ParameterIndex];
+		if (BlockIndex < 0)
+		{
+			return FALSE;
+		}
+
+		const EAnimParameterValueType ParameterType = Parameters->GetType(BlockIndex);
+		if (ParameterType == EAnimParameterValueType::Float)
+		{
+			const FLOAT ParameterValue = Parameters->GetFloat(BlockIndex);
 			switch (InCondition.Compare)
 			{
 			case ANIM_COMPARE_GREATER:			return ((ParameterValue > InCondition.Value) ? TRUE : FALSE);
@@ -365,13 +442,9 @@ namespace PigeonEngine
 			default:							return FALSE;
 			}
 		}
-		if (Parameter.Type == ANIM_PARAM_BOOL)
+		if (ParameterType == EAnimParameterValueType::Bool)
 		{
-			if (InCondition.ParameterIndex >= BoolValues.Num())
-			{
-				return FALSE;
-			}
-			const BOOL32 ParameterValue = BoolValues[InCondition.ParameterIndex];
+			const BOOL32 ParameterValue = Parameters->GetBool(BlockIndex);
 			const BOOL32 ExpectedValue = ((InCondition.Value != 0.0f) ? TRUE : FALSE);
 			switch (InCondition.Compare)
 			{
@@ -380,13 +453,9 @@ namespace PigeonEngine
 			default:						return FALSE;
 			}
 		}
-		if (Parameter.Type == ANIM_PARAM_TRIGGER)
+		if (ParameterType == EAnimParameterValueType::Trigger)
 		{
-			if (InCondition.ParameterIndex >= TriggerValues.Num())
-			{
-				return FALSE;
-			}
-			return (((InCondition.Compare == ANIM_COMPARE_TRIGGER) && (TriggerValues[InCondition.ParameterIndex] != FALSE)) ? TRUE : FALSE);
+			return (((InCondition.Compare == ANIM_COMPARE_TRIGGER) && (Parameters->GetTrigger(BlockIndex) != FALSE)) ? TRUE : FALSE);
 		}
 		return FALSE;
 	}
@@ -405,18 +474,21 @@ namespace PigeonEngine
 
 	void EAnimStateMachineInstance::ConsumeTriggers(const EAnimStateMachineTransition& InTransition)
 	{
-		if (!Machine)
+		if (!Parameters)
 		{
 			return;
 		}
 		for (INT32 ConditionIndex = 0; ConditionIndex < InTransition.Conditions.Num(); ConditionIndex++)
 		{
 			const EAnimStateMachineCondition& Condition = InTransition.Conditions[ConditionIndex];
-			if ((Condition.ParameterIndex >= 0) && (Condition.ParameterIndex < Machine->Parameters.Num())
-				&& (Machine->Parameters[Condition.ParameterIndex].Type == ANIM_PARAM_TRIGGER)
-				&& (Condition.ParameterIndex < TriggerValues.Num()))
+			if ((Condition.ParameterIndex < 0) || (Condition.ParameterIndex >= ParameterBlockIndices.Num()))
 			{
-				TriggerValues[Condition.ParameterIndex] = FALSE;
+				continue;
+			}
+			const INT32 BlockIndex = ParameterBlockIndices[Condition.ParameterIndex];
+			if ((BlockIndex >= 0) && (Parameters->GetType(BlockIndex) == EAnimParameterValueType::Trigger))
+			{
+				Parameters->ConsumeTrigger(BlockIndex);
 			}
 		}
 	}

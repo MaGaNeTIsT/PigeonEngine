@@ -88,6 +88,7 @@ namespace PigeonEngine
 		this->Timer = timer;
 		this->Total = EMath::TruncToDouble(0);
 		this->Delta = EMath::TruncToDouble(0);
+		this->FrameIndex = 0u;
 	}
 	EGameTimer::~EGameTimer()
 	{
@@ -96,6 +97,7 @@ namespace PigeonEngine
 	{
 		this->Total = EMath::TruncToDouble(0);
 		this->Delta = EMath::TruncToDouble(0);
+		this->FrameIndex = 0u;
 	}
 	void EGameTimer::Update()
 	{
@@ -107,6 +109,7 @@ namespace PigeonEngine
 		DOUBLE temp = this->Timer->GetClockTime();
 		Delta = temp - Total;
 		Total = temp;
+		FrameIndex++;
 	}
 	DOUBLE EGameTimer::GetClockTime() const
 	{
@@ -115,6 +118,10 @@ namespace PigeonEngine
 	DOUBLE EGameTimer::GetDeltaTime() const
 	{
 		return (this->Delta);
+	}
+	UINT64 EGameTimer::GetFrameIndex()const
+	{
+		return (this->FrameIndex);
 	}
 
 	namespace EngineSystemTime

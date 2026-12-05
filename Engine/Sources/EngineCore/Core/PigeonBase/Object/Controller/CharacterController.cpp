@@ -1,14 +1,10 @@
 #include "CharacterController.h"
 
-#include "../../../../Editor/EditorLogManager.h"
+#include <Development/EditorLogManager.h>
 #include "../../../../HID/Input/InputType.h"
 #include "PigeonBase/Object/Component/CameraAndLight/CameraComponent.h"
 #include "PigeonBase/Object/Component/Character/CharacterInputComponent.h"
 #include "PigeonBase/Object/Component/Character/MovementComponent.h"
-
-#if ENGINE_EDITOR_ONLY
-#include <imgui.h>
-#endif
 
 namespace PigeonEngine
 {

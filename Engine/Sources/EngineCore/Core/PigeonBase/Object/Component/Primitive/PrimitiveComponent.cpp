@@ -1,17 +1,36 @@
 #include "PrimitiveComponent.h"
 #include <Shader/ShaderEngineParameters.h>
+#include <Reflection/Property.h>
 
 #if ENGINE_EDITOR_ONLY
 #include <RenderProxy/StaticMeshSceneProxy.h>
-#include <imgui.h>
+#include <Editor/ShaderParameterEditor.h>
 #endif
 
 namespace PigeonEngine
 {
 
+	static void RegisterClassProperties()
+	{
+		const size_t ClassHash = GetClassHashCode<PPrimitiveComponent>();
+		AddClassBoolPropertyAccessors<PPrimitiveComponent>(ClassHash, PE_TEXT("CastShadow"),
+			[](const PPrimitiveComponent* Component) -> BOOL32 { return Component->IsCastShadow(); },
+			[](PPrimitiveComponent* Component, const BOOL32& Value) -> void { Component->SetCastShadow(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassBoolPropertyAccessors<PPrimitiveComponent>(ClassHash, PE_TEXT("ReceiveShadow"),
+			[](const PPrimitiveComponent* Component) -> BOOL32 { return Component->IsReceiveShadow(); },
+			[](PPrimitiveComponent* Component, const BOOL32& Value) -> void { Component->SetReceiveShadow(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassBoolPropertyAccessors<PPrimitiveComponent>(ClassHash, PE_TEXT("AffectsNavigation"),
+			[](const PPrimitiveComponent* Component) -> BOOL32 { return Component->IsAffectsNavigation(); },
+			[](PPrimitiveComponent* Component, const BOOL32& Value) -> void { Component->SetAffectsNavigation(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+	}
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<PPrimitiveComponent, PSceneComponent>();
+		RegisterClassProperties();
 	}
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
@@ -42,6 +61,10 @@ namespace PigeonEngine
 	{
 		return bMaterialDirty;
 	}
+	BOOL32 PPrimitiveComponent::IsAffectsNavigation() const
+	{
+		return bAffectsNavigation;
+	}
 	void PPrimitiveComponent::SetCastShadow(BOOL32 InIsCastShadow)
 	{
 		bCastShadow = InIsCastShadow;
@@ -49,6 +72,10 @@ namespace PigeonEngine
 	void PPrimitiveComponent::SetReceiveShadow(BOOL32 InIsReceiveShadow)
 	{
 		bReceiveShadow = InIsReceiveShadow;
+	}
+	void PPrimitiveComponent::SetAffectsNavigation(BOOL32 InAffects)
+	{
+		bAffectsNavigation = (InAffects ? TRUE : FALSE);
 	}
 
 	// What this primitive reports to the render tier START
@@ -183,19 +210,12 @@ namespace PigeonEngine
 	void PPrimitiveComponent::GenerateComponentDetail()
 	{
 		PSceneComponent::GenerateComponentDetail();
-		// The material slot panel is intentionally absent: the old material helper panel
-		// was deleted together with the material asset system, and the reflection driven
-		// replacement of this UI lands in a later phase. So today an editor build shows
-		// the primitive component without any material slot editing section.
 	}
 
 	void PPrimitiveComponent::CollectEditorShaderParameters(TArray<FEditorShaderParameterSource>& OutSources) const
 	{
 		PActorComponent::CollectEditorShaderParameters(OutSources);
 
-		// The render asset report already names every shader instance a primitive uses: the
-		// per slot material reports and the named instances a procedural or compute primitive
-		// adds. Reusing it keeps one material inventory instead of a second editor copy.
 		FPrimitiveRenderAssetReport Report;
 		CollectRenderAssets(Report);
 
@@ -228,6 +248,6 @@ namespace PigeonEngine
 			AddEditorShaderInstanceSource(OutSources, *(Named->Instance), Named->RoleName.ToString());
 		}
 	}
-#endif // ENGINE_EDITOR_ONLY
+#endif
 
 };

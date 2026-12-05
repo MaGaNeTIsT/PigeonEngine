@@ -1,5 +1,7 @@
 #include "AnimationClipPlayer.h"
 
+#include "AnimationBoneContainer.h"
+#include "AnimationPose.h"
 #include "AnimationSampler.h"
 #include "SkeletonBinding.h"
 
@@ -8,6 +10,48 @@
 
 namespace PigeonEngine
 {
+
+	namespace
+	{
+		FLOAT SampleFloatCurve(const TArray<EFloatAnimationCurve::TKey>& InKeys, FLOAT InTime)
+		{
+			if (InKeys.Num() <= 0)
+			{
+				return 0.0f;
+			}
+			if (InTime <= InKeys[0].Time)
+			{
+				return InKeys[0].Value;
+			}
+			const INT32 LastKeyIndex = InKeys.Num() - 1;
+			if (InTime >= InKeys[LastKeyIndex].Time)
+			{
+				return InKeys[LastKeyIndex].Value;
+			}
+
+			INT32 LowerIndex = 0;
+			INT32 UpperIndex = InKeys.Num() - 1;
+			while ((LowerIndex + 1) < UpperIndex)
+			{
+				const INT32 MiddleIndex = (LowerIndex + UpperIndex) / 2;
+				if (InKeys[MiddleIndex].Time <= InTime)
+				{
+					LowerIndex = MiddleIndex;
+				}
+				else
+				{
+					UpperIndex = MiddleIndex;
+				}
+			}
+			const FLOAT Span = InKeys[UpperIndex].Time - InKeys[LowerIndex].Time;
+			if (Span <= 1.0e-6f)
+			{
+				return InKeys[UpperIndex].Value;
+			}
+			const FLOAT Alpha = EMath::Clamp((InTime - InKeys[LowerIndex].Time) / Span, 0.0f, 1.0f);
+			return InKeys[LowerIndex].Value + ((InKeys[UpperIndex].Value - InKeys[LowerIndex].Value) * Alpha);
+		}
+	}
 
 	void EAnimationClipPlayer::Reset()
 	{
@@ -111,6 +155,16 @@ namespace PigeonEngine
 	FLOAT EAnimationClipPlayer::GetPositionSeconds() const
 	{
 		return PositionSeconds;
+	}
+
+	INT32 EAnimationClipPlayer::GetPlayDirection() const
+	{
+		return PlayDirection;
+	}
+
+	void EAnimationClipPlayer::SetPlayDirection(INT32 InDirection)
+	{
+		PlayDirection = (InDirection < 0) ? -1 : 1;
 	}
 
 	FLOAT EAnimationClipPlayer::GetPreviousPositionSeconds() const
@@ -227,30 +281,99 @@ namespace PigeonEngine
 		}
 
 		TArray<EBoneTransform>& RelativeTransforms = InOutPose;
-		auto VectorLerp = [](const Vector3& InValue0, const Vector3& InValue1, FLOAT InAlpha)->Vector3
-		{
-			return Vector3::Lerp(InValue0, InValue1, InAlpha);
-		};
-		auto QuaternionLerp = [](const Quaternion& InValue0, const Quaternion& InValue1, FLOAT InAlpha)->Quaternion
-		{
-			return Quaternion::SLerp(InValue0, InValue1, InAlpha);
-		};
-
 		for (INT32 CurveIndex = 0; CurveIndex < Clip->AnimationCurves.Num(); CurveIndex++)
 		{
 			const INT32 BoneIndex = InBinding.GetBoneIndex(ClipIndex, CurveIndex);
-			if ((BoneIndex < 0) || (BoneIndex >= RelativeTransforms.Num()))
+			if ((BoneIndex < 0) || (BoneIndex >= RelativeTransforms.Num())
+				|| (!InBinding.IsBoneActive(BoneIndex)))
 			{
 				continue;
 			}
 
 			const EBoneAnimationCurve& Curve = Clip->AnimationCurves[CurveIndex];
-			EBoneTransform& BoneTransform = RelativeTransforms[BoneIndex];
-			EAnimationSampler::SampleKey(KeyTime, Curve.PositionKeys, BoneTransform.Position, VectorLerp);
-			EAnimationSampler::SampleKey(KeyTime, Curve.RotationKeys, BoneTransform.Rotation, QuaternionLerp);
-			EAnimationSampler::SampleKey(KeyTime, Curve.ScalingKeys, BoneTransform.Scaling, VectorLerp);
+			EAnimationCompression::SampleCurve(Curve, KeyTime, Clip->Duration, RelativeTransforms[BoneIndex]);
 		}
 		return TRUE;
+	}
+
+	BOOL32 EAnimationClipPlayer::Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose) const
+	{
+		const BOOL32 bBonesEvaluated = Evaluate(InBinding, InOutPose.LocalTransforms);
+		InOutPose.Curves.Empty();
+		if (!Clip)
+		{
+			return bBonesEvaluated;
+		}
+
+		const FLOAT TicksPerSecond = GetTicksPerSecond();
+		FLOAT KeyTime = PositionSeconds * TicksPerSecond;
+		if (LoopMode == ANIMATION_LOOP_REPEAT)
+		{
+			KeyTime = EAnimationSampler::WrapKeyTime(KeyTime, Clip->Duration);
+		}
+		else
+		{
+			KeyTime = EMath::Clamp(KeyTime, 0.0f, Clip->Duration);
+		}
+		for (INT32 CurveIndex = 0; CurveIndex < Clip->FloatCurves.Num(); CurveIndex++)
+		{
+			const EFloatAnimationCurve& Curve = Clip->FloatCurves[CurveIndex];
+			FAnimCurveValue Value;
+			Value.Name = Curve.Name;
+			Value.Value = SampleFloatCurve(Curve.Keys, KeyTime);
+			InOutPose.Curves.Add(Value);
+		}
+		return ((bBonesEvaluated) || (InOutPose.Curves.Num() > 0)) ? TRUE : FALSE;
+	}
+
+	BOOL32 EAnimationClipPlayer::Evaluate(const ESkeletonBinding& InBinding, const FBoneContainer& InBoneContainer
+		, FAnimPose& InOutPose) const
+	{
+		if ((!Clip) || (!InBinding.IsValid()) || (!InBoneContainer.IsValid())
+			|| (InOutPose.LocalTransforms.Num() != InBoneContainer.GetBoneNum()))
+		{
+			return FALSE;
+		}
+
+		const FLOAT TicksPerSecond = GetTicksPerSecond();
+		FLOAT KeyTime = PositionSeconds * TicksPerSecond;
+		if (LoopMode == ANIMATION_LOOP_REPEAT)
+		{
+			KeyTime = EAnimationSampler::WrapKeyTime(KeyTime, Clip->Duration);
+		}
+		else
+		{
+			KeyTime = EMath::Clamp(KeyTime, 0.0f, Clip->Duration);
+		}
+
+		for (INT32 CurveIndex = 0; CurveIndex < Clip->AnimationCurves.Num(); CurveIndex++)
+		{
+			const INT32 SkeletonBoneIndex = InBinding.GetBoneIndex(ClipIndex, CurveIndex);
+			if ((SkeletonBoneIndex < 0) || (!InBinding.IsBoneActive(SkeletonBoneIndex)))
+			{
+				continue;
+			}
+			const INT32 CompactBoneIndex = InBoneContainer.GetCompactBoneIndex(SkeletonBoneIndex);
+			if ((CompactBoneIndex < 0) || (CompactBoneIndex >= InOutPose.LocalTransforms.Num()))
+			{
+				continue;
+			}
+
+			const EBoneAnimationCurve& Curve = Clip->AnimationCurves[CurveIndex];
+			EAnimationCompression::SampleCurve(Curve, KeyTime, Clip->Duration
+				, InOutPose.LocalTransforms[CompactBoneIndex]);
+		}
+
+		InOutPose.Curves.Empty();
+		for (INT32 CurveIndex = 0; CurveIndex < Clip->FloatCurves.Num(); CurveIndex++)
+		{
+			const EFloatAnimationCurve& Curve = Clip->FloatCurves[CurveIndex];
+			FAnimCurveValue Value;
+			Value.Name = Curve.Name;
+			Value.Value = SampleFloatCurve(Curve.Keys, KeyTime);
+			InOutPose.Curves.Add(Value);
+		}
+		return ((Clip->AnimationCurves.Num() > 0) || (InOutPose.Curves.Num() > 0)) ? TRUE : FALSE;
 	}
 
 	FLOAT EAnimationClipPlayer::GetClipDurationSeconds() const

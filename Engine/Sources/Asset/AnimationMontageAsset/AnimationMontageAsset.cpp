@@ -1,7 +1,7 @@
 #include "AnimationMontageAsset.h"
 
 #include <AnimationNotifyAsset/AnimationNotifyAsset.h>
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 #include <IO/FileHelper.h>
 #include <RapidJson/Headers/JsonObject.h>
 
@@ -49,10 +49,8 @@ namespace PigeonEngine
 			OutMontage.SkeletonName = InMontage.SkeletonName;
 			OutMontage.AnimationAssetName = InMontage.AnimationAssetName;
 			OutMontage.SourceJson = InMontage.SourceJson;
-			OutMontage.SlotGroups = InMontage.SlotGroups;
 			OutMontage.Sections = InMontage.Sections;
 			OutMontage.SectionMapping = InMontage.SectionMapping;
-			OutMontage.SlotGroupMapping = InMontage.SlotGroupMapping;
 		}
 	}
 
@@ -140,6 +138,51 @@ namespace PigeonEngine
 		}
 		return SaveMontageResource(InSavePath, InAssetName, JsonText);
 	}
+
+	BOOL32 EAnimMontageManager::CreateMontageAsset(const EString& InAssetName, const EString& InJsonText
+		, const EString& InSavePath, EString& OutError)
+	{
+		OutError = EString();
+		if (InAssetName.Length() <= 0u)
+		{
+			OutError = EString("Montage asset name is empty.");
+			return FALSE;
+		}
+		if (InJsonText.Length() <= 0u)
+		{
+			OutError = EString("Montage JSON is empty.");
+			return FALSE;
+		}
+
+		EAnimMontage TempMontage;
+		if (!BuildMontage(TempMontage, InJsonText, OutError))
+		{
+			return FALSE;
+		}
+		if (TempMontage.Name.Length() <= 0u)
+		{
+			TempMontage.Name = InAssetName;
+		}
+
+		const EString FullPathName = MakeAssetFullPathName(InSavePath, InAssetName);
+		if (EFileHelper::IsFileExists(FullPathName))
+		{
+			OutError = EString("Montage asset already exists: ") + FullPathName;
+			return FALSE;
+		}
+		if (!SaveMontageResource(InSavePath, InAssetName, InJsonText))
+		{
+			OutError = EString("Failed to write montage asset: ") + FullPathName;
+			return FALSE;
+		}
+		const EAnimMontageAsset* LoadedAsset = nullptr;
+		if (!LoadMontageAsset(InSavePath, InAssetName, LoadedAsset) || (!LoadedAsset))
+		{
+			OutError = EString("Created montage could not be loaded: ") + FullPathName;
+			return FALSE;
+		}
+		return TRUE;
+	}
 #endif
 
 	BOOL32 EAnimMontageManager::LoadMontageAsset(const EString& InLoadPath, const EString& InLoadName
@@ -185,6 +228,60 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		OutAsset = NewAsset;
+		return TRUE;
+	}
+	BOOL32 EAnimMontageManager::ReloadMontageAsset(const EString& InLoadPath, const EString& InLoadName
+		, const EAnimMontageAsset*& OutAsset, EString& OutError)
+	{
+		OutAsset = nullptr;
+		OutError = EString();
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+
+		EString LoadError;
+		EAnimMontage* LoadedResource = LoadMontageResource(InLoadPath, InLoadName, LoadError);
+		if ((!LoadedResource) || (!LoadedResource->IsResourceValid()))
+		{
+			delete LoadedResource;
+			OutError = (LoadError.Length() > 0u)
+				? LoadError
+				: (EString(PE_TEXT("Failed to load montage asset from disk: ")) + FullPathName);
+			return FALSE;
+		}
+
+		EAnimMontageAsset* FreshAsset = new EAnimMontageAsset(InLoadPath, InLoadName
+#if ENGINE_EDITOR_ONLY
+			, InLoadName
+#endif
+		);
+		if (!(FreshAsset->StorageResourceInternal([LoadedResource]() -> EAnimMontage*
+			{
+				return LoadedResource;
+			})))
+		{
+			delete FreshAsset;
+			OutError = EString(PE_TEXT("Failed to build reloaded montage asset: ")) + FullPathName;
+			return FALSE;
+		}
+		if (!(FreshAsset->InitResource()))
+		{
+			delete FreshAsset;
+			OutError = EString(PE_TEXT("Montage asset has no valid resource: ")) + FullPathName;
+			return FALSE;
+		}
+
+		EAnimMontageAsset* OldAsset = MontageAssetManager.Detach(FullPathName);
+		if (MontageAssetManager.Add(FullPathName, FreshAsset, FALSE) == 0u)
+		{
+			if (OldAsset && (MontageAssetManager.Add(FullPathName, OldAsset, FALSE) == 0u))
+			{
+				MontageAssetManager.RetireDetached(OldAsset);
+			}
+			delete FreshAsset;
+			OutError = EString(PE_TEXT("Failed to publish reloaded montage asset: ")) + FullPathName;
+			return FALSE;
+		}
+		MontageAssetManager.RetireDetached(OldAsset);
+		OutAsset = FreshAsset;
 		return TRUE;
 	}
 
@@ -237,13 +334,120 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	BOOL32 EAnimMontageManager::SaveMontageAsset(const EAnimMontageAsset* InAsset, const EString& InJsonText, EString& OutError)
+	EAnimMontage* EAnimMontageManager::BuildTransientMontage(const EString& InJsonText, EString& OutError)
 	{
-		if (!RebuildMontageAsset(InAsset, InJsonText, OutError))
+		EAnimMontage* Montage = new EAnimMontage();
+		if (!BuildMontage(*Montage, InJsonText, OutError))
 		{
+			delete Montage;
+			return nullptr;
+		}
+		return Montage;
+	}
+
+	BOOL32 EAnimMontageManager::BuildAndPublishMontageAsset(const EAnimMontageAsset* InAsset
+		, const EString& InJsonText, BOOL32 bInSaveToDisk
+		, const EAnimMontageAsset*& OutAsset, EString& OutError)
+	{
+		OutAsset = nullptr;
+		OutError = EString();
+		if (!InAsset)
+		{
+			OutError = EString("Null montage asset.");
 			return FALSE;
 		}
-		return SaveMontageResource(InAsset->GetAssetPath(), InAsset->GetAssetName(), InJsonText);
+		EAnimMontage* NewResource = new EAnimMontage();
+		if (!BuildMontage(*NewResource, InJsonText, OutError))
+		{
+			delete NewResource;
+			return FALSE;
+		}
+		if (NewResource->Name.Length() <= 0u)
+		{
+			NewResource->Name = InAsset->GetAssetName();
+		}
+
+		EAnimMontageAsset* FreshAsset = new EAnimMontageAsset(InAsset->GetAssetPath()
+			, InAsset->GetAssetName()
+#if ENGINE_EDITOR_ONLY
+			, InAsset->GetAssetName()
+#endif
+		);
+		if (!(FreshAsset->StorageResourceInternal([NewResource]() -> EAnimMontage*
+			{
+				return NewResource;
+			})))
+		{
+			delete NewResource;
+			delete FreshAsset;
+			OutError = EString("Failed to build the new montage resource.");
+			return FALSE;
+		}
+		if (!(FreshAsset->InitResource()))
+		{
+			delete FreshAsset;
+			OutError = EString("Montage asset has no valid resource.");
+			return FALSE;
+		}
+		if (bInSaveToDisk != FALSE)
+		{
+			if (!SaveMontageResource(FreshAsset->GetAssetPath(), FreshAsset->GetAssetName(), InJsonText))
+			{
+				delete FreshAsset;
+				OutError = EString(PE_TEXT("Failed to write montage asset: "))
+					+ InAsset->GetAssetPath() + InAsset->GetAssetName();
+				return FALSE;
+			}
+		}
+
+		const EString FullPathName = FreshAsset->GetAssetFullPathName();
+		EAnimMontageAsset* OldAsset = MontageAssetManager.Detach(FullPathName);
+		if (MontageAssetManager.Add(FullPathName, FreshAsset, FALSE) == 0u)
+		{
+			if (OldAsset && (MontageAssetManager.Add(FullPathName, OldAsset, FALSE) == 0u))
+			{
+				MontageAssetManager.RetireDetached(OldAsset);
+			}
+			delete FreshAsset;
+			OutError = EString(PE_TEXT("Failed to publish montage asset: ")) + FullPathName;
+			return FALSE;
+		}
+		MontageAssetManager.RetireDetached(OldAsset);
+		OutAsset = FreshAsset;
+		return TRUE;
+	}
+
+	BOOL32 EAnimMontageManager::ApplyMontageAsset(const EAnimMontageAsset* InAsset
+		, const EString& InJsonText, const EAnimMontageAsset*& OutAsset, EString& OutError)
+	{
+		return BuildAndPublishMontageAsset(InAsset, InJsonText, FALSE, OutAsset, OutError);
+	}
+
+	BOOL32 EAnimMontageManager::SaveMontageAssetCopyOnWrite(const EAnimMontageAsset* InAsset
+		, const EString& InJsonText, const EAnimMontageAsset*& OutAsset, EString& OutError)
+	{
+		return BuildAndPublishMontageAsset(InAsset, InJsonText, TRUE, OutAsset, OutError);
+	}
+
+	BOOL32 EAnimMontageManager::SaveMontageAsset(const EAnimMontageAsset* InAsset
+		, const EString& InJsonText, EString& OutError)
+	{
+		const EAnimMontageAsset* PublishedAsset = nullptr;
+		return SaveMontageAssetCopyOnWrite(InAsset, InJsonText, PublishedAsset, OutError);
+	}
+
+	void EAnimMontageManager::GetLoadedAssets(TArray<const EAnimMontageAsset*>& OutAssets)
+	{
+		OutAssets.Empty();
+		TArray<EAnimMontageAsset*> LoadedAssets;
+		MontageAssetManager.GenerateValueArray(LoadedAssets);
+		for (INT32 AssetIndex = 0; AssetIndex < LoadedAssets.Num(); AssetIndex++)
+		{
+			if (LoadedAssets[AssetIndex])
+			{
+				OutAssets.Add(LoadedAssets[AssetIndex]);
+			}
+		}
 	}
 
 	void EAnimMontageManager::RefreshNotifyReferences()
@@ -368,7 +572,7 @@ namespace PigeonEngine
 		Cursor += sizeof(UINT32);
 		::memcpy_s(Cursor, JsonLength, *InJsonText, JsonLength);
 
-		const BOOL32 Result = EFileHelper::SaveBytesToFile(FullPathName, OutputMem, OutputSize);
+		const BOOL32 Result = EFileHelper::SaveBytesToFileAtomic(FullPathName, OutputMem, OutputSize);
 		delete[] OutputMem;
 		return Result;
 	}
@@ -395,29 +599,6 @@ namespace PigeonEngine
 		Root.GetStringField(PE_TEXT("Animation"), OutMontage.AnimationAssetName);
 
 		{
-			TArray<CJsonObject*> GroupObjects;
-			Root.GetObjectArrayField(PE_TEXT("SlotGroups"), GroupObjects);
-			FJsonObjectArrayGuard GroupGuard(GroupObjects);
-			for (INT32 GroupIndex = 0; GroupIndex < GroupObjects.Num(); GroupIndex++)
-			{
-				CJsonObject* GroupObject = GroupObjects[GroupIndex];
-				if (!GroupObject)
-				{
-					continue;
-				}
-				EAnimMontageSlotGroup Group;
-				GroupObject->GetStringField(PE_TEXT("Name"), Group.Name);
-				GroupObject->GetStringArrayField(PE_TEXT("Slots"), Group.SlotNames);
-				if (Group.Name.Length() <= 0u || Group.SlotNames.Num() <= 0)
-				{
-					OutError = EString("Every montage slot group needs a name and at least one slot.");
-					return FALSE;
-				}
-				OutMontage.SlotGroups.Add(Group);
-			}
-		}
-
-		{
 			TArray<CJsonObject*> SectionObjects;
 			if (!(Root.GetObjectArrayField(PE_TEXT("Sections"), SectionObjects)))
 			{
@@ -439,6 +620,7 @@ namespace PigeonEngine
 				EAnimMontageSection Section;
 				SectionObject->GetStringField(PE_TEXT("Name"), Section.Name);
 				SectionObject->GetStringField(PE_TEXT("Clip"), Section.ClipName);
+				SectionObject->GetStringField(PE_TEXT("Animation"), Section.AnimationAssetName);
 				SectionObject->GetStringField(PE_TEXT("Slot"), Section.SlotName);
 				SectionObject->GetStringField(PE_TEXT("Next"), Section.NextSectionName);
 				EString LoopText;
@@ -462,6 +644,9 @@ namespace PigeonEngine
 				BOOL8 bAdditive = FALSE;
 				SectionObject->GetBoolField(PE_TEXT("Additive"), bAdditive);
 				Section.bAdditive = ((bAdditive != FALSE) ? TRUE : FALSE);
+				BOOL8 bInertialization = FALSE;
+				SectionObject->GetBoolField(PE_TEXT("Inertialization"), bInertialization);
+				Section.bInertialization = ((bInertialization != FALSE) ? TRUE : FALSE);
 
 				CJsonObject MaskObject;
 				if (SectionObject->GetObjectField(PE_TEXT("BoneMask"), MaskObject))

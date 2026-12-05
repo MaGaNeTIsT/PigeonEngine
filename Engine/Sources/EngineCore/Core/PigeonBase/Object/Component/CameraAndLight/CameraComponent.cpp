@@ -2,8 +2,9 @@
 #include <RenderProxy/ViewProxy.h>
 #include <PigeonBase/Object/World/World.h>
 #include <Renderer/RenderInterface.h>
+#include <Reflection/Property.h>
 #if ENGINE_EDITOR_ONLY
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 #include <imgui.h>
 #endif
 
@@ -11,9 +12,43 @@
 namespace PigeonEngine
 {
 
+	static void RegisterClassProperties()
+	{
+		const size_t ClassHash = GetClassHashCode<PCameraComponent>();
+		AddClassBoolPropertyAccessors<PCameraComponent>(ClassHash, PE_TEXT("MainCamera"),
+			[](const PCameraComponent* Component) -> BOOL32 { return Component->IsMainCamera(); },
+			[](PCameraComponent* Component, const BOOL32& Value) -> void { Component->SetIsMainCamera(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PCameraComponent, FLOAT>(ClassHash, PE_TEXT("FOV"),
+			[](const PCameraComponent* Component) -> FLOAT { return Component->GetCameraViewInfo().FovAngleY; },
+			[](PCameraComponent* Component, const FLOAT& Value) -> void { Component->SetFov(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PCameraComponent, FLOAT>(ClassHash, PE_TEXT("NearDistance"),
+			[](const PCameraComponent* Component) -> FLOAT { return Component->GetCameraViewInfo().NearDist; },
+			[](PCameraComponent* Component, const FLOAT& Value) -> void { Component->SetNearDistance(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PCameraComponent, FLOAT>(ClassHash, PE_TEXT("FarDistance"),
+			[](const PCameraComponent* Component) -> FLOAT { return Component->GetCameraViewInfo().FarDist; },
+			[](PCameraComponent* Component, const FLOAT& Value) -> void { Component->SetFarDistance(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PCameraComponent, FLOAT>(ClassHash, PE_TEXT("ExposureValue100"),
+			[](const PCameraComponent* Component) -> FLOAT { return Component->GetExposureValue100(); },
+			[](PCameraComponent* Component, const FLOAT& Value) -> void { Component->SetExposureValue100(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PCameraComponent, FLOAT>(ClassHash, PE_TEXT("ISO"),
+			[](const PCameraComponent* Component) -> FLOAT { return Component->GetISO(); },
+			[](PCameraComponent* Component, const FLOAT& Value) -> void { Component->SetISO(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PCameraComponent, FLOAT>(ClassHash, PE_TEXT("ExposureCompensation"),
+			[](const PCameraComponent* Component) -> FLOAT { return Component->GetExposureCompensation(); },
+			[](PCameraComponent* Component, const FLOAT& Value) -> void { Component->SetExposureCompensation(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+	}
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<PCameraComponent, PSceneComponent>();
+		RegisterClassProperties();
 	}
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
@@ -74,6 +109,20 @@ namespace PigeonEngine
 	void PCameraComponent::SetFov(FLOAT InFovAngleY)
 	{
 		ViewDescription.ViewInfo.FovAngleY = InFovAngleY;
+
+		RefreshViewDescription();
+		MarkRenderStateAsDirty();
+	}
+	void PCameraComponent::SetNearDistance(FLOAT InNearDist)
+	{
+		ViewDescription.ViewInfo.NearDist = InNearDist;
+
+		RefreshViewDescription();
+		MarkRenderStateAsDirty();
+	}
+	void PCameraComponent::SetFarDistance(FLOAT InFarDist)
+	{
+		ViewDescription.ViewInfo.FarDist = InFarDist;
 
 		RefreshViewDescription();
 		MarkRenderStateAsDirty();

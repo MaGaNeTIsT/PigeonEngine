@@ -44,6 +44,33 @@ namespace PigeonEngine
 		void	SetWaterHeightScale(FLOAT InScale);
 		void	SetWaterMaxHeight(FLOAT InMaxHeight);
 
+		// Authoring. The material folder is the source identifier; the shader name is derived
+		// from its last path segment and the water program is fixed by this component.
+		void	SetSurfaceMaterial(const EString& InMaterialFolder);
+		PE_NODISCARD const EString&	GetSurfaceMaterial() const noexcept { return SurfaceMaterial; }
+
+		// Readback used by level serialization and the editor.
+		PE_NODISCARD Vector2Int	GetResolution() const noexcept { return Vector2Int(static_cast<INT32>(ResolutionX), static_cast<INT32>(ResolutionZ)); }
+		PE_NODISCARD Vector2	GetAreaSize() const noexcept { return Vector2(AreaSizeX, AreaSizeZ); }
+		PE_NODISCARD UINT32		GetSurfaceTessellation() const noexcept { return SurfaceTessellation; }
+		PE_NODISCARD FLOAT		GetInitialDepth() const noexcept { return InitialDepth; }
+		PE_NODISCARD FLOAT		GetReferenceYOffset() const noexcept { return ReferenceYOffset; }
+		PE_NODISCARD BOOL32		GetEnabled() const noexcept { return bEnable; }
+		PE_NODISCARD EWaterGroundType	GetGroundType() const noexcept { return GroundType; }
+		void					SetGroundType(EWaterGroundType InGroundType);
+		PE_NODISCARD FLOAT		GetGroundCaptureHeight() const noexcept { return GroundCaptureHeight; }
+		void					SetGroundCaptureHeight(FLOAT InHeight);
+		PE_NODISCARD FLOAT		GetGroundDepthMax() const noexcept { return GroundDepthMax; }
+		void					SetGroundDepthMax(FLOAT InDepthMax);
+		PE_NODISCARD TArray<FLOAT>	GetGroundRelativeDepths() const;
+		void					SetGroundRelativeDepths(const TArray<FLOAT>& InRelativeDepths);
+		PE_NODISCARD BOOL32		GetWaveEnabled() const noexcept { return bEnableWave; }
+		PE_NODISCARD FLOAT		GetFixedTimeStep() const noexcept { return FixedTimeStep; }
+		PE_NODISCARD UINT32		GetMaxSubsteps() const noexcept { return MaxSubsteps; }
+		PE_NODISCARD FLOAT		GetTimeScale() const noexcept { return TimeScale; }
+		PE_NODISCARD FLOAT		GetWaterHeightScale() const noexcept { return WaterHeightScale; }
+		PE_NODISCARD FLOAT		GetWaterMaxHeight() const noexcept { return WaterMaxHeight; }
+
 		// Exposed SWE parameters. Every SWE program parents its block to this set.
 		PE_NODISCARD EShaderParameterSet&		GetSharedShaderParameters();
 		PE_NODISCARD const EShaderParameterSet&	GetSharedShaderParameters() const;
@@ -55,6 +82,8 @@ namespace PigeonEngine
 		virtual void			CreateRenderState() override;
 		virtual void			DestroyRenderState() override;
 		virtual void			SendUpdateRenderState() override;
+	protected:
+		virtual void			BeginAddedToScene(PWorld* InWorld) override;
 
 #if ENGINE_EDITOR_ONLY
 	protected:
@@ -67,6 +96,9 @@ namespace PigeonEngine
 
 	private:
 		void	RequestGroundRefresh();
+		void	RequestSurfaceMaterial();
+		BOOL32	TryResolveSurfaceMaterial();
+		void	ApplyDefaultSimulationParameters();
 
 	private:
 		FLOAT					AreaSizeX			= 1000.f;
@@ -92,6 +124,9 @@ namespace PigeonEngine
 		const EShaderInstance*	WaterMaterialInstance = nullptr;
 		FLOAT					WaterHeightScale	= 1.f;
 		FLOAT					WaterMaxHeight		= 300.f;
+		EString					SurfaceMaterial		= EString(PE_TEXT("Projects/Demo/Water/M_Water"));
+		// Cancels the deferred material step queued by an older SurfaceMaterial request.
+		UINT32					SurfaceMaterialRequestGeneration = 0u;
 
 		TSharedPtr<EShaderParameterSet>	SharedShaderParameters;
 		mutable BOOL32			bResetRequested		= FALSE;

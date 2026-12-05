@@ -1,0 +1,68 @@
+{
+  "Name": "MaleMannequin_LocomotionBlendSpace",
+  "Description": "Directional locomotion blend space for the CC0 Male Mannequin clips. AxisX is right, AxisY is forward; the graph blends this with idle through the Moving parameter.",
+  "Skeleton": "MaleMannequin_Skeleton",
+  "AxisX": "Right",
+  "AxisY": "Forward",
+  "MinX": -2.0,
+  "MaxX": 2.0,
+  "MinY": -2.0,
+  "MaxY": 3.0,
+  "Sync": true,
+  "Samples": [
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Walk",
+      "X": 0.0,
+      "Y": 1.0
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Walk Backward",
+      "X": 0.0,
+      "Y": -1.0
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Walk Left",
+      "X": -1.0,
+      "Y": 0.0
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Walk Right",
+      "X": 1.0,
+      "Y": 0.0
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Jog Forward",
+      "X": 0.0,
+      "Y": 2.0
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Jog Backward",
+      "X": 0.0,
+      "Y": -2.0
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Jog Left",
+      "X": -2.0,
+      "Y": 0.0
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Jog Right",
+      "X": 2.0,
+      "Y": 0.0
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Sprint",
+      "X": 0.0,
+      "Y": 3.0
+    }
+  ]
+}

@@ -35,6 +35,15 @@ namespace PigeonEngine
 	* RecordPassItem only replays it, which is what lets several recorders run the same
 	* primitive through different views without a lock.
 	*/
+	struct FAnimationPaletteStats
+	{
+	public:
+		UINT32	ActiveEntryNum = 0u;
+		UINT32	TotalEntryNum = 0u;
+		UINT32	RebuildCount = 0u;
+		BOOL32	bCompact = FALSE;
+	};
+
 	class RPrimitiveSceneProxy : public RBaseSceneProxy
 	{
 	public:
@@ -42,6 +51,9 @@ namespace PigeonEngine
 		BOOL32			IsSceneProxyMovable() const;
 		BOOL32			IsSceneProxyCastShadow() const;
 		BOOL32			IsSceneProxyReceiveShadow() const;
+		// Skeletal proxies expose the palette work they refreshed this frame so the renderer can
+		// publish one aggregate counter. Non-skeletal primitives leave the values untouched.
+		virtual BOOL32	GetAnimationPaletteStats(FAnimationPaletteStats& OutStats) const;
 		// The shader instance the primitive reported for a pass, without resolving a pass slot.
 		PE_NODISCARD const EShaderInstance* FindReportedMaterialInstance(const UINT32 InSlotIndex, const EName& InPassName) const;
 		// The instance the primitive reported for the primary pass of its first slot. A view

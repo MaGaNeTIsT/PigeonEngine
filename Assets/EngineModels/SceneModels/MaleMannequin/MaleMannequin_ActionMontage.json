@@ -1,0 +1,124 @@
+{
+  "Name": "MaleMannequin_ActionMontage",
+  "Description": "CC0 action montage: bandage, drink and interact sections from the ActionAndInteractions bundle.",
+  "Skeleton": "MaleMannequin_Skeleton",
+  "Animation": "MaleMannequin_ActionAndInteractions",
+  "Sections": [
+    {
+      "Name": "Bandage",
+      "Animation": "MaleMannequin_ActionAndInteractions",
+      "Clip": "Bandage",
+      "Slot": "UpperBody",
+      "Next": "Drink",
+      "Loop": "Once",
+      "Rate": 1.0,
+      "BlendIn": 0.1,
+      "Inertialization": true,
+      "BlendOut": 0.2,
+      "BoneMask": {
+        "Name": "UpperBody",
+        "Bones": [
+          "spine_01",
+          "spine_02",
+          "spine_03",
+          "neck_01",
+          "Head",
+          "clavicle_l",
+          "upperarm_l",
+          "lowerarm_l",
+          "hand_l",
+          "clavicle_r",
+          "upperarm_r",
+          "lowerarm_r",
+          "hand_r"
+        ],
+        "Weight": 1.0
+      },
+      "Notifies": [
+        {
+          "Name": "BandageStarted",
+          "Class": "Log",
+          "Time": 0.1,
+          "Payload": "{}"
+        }
+      ]
+    },
+    {
+      "Name": "Drink",
+      "Animation": "MaleMannequin_ActionAndInteractions",
+      "Clip": "Drink",
+      "Slot": "UpperBody",
+      "Next": "Interact",
+      "Loop": "Once",
+      "Rate": 1.0,
+      "BlendIn": 0.1,
+      "Inertialization": true,
+      "BlendOut": 0.2,
+      "BoneMask": {
+        "Name": "UpperBody",
+        "Bones": [
+          "spine_01",
+          "spine_02",
+          "spine_03",
+          "neck_01",
+          "Head",
+          "clavicle_l",
+          "upperarm_l",
+          "lowerarm_l",
+          "hand_l",
+          "clavicle_r",
+          "upperarm_r",
+          "lowerarm_r",
+          "hand_r"
+        ],
+        "Weight": 1.0
+      },
+      "Notifies": [
+        {
+          "Name": "DrinkStarted",
+          "Class": "Log",
+          "Time": 0.1,
+          "Payload": "{}"
+        }
+      ]
+    },
+    {
+      "Name": "Interact",
+      "Animation": "MaleMannequin_ActionAndInteractions",
+      "Clip": "Interact",
+      "Slot": "UpperBody",
+      "Loop": "Once",
+      "Rate": 1.0,
+      "BlendIn": 0.1,
+      "Inertialization": true,
+      "BlendOut": 0.25,
+      "BoneMask": {
+        "Name": "UpperBody",
+        "Bones": [
+          "spine_01",
+          "spine_02",
+          "spine_03",
+          "neck_01",
+          "Head",
+          "clavicle_l",
+          "upperarm_l",
+          "lowerarm_l",
+          "hand_l",
+          "clavicle_r",
+          "upperarm_r",
+          "lowerarm_r",
+          "hand_r"
+        ],
+        "Weight": 1.0
+      },
+      "Notifies": [
+        {
+          "Name": "InteractStarted",
+          "Class": "Log",
+          "Time": 0.1,
+          "Payload": "{}"
+        }
+      ]
+    }
+  ]
+}

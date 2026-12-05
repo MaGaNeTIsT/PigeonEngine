@@ -1,0 +1,95 @@
+{
+  "Name": "MaleMannequin_AnimGraph",
+  "Description": "CC0 Male Mannequin base graph: idle, 2D hit reaction blend space, and a head aim offset. CurveBindings drive the curve aim from the authored Breath curve.",
+  "Skeleton": "MaleMannequin_Skeleton",
+  "Animation": "MaleMannequin_RestPoseAndIdles",
+  "Parameters": [
+    {
+      "Name": "HitWeight",
+      "Type": "float",
+      "Default": 0.0
+    },
+    {
+      "Name": "HitX",
+      "Type": "float",
+      "Default": 0.0
+    },
+    {
+      "Name": "HitY",
+      "Type": "float",
+      "Default": 1.0
+    },
+    {
+      "Name": "AimYaw",
+      "Type": "float",
+      "Default": 0.0
+    },
+    {
+      "Name": "AimPitch",
+      "Type": "float",
+      "Default": 0.0
+    },
+    {
+      "Name": "CurveYaw",
+      "Type": "float",
+      "Default": 0.0
+    }
+  ],
+  "CurveBindings": [
+    {
+      "Parameter": "CurveYaw",
+      "Curve": "Breath",
+      "Scale": 24.0,
+      "Offset": -12.0
+    }
+  ],
+  "Nodes": [
+    {
+      "Name": "Idle",
+      "Type": "Sequence",
+      "Clip": "Idle",
+      "Loop": "Repeat",
+      "Rate": 1.0
+    },
+    {
+      "Name": "Hit",
+      "Type": "BlendSpace",
+      "BlendSpace": "MaleMannequin_HitBlendSpace",
+      "XParameter": "HitX",
+      "YParameter": "HitY"
+    },
+    {
+      "Name": "Base",
+      "Type": "BlendList",
+      "Inputs": ["Idle", "Hit"],
+      "WeightParameter": "HitWeight",
+      "Inertialization": true,
+      "BlendTime": 0.2
+    },
+    {
+      "Name": "Aim",
+      "Type": "AimOffset",
+      "Inputs": ["Base"],
+      "Bone": "Head",
+      "ChainLength": 3,
+      "YawParameter": "AimYaw",
+      "PitchParameter": "AimPitch",
+      "Weight": 1.0
+    },
+    {
+      "Name": "CurveAim",
+      "Type": "AimOffset",
+      "Inputs": ["Aim"],
+      "Bone": "Head",
+      "ChainLength": 3,
+      "YawParameter": "CurveYaw",
+      "Weight": 1.0
+    },
+    {
+      "Name": "Output",
+      "Type": "Output",
+      "Inputs": ["CurveAim"]
+    }
+  ],
+  "Output": "Output"
+}

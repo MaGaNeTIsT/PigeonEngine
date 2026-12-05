@@ -22,24 +22,20 @@ namespace PigeonEngine
 		PActorComponent::Init();
 		if (Controller && !bInputRegistered)
 		{
-			KeyInputHandler = TFunction<void(IKeyboard::Event::EType, BYTE)>([this](IKeyboard::Event::EType Type, const BYTE& KeyCode)
+			KeyInputHandle = EInput::KeyEvent.Add(TFunction<void(IKeyboard::Event::EType, BYTE)>([this](IKeyboard::Event::EType Type, const BYTE& KeyCode)
 			{
 				HandleInput(Type, EKeysBuiltIn::GetKeyByKeyCode(KeyCode));
-			});
-			EInput::KeyEvent.Add(KeyInputHandler);
+			}));
 			bInputRegistered = TRUE;
 		}
 	}
 
 	void PCharacterInputComponent::Uninit()
 	{
-		// Same rule as the controller's delegates: the key delegate list is process wide, so
-		// the component has to unregister before it is destroyed. A world teardown (a soft
-		// restart in particular) would otherwise leave an entry that calls into freed memory.
-		if (bInputRegistered != FALSE)
+		if (bInputRegistered)
 		{
-			EInput::KeyEvent.Remove(KeyInputHandler);
-			KeyInputHandler = nullptr;
+			EInput::KeyEvent.Remove(KeyInputHandle);
+			KeyInputHandle = 0u;
 			bInputRegistered = FALSE;
 		}
 		PActorComponent::Uninit();
@@ -176,7 +172,9 @@ namespace PigeonEngine
 	{
 		ECharacterMoveInput CurrentInput = CharacterMoveInput;
 		CurrentInput.bJump = CharacterMoveInput.bJump;
-		CurrentInput.bCrouch = CharacterMoveInput.bCrouchPressed;
+		CurrentInput.bJumpPressed = CharacterMoveInput.bJumpPressed;
+		CurrentInput.bCrouch = CharacterMoveInput.bCrouch;
+		CurrentInput.bCrouchPressed = CharacterMoveInput.bCrouchPressed;
 		CharacterMoveInput.bJumpPressed = FALSE;
 		CharacterMoveInput.bCrouchPressed = FALSE;
 		return CurrentInput;

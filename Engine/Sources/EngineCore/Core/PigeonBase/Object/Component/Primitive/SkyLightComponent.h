@@ -68,6 +68,8 @@ namespace PigeonEngine
 	{
 	public:
 		const ETextureCubeAsset*	GetCubeMapAsset() const;
+		// Live asset name, or the last requested name while the asynchronous load is pending.
+		PE_NODISCARD const EString&	GetCubeMapAssetName() const;
 		const Color3&				GetLightAdjust() const;
 		// The mean luminance in cd/m2 the environment is adjusted to. The render side normalizes
 		// the cube by its own mean first, so this is a physical mean rather than a scale.
@@ -84,11 +86,14 @@ namespace PigeonEngine
 		* importer expects.
 		*/
 		void	RequestCubeMapAsset(const EString& InAssetName, const FAssetImportCubeSource* InImportSource = nullptr);
+		// Drops the current environment cube and the pending request.
+		void	ClearCubeMapAsset();
 		void	SetLightAdjust(const Color3& InColor);
 		void	SetIntensity(const FLOAT InLuminanceInCandelaPerSquareMeter);
 		void	SetPrefilterResolutionExponent(const UINT32 InExponent);
 	protected:
 		const ETextureCubeAsset*	CubeMapAsset;
+		EString						RequestedCubeMapAssetName;
 		Color3						LightAdjust;
 		FLOAT						Intensity;
 		UINT32						PrefilterResolutionExponent;
@@ -122,12 +127,6 @@ namespace PigeonEngine
 	protected:
 		UINT8							UpdateState;
 		// Render proxy functions END
-
-	// ImGui
-#if ENGINE_EDITOR_ONLY
-	public:
-		virtual void	GenerateComponentDetail() override;
-#endif
 
 		CLASS_VIRTUAL_NOCOPY_BODY(PSkyLightComponent)
 	};

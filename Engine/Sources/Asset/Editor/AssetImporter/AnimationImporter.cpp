@@ -16,15 +16,23 @@ void PigeonEngine::EAnimationImporter::UpdateImportEditor()
 {
 	static CHAR CopyFileFolder[PigeonEngine::EPath::MAX_PATH_LENGTH] = "";
 	static BOOL8 bCopyFile = FALSE;
+	static BOOL8 bReduceKeys = TRUE;
+	static BOOL8 bQuantizeKeys = TRUE;
 	static TArray<EString> SkeletonNames;
 	static INT32 SelectedSkeletonIndex = -1;
 	static CHAR RootBoneName[EEngineSettings::ENGINE_BONE_NAME_LENGTH_MAX] = "";
+	static CHAR ClipFilter[EEngineSettings::ENGINE_ANIMATION_CLIP_NAME_LENGTH_MAX] = "";
+	static CHAR TagText[1024] = "";
 
 	if (!bInitializeEditor)
 	{
 		::memset(CopyFileFolder, 0, EPath::MAX_PATH_LENGTH);
 		::memset(RootBoneName, 0, EEngineSettings::ENGINE_BONE_NAME_LENGTH_MAX);
+		::memset(ClipFilter, 0, EEngineSettings::ENGINE_ANIMATION_CLIP_NAME_LENGTH_MAX);
+		::memset(TagText, 0, sizeof(TagText));
 		bCopyFile = FALSE;
+		bReduceKeys = TRUE;
+		bQuantizeKeys = TRUE;
 		SkeletonNames.Empty();
 		SelectedSkeletonIndex = -1;
 
@@ -84,8 +92,14 @@ void PigeonEngine::EAnimationImporter::UpdateImportEditor()
 		}
 		ImGui::PushItemWidth(250);
 		ImGui::InputText("Root Bone", RootBoneName, EEngineSettings::ENGINE_BONE_NAME_LENGTH_MAX, ImGuiInputTextFlags_CharsNoBlank);
+		ImGui::InputTextWithHint("Clip Filter", "Empty = all takes", ClipFilter, EEngineSettings::ENGINE_ANIMATION_CLIP_NAME_LENGTH_MAX);
+		ImGui::InputTextWithHint("Tags", "Comma separated", TagText, sizeof(TagText));
 		ImGui::PopItemWidth();
 
+		ImGui::Checkbox("Reduce Keys", &bReduceKeys);
+		ImGui::SameLine();
+		ImGui::Checkbox("Quantize Keys", &bQuantizeKeys);
+		ImGui::TextDisabled("Persistent per-asset settings belong in AssetSources.json (ReduceKeys / Quantize).");
 		ImGui::Checkbox("CopyFile", &bCopyFile);
 		if (bCopyFile)
 		{
@@ -98,13 +112,44 @@ void PigeonEngine::EAnimationImporter::UpdateImportEditor()
 		{
 			const EString SkeletonName = ((SelectedSkeletonIndex >= 0) ? SkeletonNames[SelectedSkeletonIndex] : EString());
 			const EString RootBone = EString(RootBoneName);
+			const EString ClipName = EString(ClipFilter);
+			TArray<EString> Tags;
+			{
+				EString Current;
+				const EString TagSource(TagText);
+				for (UINT32 CharacterIndex = 0u; CharacterIndex < TagSource.Length(); CharacterIndex++)
+				{
+					const CHAR Character = TagSource[CharacterIndex];
+					if ((Character == ',') || (Character == ';'))
+					{
+						const EString Clean = Current.Replace(" ", "").Replace("	", "");
+						if (Clean.Length() > 0u)
+						{
+							Tags.Add(Clean);
+						}
+						Current = EString();
+					}
+					else
+					{
+						CHAR CharacterText[2] = { Character, 0 };
+						Current += EString(CharacterText);
+					}
+				}
+				const EString Clean = Current.Replace(" ", "").Replace("	", "");
+				if (Clean.Length() > 0u)
+				{
+					Tags.Add(Clean);
+				}
+			}
 			BOOL32 bAnyImported = FALSE;
 			for (UINT32 PathIndex = 0u, PathNum = Paths.Num<UINT32>(); PathIndex < PathNum; PathIndex++)
 			{
 				//Import Asset
 				if (EAnimationManager::GetManagerSingleton()->ImportSkeletonAnimation(
 					EPath::GetFileNameWithoutExtension(Paths[PathIndex]), Paths[PathIndex],
-					EBaseSettings::ENGINE_ANIMATION_PATH, SkeletonName, RootBone) != FALSE)
+					EBaseSettings::ENGINE_ANIMATION_PATH, SkeletonName, RootBone, ClipName
+					, (bReduceKeys != FALSE) ? TRUE : FALSE, (bQuantizeKeys != FALSE) ? TRUE : FALSE
+					, Tags) != FALSE)
 				{
 					bAnyImported = TRUE;
 				}

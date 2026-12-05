@@ -177,6 +177,14 @@ namespace PigeonEngine
 		UINT32						GetBoneNum() const;
 		const RRHIStructuredBuffer&	GetRenderResource(ESkeletonRenderResourceType InType) const;
 		void						UpdateRenderResource(const TArray<Matrix4x4>& InMatrices);
+		/*
+		* InActiveSlots selects which palette entries changed this frame. Inactive entries keep
+		* the staging bytes from the previous update unless bInRefreshInactive is TRUE; callers
+		* set that on the first frame of a new bone-LOD depth so inactive slots are rewritten to
+		* their bind matrices once. The full buffer is still uploaded.
+		*/
+		void						UpdateRenderResource(const TArray<Matrix4x4>& InMatrices
+			, const TArray<UINT8>* InActiveSlots, BOOL32 bInRefreshInactive);
 	public:
 		virtual BOOL32	IsRenderResourceValid() const noexcept override;
 		virtual BOOL32	InitRenderResource() noexcept override;
@@ -184,6 +192,9 @@ namespace PigeonEngine
 	protected:
 		UINT32				BoneNum;
 		RRHIStructuredBuffer	RenderResource[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT];
+		// CPU staging reused across updates. The arrays are sized once per bone count, so a
+		// per-frame upload no longer allocates and frees two Matrix4x4 blocks per character.
+		TArray<Matrix4x4>	UploadScratch[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT];
 		// Transfers the handles and empties InOutOther, so its destructor has nothing left to
 		// hand back.
 		void				MoveRenderResourcesInternal(ESkeletonRenderResource& InOutOther) noexcept;
@@ -199,8 +210,12 @@ namespace PigeonEngine
 
 	};
 
-#define SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT	1
-
+	/*
+	* Bone-to-root matrices are stored transposed: the joint position lives in column 3
+	* (_14/_24/_34) rather than row 3. See 动画求值.md; the render palette also multiplies in
+	* this layout. The pool exposes only the matrix form, because a transform form would need
+	* its own parent-rotation composition.
+	*/
 	class ESkeletonBoneMemoryPool
 	{
 	public:
@@ -209,20 +224,32 @@ namespace PigeonEngine
 		BOOL32	IsValid() const;
 		void	GenerateFromSkeleton(const ESkeleton* InRawSkeletonPtr);
 		void	RecursionToRootTransforms();
+		/*
+		* Compact bone-to-root cache. The animation instance builds this from the active-only
+		* pose; the render snapshot consumes it directly and the dense arrays above become a
+		* lazy fallback for editor/test/default-pose access.
+		*/
+		BOOL32	BuildCompactPose(const TArray<EBoneTransform>& InCompactLocalPose
+			, const TArray<INT32>& InCompactParents
+			, const TArray<INT32>& InCompactToSkeleton
+			, UINT32 InContainerVersion);
+		BOOL32	RebuildCompactPoseFromLocals(const TArray<EBoneTransform>& InCompactLocalPose);
+		void	InvalidateCompactPose();
+		PE_NODISCARD BOOL32 HasValidCompactPose(UINT32 InContainerVersion, INT32 InCompactBoneNum) const;
+		PE_NODISCARD const TArray<EBoneTransform>& GetCompactLocalPose() const;
+		PE_NODISCARD const TArray<Matrix4x4>& GetCompactBoneToRootTransforms() const;
+		PE_NODISCARD const TArray<INT32>& GetCompactToSkeletonIndices() const;
+		PE_NODISCARD UINT32 GetCompactBoneContainerVersion() const;
+		// Materializes the dense arrays from the compact cache when a consumer asks for them.
+		void	EnsureDensePoseCurrent() const;
 	public:
 		const ESkeleton*				GetRawSkeleton() const;
 		const EBoneTransform&			GetRootTransform() const;
 		const TArray<EBoneTransform>&	GetBoneRelativeTransforms() const;
 		TArray<EBoneTransform>&			GetBoneRelativeTransforms();
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
 		const TArray<Matrix4x4>&		GetBoneToRootTransforms() const;
 		TArray<Matrix4x4>&				GetBoneToRootTransforms();
 		const Matrix4x4&				GetBoneToRootTransform(const EString& InBoneName) const;
-#else
-		const TArray<EBoneTransform>&	GetBoneToRootTransforms() const;
-		TArray<EBoneTransform>&			GetBoneToRootTransforms();
-		const EBoneTransform&			GetBoneToRootTransform(const EString& InBoneName) const;
-#endif
 		const EBoneTransform&			GetBoneRelativeTransform(const EString& InBoneName) const;
 	public:
 		void	SetRootTransform(const Vector3& InPosition, const Quaternion& InRotation, const Vector3& InScaling);
@@ -265,9 +292,9 @@ namespace PigeonEngine
 			if (InCond(CurrentBoneData, InValue))
 			{
 				_TCustomType NewValue = InFunc(CurrentBoneData, InValue);
-				if (CurrentBoneData.Children.Length() > 0u)
+				if (CurrentBoneData.Children.Num() > 0)
 				{
-					for (UINT32 ChildIndex = 0u, ChildNum = CurrentBoneData.Children.Length(); ChildIndex < ChildNum; ChildIndex++)
+					for (INT32 ChildIndex = 0, ChildNum = CurrentBoneData.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
 					{
 						BackwardRecursionBone<_TCustomType, _TLambdaType, _TConditionType>(CurrentBoneData.Children[ChildIndex], NewValue, InFunc, InCond);
 					}
@@ -285,9 +312,9 @@ namespace PigeonEngine
 			if (InCond(CurrentBoneData))
 			{
 				InFunc(CurrentBoneData);
-				if (CurrentBoneData.Children.Length() > 0u)
+				if (CurrentBoneData.Children.Num() > 0)
 				{
-					for (UINT32 ChildIndex = 0u, ChildNum = CurrentBoneData.Children.Length(); ChildIndex < ChildNum; ChildIndex++)
+					for (INT32 ChildIndex = 0, ChildNum = CurrentBoneData.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
 					{
 						BackwardRecursionBone<_TLambdaType, _TConditionType>(CurrentBoneData.Children[ChildIndex], InFunc, InCond);
 					}
@@ -305,9 +332,9 @@ namespace PigeonEngine
 			if (InCond(CurrentBoneData))
 			{
 				InFunc(CurrentBoneData);
-				if (CurrentBoneData.Children.Length() > 0u)
+				if (CurrentBoneData.Children.Num() > 0)
 				{
-					for (UINT32 ChildIndex = 0u, ChildNum = CurrentBoneData.Children.Length(); ChildIndex < ChildNum; ChildIndex++)
+					for (INT32 ChildIndex = 0, ChildNum = CurrentBoneData.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
 					{
 						BackwardRecursionBone<_TLambdaType, _TConditionType>(CurrentBoneData.Children[ChildIndex], InFunc, InCond);
 					}
@@ -371,14 +398,28 @@ namespace PigeonEngine
 			}
 		}
 	private:
+		void	RecurseDenseToRootTransforms() const;
+		BOOL32	ValidateCompactMapping(const TArray<INT32>& InCompactParents
+			, const TArray<INT32>& InCompactToSkeleton, INT32 InBoneNum, UINT32 InContainerVersion) const;
+		void	BuildCompactBoneToRootMatrices(const TArray<EBoneTransform>& InCompactLocalPose
+			, const TArray<INT32>& InCompactParents);
+
+	private:
 		const ESkeleton*		RawSkeletonPtr;
 		EBoneTransform			SkeletonRootTransform;
-		TArray<EBoneTransform>	BoneRelativeTransforms;
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
-		TArray<Matrix4x4>		BoneToRootTransforms;
-#else
-		TArray<EBoneTransform>	BoneToRootTransforms;
-#endif
+		mutable TArray<EBoneTransform>	BoneRelativeTransforms;
+		mutable TArray<Matrix4x4>		BoneToRootTransforms;
+		// Compact cache. CompactLocalPose/Parents/ToSkeleton are the mapping the cache was
+		// built from; the dense arrays may be stale while bDensePoseCurrent is FALSE.
+		TArray<EBoneTransform>	CompactLocalPose;
+		TArray<Matrix4x4>		CompactBoneToRootTransforms;
+		TArray<INT32>			CompactParentIndices;
+		TArray<INT32>			CompactToSkeletonIndices;
+		UINT32					CompactBoneContainerVersion = 0u;
+		mutable BOOL32			bDensePoseCurrent = TRUE;
+		// Reused per-build scratch so the compact path does not allocate every frame.
+		mutable TArray<UINT8>	CompactBuildState;
+		mutable TArray<INT32>	CompactBuildChain;
 	public:
 		ESkeletonBoneMemoryPool();
 		ESkeletonBoneMemoryPool(const ESkeletonBoneMemoryPool& Other);
@@ -420,6 +461,13 @@ namespace PigeonEngine
 #endif
 		BOOL32	LoadSkeletonAsset(const EString& InLoadPath, const EString& InLoadName, const ESkeletonAsset*& OutSkeletonAsset, const BOOL32 bTryLoad = FALSE);
 		/*
+		* Editor: loads a fresh skeleton from disk, swaps the cache entry and keeps the old
+		* object alive for live components that still point at it. OutSkeletonAsset receives
+		* the new object.
+		*/
+		BOOL32	ReloadSkeletonAsset(const EString& InLoadPath, const EString& InLoadName
+			, const ESkeletonAsset*& OutSkeletonAsset, EString& OutError);
+		/*
 		* Any thread: the skeleton when it is already loaded, otherwise FALSE and a null output
 		* after recording one load request for the load thread (EAssetLoadManager). Never blocks
 		* and never reads the disk on the calling thread; ask again next frame. Load* above is the
@@ -432,8 +480,9 @@ namespace PigeonEngine
 		BOOL32	RequireLoadSkeletonAsset(const EString& InLoadPath, const EString& InLoadName, const ESkeletonAsset*& OutSkeletonAsset
 			, const FAssetImportSource* InImportSource = nullptr, EAssetLoadCompleteType InOnLoadComplete = nullptr);
 		// Editor: writes the live skeleton resource back to its PAsset after edits such as
-		// slot group changes.
-		BOOL32	SaveSkeletonAsset(const EString& InSavePath, const EString& InSaveName, const ESkeletonAsset* InSkeletonAsset);
+		// slot group changes. OutError is filled when the resource is invalid or the file could
+		// not be replaced.
+		BOOL32	SaveSkeletonAsset(const EString& InSavePath, const EString& InSaveName, const ESkeletonAsset* InSkeletonAsset, EString& OutError);
 	private:
 		void	ClearSkeletons();
 		// Releases every asset this manager caches. Shared by ShutDown and Uninit so the two

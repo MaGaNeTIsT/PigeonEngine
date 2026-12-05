@@ -12,13 +12,23 @@ namespace PigeonEngine
 	public:
 		virtual void InitCharacter(class FCharacterVirtualSettings& InCharacterSettings);
 		virtual void UninitCharacter();
+		// Rebuilds the physics character after the loader has applied the serialized size and
+		// movement properties. Character components themselves are constructed by this hook,
+		// not by the component factory.
+		virtual void PostDeserialize() override;
 
 		virtual void SetUp(Vector3 UpVector);
+
 
 		class FShape* GetStandingShape();
 		class FShape* GetCrouchingShape();
 		class FCharacterVirtual* GetPhysicsCharacter();
 		class PMovementComponent* GetMovementComponent();
+		PE_NODISCARD class PSkeletalMeshComponent* GetSkeletalMeshComponent();
+		// Changing this on a live character rebuilds its physics body at the same transform,
+		// because Jolt takes the layer from the settings it was created with.
+		void SetCharacterLayer(const FPhysicsObjectLayer& InLayer);
+		PE_NODISCARD const FPhysicsObjectLayer& GetCharacterLayer() const;
 
 #if ENGINE_EDITOR_ONLY
 		void EditorTick(FLOAT deltaTime) override;
@@ -45,6 +55,7 @@ namespace PigeonEngine
 		virtual void OnContactSolve(const FPhysicsBodyId& inBodyID2, UINT32 inSubShapeID2, const Vector3& inContactPosition, const Vector3& inContactNormal, const Vector3& inContactVelocity, const Vector3& inCharacterVelocity, Vector3& ioNewCharacterVelocity) override;
 
 	public:
+		FPhysicsObjectLayer CharacterLayer = FPhysicsObjectLayer(Layers::MOVING);
 		FLOAT CharacterHeightStanding = 135.f;
 		FLOAT CharacterRadiusStanding = 30.f;
 		FLOAT CharacterHeightCrouching = 80.f;
@@ -53,6 +64,15 @@ namespace PigeonEngine
 		FLOAT CharacterSpeed = 6.0f;
 		FLOAT CharacterRunSpeed = 12.0f;
 		FLOAT JumpSpeed = 4.0f;
+		// Gameplay Motion Matching input. Speeds are cm/s to match MotionDatabase features,
+		// deliberately independent from the legacy CharacterSpeed/CharacterRunSpeed units.
+		BOOL32 MotionMatchingEnabled = FALSE;
+		FLOAT MotionMatchingWalkSpeed = 90.0f;
+		FLOAT MotionMatchingRunSpeed = 260.0f;
+		FLOAT MotionMatchingCrouchSpeed = 150.0f;
+		FLOAT MotionMatchingTurnRateDegrees = 180.0f;
+		FLOAT MotionMatchingYawSign = 1.0f;
+		FLOAT MotionMatchingMaxRootDelta = 20.0f;
 
 	protected:
 		class PMovementComponent* MovementComponent = nullptr;

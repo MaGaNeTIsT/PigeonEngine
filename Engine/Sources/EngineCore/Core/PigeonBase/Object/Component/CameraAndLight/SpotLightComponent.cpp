@@ -1,15 +1,26 @@
 #include "SpotLightComponent.h"
-
-#if ENGINE_EDITOR_ONLY
-#include <imgui.h>
-#endif
+#include <Reflection/Property.h>
 
 namespace PigeonEngine
 {
 
+	static void RegisterClassProperties()
+	{
+		const size_t ClassHash = GetClassHashCode<PSpotLightComponent>();
+		AddClassPropertyAccessors<PSpotLightComponent, FLOAT>(ClassHash, PE_TEXT("SpotInnerAngleDegrees"),
+			[](const PSpotLightComponent* Component) -> FLOAT { return Component->GetSpotInnerAngleDegrees(); },
+			[](PSpotLightComponent* Component, const FLOAT& Value) -> void { Component->SetSpotInnerAngleDegrees(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+		AddClassPropertyAccessors<PSpotLightComponent, FLOAT>(ClassHash, PE_TEXT("SpotOuterAngleDegrees"),
+			[](const PSpotLightComponent* Component) -> FLOAT { return Component->GetSpotOuterAngleDegrees(); },
+			[](PSpotLightComponent* Component, const FLOAT& Value) -> void { Component->SetSpotOuterAngleDegrees(Value); },
+			static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
+	}
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<PSpotLightComponent, PLocalLightComponent>();
+		RegisterClassProperties();
 	}
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
@@ -60,27 +71,5 @@ namespace PigeonEngine
 		}
 		SetLuminousIntensityCandela(EMath::Max(0.f, InLuminousFluxLumen) / ConeSolidAngle);
 	}
-
-#if ENGINE_EDITOR_ONLY
-	void PSpotLightComponent::GenerateComponentDetail()
-	{
-		PLocalLightComponent::GenerateComponentDetail();
-
-		if (ImGui::TreeNodeEx("Spot"))
-		{
-			// Half angles from the axis. They are written as a pair, because the setter is the one
-			// place that is able to keep the inner no wider than the outer.
-			FLOAT TempInner = GetSpotInnerAngleDegrees();
-			FLOAT TempOuter = GetSpotOuterAngleDegrees();
-			const BOOL8 bInnerChanged = ImGui::DragFloat("Inner angle", &TempInner, 0.1f, 0.f, 89.f, "%.2f deg");
-			const BOOL8 bOuterChanged = ImGui::DragFloat("Outer angle", &TempOuter, 0.1f, 0.f, 89.f, "%.2f deg");
-			if (bInnerChanged || bOuterChanged)
-			{
-				SetSpotConeAnglesDegrees(TempInner, TempOuter);
-			}
-			ImGui::TreePop();
-		}
-	}
-#endif
 
 }   // namespace PigeonEngine

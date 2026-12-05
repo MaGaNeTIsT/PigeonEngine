@@ -1,7 +1,7 @@
 #include "SkeletonBinding.h"
 
 #include <AnimationAsset/AnimationAsset.h>
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 
 namespace PigeonEngine
@@ -78,6 +78,8 @@ namespace PigeonEngine
 				+ EString(PE_TEXT(" curve(s) whose bone does not exist in skeleton '"))
 				+ InSkeleton->GetSkeletonName() + EString(PE_TEXT("'.")));
 		}
+		RebuildBoneDepths();
+		RebuildBoneLODMask();
 		return TRUE;
 	}
 
@@ -86,7 +88,83 @@ namespace PigeonEngine
 		Skeleton = nullptr;
 		Animation = nullptr;
 		ClipCurveBoneIndices.Empty();
+		BoneDepths.Empty();
+		BoneActive.Empty();
+		BoneLODDepth = 0;
 		MissingBoneNum = 0;
+	}
+
+	void ESkeletonBinding::SetBoneLODDepth(INT32 InDepth)
+	{
+		const INT32 ClampedDepth = EMath::Max(InDepth, 0);
+		if (BoneLODDepth == ClampedDepth)
+		{
+			return;
+		}
+		BoneLODDepth = ClampedDepth;
+		RebuildBoneLODMask();
+	}
+
+	INT32 ESkeletonBinding::GetBoneLODDepth() const
+	{
+		return BoneLODDepth;
+	}
+
+	BOOL32 ESkeletonBinding::IsBoneActive(INT32 InSkeletonBoneIndex) const
+	{
+		if ((InSkeletonBoneIndex < 0) || (InSkeletonBoneIndex >= BoneActive.Num()))
+		{
+			return TRUE;
+		}
+		return BoneActive[InSkeletonBoneIndex];
+	}
+
+	const TArray<BOOL32>& ESkeletonBinding::GetBoneActiveMask() const
+	{
+		return BoneActive;
+	}
+
+	void ESkeletonBinding::RebuildBoneDepths()
+	{
+		BoneDepths.Empty();
+		if (!Skeleton)
+		{
+			return;
+		}
+		const ESkeleton::EBonePart& Bones = Skeleton->GetBonePart();
+		const INT32 BoneNum = Bones.Num();
+		BoneDepths.SetNum(BoneNum);
+		for (INT32 BoneIndex = 0; BoneIndex < BoneNum; BoneIndex++)
+		{
+			INT32 Depth = 0;
+			INT32 ParentIndex = Bones[BoneIndex].Parent;
+			INT32 Guard = 0;
+			while ((ParentIndex >= 0) && (ParentIndex < BoneNum) && (Guard++ < BoneNum))
+			{
+				Depth++;
+				ParentIndex = Bones[ParentIndex].Parent;
+			}
+			BoneDepths[BoneIndex] = Depth;
+		}
+	}
+
+	void ESkeletonBinding::RebuildBoneLODMask()
+	{
+		BoneActive.Empty();
+		if ((!Skeleton) || (BoneLODDepth <= 0))
+		{
+			return;
+		}
+		const INT32 BoneNum = Skeleton->GetBoneCount();
+		if (BoneDepths.Num() != BoneNum)
+		{
+			RebuildBoneDepths();
+		}
+		BoneActive.SetNum(BoneDepths.Num());
+		for (INT32 BoneIndex = 0; BoneIndex < BoneDepths.Num(); BoneIndex++)
+		{
+			BoneActive[BoneIndex] = (BoneDepths[BoneIndex] <= BoneLODDepth) ? TRUE : FALSE;
+		}
 	}
 
 	BOOL32 ESkeletonBinding::IsValid() const

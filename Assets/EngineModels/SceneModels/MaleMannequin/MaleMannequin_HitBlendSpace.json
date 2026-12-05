@@ -1,0 +1,38 @@
+{
+  "Name": "MaleMannequin_HitBlendSpace",
+  "Description": "2D hit reaction blend space built from the CC0 Combat clips. AxisX is right, AxisY is forward.",
+  "Skeleton": "MaleMannequin_Skeleton",
+  "AxisX": "HitRight",
+  "AxisY": "HitForward",
+  "MinX": -1.0,
+  "MaxX": 1.0,
+  "MinY": -1.0,
+  "MaxY": 1.0,
+  "Sync": true,
+  "Samples": [
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Hit Chest",
+      "X": 0.0,
+      "Y": 1.0
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Hit Stomach",
+      "X": 0.0,
+      "Y": -1.0
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Hit Shoulder Left",
+      "X": -1.0,
+      "Y": 0.0
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Hit Shoulder Right",
+      "X": 1.0,
+      "Y": 0.0
+    }
+  ]
+}

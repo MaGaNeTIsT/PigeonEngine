@@ -6,28 +6,42 @@
 
 namespace PigeonEngine
 {
-	namespace
+	UINT32 EInput::ResolveKeycodeForInput(HWND InhWnd, WPARAM InKeycode, LPARAM InKeyData, BOOL32 bTextInputEnabled)
 	{
-		UINT32 ResolveKeycodeForInputLogic(HWND InhWnd, WPARAM InKeycode, BOOL32 bTextInputEnabled)
+		if (InKeycode == VK_PROCESSKEY)
 		{
-			if (InKeycode == VK_PROCESSKEY)
+			if (bTextInputEnabled)
 			{
-				if (bTextInputEnabled)
-				{
-					return 0u;
-				}
-
-				const UINT32 OriginalVirtualKey = static_cast<UINT32>(::ImmGetVirtualKey(InhWnd));
-				if (OriginalVirtualKey != 0u && OriginalVirtualKey != VK_PROCESSKEY)
-				{
-					return OriginalVirtualKey;
-				}
-
 				return 0u;
 			}
 
-			return static_cast<UINT32>(InKeycode);
+			const UINT32 OriginalVirtualKey = static_cast<UINT32>(::ImmGetVirtualKey(InhWnd));
+			if (OriginalVirtualKey != 0u && OriginalVirtualKey != VK_PROCESSKEY)
+			{
+				return OriginalVirtualKey;
+			}
+
+			return 0u;
 		}
+
+		// Win32 reports VK_SHIFT/VK_CONTROL/VK_MENU for both sides. Bindings identify
+		// the physical key (VK_LSHIFT, VK_LCONTROL, ...), so resolve the side from
+		// the scancode; Ctrl/Alt use the extended-key flag to tell right from left.
+		const UINT32 ScanCode = (static_cast<UINT32>(InKeyData) >> 16) & 0xFFu;
+		const BOOL32 bExtended = ((static_cast<UINT32>(InKeyData) & 0x01000000u) != 0u);
+		switch (static_cast<UINT32>(InKeycode))
+		{
+		case VK_SHIFT:
+			return (ScanCode == 0x36u) ? static_cast<UINT32>(VK_RSHIFT) : static_cast<UINT32>(VK_LSHIFT);
+		case VK_CONTROL:
+			return (bExtended != FALSE) ? static_cast<UINT32>(VK_RCONTROL) : static_cast<UINT32>(VK_LCONTROL);
+		case VK_MENU:
+			return (bExtended != FALSE) ? static_cast<UINT32>(VK_RMENU) : static_cast<UINT32>(VK_LMENU);
+		default:
+			break;
+		}
+
+		return static_cast<UINT32>(InKeycode);
 	}
 
 	OnMyMouseEvent EInput::MouseEvent;
@@ -46,9 +60,9 @@ namespace PigeonEngine
 	}
 	void EInput::ShutDown()
 	{
-		// The delegate lists are static, and a soft restart reuses them. Whatever registered
-		// during the session is gone with the session; an entry left behind would be called
-		// into after the object behind it was destroyed.
+		// Subscribers are expected to remove themselves, but these delegates are process
+		// globals: dropping every remaining row here turns a late message-pump dispatch
+		// during teardown into a no-op instead of a dangling call.
 		MouseEvent.RemoveAll();
 		KeyEvent.RemoveAll();
 	}
@@ -208,7 +222,7 @@ namespace PigeonEngine
 			// syskey commands need to be handled to track ALT key (VK_MENU) and F10
 		case WM_SYSKEYDOWN:
 		{
-			const UINT32 Keycode = ResolveKeycodeForInputLogic(InhWnd, wParam, bTextInputEnabled);
+			const UINT32 Keycode = EInput::ResolveKeycodeForInput(InhWnd, wParam, lParam, bTextInputEnabled);
 			if (Keycode == 0u)
 			{
 				return 0;
@@ -226,7 +240,7 @@ namespace PigeonEngine
 		case WM_KEYUP:
 		case WM_SYSKEYUP:
 		{
-			const UINT32 Keycode = ResolveKeycodeForInputLogic(InhWnd, wParam, bTextInputEnabled);
+			const UINT32 Keycode = EInput::ResolveKeycodeForInput(InhWnd, wParam, lParam, bTextInputEnabled);
 			if (Keycode == 0u)
 			{
 				return 0;

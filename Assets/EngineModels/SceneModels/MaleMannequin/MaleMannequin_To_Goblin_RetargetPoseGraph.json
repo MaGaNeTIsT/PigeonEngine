@@ -1,0 +1,21 @@
+{
+  "Name": "MaleMannequin_To_Goblin_RetargetPoseGraph",
+  "Description": "CC0 Male Mannequin source pose retargeted onto the Goblin rig through a RetargetPose input node.",
+  "Skeleton": "Goblin_Male_Skeleton",
+  "Animation": "",
+  "Parameters": [],
+  "Nodes": [
+    {
+      "Name": "RetargetPose",
+      "Type": "RetargetPose",
+      "Retarget": "MaleMannequin_To_Goblin",
+      "SourceSkeleton": "MaleMannequin_Skeleton"
+    },
+    {
+      "Name": "Output",
+      "Type": "Output",
+      "Inputs": ["RetargetPose"]
+    }
+  ],
+  "Output": "Output"
+}

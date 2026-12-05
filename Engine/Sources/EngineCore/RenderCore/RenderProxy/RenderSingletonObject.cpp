@@ -17,7 +17,7 @@
 #include <ShaderAsset/ShaderInstance.h>
 #include <Shader/EngineShaderInstanceCache.h>
 #include <ShaderAsset/ShaderJobBuilder.h>
-#include "../../Editor/EditorLogManager.h"
+#include <Development/EditorLogManager.h>
 #include <RenderProxy/ViewProxy.h>
 #endif
 
@@ -195,12 +195,13 @@ namespace PigeonEngine
 	}
 
 	RDebugWireframePrimitive::RDebugWireframePrimitive()
-		: UseShortIndex(FALSE), IndexCount(0u)
+		: UseShortIndex(FALSE), IndexCount(0u), VertexCapacity(0u), bLineListPrimitive(FALSE), bLineListOverflowWarned(FALSE)
 	{
 		Bound.IsValid = TRUE;
 	}
 	RDebugWireframePrimitive::RDebugWireframePrimitive(const RDebugWireframePrimitive& Other)
 		: UseShortIndex(Other.UseShortIndex), IndexCount(Other.IndexCount), Bound(Other.Bound), VertexBuffer(Other.VertexBuffer), IndexBuffer(Other.IndexBuffer)
+		, VertexCapacity(Other.VertexCapacity), bLineListPrimitive(Other.bLineListPrimitive), bLineListOverflowWarned(Other.bLineListOverflowWarned)
 	{
 		Bound.IsValid = TRUE;
 	}
@@ -209,11 +210,14 @@ namespace PigeonEngine
 	}
 	RDebugWireframePrimitive& RDebugWireframePrimitive::operator=(const RDebugWireframePrimitive& Other)
 	{
-		UseShortIndex	= Other.UseShortIndex;
-		IndexCount		= Other.IndexCount;
-		Bound			= Other.Bound;
-		VertexBuffer	= Other.VertexBuffer;
-		IndexBuffer		= Other.IndexBuffer;
+		UseShortIndex			= Other.UseShortIndex;
+		IndexCount				= Other.IndexCount;
+		Bound					= Other.Bound;
+		VertexBuffer			= Other.VertexBuffer;
+		IndexBuffer				= Other.IndexBuffer;
+		VertexCapacity			= Other.VertexCapacity;
+		bLineListPrimitive		= Other.bLineListPrimitive;
+		bLineListOverflowWarned	= Other.bLineListOverflowWarned;
 		return (*this);
 	}
 	BOOL32 RDebugWireframePrimitive::InitPrimitive(const Vector3* InVertexDatas, const UINT32 InVertexNum)
@@ -367,6 +371,107 @@ namespace PigeonEngine
 
 		return Result;
 	}
+	BOOL32 RDebugWireframePrimitive::InitLineListPrimitive(const UINT32 InVertexCapacity)
+	{
+		if (InVertexCapacity < 2u)
+		{
+			return FALSE;
+		}
+
+		// A trailing odd vertex could never form a segment, so the reserved count is a whole
+		// number of segments.
+		const UINT32 Capacity = InVertexCapacity - (InVertexCapacity & 0x1u);
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		if (!RenderDevice)
+		{
+			return FALSE;
+		}
+
+		// The index list is the identity: drawing the first N indices is drawing the first N
+		// vertices as N/2 independent segments. Keeping it fixed is what lets an update upload
+		// nothing but the vertices.
+		UINT32* Indices = new UINT32[Capacity];
+		for (UINT32 Index = 0u; Index < Capacity; Index++)
+		{
+			Indices[Index] = Index;
+		}
+		RRHISubresourceData IndexSubData(reinterpret_cast<const UINT8*>(Indices), sizeof(UINT32) * Capacity, 0u, 0u);
+		BOOL32 Result = IndexBuffer.Create(RenderDevice,
+			RBufferDesc((sizeof(UINT32) * Capacity), RBindFlagType::BIND_INDEX_BUFFER, sizeof(UINT32)),
+			&IndexSubData);
+		delete[]Indices;
+
+		if (Result)
+		{
+			Result = VertexBuffer.Create(RenderDevice,
+				RBufferDesc((sizeof(Vector3) * Capacity), RBindFlagType::BIND_VERTEX_BUFFER, sizeof(Vector3)),
+				nullptr);
+		}
+
+		UseShortIndex			= FALSE;
+		IndexCount				= 0u;
+		VertexCapacity			= Result ? Capacity : 0u;
+		bLineListPrimitive		= Result;
+		bLineListOverflowWarned	= FALSE;
+		Bound.IsValid			= TRUE;
+		Bound.AABBMin			= Vector3::Zero();
+		Bound.AABBMax			= Vector3::Zero();
+		return Result;
+	}
+	BOOL32 RDebugWireframePrimitive::UpdateLineListPrimitive(const Vector3* InVertexDatas, const UINT32 InVertexNum)
+	{
+		if ((!bLineListPrimitive) || (!InVertexDatas) || (VertexCapacity < 2u))
+		{
+			return FALSE;
+		}
+
+		UINT32 VertexNum = InVertexNum;
+		if (VertexNum > VertexCapacity)
+		{
+			VertexNum = VertexCapacity;
+		}
+		if ((VertexNum & 0x1u) != 0u)
+		{
+			VertexNum--;
+		}
+		if (VertexNum == 0u)
+		{
+			return FALSE;
+		}
+
+		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
+		if (!RenderDevice)
+		{
+			return FALSE;
+		}
+
+		VertexBuffer.Upload(RenderDevice, InVertexDatas, sizeof(Vector3) * VertexNum, 0u);
+		IndexCount = VertexNum;
+
+		{
+			Bound.AABBMin = Vector3(PE_FLOAT32_MAX, PE_FLOAT32_MAX, PE_FLOAT32_MAX);
+			Bound.AABBMax = Vector3(-PE_FLOAT32_MAX, -PE_FLOAT32_MAX, -PE_FLOAT32_MAX);
+			for (UINT32 Index = 0u; Index < VertexNum; Index++)
+			{
+				Bound.AABBMin = MinVector3(InVertexDatas[Index], Bound.AABBMin);
+				Bound.AABBMax = MaxVector3(InVertexDatas[Index], Bound.AABBMax);
+			}
+		}
+
+		return TRUE;
+	}
+	UINT32 RDebugWireframePrimitive::GetVertexCapacity() const
+	{
+		return VertexCapacity;
+	}
+	BOOL32 RDebugWireframePrimitive::IsLineListOverflowWarned() const
+	{
+		return bLineListOverflowWarned;
+	}
+	void RDebugWireframePrimitive::MarkLineListOverflowWarned()
+	{
+		bLineListOverflowWarned = TRUE;
+	}
 	BOOL32 RDebugWireframePrimitive::IsUseShortIndex() const
 	{
 		return UseShortIndex;
@@ -460,6 +565,8 @@ namespace PigeonEngine
 			{
 				PrimitiveTransforms[i].Empty();
 				PrimitiveColors[i].Empty();
+				OverlayPrimitiveTransforms[i].Empty();
+				OverlayPrimitiveColors[i].Empty();
 			}
 			for (TMap<EString, TArray<Matrix4x4>>::TIterator It = CustomPrimitiveTransforms.Begin(); It != CustomPrimitiveTransforms.End(); It++)
 			{
@@ -481,6 +588,7 @@ namespace PigeonEngine
 			for (UINT32 i = 0u, n = RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT - 1u; i < n; i++)
 			{
 				Check(PrimitiveTransforms[i].Num() == PrimitiveColors[i].Num());
+				Check(OverlayPrimitiveTransforms[i].Num() == OverlayPrimitiveColors[i].Num());
 			}
 			Check(CustomPrimitiveTransforms.Num() == CustomPrimitiveColors.Num());
 #endif
@@ -520,6 +628,30 @@ namespace PigeonEngine
 		FRenderPassRegistry::FillPipelineStateDesc(
 			FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_FORWARD), _GDebugWireframePrimitiveProgram, Desc);
 		Desc.Topology = RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_LINELIST;
+		return Renderer->GetPipelineStateCache().GetOrCreateGraphics(Desc);
+	}
+	// The gizmo's pipeline: the same program and target shape as the debug overlay, but depth
+	// testing is off and depth writes are dropped. That is what keeps the gizmo readable when
+	// it sits inside the selected mesh and prevents its lines from cutting holes in later
+	// passes such as water.
+	static IRRHIPipelineState* ResolveDebugWireframeOverlayPipelineState()
+	{
+		if (!_GDebugWireframePrimitiveProgram)
+		{
+			return nullptr;
+		}
+		RSceneRenderer* Renderer = EMainManager::GetManagerSingleton()->GetActiveSceneRenderer();
+		if (!Renderer)
+		{
+			return nullptr;
+		}
+		RGraphicsPipelineStateDesc Desc;
+		FRenderPassRegistry::FillPipelineStateDesc(
+			FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_FORWARD), _GDebugWireframePrimitiveProgram, Desc);
+		Desc.Topology = RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_LINELIST;
+		Desc.Depth.DepthEnable = FALSE;
+		Desc.Depth.DepthWriteMask = RDepthWriteMaskType::DEPTH_WRITE_MASK_ZERO;
+		Desc.Depth.DepthFunc = RComparisonFunctionType::COMPARISON_ALWAYS;
 		return Renderer->GetPipelineStateCache().GetOrCreateGraphics(Desc);
 	}
 	// Binds one debug primitive with the instance data of this frame and draws it. The vertex
@@ -696,63 +828,127 @@ namespace PigeonEngine
 				}
 			}
 
-			for (TMap<EString, TArray<Matrix4x4>>::TIterator It = CustomPrimitiveTransforms.Begin(); It != CustomPrimitiveTransforms.End(); It++)
-			{
-				const EString& Name = (It->first);
+				for (TMap<EString, TArray<Matrix4x4>>::TIterator It = CustomPrimitiveTransforms.Begin(); It != CustomPrimitiveTransforms.End(); It++)
+				{
+					const EString& Name = (It->first);
 
-				const TArray<Matrix4x4>& CustomTransforms = (It->second);
-				TArray<Color4>* CustomColors = CustomPrimitiveColors.FindValueAsPtr(Name);
-				Check(((!!CustomColors) && (CustomColors->Num() == CustomTransforms.Num())));
+					const TArray<Matrix4x4>& CustomTransforms = (It->second);
+					TArray<Color4>* CustomColors = CustomPrimitiveColors.FindValueAsPtr(Name);
+					Check(((!!CustomColors) && (CustomColors->Num() == CustomTransforms.Num())));
 
-				if (!(CustomPrimitiveTransformsBuffer.ContainsKey(Name)))
-				{
-					CustomPrimitiveTransformsBuffer.Add(Name, RRHIStructuredBuffer());
-				}
-				if (!(CustomPrimitiveColorsBuffer.ContainsKey(Name)))
-				{
-					CustomPrimitiveColorsBuffer.Add(Name, RRHIStructuredBuffer());
-				}
-				RRHIStructuredBuffer* TransformsBuffer = CustomPrimitiveTransformsBuffer.FindValueAsPtr(Name);
-				RRHIStructuredBuffer* ColorsBuffer = CustomPrimitiveColorsBuffer.FindValueAsPtr(Name);
-				if ((!TransformsBuffer) || (!ColorsBuffer))
-				{
-					continue;
-				}
-				if (!(TransformsBuffer->IsRenderResourceValid()))
-				{
-					CreateDebugStructuredBuffer((*TransformsBuffer), sizeof(Matrix4x4), PrimitiveDrawableMaxNum);
-				}
-				if (!(ColorsBuffer->IsRenderResourceValid()))
-				{
-					CreateDebugStructuredBuffer((*ColorsBuffer), sizeof(Color4), PrimitiveDrawableMaxNum);
-				}
-
-				if (const UINT32 InstanceNum = CustomTransforms.Num<UINT32>(); InstanceNum > 0u)
-				{
-					Matrix4x4* TempDataTransforms = new Matrix4x4[PrimitiveDrawableMaxNum];
-					Color4* TempDataColor4s = new Color4[PrimitiveDrawableMaxNum];
-
-					for (UINT32 Index = 0u; (Index < InstanceNum) && (Index < PrimitiveDrawableMaxNum); Index++)
+					if (!(CustomPrimitiveTransformsBuffer.ContainsKey(Name)))
 					{
-						TempDataTransforms[Index] = CustomTransforms[Index];
-						TempDataColor4s[Index] = (*CustomColors)[Index];
+						CustomPrimitiveTransformsBuffer.Add(Name, RRHIStructuredBuffer());
+					}
+					if (!(CustomPrimitiveColorsBuffer.ContainsKey(Name)))
+					{
+						CustomPrimitiveColorsBuffer.Add(Name, RRHIStructuredBuffer());
+					}
+					RRHIStructuredBuffer* TransformsBuffer = CustomPrimitiveTransformsBuffer.FindValueAsPtr(Name);
+					RRHIStructuredBuffer* ColorsBuffer = CustomPrimitiveColorsBuffer.FindValueAsPtr(Name);
+					if ((!TransformsBuffer) || (!ColorsBuffer))
+					{
+						continue;
+					}
+					if (!(TransformsBuffer->IsRenderResourceValid()))
+					{
+						CreateDebugStructuredBuffer((*TransformsBuffer), sizeof(Matrix4x4), PrimitiveDrawableMaxNum);
+					}
+					if (!(ColorsBuffer->IsRenderResourceValid()))
+					{
+						CreateDebugStructuredBuffer((*ColorsBuffer), sizeof(Color4), PrimitiveDrawableMaxNum);
 					}
 
-					TransformsBuffer->Upload(RenderDevice, TempDataTransforms, TransformSize, 0u);
-					ColorsBuffer->Upload(RenderDevice, TempDataColor4s, ColorSize, 0u);
-
-					delete[]TempDataTransforms;
-					delete[]TempDataColor4s;
-
-					RDebugWireframePrimitive* Primitive = DebugWireframeCustomPrimitives.FindValueAsPtr(Name);
-					if (Primitive)
+					if (const UINT32 InstanceNum = CustomTransforms.Num<UINT32>(); InstanceNum > 0u)
 					{
-						DrawDebugPrimitive(CmdList, (*Primitive), (*TransformsBuffer), (*ColorsBuffer), InstanceNum, VertexPlan);
+						Matrix4x4* TempDataTransforms = new Matrix4x4[PrimitiveDrawableMaxNum];
+						Color4* TempDataColor4s = new Color4[PrimitiveDrawableMaxNum];
+
+						for (UINT32 Index = 0u; (Index < InstanceNum) && (Index < PrimitiveDrawableMaxNum); Index++)
+						{
+							TempDataTransforms[Index] = CustomTransforms[Index];
+							TempDataColor4s[Index] = (*CustomColors)[Index];
+						}
+
+						TransformsBuffer->Upload(RenderDevice, TempDataTransforms, TransformSize, 0u);
+						ColorsBuffer->Upload(RenderDevice, TempDataColor4s, ColorSize, 0u);
+
+						delete[]TempDataTransforms;
+						delete[]TempDataColor4s;
+
+						RDebugWireframePrimitive* Primitive = DebugWireframeCustomPrimitives.FindValueAsPtr(Name);
+						if (Primitive)
+						{
+							DrawDebugPrimitive(CmdList, (*Primitive), (*TransformsBuffer), (*ColorsBuffer), InstanceNum, VertexPlan);
+						}
+					}
+				}
+
+				// The gizmo overlay last: depth testing is off and depth writes are dropped, so
+				// it stays readable inside the selected object and cannot affect later passes.
+				IRRHIPipelineState* OverlayPipelineState = ResolveDebugWireframeOverlayPipelineState();
+				if (!OverlayPipelineState)
+				{
+					ReportSkippedDraw(EString(PE_TEXT("the gizmo overlay")), EString(PE_TEXT("its depth-disabled pipeline state could not be built")));
+				}
+				else
+				{
+					CmdList->SetPipelineState(OverlayPipelineState);
+					RSceneRenderer* OverlayPassRenderer = EMainManager::GetManagerSingleton()->GetActiveSceneRenderer();
+					if (OverlayPassRenderer)
+					{
+						OverlayPassRenderer->BindEngineParameters(CmdList, *_GDebugWireframePrimitiveProgram, InView);
+					}
+					DrawParameterBlock.Upload(RenderDevice);
+					DrawParameterBlock.Bind(CmdList, *_GDebugWireframePrimitiveProgram);
+					if (_GDebugWireframePrimitiveInstance)
+					{
+						_GDebugWireframePrimitiveInstance->Prepare();
+						RShaderParameterBuffers* MaterialBuffers = ResolveShaderParameterBuffers(*_GDebugWireframePrimitiveInstance);
+						if (MaterialBuffers)
+						{
+							(void)PublishShaderParameters(CmdList, RenderDevice
+								, const_cast<EShaderParameterSet&>(_GDebugWireframePrimitiveInstance->GetParameters())
+								, *MaterialBuffers, *_GDebugWireframePrimitiveProgram
+								, ENGINE_SHADER_STAGE_MASK_PIXEL, EName(SHADER_BINDING_SCOPE_MATERIAL));
+						}
+					}
+
+					for (UINT32 i = 0u, n = RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT - 1u; i < n; i++)
+					{
+						if (!(OverlayPrimitiveTransformsBuffer[i].IsRenderResourceValid()))
+						{
+							CreateDebugStructuredBuffer(OverlayPrimitiveTransformsBuffer[i], sizeof(Matrix4x4), PrimitiveDrawableMaxNum);
+						}
+						if (!(OverlayPrimitiveColorsBuffer[i].IsRenderResourceValid()))
+						{
+							CreateDebugStructuredBuffer(OverlayPrimitiveColorsBuffer[i], sizeof(Color4), PrimitiveDrawableMaxNum);
+						}
+
+						const TArray<Matrix4x4>& OverlayTransforms = OverlayPrimitiveTransforms[i];
+						const TArray<Color4>& OverlayColors = OverlayPrimitiveColors[i];
+						Check(OverlayTransforms.Num() == OverlayColors.Num());
+						if (const UINT32 OverlayInstanceNum = OverlayTransforms.Num<UINT32>(); OverlayInstanceNum > 0u)
+						{
+							Matrix4x4* TempDataTransforms = new Matrix4x4[PrimitiveDrawableMaxNum];
+							Color4* TempDataColor4s = new Color4[PrimitiveDrawableMaxNum];
+							for (UINT32 Index = 0u; (Index < OverlayInstanceNum) && (Index < PrimitiveDrawableMaxNum); Index++)
+							{
+								TempDataTransforms[Index] = OverlayTransforms[Index];
+								TempDataColor4s[Index] = OverlayColors[Index];
+							}
+							OverlayPrimitiveTransformsBuffer[i].Upload(RenderDevice, TempDataTransforms, TransformSize, 0u);
+							OverlayPrimitiveColorsBuffer[i].Upload(RenderDevice, TempDataColor4s, ColorSize, 0u);
+							delete[]TempDataTransforms;
+							delete[]TempDataColor4s;
+
+							DrawDebugPrimitive(CmdList, DebugWireframePrimitives[i]
+								, OverlayPrimitiveTransformsBuffer[i], OverlayPrimitiveColorsBuffer[i], OverlayInstanceNum, VertexPlan);
+						}
 					}
 				}
 			}
 		}
-	}
 	void RDebugWireframePrimitiveManager::DrawSingleLine(const Vector3& InPos0, const Vector3& InPos1, const Color4& InDebugColor)
 	{
 		const UINT32 TargetIndex = RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_SINGLELINE - 1u;
@@ -873,6 +1069,62 @@ namespace PigeonEngine
 			}
 		);
 	}
+	void RDebugWireframePrimitiveManager::DrawSingleLineOverlay(const Vector3& InPos0, const Vector3& InPos1, const Color4& InDebugColor)
+	{
+		const UINT32 TargetIndex = RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_SINGLELINE - 1u;
+		TArray<Matrix4x4>& TargetTransforms = OverlayPrimitiveTransforms[TargetIndex];
+		TArray<Color4>& TargetColors = OverlayPrimitiveColors[TargetIndex];
+
+		Vector3 Direction = InPos1 - InPos0;
+		FLOAT DirectionLength = Direction.Length();
+		if (DirectionLength <= 1e-3f)
+		{
+			Direction = Vector3::XVector();
+			DirectionLength = 1e-3f;
+		}
+		else
+		{
+			Direction = Direction / DirectionLength;
+		}
+
+		RequireCommands[BackSlotIndex].EnqueueCommand(
+			[&TargetTransforms, &TargetColors,
+			DebugColor = InDebugColor,
+			LocalToWorld = TranslateUploadMatrixType(MakeMatrix4x4(InPos0, MakeQuaternion(Vector3::YVector(), Direction), Vector3(1.f, DirectionLength, 1.f)))]()->void
+			{
+				TargetTransforms.Add(LocalToWorld);
+				TargetColors.Add(DebugColor);
+			}
+		);
+	}
+	void RDebugWireframePrimitiveManager::DrawConeOverlay(const Vector3& InBottomCenterLocation, const Vector3& InTopLocation, const FLOAT InRadius, const Color4& InDebugColor)
+	{
+		const UINT32 TargetIndex = RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_CONE - 1u;
+		TArray<Matrix4x4>& TargetTransforms = OverlayPrimitiveTransforms[TargetIndex];
+		TArray<Color4>& TargetColors = OverlayPrimitiveColors[TargetIndex];
+
+		Vector3 Direction = InTopLocation - InBottomCenterLocation;
+		FLOAT DirectionLength = Direction.Length();
+		if (DirectionLength <= 1e-3f)
+		{
+			Direction = Vector3::XVector();
+			DirectionLength = 1e-3f;
+		}
+		else
+		{
+			Direction = Direction / DirectionLength;
+		}
+
+		RequireCommands[BackSlotIndex].EnqueueCommand(
+			[&TargetTransforms, &TargetColors,
+			DebugColor = InDebugColor,
+			LocalToWorld = TranslateUploadMatrixType(MakeMatrix4x4(InBottomCenterLocation, MakeQuaternion(Vector3::YVector(), Direction), Vector3(InRadius, DirectionLength, InRadius)))]()->void
+			{
+				TargetTransforms.Add(LocalToWorld);
+				TargetColors.Add(DebugColor);
+			}
+		);
+	}
 	void RDebugWireframePrimitiveManager::DrawCylinder(const Vector3& InBottomCenterLocation, const Vector3& InTopLocation, const FLOAT InBottomRadius, const FLOAT InTopRadius, const Color4& InDebugColor)
 	{
 		Vector3 Direction = InTopLocation - InBottomCenterLocation;
@@ -954,6 +1206,49 @@ namespace PigeonEngine
 				{
 					delete[]PointDatas;
 				}
+			}
+		);
+	}
+	void RDebugWireframePrimitiveManager::UpdateCustomLineListPrimitive(const EString& InCustomName, const UINT32 InVertexCapacity, const Vector3* InPointDatas, const UINT32 InPointNum)
+	{
+		if ((!InPointDatas) || (InPointNum < 2u))
+		{
+			return;
+		}
+
+		RDebugWireframePrimitiveManager* Manager = this;
+		Vector3* PointDatas = new Vector3[InPointNum];
+		const UINT32 MemSize = sizeof(Vector3) * InPointNum;
+		::memset(PointDatas, 0, MemSize);
+		::memcpy_s(PointDatas, MemSize, InPointDatas, MemSize);
+
+		RequireCreateCustomCommands.EnqueueCommand(
+			[Manager, PointDatas,
+			CustomName = InCustomName,
+			VertexCapacity = InVertexCapacity,
+			PointNum = InPointNum
+			]()->void
+			{
+				RDebugWireframePrimitive* Primitive = Manager->DebugWireframeCustomPrimitives.FindValueAsPtr(CustomName);
+				if (!Primitive)
+				{
+					Manager->DebugWireframeCustomPrimitives.Add(CustomName, RDebugWireframePrimitive());
+					Primitive = Manager->DebugWireframeCustomPrimitives.FindValueAsPtr(CustomName);
+					if (Primitive)
+					{
+						Primitive->InitLineListPrimitive(VertexCapacity);
+					}
+				}
+				if (Primitive)
+				{
+					if ((PointNum > Primitive->GetVertexCapacity()) && (!Primitive->IsLineListOverflowWarned()))
+					{
+						PE_LOG_WARN(EString("Debug line list primitive capacity exceeded, extra points are dropped. Custom name : ") + CustomName);
+						Primitive->MarkLineListOverflowWarned();
+					}
+					Primitive->UpdateLineListPrimitive(PointDatas, PointNum);
+				}
+				delete[]PointDatas;
 			}
 		);
 	}

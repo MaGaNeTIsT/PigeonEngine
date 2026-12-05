@@ -14,7 +14,7 @@ namespace PigeonEngine
 		virtual void CreateImportEditor(TArray<EString> InPaths) override;
 		virtual EString GetFileFilterList()
 		{
-			return PE_TEXT("FBX;OBJ;PNG");
+			return PE_TEXT("FBX;OBJ;GLB;GLTF;PNG");
 		}
 	protected:
 		virtual void UpdateImportEditor() override;

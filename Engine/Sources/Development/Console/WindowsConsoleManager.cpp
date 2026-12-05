@@ -69,15 +69,19 @@ namespace PigeonEngine
 	{
 		EManagerBase::Initialize();
 
-		if (::AllocConsole() == FALSE)
-		{
-			return;
-		}
-		this->bOwnsConsole = TRUE;
-		this->OutputHandle = ::GetStdHandle(STD_OUTPUT_HANDLE);
+		// A GUI process started from Explorer has no console, while one started from a terminal
+		// or Visual Studio may already own one. AllocConsole only succeeds in the first case;
+		// CONOUT$ addresses the console in both cases and does not follow redirected stdout.
+		this->bOwnsConsole = (::AllocConsole() != FALSE) ? TRUE : FALSE;
+		this->OutputHandle = ::CreateFileA("CONOUT$", GENERIC_READ | GENERIC_WRITE
+			, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
 		if ((this->OutputHandle == nullptr) || (this->OutputHandle == INVALID_HANDLE_VALUE))
 		{
-			this->RestoreConsole();
+			if (this->bOwnsConsole != FALSE)
+			{
+				::FreeConsole();
+				this->bOwnsConsole = FALSE;
+			}
 			return;
 		}
 
@@ -98,18 +102,21 @@ namespace PigeonEngine
 			return;
 		}
 
-		::SetConsoleTitle(PE_TEXT("PigeonEngine Console"));
-		::SetConsoleCtrlHandler(ConsoleControlHandler, TRUE);
-
-		// Best effort: a stray close of the log window should not end the editor. A host that
-		// does not own this system menu (Windows Terminal, Alt+F4) can still close it.
-		HWND ConsoleWindow = ::GetConsoleWindow();
-		if (ConsoleWindow != nullptr)
+		if (this->bOwnsConsole != FALSE)
 		{
-			HMENU ConsoleMenu = ::GetSystemMenu(ConsoleWindow, FALSE);
-			if (ConsoleMenu != nullptr)
+			::SetConsoleTitle(PE_TEXT("PigeonEngine Console"));
+			::SetConsoleCtrlHandler(ConsoleControlHandler, TRUE);
+
+			// Best effort: a stray close of the log window should not end the editor. A host that
+			// does not own this system menu (Windows Terminal, Alt+F4) can still close it.
+			HWND ConsoleWindow = ::GetConsoleWindow();
+			if (ConsoleWindow != nullptr)
 			{
-				::DeleteMenu(ConsoleMenu, SC_CLOSE, MF_BYCOMMAND);
+				HMENU ConsoleMenu = ::GetSystemMenu(ConsoleWindow, FALSE);
+				if (ConsoleMenu != nullptr)
+				{
+					::DeleteMenu(ConsoleMenu, SC_CLOSE, MF_BYCOMMAND);
+				}
 			}
 		}
 
@@ -140,7 +147,10 @@ namespace PigeonEngine
 			this->WriterThread.Join();
 		}
 
-		::SetConsoleCtrlHandler(ConsoleControlHandler, FALSE);
+		if (this->bOwnsConsole != FALSE)
+		{
+			::SetConsoleCtrlHandler(ConsoleControlHandler, FALSE);
+		}
 		this->RestoreConsole();
 
 		if (this->WakeEvent != nullptr)
@@ -264,6 +274,9 @@ namespace PigeonEngine
 		if ((this->OutputHandle != nullptr) && (this->OutputHandle != INVALID_HANDLE_VALUE))
 		{
 			::SetConsoleTextAttribute(this->OutputHandle, static_cast<WORD>(this->DefaultAttributes));
+			// The handle comes from CreateFile(CONOUT$), so it belongs to this manager even when
+			// the console itself was already present before AllocConsole.
+			::CloseHandle(this->OutputHandle);
 		}
 		if (this->bOwnsConsole != FALSE)
 		{

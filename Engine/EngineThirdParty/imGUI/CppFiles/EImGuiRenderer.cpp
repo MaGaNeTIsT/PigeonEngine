@@ -17,7 +17,7 @@
 #include <Main/MainManager.h>
 #include <RenderResourceLifetime.h>
 #include <Config/EngineConfig.h>
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 
 namespace PigeonEngine
 {
@@ -493,7 +493,11 @@ namespace PigeonEngine
 		{
 			// The device object stays until the next create replaces it or shutdown releases
 			// it: a recorded frame may still name it, and the deferred-delete queue is what
-			// makes destroying it here safe.
+			// makes destroying it here safe. ImGui requires the published id to be cleared
+			// before the status becomes Destroyed, otherwise its next atlas pass asserts; a
+			// font atlas rebuild (new glyphs from a freshly opened panel) is the usual trigger.
+			InTextureData->SetTexID(ImTextureID_Invalid);
+			InTextureData->BackendUserData = nullptr;
 			InTextureData->SetStatus(ImTextureStatus_Destroyed);
 		}
 		else if (InTextureData->Status == ImTextureStatus_WantUpdates)

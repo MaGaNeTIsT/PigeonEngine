@@ -1,13 +1,9 @@
 #include "Controller.h"
 
-#include "../../../../Editor/EditorLogManager.h"
+#include <Development/EditorLogManager.h>
 #include "../../../../HID/Input/InputType.h"
 #include "PigeonBase/Object/Component/CameraAndLight/CameraComponent.h"
 #include "PigeonBase/Object/World/World.h"
-
-#if ENGINE_EDITOR_ONLY
-#include <imgui.h>
-#endif
 
 namespace PigeonEngine
 {
@@ -26,30 +22,31 @@ namespace PigeonEngine
 		PActor::Init();
 		this->SetIsTickable(TRUE);
 		SetCamera(MyCamera, FALSE);
-		auto func = [this](IMouse::Event::EType Type)
+		OnMouseDownHandle = EInput::MouseEvent.Add(TFunction<void(IMouse::Event::EType)>([this](IMouse::Event::EType Type)
 		{
 			this->OnMouse(Type);
-		}; 
-		OnMouseDown = func;
-
-		auto func1 =  [this](IKeyboard::Event::EType Type, BYTE KeyCode)
+		}));
+		OnKeyDownHandle = EInput::KeyEvent.Add(TFunction<void(IKeyboard::Event::EType, BYTE)>([this](IKeyboard::Event::EType Type, BYTE KeyCode)
 		{
 			this->OnKey(Type, KeyCode);
-		}; 
-		OnKeyDown = func1;
-
-		EInput::MouseEvent.Add(OnMouseDown);
-		EInput::KeyEvent.Add(OnKeyDown);
+		}));
 	}
 
 	void PController::Uninit()
 	{
-		// The input delegates are process wide while a controller is per world. A controller
-		// that leaves the world has to take its entries with it: the next mouse or key event
-		// would otherwise call into a deleted object - which a soft restart reaches at once,
-		// because the new world registers a second controller next to the stale entry.
-		EInput::MouseEvent.Remove(OnMouseDown);
-		EInput::KeyEvent.Remove(OnKeyDown);
+		// Detach from the global input delegates while the object is still alive. An
+		// unreleased subscription outlives this object as a dangling callback that the
+		// message pump can invoke between any two frames.
+		if (OnMouseDownHandle != 0u)
+		{
+			EInput::MouseEvent.Remove(OnMouseDownHandle);
+			OnMouseDownHandle = 0u;
+		}
+		if (OnKeyDownHandle != 0u)
+		{
+			EInput::KeyEvent.Remove(OnKeyDownHandle);
+			OnKeyDownHandle = 0u;
+		}
 		PActor::Uninit();
 	}
 
@@ -132,134 +129,5 @@ namespace PigeonEngine
 	PController::~PController()
 	{
 	}
-#if ENGINE_EDITOR_ONLY
-	PEditorController::PEditorController()
-	{
-		PController();
-	}
-	PEditorController::~PEditorController()
-	{
-	}
-
-	void PEditorController::Init()
-	{
-		PController::Init();
-		MyCamera->SetIsMainCamera(TRUE);
-	}
-
-	void PEditorController::EditorTick(FLOAT deltaTime)
-	{
-		PController::EditorTick(deltaTime);
-
-		DrawImGui();
-		if(!bStart)
-		{
-			return;
-		}
-
-		// rotation
-		{
-			Vector2 MousePosition = Vector2::Zero();
-			MousePosition.x = static_cast<FLOAT>(EInput::Controller.GetMousePosition().first);
-			MousePosition.y = static_cast<FLOAT>(EInput::Controller.GetMousePosition().second);
-
-			const Vector2 DeltaMouse = MousePosition - MousePositionLastTick;
-
-			Quaternion CurrentRotation = this->GetActorRotation();
-
-			const Vector3 WorldUpDir    = this->GetWorld() ? this->GetWorld()->GetUpVector() : Vector3::YVector();
-			const Vector3 ActorRightDir = this->GetActorRightVector();
-			Quaternion A = MakeQuaternion(ActorRightDir, DeltaMouse.y * RotationSpeed * deltaTime);
-			Quaternion B = MakeQuaternion(WorldUpDir,    DeltaMouse.x * RotationSpeed * deltaTime);
-			Quaternion Final = Quaternion::MultiplyQuaternion(CurrentRotation, A);
-			Final = Quaternion::MultiplyQuaternion(Final, B);
-			this->SetActorRotation(Final);
-			MousePositionLastTick = MousePosition;
-		}
-
-
-		// position
-		{
-			Vector3 MovingDirection = Vector3::Zero();
-			const BOOL8 bWPressed = EInput::Controller.IsKeyPressed(0x57);
-			const BOOL8 bAPressed = EInput::Controller.IsKeyPressed(0x41);
-			const BOOL8 bSPressed = EInput::Controller.IsKeyPressed(0x53);
-			const BOOL8 bDPressed = EInput::Controller.IsKeyPressed(0x44);
-			const BOOL8 bQPressed = EInput::Controller.IsKeyPressed(0x51);
-			const BOOL8 bEPressed = EInput::Controller.IsKeyPressed(0x45);
-
-			MovingDirection.z = bWPressed ? (bSPressed ? 0.0f :  1.0f) : (bSPressed ? -1.0f : 0.0f);
-			MovingDirection.x = bAPressed ? (bDPressed ? 0.0f : -1.0f) : (bDPressed ?  1.0f : 0.0f);
-			MovingDirection.y = bQPressed ? (bEPressed ? 0.0f : -1.0f) : (bEPressed ?  1.0f : 0.0f);
-
-			Vector3 CurrentLoc = this->GetActorLocation();
-			Vector3 WorldUpDir = this->GetWorld() ? this->GetWorld()->GetUpVector() : Vector3::YVector();
-			this->SetActorLocation(CurrentLoc + (MovingDirection.x * this->GetActorRightVector() + MovingDirection.y * WorldUpDir + MovingDirection.z * this->GetActorForwardVector()) * MovingSpeed * deltaTime);
-		}
-	}
-
-	void PEditorController::OnMouse(IMouse::Event::EType Type)
-	{
-		PController::OnMouse(Type);
-		if(Type == IMouse::Event::EType::RPress)
-		{
-			MousePositionLastTick = Vector2();
-			MousePositionLastTick.x = static_cast<FLOAT>(EInput::Controller.GetMousePosition().first);
-			MousePositionLastTick.y = static_cast<FLOAT>(EInput::Controller.GetMousePosition().second);
-			bStart = TRUE;
-		}
-
-		if(Type == IMouse::Event::EType::RRelease)
-		{
-			bStart = FALSE;
-		}
-		if(!bStart)
-		{
-			return;
-		}
-		if(Type == IMouse::Event::EType::WheelUp)
-		{
-			this->MovingSpeed += 10.0f;
-		}
-		if(Type == IMouse::Event::EType::WheelDown)
-		{
-			this->MovingSpeed += -10.0f;
-		}
-
-	}
-
-	void PEditorController::OnKey(IKeyboard::Event::EType Type, BYTE KeyCode)
-	{
-		//  EEditorLogManager* LogsManager = EEditorLogManager::GetManagerSingleton();
-		PController::OnKey(Type, KeyCode);
-		EString TestLog;
-		switch (Type)
-		{
-		case IKeyboard::Event::EType::Press:
-			{
-				TestLog += "Press ";
-				break;
-			}
-		case IKeyboard::Event::EType::Release:
-			{
-				TestLog += "Release ";
-				break;
-			}
-		}
-
-
-	}
-
-	void PEditorController::DrawImGui()
-	{
-		ImGui::Begin("EditorController", FALSE, ImGuiWindowFlags_::ImGuiWindowFlags_NoTitleBar);
-		ImGui::Text("Editor Controller Setup");
-		/*const BOOL8 bChangedX = */ImGui::DragScalar("##MovingSpeed", ImGuiDataType_Float, &this->MovingSpeed, 0.05f, NULL, NULL, "MovingSpeed : %.6f");
-		/*const BOOL8 bChangedY = */ImGui::DragScalar("##RotationSpeed", ImGuiDataType_Float, &this->RotationSpeed, 0.001f, NULL, NULL, "RotationSpeed : %.6f");
-		ImGui::End();
-	}
-
-
-#endif
 
 }

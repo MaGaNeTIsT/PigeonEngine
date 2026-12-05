@@ -1,14 +1,78 @@
 #include "WaterModifierComponent.h"
 
 #include <PigeonBase/Object/World/World.h>
+#include <Reflection/Property.h>
 #include <Renderer/RenderInterface.h>
 
 namespace PigeonEngine
 {
 
+	static void RegisterClassProperties()
+	{
+		const size_t ClassHash = GetClassHashCode<PWaterModifierComponent>();
+		const UINT32 EditFlags = static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE);
+		AddClassEnumPropertyAccessors<PWaterModifierComponent, EWaterModifierType>(ClassHash, PE_TEXT("ModifierType"),
+			[](const PWaterModifierComponent* Component) -> EWaterModifierType { return Component->GetDescription().Type; },
+			[](PWaterModifierComponent* Component, const EWaterModifierType& Value) -> void { Component->SetModifierType(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, Vector2>(ClassHash, PE_TEXT("Size"),
+			[](const PWaterModifierComponent* Component) -> Vector2 { return Component->GetDescription().Size; },
+			[](PWaterModifierComponent* Component, const Vector2& Value) -> void { Component->SetSize(Value.x, Value.y); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("BoundHeight"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().BoundHeight; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetBoundHeight(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, Vector2>(ClassHash, PE_TEXT("Velocity"),
+			[](const PWaterModifierComponent* Component) -> Vector2 { return Component->GetDescription().Velocity; },
+			[](PWaterModifierComponent* Component, const Vector2& Value) -> void { Component->SetVelocity(Value.x, Value.y); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("VolumeRate"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().VolumeRate; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetVolumeRate(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("TargetHeight"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().TargetHeight; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetTargetHeight(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("Radius"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().Radius; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetRadius(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("Hardness"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().Hardness; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetHardness(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("Intensity"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().Intensity; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetIntensity(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("ForwardAngle"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().ForwardAngle; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetForwardAngle(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("Radial"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().Radial; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetRadial(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("Suction"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().Suction; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetSuction(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("Duration"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().Duration; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetDuration(Value); },
+			EditFlags);
+		AddClassBoolPropertyAccessors<PWaterModifierComponent>(ClassHash, PE_TEXT("Enabled"),
+			[](const PWaterModifierComponent* Component) -> BOOL32 { return Component->GetDescription().bEnable; },
+			[](PWaterModifierComponent* Component, const BOOL32& Value) -> void { Component->SetEnabled(Value); },
+			EditFlags);
+	}
+
 	static void RegisterClassTypes()
 	{
 		RegisterClassType<PWaterModifierComponent, PPrimitiveComponent>();
+		RegisterClassProperties();
 	}
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
@@ -17,6 +81,7 @@ namespace PigeonEngine
 	{
 		POBJ_DEBUGNAME_SET(this, PE_TEXT("WaterModifierComponent"));
 		SetCastShadow(FALSE);
+		SetIsTickable(TRUE);
 	}
 
 	PWaterModifierComponent::~PWaterModifierComponent()
@@ -106,6 +171,12 @@ namespace PigeonEngine
 	void PWaterModifierComponent::SetEnabled(const BOOL32 InIsEnabled)
 	{
 		Description.bEnable = InIsEnabled;
+		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
+	}
+
+	void PWaterModifierComponent::SetDescription(const FWaterModifierDescription& InDescription)
+	{
+		Description = InDescription;
 		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
 	}
 

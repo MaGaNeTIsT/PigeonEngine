@@ -48,7 +48,6 @@ namespace PigeonEngine
 	public:
 		virtual void Init() override;
 		virtual void Uninit() override;
-		virtual void Destroy() override;
 		void    Tick(FLOAT deltaTime) override;
 		void	FixedTick(FLOAT deltaTime) override;
 #if ENGINE_EDITOR_ONLY
@@ -86,9 +85,14 @@ namespace PigeonEngine
 		void	RunDeferredApplies();
 	protected:
 		void BeginAddedToScene(PWorld* World) override;
+		void RemovedFromScene() override;
 
-	private:
-		PWorld* MyWolrd = nullptr;
+	protected:
+		// Scene-component teardown: leave the parent component, destroy the children.
+		// Runs as this component's destroy hook; the render state is released earlier,
+		// at scene exit, while the world pointer is still set.
+		virtual void OnDestroy() override;
+
 	public:
 		PE_NODISCARD  EMobilityType GetMobility() const;
 		void                        SetMobility(const EMobilityType& NewMobility);
@@ -112,6 +116,16 @@ namespace PigeonEngine
 		PE_NODISCARD const ETransform& GetTransform() const;
 		PE_NODISCARD ETransform        GetWorldTransform() const;
 
+		// World-space cache, composed from the component parent chain only. The actor
+		// hierarchy no longer participates: a child actor's root component is already
+		// parented to its parent actor's root, so the component chain covers it exactly
+		// once. World = Local * ParentWorld under the row-vector convention; recomputed
+		// lazily after this component or any ancestor changed its local transform.
+		PE_NODISCARD const Matrix4x4&   GetCachedLocalToWorldMatrix() const;
+		PE_NODISCARD const ETransform&  GetCachedWorldTransform() const;
+		// Invalidates this component's cached world transform and every descendant's.
+		void MarkWorldTransformDirty();
+
 
 		void SetComponentLocation(const Vector3& Location);
 		void SetComponentRotation(const Quaternion& Rotation);
@@ -127,12 +141,27 @@ namespace PigeonEngine
 
 		ETransform	Transform;
 
+	private:
+		// Lazy world cache; mutable because the const getters compute it on demand.
+		mutable Matrix4x4	CachedLocalToWorld = Matrix4x4::Identity();
+		mutable ETransform	CachedWorldTransform;
+		mutable BOOL32		bWorldTransformDirty = TRUE;
+		void UpdateWorldTransformCache() const;
+		// Rewrites the local transform so this component keeps InWorldTransform.
+		void SetWorldTransformPreservingParent(const ETransform& InWorldTransform);
+	protected:
+		// Marks this component and every descendant render-transform-dirty. A transform
+		// change at any level affects every descendant's world matrix and render state.
+		void MarkTransformDirtyRecursive();
+
 	public:
 
 		// Attach this component to another component
 		void AttachToComponent(PSceneComponent* Parent, const ETransform& RelativeTransform = ETransform());
+		void AttachToComponent(PSceneComponent* Parent, EAttachmentRuleType InRule, const ETransform& RelativeTransform = ETransform());
 		// static function to attach
 		static void AttachComponentToComponent(PSceneComponent* Child, PSceneComponent* Parent, const ETransform& RelativeTransform = ETransform());
+		static void AttachComponentToComponent(PSceneComponent* Child, PSceneComponent* Parent, EAttachmentRuleType InRule, const ETransform& RelativeTransform = ETransform());
 		// Get this component's attached parent component.
 		PE_NODISCARD PSceneComponent* GetParentComponent() const;
 
@@ -146,11 +175,12 @@ namespace PigeonEngine
 	public:
 		void RemoveChildComponent(PSceneComponent* NewChild);
 		PE_NODISCARD const PSceneComponent* GetComponentByUniqueID(const ObjectIdentityType& InUniqueID, const BOOL8& bIncludeChildComponent) const;
-		PE_NODISCARD TSet<PSceneComponent*> GetChildrenComponents() const;
+		PE_NODISCARD TArray<PSceneComponent*> GetChildrenComponents() const;
 	protected:
 		void ClearChildren();
 	protected:
-		TSet<PSceneComponent*> ChildrenComponents;
+		// Insertion order, so transform and render walks are deterministic.
+		TArray<PSceneComponent*> ChildrenComponents;
 
 	public:
 		virtual TSharedPtr<CJsonObject> Serialize() override;
@@ -177,14 +207,16 @@ namespace PigeonEngine
 		virtual void	CleanMarkRenderStateDirty() override;
 	protected:
 		BOOL32          RenderTransformDirty = FALSE;
+		// Set when CreateRenderState ran through the scene-component base, so teardown
+		// only calls DestroyRenderState for a state that was actually created.
+		BOOL32          bRenderStateCreated = FALSE;
 		// Render proxy functions END
 
-		// ImGui
 #if ENGINE_EDITOR_ONLY
 	public:
-		virtual void GenerateComponentOutline(const PActorComponent* WorldCurrentSelectedComponent);
-		virtual void GenerateComponentDetail();
-		virtual void OnSelectedByImGui();
+		virtual void GenerateComponentOutline(const PActorComponent* WorldCurrentSelectedComponent) override;
+		virtual void GenerateComponentDetail() override;
+		virtual void OnSelectedByImGui() override;
 #endif
 	};
 

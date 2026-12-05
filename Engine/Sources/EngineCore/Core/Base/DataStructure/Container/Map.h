@@ -303,7 +303,13 @@ namespace PigeonEngine
 	template <typename K, typename V>
 	void TMap<K, V>::Remove(const K& Key)
 	{
-		Map.erase(Map.find(Key));
+		// erase(end()) is undefined; removing a key that is already gone is a no-op, the same
+		// contract as the array helpers.
+		const TIterator It = Map.find(Key);
+		if (It != Map.end())
+		{
+			Map.erase(It);
+		}
 	}
 
 	template <typename K, typename V>

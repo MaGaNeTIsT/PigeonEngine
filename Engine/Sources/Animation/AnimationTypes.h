@@ -22,4 +22,20 @@ namespace PigeonEngine
 		ANIMATION_LOOP_CLAMP	= 3
 	};
 
+	/*
+	* The root motion one evaluated frame asks the game thread to move the owner by.
+	*
+	* EvaluatePose can compute this from the pose alone, but it must not touch the actor: the
+	* actor transform is game-thread state and a render snapshot may read it. CommitSideEffects
+	* applies it on the game thread, before the frame's notifies run, which is the order the
+	* sequential update always used.
+	*/
+	struct FAnimRootMotionDelta
+	{
+	public:
+		BOOL32		bHasDelta = FALSE;
+		Vector3		DeltaPosition = Vector3::Zero();
+		Quaternion	DeltaRotation = Quaternion::Identity();
+	};
+
 }

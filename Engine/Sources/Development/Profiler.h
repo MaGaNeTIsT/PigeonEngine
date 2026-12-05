@@ -74,6 +74,50 @@ namespace PigeonEngine
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_LOAD_THREAD		= PE_TEXT("LoadThread");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_GPU_FRAME		= PE_TEXT("GPU Frame");
 
+	// Animation evaluation, all on the game thread today. The parent row is the per character
+	// Update; the children split it into the parts a worker can own later (Advance and Pose)
+	// and the parts that must stay on the game thread (Notify). BoneToRoot is called from
+	// inside Pose and is kept as its own row because it is usually the largest part of it.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM					= PE_TEXT("GameThread.Anim");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_ADVANCE			= PE_TEXT("GameThread.Anim.Advance");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_POSE			= PE_TEXT("GameThread.Anim.Pose");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_GRAPH			= PE_TEXT("GameThread.Anim.Graph");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_IK				= PE_TEXT("GameThread.Anim.IK");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_NOTIFY			= PE_TEXT("GameThread.Anim.Notify");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_BONE_TO_ROOT	= PE_TEXT("GameThread.Anim.BoneToRoot");
+	// Compact containers build only the active chain; dense materialization is a fallback for
+	// editor/test/default-pose consumers and should stay out of the steady-state runtime path.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_BONE_TO_ROOT_COMPACT	= PE_TEXT("GameThread.Anim.BoneToRootCompact");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_DENSE_MATERIALIZE		= PE_TEXT("GameThread.Anim.DenseMaterialize");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_SNAPSHOT		= PE_TEXT("GameThread.Anim.Snapshot");
+	// The render thread's half of the same pipeline: turning bone-to-root matrices into the
+	// palette and uploading it. Kept separate so a slow game thread and a slow palette build
+	// do not look like the same problem.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_SKELETON_PALETTE	= PE_TEXT("RenderThread.SkeletonPalette");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_SKELETON_PALETTE_MAPPING	= PE_TEXT("RenderThread.SkeletonPalette.Mapping");
+
+	// Navmesh bake. Synchronous on the game thread today, so the row is a direct child of the
+	// game thread and its cost is visible as a frame spike rather than as steady work.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_NAVIGATION				= PE_TEXT("GameThread.Navigation");
+
+	// World tick split. RenderTree is deferred asset applies / transform cache / render-state
+	// sends; Gameplay is the actor/component Tick walk. Keeping them as children of WorldTick
+	// lets performance work distinguish transform cost from gameplay cost.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_TICK				= PE_TEXT("GameThread.WorldTick");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_RENDER_TREE		= PE_TEXT("GameThread.WorldTick.RenderTree");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_GAMEPLAY			= PE_TEXT("GameThread.WorldTick.Gameplay");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_TICK_SCHEDULER		= PE_TEXT("GameThread.WorldTick.Scheduler");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_FIXED_TICK			= PE_TEXT("GameThread.WorldFixedTick");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_FIXED_SCHEDULER	= PE_TEXT("GameThread.WorldFixedTick.Scheduler");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_POST_PHYSICS_TICK	= PE_TEXT("GameThread.WorldPostPhysicsTick");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_POST_PHYSICS_SCHEDULER = PE_TEXT("GameThread.WorldPostPhysicsTick.Scheduler");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_ANIMATION_TICK		= PE_TEXT("GameThread.WorldAnimTick");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_ANIMATION_SCHEDULER	= PE_TEXT("GameThread.WorldAnimTick.Scheduler");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_EDITOR_TICK		= PE_TEXT("GameThread.WorldEditorTick");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_WORLD_EDITOR_SCHEDULER	= PE_TEXT("GameThread.WorldEditorTick.Scheduler");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_WORLD_ACTOR_NUM		= PE_TEXT("WorldActorNum");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_WORLD_COMPONENT_NUM	= PE_TEXT("WorldComponentNum");
+
 	// Render-thread sub-brackets. The whole-thread row above says how long the frame took;
 	// these say where it went. They are separate rows rather than nested children because the
 	// profiler records each scope as an independent trace.
@@ -98,6 +142,16 @@ namespace PigeonEngine
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_BASE_DRAW_CALLS	= PE_TEXT("BaseDrawCalls");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_SHADOW_DRAW_CALLS	= PE_TEXT("ShadowDrawCalls");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_SHADOW_VIEW_NUM	= PE_TEXT("ShadowViewNum");
+	// Characters whose animation actually ran this frame. The animation cost is linear in this
+	// number, so a timing row without it cannot be compared between runs.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIMATED_CHARACTER_NUM	= PE_TEXT("AnimatedCharacterNum");
+	// Skeletal palette entries refreshed this frame, summed over every skeletal proxy. Active
+	// drops with bone LOD while Total tracks the mesh-compact palette size.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIM_PALETTE_ACTIVE	= PE_TEXT("AnimPaletteActive");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIM_PALETTE_TOTAL	= PE_TEXT("AnimPaletteTotal");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIM_PALETTE_REBUILDS	= PE_TEXT("AnimPaletteRebuilds");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIM_PALETTE_COMPACT_CHARACTERS	= PE_TEXT("AnimPaletteCompactCharacters");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIM_PALETTE_DENSE_CHARACTERS	= PE_TEXT("AnimPaletteDenseCharacters");
 
 	// -----------------------------------------------------------------------
 	// Snapshot result types returned by the EProfiler query API

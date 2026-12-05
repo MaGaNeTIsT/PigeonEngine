@@ -1,9 +1,0 @@
-{
-	"Name": "Boss_AttackStarted",
-	"Description": "Boss attack start event.",
-	"Class": "Log",
-	"State": false,
-	"Payload": {
-		"Event": "attack_started"
-	}
-}

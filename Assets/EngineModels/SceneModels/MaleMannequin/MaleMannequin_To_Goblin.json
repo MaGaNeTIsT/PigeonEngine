@@ -1,0 +1,41 @@
+{
+  "Name": "MaleMannequin_To_Goblin",
+  "SourceSkeleton": "MaleMannequin_Skeleton",
+  "TargetSkeleton": "Goblin_Male_Skeleton",
+  "SourceProfile": {
+    "Bones": [],
+    "Chains": []
+  },
+  "TargetProfile": {
+    "Bones": [],
+    "Chains": []
+  },
+  "SourceRetargetPose": {
+    "Bones": []
+  },
+  "TargetRetargetPose": {
+    "Bones": []
+  },
+  "BoneMap": [
+    { "Source": "pelvis", "Target": "Hips" },
+    { "Source": "neck_01", "Target": "Neck" },
+    { "Source": "Head", "Target": "Head" },
+    { "Source": "clavicle_l", "Target": "Shoulder.L" },
+    { "Source": "upperarm_l", "Target": "UpperArm.L" },
+    { "Source": "lowerarm_l", "Target": "LowerArm.L" },
+    { "Source": "hand_l", "Target": "Fist.L" },
+    { "Source": "clavicle_r", "Target": "Shoulder.R" },
+    { "Source": "upperarm_r", "Target": "UpperArm.R" },
+    { "Source": "lowerarm_r", "Target": "LowerArm.R" },
+    { "Source": "hand_r", "Target": "Fist.R" },
+    { "Source": "thigh_l", "Target": "UpperLeg.L" },
+    { "Source": "calf_l", "Target": "LowerLeg.L" },
+    { "Source": "foot_l", "Target": "Foot.L" },
+    { "Source": "thigh_r", "Target": "UpperLeg.R" },
+    { "Source": "calf_r", "Target": "LowerLeg.R" },
+    { "Source": "foot_r", "Target": "Foot.R" }
+  ],
+  "RetargetRootMotion": false,
+  "RootMotionScale": 0.0,
+  "ComponentPositionBones": ["Foot.L", "Foot.R"]
+}

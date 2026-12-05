@@ -1,12 +1,14 @@
 #include "SkeletonAsset.h"
 #include <Asset/AssetLoadManager.h>
+#include <Asset/AssetSourceRegistry.h>
+#include <Development/Profiler.h>
 #include <RHI/IRRHIDevice.h>
 #include <Main/MainManager.h>
 #include <RenderResourceLifetime.h>
 #include <Config/EngineConfig.h>
 #include <RenderConfig/RenderConfig.h>
 #if ENGINE_EDITOR_ONLY
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 #include "../../../EngineThirdParty/assimp/Headers/assimpManager.h"
 #endif
 #include <Shader/ShaderParameter.h>
@@ -257,23 +259,21 @@ namespace PigeonEngine
 	}
 	USHORT ESkeleton::GetBoneIndex(const EString& InBoneName) const
 	{
-#if ENGINE_EDITOR_ONLY
-		if (const USHORT* BoneIndex = BoneMapping.FindValueAsPtr(InBoneName); !!BoneIndex)
-#else
+		// The miss path must be safe in every build. Shipping compiles out PE_CHECK/PE_FAILED,
+		// so the previous editor-only guard dereferenced a null lookup result there.
 		const USHORT* BoneIndex = BoneMapping.FindValueAsPtr(InBoneName);
-#endif
+		if (BoneIndex)
 		{
 			return (*BoneIndex);
 		}
 #if ENGINE_EDITOR_ONLY
-		else
 		{
 			EString ErrorInfo("Can not find [");
 			ErrorInfo = ErrorInfo + InBoneName + "] bone in [" + SkeletonName + "] skeleton.";
 			PE_FAILED((ENGINE_ASSET_ERROR), (*ErrorInfo));
 		}
-		return (static_cast<USHORT>(-1));
 #endif
+		return (static_cast<USHORT>(-1));
 	}
 	TArray<ESkeletonSlotGroup>& ESkeleton::GetSlotGroups()
 	{
@@ -437,6 +437,7 @@ namespace PigeonEngine
 		{
 			RenderResource[ResourceIndex] = InOutOther.RenderResource[ResourceIndex];
 			InOutOther.RenderResource[ResourceIndex].Buffer = nullptr;
+			UploadScratch[ResourceIndex] = EMemory::Move(InOutOther.UploadScratch[ResourceIndex]);
 		}
 	}
 	ESkeletonRenderResource::~ESkeletonRenderResource()
@@ -472,6 +473,12 @@ namespace PigeonEngine
 	}
 	void ESkeletonRenderResource::UpdateRenderResource(const TArray<Matrix4x4>& InMatrices)
 	{
+		UpdateRenderResource(InMatrices, nullptr, TRUE);
+	}
+
+	void ESkeletonRenderResource::UpdateRenderResource(const TArray<Matrix4x4>& InMatrices
+		, const TArray<UINT8>* InActiveSlots, BOOL32 bInRefreshInactive)
+	{
 		const UINT32 InMatrixNum = InMatrices.Num<UINT32>();
 #if ENGINE_EDITOR_ONLY
 		if ((InMatrixNum > 0u) && (InMatrixNum <= RCommonSettings::RENDER_MESH_BONE_NUM_MAX))
@@ -479,23 +486,30 @@ namespace PigeonEngine
 		{
 			Check((IsRenderResourceValid()), (ENGINE_ASSET_ERROR));
 			Check((BoneNum == InMatrices.Num<UINT32>()), (ENGINE_ASSET_ERROR));
-			Matrix4x4* NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT];
-			NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX] = new Matrix4x4[InMatrixNum];
+			Check(((!InActiveSlots) || (InActiveSlots->Num<UINT32>() == BoneNum)), (ENGINE_ASSET_ERROR));
 			const UINT32 MatrixSize = sizeof(Matrix4x4) * InMatrixNum;
-			::memcpy_s(NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX], MatrixSize, InMatrices.GetData(), MatrixSize);
-			NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_INVERSE_TRANSPOSE_MATRIX] = new Matrix4x4[InMatrixNum];
+			TArray<Matrix4x4>& UploadMatrices = UploadScratch[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX];
+			TArray<Matrix4x4>& UploadInverseTranspose = UploadScratch[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_INVERSE_TRANSPOSE_MATRIX];
+			// SetNum keeps the capacity the previous update allocated, so a steady state update
+			// reuses both staging arrays instead of allocating per frame.
+			UploadMatrices.SetNum(InMatrixNum);
+			UploadInverseTranspose.SetNum(InMatrixNum);
 			for (UINT32 i = 0u; i < InMatrixNum; i++)
 			{
-				(NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_INVERSE_TRANSPOSE_MATRIX])[i] = TranslateUploadMatrixType((NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX])[i].Inverse());
-				(NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX])[i] = TranslateUploadTransposeMatrixType((NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX])[i]);
+				const BOOL32 bActive = ((!InActiveSlots) || ((*InActiveSlots)[i] != 0u)) ? TRUE : FALSE;
+				if ((bActive == FALSE) && (bInRefreshInactive == FALSE))
+				{
+					continue;
+				}
+				UploadMatrices[i] = InMatrices[i];
+				UploadInverseTranspose[i] = TranslateUploadMatrixType(UploadMatrices[i].Inverse());
+				UploadMatrices[i] = TranslateUploadTransposeMatrixType(UploadMatrices[i]);
 			}
 			IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
-			for (UINT32 i = 0u, n = ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_COUNT; i < n; i++)
-			{
-				RenderResource[i].Upload(RenderDevice, NewMatrices[i], MatrixSize, 0u);
-			}
-			delete[](NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX]);
-			delete[](NewMatrices[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_INVERSE_TRANSPOSE_MATRIX]);
+			RenderResource[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX].Upload(
+				RenderDevice, UploadMatrices.GetData(), MatrixSize, 0u);
+			RenderResource[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_INVERSE_TRANSPOSE_MATRIX].Upload(
+				RenderDevice, UploadInverseTranspose.GetData(), MatrixSize, 0u);
 		}
 	}
 	BOOL32 ESkeletonRenderResource::IsRenderResourceValid() const noexcept
@@ -583,6 +597,12 @@ namespace PigeonEngine
 		, SkeletonRootTransform(Other.SkeletonRootTransform)
 		, BoneRelativeTransforms(Other.BoneRelativeTransforms)
 		, BoneToRootTransforms(Other.BoneToRootTransforms)
+		, CompactLocalPose(Other.CompactLocalPose)
+		, CompactBoneToRootTransforms(Other.CompactBoneToRootTransforms)
+		, CompactParentIndices(Other.CompactParentIndices)
+		, CompactToSkeletonIndices(Other.CompactToSkeletonIndices)
+		, CompactBoneContainerVersion(Other.CompactBoneContainerVersion)
+		, bDensePoseCurrent(Other.bDensePoseCurrent)
 	{
 	}
 	ESkeletonBoneMemoryPool::~ESkeletonBoneMemoryPool()
@@ -590,17 +610,16 @@ namespace PigeonEngine
 	}
 	ESkeletonBoneMemoryPool& ESkeletonBoneMemoryPool::operator=(const ESkeletonBoneMemoryPool& Other)
 	{
-		if (BoneRelativeTransforms.Num() > 0)
-		{
-			BoneRelativeTransforms.Empty();
-		}
-		if (BoneToRootTransforms.Num() > 0)
-		{
-			BoneToRootTransforms.Empty();
-		}
 		RawSkeletonPtr			= Other.RawSkeletonPtr;
+		SkeletonRootTransform	= Other.SkeletonRootTransform;
 		BoneRelativeTransforms	= Other.BoneRelativeTransforms;
 		BoneToRootTransforms	= Other.BoneToRootTransforms;
+		CompactLocalPose		= Other.CompactLocalPose;
+		CompactBoneToRootTransforms = Other.CompactBoneToRootTransforms;
+		CompactParentIndices	= Other.CompactParentIndices;
+		CompactToSkeletonIndices = Other.CompactToSkeletonIndices;
+		CompactBoneContainerVersion = Other.CompactBoneContainerVersion;
+		bDensePoseCurrent		= Other.bDensePoseCurrent;
 		return (*this);
 	}
 	BOOL32 ESkeletonBoneMemoryPool::IsValid() const
@@ -617,6 +636,8 @@ namespace PigeonEngine
 		{
 			BoneToRootTransforms.Empty();
 		}
+		InvalidateCompactPose();
+		bDensePoseCurrent = TRUE;
 		RawSkeletonPtr = InRawSkeletonPtr;
 		if (!!RawSkeletonPtr)
 		{
@@ -638,70 +659,59 @@ namespace PigeonEngine
 	}
 	void ESkeletonBoneMemoryPool::RecursionToRootTransforms()
 	{
+		RecurseDenseToRootTransforms();
+	}
+	void ESkeletonBoneMemoryPool::RecurseDenseToRootTransforms() const
+	{
+		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_BONE_TO_ROOT);
+		if (!RawSkeletonPtr)
+		{
+			return;
+		}
 #if ENGINE_EDITOR_ONLY
 		if (IsValid())
 #endif
 		{
 			TArray<EBoneTransform>& UsedRelativeTransforms = BoneRelativeTransforms;
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
 			TArray<Matrix4x4>& UsedToRootTransforms = BoneToRootTransforms;
-#else
-			TArray<EBoneTransform>& UsedToRootTransforms = BoneToRootTransforms;
-#endif
-#if ENGINE_EDITOR_ONLY
-			const INT32 UsedRelativeTransformNum = UsedRelativeTransforms.Num();
-#endif
-			BackwardRecursionBone(
-				0,
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
-				SkeletonRootTransform.ToMatrix4x4(),
-#else
-				SkeletonRootTransform,
-#endif
-				[&UsedRelativeTransforms, &UsedToRootTransforms
-#if ENGINE_EDITOR_ONLY
-				, &UsedRelativeTransformNum
-#endif
-				](const EBoneData& InBoneData,
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
-					Matrix4x4& InBoneMatrix
-#else
-					EBoneTransform& InBoneTransform
-#endif
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
-				)->Matrix4x4
-#else
-				)->EBoneTransform
-#endif
+			// The pool stores transposed world matrices (joint position in column 3). The seed
+			// has to use the same convention; it was previously left untransposed, which was only
+			// harmless while the component root transform stayed identity.
+			const Matrix4x4 RootMatrix = SkeletonRootTransform.ToMatrix4x4().Transpose();
+			auto EvaluateBone = [&UsedRelativeTransforms, &UsedToRootTransforms](const EBoneData& InBoneData
+				, Matrix4x4& InBoneMatrix)->Matrix4x4
+			{
+				const INT32 BoneIndex = static_cast<INT32>(InBoneData.Index);
+				// A corrupt or partially imported skeleton must not turn into an out-of-bounds
+				// write in Shipping, where PE_CHECK/Check compile to nothing.
+				if ((BoneIndex < 0) || (BoneIndex >= UsedRelativeTransforms.Num()) || (BoneIndex >= UsedToRootTransforms.Num()))
 				{
-					Check((InBoneData.Index >= 0));
-#if ENGINE_EDITOR_ONLY
-					Check((((INT32)(InBoneData.Index)) < UsedRelativeTransformNum));
-#endif
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
-					const EBoneTransform& TempRelativeBoneTransform = UsedRelativeTransforms[InBoneData.Index];
-					UsedToRootTransforms[InBoneData.Index] = TempRelativeBoneTransform.ToMatrix4x4().Transpose();
-					UsedToRootTransforms[InBoneData.Index] = InBoneMatrix * UsedToRootTransforms[InBoneData.Index];
-					return (UsedToRootTransforms[InBoneData.Index]);
-#else
-					const EBoneTransform& TempRelativeBoneTransform = UsedRelativeTransforms[InBoneData.Index];
-					UsedToRootTransforms[InBoneData.Index] = TempRelativeBoneTransform;
-					UsedToRootTransforms[InBoneData.Index].Position += InBoneTransform.Position;
-					UsedToRootTransforms[InBoneData.Index].Rotation = (TempRelativeBoneTransform.Rotation) * (InBoneTransform.Rotation);
-					UsedToRootTransforms[InBoneData.Index].Scaling *= InBoneTransform.Scaling;
-					return (UsedToRootTransforms[InBoneData.Index]);
-#endif
-				},
-				[](const EBoneData& InBoneData,
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
-					const Matrix4x4& InMatrix
-#else
-					const EBoneTransform& InMatrix
-#endif
-					)->BOOL32
+					return InBoneMatrix;
+				}
+				const EBoneTransform& TempRelativeBoneTransform = UsedRelativeTransforms[BoneIndex];
+				UsedToRootTransforms[BoneIndex] = TempRelativeBoneTransform.ToMatrix4x4().Transpose();
+				UsedToRootTransforms[BoneIndex] = InBoneMatrix * UsedToRootTransforms[BoneIndex];
+				return (UsedToRootTransforms[BoneIndex]);
+			};
+			auto ContinueBone = [](const EBoneData& InBoneData, const Matrix4x4& InBoneMatrix)->BOOL32
+			{
+				(void)InBoneData;
+				(void)InBoneMatrix;
+				return TRUE;
+			};
+
+			// Skeletons are allowed to have more than one root (an editor-authored rig, a prop
+			// with several separate chains). Walking from index 0 alone silently left every other
+			// root's chain at a stale matrix.
+			const ESkeleton::EBonePart& Bones = RawSkeletonPtr->GetBonePart();
+			for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+			{
+				if ((Bones[BoneIndex].Index >= 0) && (Bones[BoneIndex].Parent < 0))
 				{
-					return TRUE;
-				});
+					BackwardRecursionBone(static_cast<SHORT>(BoneIndex), RootMatrix, EvaluateBone, ContinueBone);
+				}
+			}
+			bDensePoseCurrent = TRUE;
 		}
 #if ENGINE_EDITOR_ONLY
 		else
@@ -712,6 +722,214 @@ namespace PigeonEngine
 		}
 #endif
 	}
+	BOOL32 ESkeletonBoneMemoryPool::ValidateCompactMapping(const TArray<INT32>& InCompactParents
+		, const TArray<INT32>& InCompactToSkeleton, INT32 InBoneNum, UINT32 InContainerVersion) const
+	{
+		if ((!RawSkeletonPtr) || (InContainerVersion == 0u) || (InBoneNum <= 0)
+			|| (InCompactParents.Num() != InBoneNum) || (InCompactToSkeleton.Num() != InBoneNum))
+		{
+			return FALSE;
+		}
+		const INT32 SkeletonBoneNum = RawSkeletonPtr->GetBoneCount();
+		for (INT32 CompactIndex = 0; CompactIndex < InBoneNum; CompactIndex++)
+		{
+			const INT32 ParentIndex = InCompactParents[CompactIndex];
+			const INT32 SkeletonIndex = InCompactToSkeleton[CompactIndex];
+			if ((ParentIndex < -1) || (ParentIndex >= InBoneNum)
+				|| (SkeletonIndex < 0) || (SkeletonIndex >= SkeletonBoneNum))
+			{
+				return FALSE;
+			}
+		}
+		// A parent pointer can be in any skeleton order; catch cycles before writing matrices.
+		CompactBuildState.SetNum(InBoneNum);
+		for (INT32 Index = 0; Index < InBoneNum; Index++)
+		{
+			CompactBuildState[Index] = 0u;
+		}
+		for (INT32 Index = 0; Index < InBoneNum; Index++)
+		{
+			if (CompactBuildState[Index] == 2u)
+			{
+				continue;
+			}
+			CompactBuildChain.Empty();
+			INT32 Current = Index;
+			while ((Current >= 0) && (CompactBuildState[Current] == 0u))
+			{
+				CompactBuildState[Current] = 1u;
+				CompactBuildChain.Add(Current);
+				Current = InCompactParents[Current];
+			}
+			if ((Current >= 0) && (CompactBuildState[Current] == 1u))
+			{
+				return FALSE;
+			}
+			for (INT32 ChainIndex = 0; ChainIndex < CompactBuildChain.Num(); ChainIndex++)
+			{
+				CompactBuildState[CompactBuildChain[ChainIndex]] = 2u;
+			}
+		}
+		return TRUE;
+	}
+
+	void ESkeletonBoneMemoryPool::BuildCompactBoneToRootMatrices(const TArray<EBoneTransform>& InCompactLocalPose
+		, const TArray<INT32>& InCompactParents)
+	{
+		const INT32 BoneNum = InCompactLocalPose.Num();
+		CompactBoneToRootTransforms.SetNum(BoneNum);
+		CompactBuildState.SetNum(BoneNum);
+		for (INT32 Index = 0; Index < BoneNum; Index++)
+		{
+			CompactBuildState[Index] = 0u;
+		}
+		const Matrix4x4 RootMatrix = SkeletonRootTransform.ToMatrix4x4().Transpose();
+		for (INT32 Index = 0; Index < BoneNum; Index++)
+		{
+			if (CompactBuildState[Index] == 2u)
+			{
+				continue;
+			}
+			CompactBuildChain.Empty();
+			INT32 Current = Index;
+			while ((Current >= 0) && (CompactBuildState[Current] == 0u))
+			{
+				CompactBuildState[Current] = 1u;
+				CompactBuildChain.Add(Current);
+				Current = InCompactParents[Current];
+			}
+			Matrix4x4 ParentMatrix = ((Current >= 0) ? CompactBoneToRootTransforms[Current] : RootMatrix);
+			for (INT32 ChainIndex = CompactBuildChain.Num() - 1; ChainIndex >= 0; ChainIndex--)
+			{
+				const INT32 CompactIndex = CompactBuildChain[ChainIndex];
+				CompactBoneToRootTransforms[CompactIndex]
+					= ParentMatrix * InCompactLocalPose[CompactIndex].ToMatrix4x4().Transpose();
+				ParentMatrix = CompactBoneToRootTransforms[CompactIndex];
+				CompactBuildState[CompactIndex] = 2u;
+			}
+		}
+	}
+
+	BOOL32 ESkeletonBoneMemoryPool::BuildCompactPose(const TArray<EBoneTransform>& InCompactLocalPose
+		, const TArray<INT32>& InCompactParents, const TArray<INT32>& InCompactToSkeleton
+		, UINT32 InContainerVersion)
+	{
+		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_BONE_TO_ROOT_COMPACT);
+		const INT32 BoneNum = InCompactLocalPose.Num();
+		if (!ValidateCompactMapping(InCompactParents, InCompactToSkeleton, BoneNum, InContainerVersion))
+		{
+			InvalidateCompactPose();
+			return FALSE;
+		}
+		CompactLocalPose = InCompactLocalPose;
+		CompactParentIndices = InCompactParents;
+		CompactToSkeletonIndices = InCompactToSkeleton;
+		CompactBoneContainerVersion = InContainerVersion;
+		BuildCompactBoneToRootMatrices(CompactLocalPose, CompactParentIndices);
+		bDensePoseCurrent = FALSE;
+		return TRUE;
+	}
+
+	BOOL32 ESkeletonBoneMemoryPool::RebuildCompactPoseFromLocals(const TArray<EBoneTransform>& InCompactLocalPose)
+	{
+		if (!HasValidCompactPose(CompactBoneContainerVersion, InCompactLocalPose.Num()))
+		{
+			InvalidateCompactPose();
+			return FALSE;
+		}
+		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_BONE_TO_ROOT_COMPACT);
+		CompactLocalPose = InCompactLocalPose;
+		BuildCompactBoneToRootMatrices(CompactLocalPose, CompactParentIndices);
+		bDensePoseCurrent = FALSE;
+		return TRUE;
+	}
+
+	void ESkeletonBoneMemoryPool::InvalidateCompactPose()
+	{
+		CompactLocalPose.Empty();
+		CompactBoneToRootTransforms.Empty();
+		CompactParentIndices.Empty();
+		CompactToSkeletonIndices.Empty();
+		CompactBoneContainerVersion = 0u;
+	}
+
+	BOOL32 ESkeletonBoneMemoryPool::HasValidCompactPose(UINT32 InContainerVersion, INT32 InCompactBoneNum) const
+	{
+		return ((RawSkeletonPtr) && (InContainerVersion != 0u)
+			&& (CompactBoneContainerVersion == InContainerVersion)
+			&& (InCompactBoneNum > 0) && (CompactLocalPose.Num() == InCompactBoneNum)
+			&& (CompactBoneToRootTransforms.Num() == InCompactBoneNum)
+			&& (CompactParentIndices.Num() == InCompactBoneNum)
+			&& (CompactToSkeletonIndices.Num() == InCompactBoneNum)) ? TRUE : FALSE;
+	}
+
+	const TArray<EBoneTransform>& ESkeletonBoneMemoryPool::GetCompactLocalPose() const
+	{
+		return CompactLocalPose;
+	}
+
+	const TArray<Matrix4x4>& ESkeletonBoneMemoryPool::GetCompactBoneToRootTransforms() const
+	{
+		return CompactBoneToRootTransforms;
+	}
+
+	const TArray<INT32>& ESkeletonBoneMemoryPool::GetCompactToSkeletonIndices() const
+	{
+		return CompactToSkeletonIndices;
+	}
+
+	UINT32 ESkeletonBoneMemoryPool::GetCompactBoneContainerVersion() const
+	{
+		return CompactBoneContainerVersion;
+	}
+
+	void ESkeletonBoneMemoryPool::EnsureDensePoseCurrent() const
+	{
+		if (bDensePoseCurrent != FALSE)
+		{
+			return;
+		}
+		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_DENSE_MATERIALIZE);
+		if (!RawSkeletonPtr)
+		{
+			bDensePoseCurrent = TRUE;
+			return;
+		}
+		const ESkeleton::EBonePart& Bones = RawSkeletonPtr->GetBonePart();
+		if ((CompactBoneContainerVersion == 0u)
+			|| (CompactLocalPose.Num() != CompactToSkeletonIndices.Num())
+			|| (CompactLocalPose.Num() != CompactBoneToRootTransforms.Num()))
+		{
+			// No usable compact source. Rebuild the bind pose rather than exposing stale
+			// dense matrices from before the cache was invalidated.
+			BoneRelativeTransforms.SetNum(Bones.Num());
+			for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+			{
+				const EBoneData& Bone = Bones[BoneIndex];
+				BoneRelativeTransforms[BoneIndex] = EBoneTransform(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
+			}
+			BoneToRootTransforms.SetNum(Bones.Num());
+			RecurseDenseToRootTransforms();
+			return;
+		}
+		BoneRelativeTransforms.SetNum(Bones.Num());
+		for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+		{
+			const EBoneData& Bone = Bones[BoneIndex];
+			BoneRelativeTransforms[BoneIndex] = EBoneTransform(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
+		}
+		for (INT32 CompactIndex = 0; CompactIndex < CompactLocalPose.Num(); CompactIndex++)
+		{
+			const INT32 SkeletonIndex = CompactToSkeletonIndices[CompactIndex];
+			if ((SkeletonIndex >= 0) && (SkeletonIndex < BoneRelativeTransforms.Num()))
+			{
+				BoneRelativeTransforms[SkeletonIndex] = CompactLocalPose[CompactIndex];
+			}
+		}
+		BoneToRootTransforms.SetNum(Bones.Num());
+		RecurseDenseToRootTransforms();
+	}
+
 	const ESkeleton* ESkeletonBoneMemoryPool::GetRawSkeleton() const
 	{
 		return RawSkeletonPtr;
@@ -722,106 +940,84 @@ namespace PigeonEngine
 	}
 	const TArray<EBoneTransform>& ESkeletonBoneMemoryPool::GetBoneRelativeTransforms() const
 	{
+		EnsureDensePoseCurrent();
 		return BoneRelativeTransforms;
 	}
 	TArray<EBoneTransform>& ESkeletonBoneMemoryPool::GetBoneRelativeTransforms()
 	{
+		EnsureDensePoseCurrent();
 		return BoneRelativeTransforms;
 	}
-#if (SKELETON_USE_MATRIX_FOR_BONE_TO_ROOT)
 	const TArray<Matrix4x4>& ESkeletonBoneMemoryPool::GetBoneToRootTransforms() const
 	{
+		EnsureDensePoseCurrent();
 		return BoneToRootTransforms;
 	}
 	TArray<Matrix4x4>& ESkeletonBoneMemoryPool::GetBoneToRootTransforms()
 	{
+		EnsureDensePoseCurrent();
 		return BoneToRootTransforms;
 	}
 	const Matrix4x4& ESkeletonBoneMemoryPool::GetBoneToRootTransform(const EString& InBoneName) const
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneToRootTransforms.Num()))
 		{
 			return (BoneToRootTransforms[BoneIndex]);
 		}
 #if ENGINE_EDITOR_ONLY
-		else
 		{
 			EString ErrorInfo("Can not find [");
 			ErrorInfo = ErrorInfo + InBoneName + "] bone in [" + (RawSkeletonPtr ? RawSkeletonPtr->GetSkeletonName() : "null") + "] skeleton.";
 			PE_FAILED((ENGINE_UNKNOWN_ERROR), (*ErrorInfo));
-	}
+		}
+#endif
 		return (Matrix4x4::Identity());
-#endif
 	}
-#else
-	const TArray<EBoneTransform>& ESkeletonBoneMemoryPool::GetBoneToRootTransforms() const
-	{
-		return BoneToRootTransforms;
-	}
-	TArray<EBoneTransform>& ESkeletonBoneMemoryPool::GetBoneToRootTransforms()
-	{
-		return BoneToRootTransforms;
-	}
-	const EBoneTransform& ESkeletonBoneMemoryPool::GetBoneToRootTransform(const EString& InBoneName) const
-	{
-		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#endif
-		{
-			return (BoneToRootTransforms[BoneIndex]);
-		}
-#if ENGINE_EDITOR_ONLY
-		else
-		{
-			EString ErrorInfo("Can not find [");
-			ErrorInfo = ErrorInfo + InBoneName + "] bone in [" + (RawSkeletonPtr ? RawSkeletonPtr->GetSkeletonName() : "null") + "] skeleton.";
-			PE_FAILED((ENGINE_UNKNOWN_ERROR), (*ErrorInfo));
-		}
-		return (EBoneTransform::Identity());
-#endif
-	}
-#endif
 	const EBoneTransform& ESkeletonBoneMemoryPool::GetBoneRelativeTransform(const EString& InBoneName) const
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneRelativeTransforms.Num()))
 		{
 			return (BoneRelativeTransforms[BoneIndex]);
 		}
 #if ENGINE_EDITOR_ONLY
-		else
 		{
 			EString ErrorInfo("Can not find [");
 			ErrorInfo = ErrorInfo + InBoneName + "] bone in [" + (RawSkeletonPtr ? RawSkeletonPtr->GetSkeletonName() : "null") + "] skeleton.";
 			PE_FAILED((ENGINE_UNKNOWN_ERROR), (*ErrorInfo));
 		}
-		return (EBoneTransform::Identity());
 #endif
+		return (EBoneTransform::Identity());
 	}
 	void ESkeletonBoneMemoryPool::SetRootTransform(const Vector3& InPosition, const Quaternion& InRotation, const Vector3& InScaling)
 	{
 		SkeletonRootTransform.Position = InPosition;
 		SkeletonRootTransform.Rotation = InRotation;
 		SkeletonRootTransform.Scaling = InScaling;
+		if (HasValidCompactPose(CompactBoneContainerVersion, CompactLocalPose.Num()))
+		{
+			BuildCompactBoneToRootMatrices(CompactLocalPose, CompactParentIndices);
+			bDensePoseCurrent = FALSE;
+		}
 	}
 	void ESkeletonBoneMemoryPool::SetBoneRelativePosition(const EString& InBoneName, const Vector3& InPosition)
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		InvalidateCompactPose();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneRelativeTransforms.Num()))
 		{
 			BoneRelativeTransforms[BoneIndex].Position = InPosition;
 		}
@@ -837,11 +1033,12 @@ namespace PigeonEngine
 	void ESkeletonBoneMemoryPool::SetBoneRelativeRotation(const EString& InBoneName, const Quaternion& InRotation)
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		InvalidateCompactPose();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneRelativeTransforms.Num()))
 		{
 			BoneRelativeTransforms[BoneIndex].Rotation = InRotation;
 		}
@@ -857,11 +1054,12 @@ namespace PigeonEngine
 	void ESkeletonBoneMemoryPool::SetBoneRelativeScaling(const EString& InBoneName, const Vector3& InScaling)
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		InvalidateCompactPose();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneRelativeTransforms.Num()))
 		{
 			BoneRelativeTransforms[BoneIndex].Scaling = InScaling;
 		}
@@ -877,11 +1075,12 @@ namespace PigeonEngine
 	void ESkeletonBoneMemoryPool::SetBoneRelativeTransform(const EString& InBoneName, const Vector3& InPosition, const Quaternion& InRotation)
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		InvalidateCompactPose();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneRelativeTransforms.Num()))
 		{
 			BoneRelativeTransforms[BoneIndex].Position = InPosition;
 			BoneRelativeTransforms[BoneIndex].Rotation = InRotation;
@@ -898,11 +1097,12 @@ namespace PigeonEngine
 	void ESkeletonBoneMemoryPool::SetBoneRelativeTransform(const EString& InBoneName, const Vector3& InPosition, const Vector3& InScaling)
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		InvalidateCompactPose();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneRelativeTransforms.Num()))
 		{
 			BoneRelativeTransforms[BoneIndex].Position = InPosition;
 			BoneRelativeTransforms[BoneIndex].Scaling = InScaling;
@@ -919,11 +1119,12 @@ namespace PigeonEngine
 	void ESkeletonBoneMemoryPool::SetBoneRelativeTransform(const EString& InBoneName, const Quaternion& InRotation, const Vector3& InScaling)
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		InvalidateCompactPose();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneRelativeTransforms.Num()))
 		{
 			BoneRelativeTransforms[BoneIndex].Rotation = InRotation;
 			BoneRelativeTransforms[BoneIndex].Scaling = InScaling;
@@ -940,11 +1141,12 @@ namespace PigeonEngine
 	void ESkeletonBoneMemoryPool::SetBoneRelativeTransform(const EString& InBoneName, const EBoneTransform& InBoneTransform)
 	{
 		CheckSlow(IsValid());
-#if ENGINE_EDITOR_ONLY
-		if (const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName)); BoneIndex < BoneRelativeTransforms.Num())
-#else
-		const INT32 BoneIndex = (INT32)(RawSkeletonPtr->GetBoneIndex(InBoneName));
-#endif
+		EnsureDensePoseCurrent();
+		InvalidateCompactPose();
+		const INT32 BoneIndex = (RawSkeletonPtr
+			? static_cast<INT32>(RawSkeletonPtr->GetBoneIndex(InBoneName))
+			: static_cast<INT32>(static_cast<USHORT>(-1)));
+		if ((BoneIndex >= 0) && (BoneIndex < BoneRelativeTransforms.Num()))
 		{
 			BoneRelativeTransforms[BoneIndex] = InBoneTransform;
 		}
@@ -1118,6 +1320,42 @@ namespace PigeonEngine
 		OutSkeletonAsset = ResultSkeletonAsset;
 		return TRUE;
 	}
+	BOOL32 ESkeletonAssetManager::ReloadSkeletonAsset(const EString& InLoadPath, const EString& InLoadName
+		, const ESkeletonAsset*& OutSkeletonAsset, EString& OutError)
+	{
+		OutSkeletonAsset = nullptr;
+		OutError = EString();
+		EString TempFullPathName(InLoadPath);
+		TempFullPathName = TempFullPathName + InLoadName + EEngineSettings::ENGINE_ASSET_NAME_TYPE;
+
+		ESkeletonAsset* FreshAsset = LoadSkeletonAsset(InLoadPath, InLoadName, FALSE);
+		if (!FreshAsset)
+		{
+			OutError = EString(PE_TEXT("Failed to load skeleton asset from disk: ")) + TempFullPathName;
+			return FALSE;
+		}
+		if (!FreshAsset->InitResource())
+		{
+			delete FreshAsset;
+			OutError = EString(PE_TEXT("Skeleton asset has no valid resource: ")) + TempFullPathName;
+			return FALSE;
+		}
+
+		ESkeletonAsset* OldAsset = SkeletonAssetDataManager.Detach(TempFullPathName);
+		if (SkeletonAssetDataManager.Add(TempFullPathName, FreshAsset, FALSE) == 0u)
+		{
+			if (OldAsset && (SkeletonAssetDataManager.Add(TempFullPathName, OldAsset, FALSE) == 0u))
+			{
+				SkeletonAssetDataManager.RetireDetached(OldAsset);
+			}
+			delete FreshAsset;
+			OutError = EString(PE_TEXT("Failed to publish reloaded skeleton asset: ")) + TempFullPathName;
+			return FALSE;
+		}
+		SkeletonAssetDataManager.RetireDetached(OldAsset);
+		OutSkeletonAsset = FreshAsset;
+		return TRUE;
+	}
 	BOOL32 ESkeletonAssetManager::RequireLoadSkeletonAsset(const EString& InLoadPath, const EString& InLoadName
 		, const ESkeletonAsset*& OutSkeletonAsset, const FAssetImportSource* InImportSource, EAssetLoadCompleteType InOnLoadComplete)
 	{
@@ -1135,6 +1373,12 @@ namespace PigeonEngine
 		{
 			ImportSource = *InImportSource;
 		}
+#if ENGINE_EDITOR_ONLY
+		if (!ImportSource.IsValid())
+		{
+			(void)EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::SKELETON, InLoadName, ImportSource);
+		}
+#endif
 		EAssetLoadManager::GetManagerSingleton()->RequestLoad(
 			MakeAssetLoadRequestKey(PE_TEXT("Skeleton"), FullPathName),
 			[InLoadPath, InLoadName, ImportSource]() -> BOOL32
@@ -1187,52 +1431,34 @@ namespace PigeonEngine
 		}
 		return NewSkeletonAsset;
 	}
-	BOOL32 ESkeletonAssetManager::SaveSkeletonAsset(const EString& InSavePath, const EString& InSaveName, const ESkeletonAsset* InSkeletonAsset)
+	BOOL32 ESkeletonAssetManager::SaveSkeletonAsset(const EString& InSavePath, const EString& InSaveName
+		, const ESkeletonAsset* InSkeletonAsset, EString& OutError)
 	{
+		OutError = EString();
 		EString TempFullPathName(InSavePath);
 		TempFullPathName = TempFullPathName + InSaveName + EEngineSettings::ENGINE_ASSET_NAME_TYPE;
 		if (TempFullPathName.Length() < 10u)
 		{
-#if ENGINE_EDITOR_ONLY
-			{
-				EString ErrorData("Save skeleton asset path name check failed (save file path : ");
-				ErrorData += InSavePath;
-				ErrorData += ", save file name : ";
-				ErrorData += InSaveName;
-				ErrorData += ").";
-				PE_FAILED((ENGINE_ASSET_ERROR), (*ErrorData));
-			}
-#endif
+			OutError = EString(PE_TEXT("Invalid skeleton asset save path: ")) + TempFullPathName;
 			return FALSE;
 		}
 		if (!InSkeletonAsset)
 		{
-#if ENGINE_EDITOR_ONLY
-			{
-				EString ErrorData("Save skeleton asset failed (save file path : ");
-				ErrorData += TempFullPathName;
-				ErrorData += ") this asset is null.";
-				PE_FAILED((ENGINE_ASSET_ERROR), (*ErrorData));
-			}
-#endif
+			OutError = EString(PE_TEXT("Cannot save a null skeleton asset: ")) + TempFullPathName;
 			return FALSE;
 		}
 		const ESkeleton* SavedSkeletonResource = InSkeletonAsset->GetStoragedResource();
 		if ((!SavedSkeletonResource) || (!(SavedSkeletonResource->IsResourceValid())))
 		{
-#if ENGINE_EDITOR_ONLY
-			{
-				EString ErrorData("Save skeleton asset failed (save file path : ");
-				ErrorData += TempFullPathName;
-				ErrorData += ", skeleton asset name : ";
-				ErrorData += (POBJ_DEBUGNAME_GET(InSkeletonAsset));
-				ErrorData += ") this asset is not contain valid skeleton resource.";
-				PE_FAILED((ENGINE_ASSET_ERROR), (*ErrorData));
-			}
-#endif
+			OutError = EString(PE_TEXT("Skeleton asset has no valid resource: ")) + TempFullPathName;
 			return FALSE;
 		}
-		return (SaveSkeletonResource(InSavePath, InSaveName, SavedSkeletonResource));
+		if (!SaveSkeletonResource(InSavePath, InSaveName, SavedSkeletonResource))
+		{
+			OutError = EString(PE_TEXT("Failed to write skeleton asset: ")) + TempFullPathName;
+			return FALSE;
+		}
+		return TRUE;
 	}
 	ESkeleton* ESkeletonAssetManager::LoadSkeletonResource(const EString& InLoadPath, const EString& InLoadName, const BOOL32 bTryLoad)
 	{
@@ -1491,7 +1717,10 @@ namespace PigeonEngine
 		};
 
 		const ULONG OutputMemSize = CalculateSkeletonBytes(InSkeletonResource);
-		BYTE* OutputMem = new BYTE[OutputMemSize];
+		// Zero first: fixed-width string fields only overwrite the bytes a short name uses.
+		// Without this the unused tail is whatever the allocator returned, and a name truncated
+		// at its maximum would not be terminated at all.
+		BYTE* OutputMem = new BYTE[OutputMemSize]();
 
 		void* RstMemPtr = OutputMem;
 		LONGLONG RstMemSize = static_cast<LONGLONG>(OutputMemSize);
@@ -1513,6 +1742,10 @@ namespace PigeonEngine
 			const UINT32 NameLength = EMath::Clamp(static_cast<UINT32>(sizeof(CHAR) * (SavedName.Length() + 1u)), 0u, NameLengthMax);\
 			CHAR* TempPtr = (CHAR*)RstMemPtr;\
 			::memcpy_s(TempPtr, NameLengthMax, (*SavedName), NameLength);\
+			if (NameLength >= NameLengthMax)\
+			{\
+				TempPtr[NameLengthMax - 1u] = '\0';\
+			}\
 			RstMemPtr = &(TempPtr[(__LengthMax)]);\
 			RstMemSize -= NameLengthMax;\
 		}\
@@ -1586,7 +1819,7 @@ namespace PigeonEngine
 #undef SAVE_ASSET_STRING_MEMORY
 #undef SAVE_ASSET_PTR_MEMORY
 
-		if (EFileHelper::SaveBytesToFile(TempFullPathName, OutputMem, OutputMemSize))
+		if (EFileHelper::SaveBytesToFileAtomic(TempFullPathName, OutputMem, OutputMemSize))
 		{
 			delete[]OutputMem;
 			return TRUE;

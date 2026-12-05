@@ -1,6 +1,6 @@
 #include "AnimationNotify.h"
 
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 
 namespace PigeonEngine
 {
@@ -123,6 +123,17 @@ namespace PigeonEngine
 			return nullptr;
 		}
 		return TSharedPtr<EAnimNotify>((*Factory)());
+	}
+
+	BOOL32 EAnimNotifyRegistry::IsStateClass(const EString& InClassName, BOOL32& bOutIsState)
+	{
+		TSharedPtr<EAnimNotify> Instance = Create(InClassName);
+		if (!Instance)
+		{
+			return FALSE;
+		}
+		bOutIsState = Instance->IsStateNotify();
+		return TRUE;
 	}
 
 	TArray<EString> EAnimNotifyRegistry::GetRegisteredClassNames()

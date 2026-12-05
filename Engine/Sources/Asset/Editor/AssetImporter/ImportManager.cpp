@@ -8,7 +8,9 @@
 #include "TextureImporter.h"
 #include "SkeletonImporter.h"
 #include "AnimationImporter.h"
-#include "AnimationStateMachineImporter.h"
+#include "AnimationBlendSpaceImporter.h"
+#include "AnimGraphImporter.h"
+#include "AnimRetargetImporter.h"
 #include "AnimationMontageImporter.h"
 #include "AnimationNotifyImporter.h"
 
@@ -44,12 +46,9 @@ void PigeonEngine::EImportManager::ShutDown()
 	bContentBrowserRefreshRequested = FALSE;
 }
 
-void PigeonEngine::EImportManager::ShowImporterButton()
+void PigeonEngine::EImportManager::RequestImportDialog()
 {
-	if (ImGui::Button("Import"))
-	{
-		bShowEditor = TRUE;
-	}
+	bShowEditor = TRUE;
 }
 
 void PigeonEngine::EImportManager::NotifyImportFinished()
@@ -70,7 +69,9 @@ void PigeonEngine::EImportManager::EditorInit()
 	AddImporter("Texture", new ETextureImporter());
 	AddImporter("Skeleton", new ESkeletonImporter());
 	AddImporter("Animation", new EAnimationImporter());
-	AddImporter("StateMachine", new EAnimStateMachineImporter());
+	AddImporter("BlendSpace", new EAnimBlendSpaceImporter());
+	AddImporter("AnimGraph", new EAnimGraphImporter());
+	AddImporter("Retarget", new EAnimRetargetImporter());
 	AddImporter("Montage", new EAnimMontageImporter());
 	AddImporter("Notify", new EAnimNotifyImporter());
 }

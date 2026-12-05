@@ -1,7 +1,6 @@
 #include "MainManager.h"
 #include "RenderThread.h"
 #include "GameThreadCommandQueue.h"
-#include "PigeonBase/Object/World/WorldTickManager.h"
 #include <CoreMinimal.h>
 #include <Config/EngineConfig.h>
 #include <RenderConfig/RenderConfig.h>
@@ -17,11 +16,14 @@
 
 #include "PigeonBase/Object/World/World.h"
 #include "PigeonBase/Object/World/WorldManager.h"
+#include "PigeonBase/Object/Component/Primitive/SkeletalMeshComponent.h"
+#include "Navigation/NavigationManager.h"
+#include <NavMeshAsset/NavMeshAsset.h>
 
 #include "Development/Message/Message.h"
 // The log macros are no-ops outside the editor build, but they still have to come from this
 // header: EMainManager reports restarts and device loss through them in every configuration.
-#include "../Editor/EditorLogManager.h"
+#include <Development/EditorLogManager.h>
 
 #if !(ENGINE_SHIPPING_MODE)
 #include <Development/Console/WindowsConsoleManager.h>
@@ -30,9 +32,10 @@
 #if ENGINE_EDITOR_ONLY
 #include "../../../EngineThirdParty/imGUI/Headers/imGUIManager.h"
 #include "../../../EngineThirdParty/assimp/Headers/assimpManager.h"
-#include "../Editor/EditorManager.h"
-#include "../Editor/EditorGlobalPanel.h"
-#include "../Editor/EditorProfilerPanel.h"
+#include <Editor/Manager/EditorManager.h>
+#include <Editor/Panels/EditorGlobalPanel.h>
+#include <Editor/Panels/EditorProfilerPanel.h>
+#include <Editor/Test/FrameworkSanityCheck.h>
 #endif
 
 #if ENGINE_EDITOR_ONLY
@@ -44,7 +47,10 @@
 #include <Asset/TextureAsset/TextureAsset.h>
 #include <Asset/SkeletonAsset/SkeletonAsset.h>
 #include <Asset/AnimationAsset/AnimationAsset.h>
-#include <Asset/AnimationStateMachineAsset/AnimationStateMachineAsset.h>
+#include <Asset/AnimationBlendSpaceAsset/AnimationBlendSpaceAsset.h>
+#include <Asset/AnimGraphAsset/AnimGraphAsset.h>
+#include <Asset/AnimRetargetAsset/AnimRetargetAsset.h>
+#include <Asset/MotionDatabaseAsset/MotionDatabaseAsset.h>
 #include <Asset/AnimationMontageAsset/AnimationMontageAsset.h>
 #include <Asset/AnimationNotifyAsset/AnimationNotifyAsset.h>
 #include <Asset/ShaderAsset/ShaderAsset.h>
@@ -90,32 +96,7 @@ namespace PigeonEngine
 		ClassFactoryRegisterManager = EClassFactoryRegisterManager::GetManagerSingleton();
 
 		WorldManager = EWorldManager::GetManagerSingleton();
-		WorldTickManager = EWorldTickManager::GetManagerSingleton();
-		PrePhysicsFixedTickHandler = TFunction<void(FLOAT)>([this](FLOAT InDeltaTime)
-		{
-			if (WorldManager && WorldManager->GetWorld())
-			{
-				WorldManager->GetWorld()->FixedTick(InDeltaTime);
-			}
-			if (PhysicsManager)
-			{
-				PhysicsManager->PrePhysicsUpdate(InDeltaTime);
-			}
-		});
-		PhysicsFixedTickHandler = TFunction<void(FLOAT)>([this](FLOAT InDeltaTime)
-		{
-			if (PhysicsManager)
-			{
-				PhysicsManager->FixedUpdate(InDeltaTime);
-			}
-		});
-		PostPhysicsFixedTickHandler = TFunction<void(FLOAT)>([this](FLOAT InDeltaTime)
-		{
-			if (PhysicsManager)
-			{
-				PhysicsManager->PostPhysicsUpdate(InDeltaTime);
-			}
-		});
+		NavigationManager = ENavigationManager::GetManagerSingleton();
 
 		MessageManager = EMessageManager::GetManagerSingleton();
 	}
@@ -156,6 +137,12 @@ namespace PigeonEngine
 		}
 
 		MessageManager->Initialize();
+
+		// The log service exists in every non-shipping build. Initialize it before the
+		// device/renderer start so the first diagnostic already has a session file.
+#if !(ENGINE_SHIPPING_MODE)
+		EEditorLogManager::GetManagerSingleton()->Initialize();
+#endif
 
 		EInput::Initialize(WindowHandle);
 
@@ -206,10 +193,14 @@ namespace PigeonEngine
 		RegisterAssetManager(ETextureAssetManager::GetManagerSingleton());
 		RegisterAssetManager(ESkeletonAssetManager::GetManagerSingleton());
 		RegisterAssetManager(EAnimationManager::GetManagerSingleton());
-		RegisterAssetManager(EAnimStateMachineManager::GetManagerSingleton());
+		RegisterAssetManager(EAnimBlendSpaceManager::GetManagerSingleton());
+		RegisterAssetManager(EAnimGraphManager::GetManagerSingleton());
+		RegisterAssetManager(EAnimRetargetManager::GetManagerSingleton());
+		RegisterAssetManager(EMotionDatabaseManager::GetManagerSingleton());
 		RegisterAssetManager(EAnimMontageManager::GetManagerSingleton());
 		RegisterAssetManager(EAnimNotifyManager::GetManagerSingleton());
-		RegisterAssetManager(EShaderStageAssetManager::GetManagerSingleton());
+		RegisterAssetManager(ENavMeshAssetManager::GetManagerSingleton());
+	RegisterAssetManager(EShaderStageAssetManager::GetManagerSingleton());
 		RegisterAssetManager(EShaderAssetManager::GetManagerSingleton());
 		// Registered last so it is torn down first: the instances it owns are released before
 		// the shader assets they were assembled from, and before the render resource manager
@@ -271,8 +262,8 @@ namespace PigeonEngine
 #endif
 
 		WindowTimer.Init();
-		WorldTickManager->Initialize();
 		WorldManager->Initialize();
+		NavigationManager->Initialize();
 
 		PhysicsManager->Initialize();
 	}
@@ -290,7 +281,9 @@ namespace PigeonEngine
 
 		PhysicsManager->ShutDown();
 		WorldManager->ShutDown();
-		WorldTickManager->ShutDown();
+		// After the world: the components that published navigation data are gone by now, and
+		// whatever is left is released here rather than during world teardown.
+		NavigationManager->ShutDown();
 
 #if ENGINE_EDITOR_ONLY
 		EditorManager->ShutDown();
@@ -334,12 +327,10 @@ namespace PigeonEngine
 
 		MessageManager->ShutDown();
 
-#if ENGINE_EDITOR_ONLY
-		// The editor log flushes itself when EditorManager shuts down, which runs before the
-		// renderer, the resource manager and the device. Everything those report afterwards -
-		// the descriptor high water line in particular - would stay in memory, so the final
-		// flush belongs to the end of the engine teardown.
-		EEditorLogManager::GetManagerSingleton()->WriteDownLogs();
+		// Last, after every teardown above: the asset/device shutdown logs belong in this
+		// session's file, and ShutDown flushes the tail unconditionally.
+#if !(ENGINE_SHIPPING_MODE)
+		EEditorLogManager::GetManagerSingleton()->ShutDown();
 #endif
 
 		// Closes the lifetime window last: everything above is still allowed to release
@@ -450,10 +441,6 @@ namespace PigeonEngine
 		RenderScene->Init();
 
 		GameTimer->Reset();
-		WorldTickManager->Init();
-		WorldTickManager->RegisterPrePhysicsTick(PrePhysicsFixedTickHandler);
-		WorldTickManager->RegisterPhysicsTick(PhysicsFixedTickHandler);
-		WorldTickManager->RegisterPostPhysicsTick(PostPhysicsFixedTickHandler);
 
 		//need Init before world manager.
 		PhysicsManager->Init();
@@ -477,12 +464,8 @@ namespace PigeonEngine
 			RenderThread->WaitForRenderIdle();
 		}
 
-		WorldTickManager->UnregisterPrePhysicsTick(PrePhysicsFixedTickHandler);
-		WorldTickManager->UnregisterPhysicsTick(PhysicsFixedTickHandler);
-		WorldTickManager->UnregisterPostPhysicsTick(PostPhysicsFixedTickHandler);
 		PhysicsManager->Uninit();
 		WorldManager->Uninit();
-		WorldTickManager->Uninit();
 		RenderScene->Uninit();
 
 		if (GameTimer)
@@ -505,9 +488,26 @@ namespace PigeonEngine
 			return;
 		}
 
+		// Deferred destruction lands here: every tick, physics callback and editor
+		// update of the previous pass has unwound by now, so the queued objects can be
+		// deleted without any loop still holding them. Update runs at least as often as
+		// the fixed step, so requests made inside FixedUpdate are covered too.
+		if (PWorld* World = WorldManager->GetWorld())
+		{
+			World->FlushPendingDestroy();
+		}
+		// Editor level IO queued last frame: run it after the destroy queue flushed and before
+		// navigation/world tick, so the new actors are part of this frame's update.
+		WorldManager->ProcessPendingLevelRequest();
+
 		// Async with render thread
 		GameTimer->Update();
-		WorldManager->GetWorld()->Tick(static_cast<FLOAT>(GameTimer->GetDeltaTime()));
+		// Navigation runs before the world: a bake that finished while the previous frame rendered is
+		// published here, and the per provider work (local avoidance, dynamic obstacle rebuilds) is
+		// advanced with this frame's delta, so agents read this frame's state rather than last frame's.
+		const FLOAT FrameDeltaTime = static_cast<FLOAT>(GameTimer->GetDeltaTime());
+		NavigationManager->Tick(FrameDeltaTime);
+		WorldManager->GetWorld()->Tick(FrameDeltaTime);
 		{
 			// Physics runs on the game thread today, so this bracket nests inside
 			// GameThread. The scope stays on the call, not on the thread: moving
@@ -526,6 +526,15 @@ namespace PigeonEngine
 		* at the top of the frame this Update kicks off.
 		*/
 		EAssetLoadManager::GetManagerSingleton()->DoLoads();
+		// Streamed per-clip animation assets whose leases reached zero are removed from the
+		// cache here, after world ticks and before the frame is submitted.
+		EAnimationManager::GetManagerSingleton()->TrimUnusedAnimationAssets();
+#if !ENGINE_EDITOR_ONLY
+		// Retired reload/COW copies are released only after no live instance or lease still
+		// references them. Editor documents keep raw asset pointers, so the editor preserves
+		// retired objects until shutdown; the runtime path reclaims them.
+		EAnimationManager::GetManagerSingleton()->TrimRetiredAnimationAssets();
+#endif
 
 		// Anything a load completion asked this thread to do runs here - the marshalling step of
 		// "the asset exists now, apply it". It runs before the scene swaps below, so a component whose
@@ -588,6 +597,12 @@ namespace PigeonEngine
 #if ENGINE_EDITOR_ONLY
 		RDebugWireframePrimitiveManager::GetManagerSingleton()->SwapCommandSlots();
 #endif
+		// How many characters actually advanced this frame. Consumed at the frame boundary so
+		// the editor previews, which tick inside EditorUpdate above, are included; the main
+		// world's characters were counted during World::Tick.
+		const UINT32 AnimatedCharacterNum = PSkeletalMeshComponent::ConsumeAnimatedCharacterNum();
+		PE_PROFILE_COUNTER(PROFILER_COUNTER_ANIMATED_CHARACTER_NUM, AnimatedCharacterNum);
+		(void)AnimatedCharacterNum;
 		RenderScene->SwapCommandSlots();
 		// Secondary renderers publish here for the same reason: their back slot is written by
 		// this thread and drained by the render thread, so it flips at the same boundary.
@@ -602,7 +617,26 @@ namespace PigeonEngine
 	}
 	void EMainManager::FixedUpdate()
 	{
-		WorldTickManager->Tick(static_cast <DOUBLE>(1) / static_cast<DOUBLE>(PigeonEngine::EEngineSettings::ENGINE_FIXED_UPDATE_FRAME));
+		const FLOAT FixedDeltaTime = static_cast<FLOAT>(static_cast<DOUBLE>(1) / static_cast<DOUBLE>(PigeonEngine::EEngineSettings::ENGINE_FIXED_UPDATE_FRAME));
+		PWorld* World = (WorldManager) ? WorldManager->GetWorld() : nullptr;
+		if (World)
+		{
+			// Component fixed ticks run before the physics step; the input component relies
+			// on this to have the character velocity ready for CharacterVirtual.
+			World->FixedTick(FixedDeltaTime);
+		}
+		if (PhysicsManager)
+		{
+			PhysicsManager->PrePhysicsUpdate(FixedDeltaTime);
+			PhysicsManager->FixedUpdate(FixedDeltaTime);
+			PhysicsManager->PostPhysicsUpdate(FixedDeltaTime);
+		}
+		if (World)
+		{
+			// Physics has finished dispatching activation/contact events here. Movement,
+			// rigid-body and trigger components sync their transforms in this domain.
+			World->PostPhysicsTick(FixedDeltaTime);
+		}
 	}
 	void EMainManager::Draw()
 	{
@@ -702,6 +736,10 @@ namespace PigeonEngine
 	{
 
 		EditorManager->EditorInit();
+		// Runs once after the world (and its demo content) is initialized: the framework
+		// sanity checks spawn and destroy a few throwaway objects and report per-scenario
+		// PASS/FAIL lines to the editor log.
+		EFrameworkSanityCheck::RunAllChecks(WorldManager->GetWorld());
 	}
 
 	void EMainManager::EditorUpdate()

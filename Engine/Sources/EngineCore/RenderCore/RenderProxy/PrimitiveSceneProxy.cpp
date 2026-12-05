@@ -156,6 +156,11 @@ namespace PigeonEngine
 		(void)OutMax;
 		return FALSE;
 	}
+	BOOL32 RPrimitiveSceneProxy::GetAnimationPaletteStats(FAnimationPaletteStats& OutStats) const
+	{
+		(void)OutStats;
+		return FALSE;
+	}
 	void RPrimitiveSceneProxy::SetPrimitiveSettings(const BOOL32 InIsMovable, const BOOL32 InIsCastShadow, const BOOL32 InIsReceiveShadow)
 	{
 		IsMovable		= InIsMovable;

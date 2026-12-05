@@ -1,0 +1,53 @@
+{
+  "Name": "MaleMannequin_LocomotionAnimGraph",
+  "Description": "Graph-driven locomotion: Moving blends idle with a directional walk/jog/sprint blend space driven by Right and Forward.",
+  "Skeleton": "MaleMannequin_Skeleton",
+  "Animation": "MaleMannequin_RestPoseAndIdles",
+  "Parameters": [
+    {
+      "Name": "Moving",
+      "Type": "float",
+      "Default": 0.0
+    },
+    {
+      "Name": "Right",
+      "Type": "float",
+      "Default": 0.0
+    },
+    {
+      "Name": "Forward",
+      "Type": "float",
+      "Default": 1.0
+    }
+  ],
+  "Nodes": [
+    {
+      "Name": "Idle",
+      "Type": "Sequence",
+      "Clip": "Idle",
+      "Loop": "Repeat",
+      "Rate": 1.0
+    },
+    {
+      "Name": "Locomotion",
+      "Type": "BlendSpace",
+      "BlendSpace": "MaleMannequin_LocomotionBlendSpace",
+      "XParameter": "Right",
+      "YParameter": "Forward"
+    },
+    {
+      "Name": "Base",
+      "Type": "BlendList",
+      "Inputs": ["Idle", "Locomotion"],
+      "WeightParameter": "Moving",
+      "Inertialization": true,
+      "BlendTime": 0.2
+    },
+    {
+      "Name": "Output",
+      "Type": "Output",
+      "Inputs": ["Base"]
+    }
+  ],
+  "Output": "Output"
+}

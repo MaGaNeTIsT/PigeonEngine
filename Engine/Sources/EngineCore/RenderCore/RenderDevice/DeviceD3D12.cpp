@@ -5,7 +5,9 @@
 #include <CoreMinimal.h>
 #include <Config/EngineConfig.h>
 #include <RHI/RRHIBindlessManager.h>
-#include <Editor/EditorLogManager.h>
+// Unconditional on purpose: the header defines PE_LOG_* as no-ops outside editor builds, and
+// this file logs from paths that are compiled in every configuration.
+#include <Development/EditorLogManager.h>
 
 namespace PigeonEngine
 {
@@ -1508,7 +1510,10 @@ namespace PigeonEngine
 
 	BOOL8 RDeviceD3D12::CreateUploadHeap()
 	{
-		UploadHeapSize = 64ull * 1024ull * 1024ull; // 64 MB
+		// A cold content cook queues the uploads of every asset a level references before the
+		// first frame boundary resets the ring; 64 MB was not enough for the water + animation
+		// content set, so the ring is sized for the largest editor working set instead.
+		UploadHeapSize = 256ull * 1024ull * 1024ull; // 256 MB
 
 		D3D12_HEAP_PROPERTIES HeapProps = {};
 		HeapProps.Type = D3D12_HEAP_TYPE_UPLOAD;

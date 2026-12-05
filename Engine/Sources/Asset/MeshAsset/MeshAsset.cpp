@@ -1,10 +1,12 @@
 #include "MeshAsset.h"
 #include <Asset/AssetLoadManager.h>
+#include <Asset/AssetSourceRegistry.h>
+#include <RenderDevice/DeviceD3D11.h>
 #include <RHI/IRRHIDevice.h>
 #include <Main/MainManager.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #if ENGINE_EDITOR_ONLY
-#include <Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 #include "../../../EngineThirdParty/assimp/Headers/assimpManager.h"
 #include "../../../EngineThirdParty/RapidJson/Headers/JsonManager.h"
 #endif
@@ -1402,6 +1404,10 @@ namespace PigeonEngine
 		: EMeshRenderResource(EMemory::Move(InOutOther)), SkinnedMesh(InOutOther.SkinnedMesh)
 	{
 		SkinRenderResources = EMemory::Move(InOutOther.SkinRenderResources);
+		MeshSlotToCompact = EMemory::Move(InOutOther.MeshSlotToCompact);
+		CompactToMeshSlot = EMemory::Move(InOutOther.CompactToMeshSlot);
+		CompactBoneNum = InOutOther.CompactBoneNum;
+		InOutOther.CompactBoneNum = 0u;
 		InOutOther.SkinnedMesh = nullptr;
 	}
 	ESkinnedMeshRenderResource::~ESkinnedMeshRenderResource()
@@ -1415,6 +1421,10 @@ namespace PigeonEngine
 			ReleaseGPU(RRenderResourceManager::GetReleaseDevice());
 			EMeshRenderResource::MoveRenderResourcesInternal(InOutOther);
 			SkinRenderResources = EMemory::Move(InOutOther.SkinRenderResources);
+			MeshSlotToCompact = EMemory::Move(InOutOther.MeshSlotToCompact);
+			CompactToMeshSlot = EMemory::Move(InOutOther.CompactToMeshSlot);
+			CompactBoneNum = InOutOther.CompactBoneNum;
+			InOutOther.CompactBoneNum = 0u;
 			SkinnedMesh = InOutOther.SkinnedMesh;
 			InOutOther.SkinnedMesh = nullptr;
 		}
@@ -1465,12 +1475,118 @@ namespace PigeonEngine
 		{
 			SkinRenderResources[SkinResourceIndex].ReleaseGPU(InDevice);
 		}
+		ClearCompactSkinPalette();
 		SkinRenderResources.Empty();
 		EMeshRenderResource::ReleaseGPU(InDevice);
 	}
 	const TArray<RRHIVertexBuffer>& ESkinnedMeshRenderResource::GetSkinRenderResource() const
 	{
 		return SkinRenderResources;
+	}
+
+	UINT32 ESkinnedMeshRenderResource::GetCompactBoneNum() const
+	{
+		return CompactBoneNum;
+	}
+
+	USHORT ESkinnedMeshRenderResource::GetCompactSlot(USHORT InMeshSlot) const
+	{
+		if (InMeshSlot >= MeshSlotToCompact.Num<USHORT>())
+		{
+			return static_cast<USHORT>(0xffffu);
+		}
+		return MeshSlotToCompact[InMeshSlot];
+	}
+
+	void ESkinnedMeshRenderResource::ClearCompactSkinPalette()
+	{
+		MeshSlotToCompact.Empty();
+		CompactToMeshSlot.Empty();
+		CompactBoneNum = 0u;
+	}
+
+	BOOL32 ESkinnedMeshRenderResource::BuildCompactSkinPalette(const ESkinnedMesh* InMesh)
+	{
+		ClearCompactSkinPalette();
+		if (!InMesh)
+		{
+			return FALSE;
+		}
+		const INT32 MeshSlotNum = InMesh->GetBindPoseIndex().Num();
+		if ((MeshSlotNum <= 0) || (MeshSlotNum > 0xffff))
+		{
+#if ENGINE_EDITOR_ONLY
+			EString ErrorInfo("Build compact skin palette failed: mesh [name = ");
+			ErrorInfo += InMesh->GetMeshName();
+			ErrorInfo += "] bind pose slot num [";
+			ErrorInfo += ToString(MeshSlotNum);
+			ErrorInfo += "] is outside 1..65535.";
+			PE_FAILED((ENGINE_ASSET_ERROR), (*ErrorInfo));
+#endif
+			return FALSE;
+		}
+
+		TArray<BOOL32> UsedSlots;
+		UsedSlots.SetNum(MeshSlotNum);
+		for (INT32 SlotIndex = 0; SlotIndex < MeshSlotNum; SlotIndex++)
+		{
+			UsedSlots[SlotIndex] = FALSE;
+		}
+		const ESkinnedMesh::ESkinPart& Skins = InMesh->GetSkinPart();
+		for (INT32 SkinIndex = 0; SkinIndex < Skins.Num(); SkinIndex++)
+		{
+			const ESkinData& SkinData = Skins[SkinIndex];
+			if ((!SkinData.Indices) || (!SkinData.Weights))
+			{
+				continue;
+			}
+			const UINT32 EffectBoneNum = SkinData.Stride / sizeof(FLOAT);
+			const UINT32 KeyNum = EffectBoneNum * SkinData.ElementNum;
+			for (UINT32 KeyIndex = 0u; KeyIndex < KeyNum; KeyIndex++)
+			{
+				const UINT32 MeshSlot = SkinData.Indices[KeyIndex];
+				if ((MeshSlot < static_cast<UINT32>(MeshSlotNum)) && (SkinData.Weights[KeyIndex] > 1.0e-6f))
+				{
+					UsedSlots[static_cast<INT32>(MeshSlot)] = TRUE;
+				}
+			}
+		}
+
+		BOOL32 bAnyUsed = FALSE;
+		for (INT32 SlotIndex = 0; SlotIndex < MeshSlotNum; SlotIndex++)
+		{
+			if (UsedSlots[SlotIndex] != FALSE)
+			{
+				bAnyUsed = TRUE;
+				break;
+			}
+		}
+		if (bAnyUsed == FALSE)
+		{
+			// A degenerate override may carry no positive skin weight. Keep one valid palette
+			// entry so the vertex factory still uploads a buffer the shader can index.
+			UsedSlots[0] = TRUE;
+		}
+
+		MeshSlotToCompact.SetNum(MeshSlotNum);
+		for (INT32 SlotIndex = 0; SlotIndex < MeshSlotNum; SlotIndex++)
+		{
+			MeshSlotToCompact[SlotIndex] = static_cast<USHORT>(0xffffu);
+			if (UsedSlots[SlotIndex] != FALSE)
+			{
+				MeshSlotToCompact[SlotIndex] = static_cast<USHORT>(CompactToMeshSlot.Num());
+				CompactToMeshSlot.Add(static_cast<USHORT>(SlotIndex));
+			}
+		}
+		CompactBoneNum = CompactToMeshSlot.Num<UINT32>();
+		PE_CHECK((ENGINE_ASSET_ERROR), ("Compact skin palette has no slots."), (CompactBoneNum > 0u));
+		PE_CHECK((ENGINE_ASSET_ERROR), ("Compact skin palette exceeds the mesh slot count."), (CompactBoneNum <= static_cast<UINT32>(MeshSlotNum)));
+#if ENGINE_EDITOR_ONLY
+		PE_LOG_LOG(EString(PE_TEXT("Skin palette compacted: mesh=")) + InMesh->GetMeshName()
+			+ EString(PE_TEXT(" slots=")) + ToString(MeshSlotNum)
+			+ EString(PE_TEXT(" -> ")) + ToString(CompactBoneNum));
+#endif
+		return TRUE;
 	}
 	BOOL32 ESkinnedMeshRenderResource::CreateSkinRenderResourceInternal()
 	{
@@ -1505,6 +1621,10 @@ namespace PigeonEngine
 #endif
 			return FALSE;
 		}
+		if (!BuildCompactSkinPalette(SkinnedMesh))
+		{
+			return FALSE;
+		}
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (const UINT32 SkinRenderResourceNum = SkinRenderResources.Num<UINT32>(); SkinRenderResourceNum > 0u)
 		{
@@ -1530,8 +1650,17 @@ namespace PigeonEngine
 					{
 						if ((i * EffectBoneNum + BoneIndex) < IndexNum)
 						{
-							PE_CHECK((ENGINE_ASSET_ERROR), ("Check skin bone index is lower than 65535u failed when create skin render resource."), ((SkinData.Indices[i * EffectBoneNum + BoneIndex]) <= 0xffffu));
-							TempSkinIndexMem[i * EffectBoneNum + BoneIndex] = static_cast<UINT16>(SkinData.Indices[i * EffectBoneNum + BoneIndex]);
+							const UINT32 MeshSlot = SkinData.Indices[i * EffectBoneNum + BoneIndex];
+							PE_CHECK((ENGINE_ASSET_ERROR), ("Check skin bone index is lower than 65535u failed when create skin render resource."), (MeshSlot <= 0xffffu));
+							USHORT CompactSlot = ((MeshSlot <= 0xffffu) ? GetCompactSlot(static_cast<USHORT>(MeshSlot)) : static_cast<USHORT>(0xffffu));
+							if (CompactSlot == static_cast<USHORT>(0xffffu))
+							{
+								// A zero-weight influence may reference a slot the compact scan dropped;
+								// slot 0 exists and the weight remains zero, so the shader stays valid.
+								CompactSlot = 0u;
+							}
+							PE_CHECK((ENGINE_ASSET_ERROR), ("Compact skin palette slot is out of range."), (CompactSlot < CompactBoneNum));
+							TempSkinIndexMem[i * EffectBoneNum + BoneIndex] = CompactSlot;
 						}
 					}
 				}
@@ -1594,7 +1723,6 @@ namespace PigeonEngine
 		}
 		return FullyCreated;
 	}
-
 	EStaticMeshAsset::EStaticMeshAsset(const EString& InMeshPath, const EString& InMeshName
 #if ENGINE_EDITOR_ONLY
 		, const EString& InDebugName
@@ -2046,12 +2174,40 @@ namespace PigeonEngine
 		{
 			ImportSource = *InImportSource;
 		}
+		// Editor: a level stores asset names only. When the caller supplied no source of its own,
+		// the project registry may know where this asset comes from - either directly, or through
+		// a scene root whose import writes this asset and its siblings.
+		BOOL32 bUseSceneRoot = FALSE;
+		EString SceneRootName;
+		FAssetImportSource SceneRootSource;
+#if ENGINE_EDITOR_ONLY
+		// A caller may pass a pointer to an empty source (PStaticMeshComponent::RequestMeshAsset
+		// always does); what matters is whether the source carries an import request.
+		if (!ImportSource.IsValid())
+		{
+			if (!EAssetSourceRegistry::ResolveMesh(InLoadName, ImportSource))
+			{
+				bUseSceneRoot = EAssetSourceRegistry::ResolveMeshSceneRoot(InLoadName, SceneRootName, SceneRootSource);
+			}
+		}
+#endif
 		EAssetLoadManager::GetManagerSingleton()->RequestLoad(
 			MakeAssetLoadRequestKey(PE_TEXT("StaticMesh"), FullPathName),
-			[InLoadPath, InLoadName, ImportSource]() -> BOOL32
+			[InLoadPath, InLoadName, ImportSource, bUseSceneRoot, SceneRootName, SceneRootSource]() -> BOOL32
 			{
 				const EStaticMeshAsset* LoadedAsset = nullptr;
-				if (ImportSource.IsValid())
+				if (bUseSceneRoot != FALSE)
+				{
+					// A scene import writes every sibling asset and the manifest in one call. The
+					// child is loaded after it, without an import source: importing the source
+					// again under the child's name would create a second, wrong family.
+					const EStaticMeshAsset* RootAsset = nullptr;
+					TryLoadStaticMesh(InLoadPath, SceneRootName, RootAsset, &SceneRootSource.ImportPath
+						, &SceneRootSource.ImportName, &SceneRootSource.ImportFileType
+						, SceneRootSource.bIsCombineSubmeshes, SceneRootSource.bIsOptimizeMeshes);
+					EMeshAssetManager::GetManagerSingleton()->LoadStaticMeshAsset(InLoadPath, InLoadName, LoadedAsset, TRUE);
+				}
+				else if (ImportSource.IsValid())
 				{
 					// The editor form: load, and when the PAsset is not on disk yet, import from the
 					// raw source and load again. Both halves run here, on the load thread.
@@ -2085,6 +2241,14 @@ namespace PigeonEngine
 		{
 			ImportSource = *InImportSource;
 		}
+#if ENGINE_EDITOR_ONLY
+		// A serialized SkeletalMeshComponent carries asset names only; the project registry
+		// supplies the FBX source when the PAsset is not in the fresh checkout's cache.
+		if (!ImportSource.IsValid())
+		{
+			(void)EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::SKINNED_MESH, InLoadName, ImportSource);
+		}
+#endif
 		EAssetLoadManager::GetManagerSingleton()->RequestLoad(
 			MakeAssetLoadRequestKey(PE_TEXT("SkinnedMesh"), FullPathName),
 			[InLoadPath, InLoadName, ImportSource]() -> BOOL32
@@ -2644,7 +2808,10 @@ namespace PigeonEngine
 		}
 
 		const ULONG OutputMemSize = CalculateMeshVertexBytes(InMeshResource);
-		BYTE* OutputMem = new BYTE[OutputMemSize];
+		// Zero first: fixed-width string fields only overwrite the bytes a short name uses.
+		// Without this the unused tail is whatever the allocator returned, and a name truncated
+		// at its maximum would not be terminated at all.
+		BYTE* OutputMem = new BYTE[OutputMemSize]();
 
 		void* RstMemPtr = OutputMem;
 		LONGLONG RstMemSize = static_cast<LONGLONG>(OutputMemSize);
@@ -2666,6 +2833,10 @@ namespace PigeonEngine
 			const UINT32 NameLength = EMath::Clamp(static_cast<UINT32>(sizeof(CHAR) * (SavedName.Length() + 1u)), 0u, NameLengthMax);\
 			CHAR* TempPtr = (CHAR*)RstMemPtr;\
 			::memcpy_s(TempPtr, NameLengthMax, (*SavedName), NameLength);\
+			if (NameLength >= NameLengthMax)\
+			{\
+				TempPtr[NameLengthMax - 1u] = '\0';\
+			}\
 			RstMemPtr = &(TempPtr[(__LengthMax)]);\
 			RstMemSize -= NameLengthMax;\
 		}\

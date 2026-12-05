@@ -1,0 +1,23 @@
+{
+  "Name": "MaleMannequin_RootMotionMotionGraph",
+  "Description": "Minimal Motion Matching graph over the CC0 pack's built-in Root Motion clips. The pack keeps root constant and animates pelvis, so the database uses pelvis as its motion bone.",
+  "Skeleton": "MaleMannequin_Skeleton",
+  "Animation": "",
+  "Parameters": [],
+  "Nodes": [
+    {
+      "Name": "MotionMatching",
+      "Type": "MotionMatching",
+      "MotionDatabase": "MaleMannequin_RootMotionMotionDB",
+      "BlendTime": 0.2,
+      "SearchInterval": 0.1,
+      "DebugLog": true
+    },
+    {
+      "Name": "Output",
+      "Type": "Output",
+      "Inputs": ["MotionMatching"]
+    }
+  ],
+  "Output": "Output"
+}

@@ -227,6 +227,15 @@ namespace PigeonEngine
 		// of through the asset report: the report says what the primitive is made of, this says
 		// where its bones are this frame.
 		TArray<Matrix4x4>		BoneToRootMatrices;
+		// Parallel to BoneToRootMatrices when the snapshot is compact: entry k is the
+		// skeleton bone index of matrix k. Empty means the legacy dense layout where the
+		// matrix array itself is indexed by skeleton bone.
+		TArray<USHORT>			BoneToRootSkeletonIndices;
+		// Container version that produced the compact mapping. 0 means dense.
+		UINT32					AnimationBoneContainerVersion = 0u;
+		// Effective animation bone LOD depth. 0 means every bone is active; otherwise the
+		// render palette only refreshes bones at or above this hierarchy depth.
+		INT32					AnimationBoneLODDepth = 0;
 		// Water payloads. A body and a modifier are separate primitives; each fills its own
 		// value and leaves the other flag FALSE.
 		FWaterBodyDescription		WaterBody;

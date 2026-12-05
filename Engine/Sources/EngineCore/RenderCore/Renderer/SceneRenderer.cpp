@@ -32,7 +32,7 @@
 // The diagnostics this file reports are written from code that runs in every configuration, and
 // the header itself is a no-op under ENGINE_SHIPPING_MODE, which is what keeps this include out of the
 // editor-only block below.
-#include <EngineCore/Editor/EditorLogManager.h>
+#include <Development/EditorLogManager.h>
 #if ENGINE_EDITOR_ONLY
 #include <cstdio>
 #include <imGUI/Headers/imGUIManager.h>
@@ -1018,6 +1018,41 @@ namespace PigeonEngine
 		FrameData.SetRenderDevice(RenderDevice);
 		FrameData.SetViewRequests(&RequestedViews);
 		RecordScheduler.BeginFrame(FrameData);
+
+		// Skeletal palette work is a render-thread fact, so aggregate it here rather than
+		// reaching into proxies from the game thread. One pass over the current primitives;
+		// the counters are published with the rest of the frame's work counts.
+		FAnimationPaletteStats AnimationPaletteStats;
+		UINT32 CompactAnimationCharacters = 0u;
+		UINT32 DenseAnimationCharacters = 0u;
+		if (Scene)
+		{
+			const TArray<RPrimitiveSceneProxy*>& Primitives = Scene->GetPrimitives();
+			for (UINT32 PrimitiveIndex = 0u, PrimitiveNum = Primitives.Num<UINT32>(); PrimitiveIndex < PrimitiveNum; PrimitiveIndex++)
+			{
+				const RPrimitiveSceneProxy* Primitive = Primitives[PrimitiveIndex];
+				FAnimationPaletteStats PrimitiveStats;
+				if ((Primitive) && (Primitive->GetAnimationPaletteStats(PrimitiveStats)))
+				{
+					AnimationPaletteStats.ActiveEntryNum += PrimitiveStats.ActiveEntryNum;
+					AnimationPaletteStats.TotalEntryNum += PrimitiveStats.TotalEntryNum;
+					AnimationPaletteStats.RebuildCount += PrimitiveStats.RebuildCount;
+					if (PrimitiveStats.bCompact != FALSE)
+					{
+						CompactAnimationCharacters += 1u;
+					}
+					else
+					{
+						DenseAnimationCharacters += 1u;
+					}
+				}
+			}
+		}
+		PE_PROFILE_COUNTER(PROFILER_COUNTER_ANIM_PALETTE_ACTIVE, AnimationPaletteStats.ActiveEntryNum);
+		PE_PROFILE_COUNTER(PROFILER_COUNTER_ANIM_PALETTE_TOTAL, AnimationPaletteStats.TotalEntryNum);
+		PE_PROFILE_COUNTER(PROFILER_COUNTER_ANIM_PALETTE_REBUILDS, AnimationPaletteStats.RebuildCount);
+		PE_PROFILE_COUNTER(PROFILER_COUNTER_ANIM_PALETTE_COMPACT_CHARACTERS, CompactAnimationCharacters);
+		PE_PROFILE_COUNTER(PROFILER_COUNTER_ANIM_PALETTE_DENSE_CHARACTERS, DenseAnimationCharacters);
 
 		{
 			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_SETUP);

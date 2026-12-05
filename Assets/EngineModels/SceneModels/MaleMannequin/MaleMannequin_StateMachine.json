@@ -1,0 +1,195 @@
+{
+  "Name": "MaleMannequin_StateMachine",
+  "Skeleton": "MaleMannequin_Skeleton",
+  "Animation": "MaleMannequin_RestPoseAndIdles",
+  "Parameters": [
+    {
+      "Name": "Speed",
+      "Type": "float",
+      "Default": 0.0
+    },
+    {
+      "Name": "Hit",
+      "Type": "trigger",
+      "Default": false
+    }
+  ],
+  "StateMachines": [
+    {
+      "Name": "MaleMannequin_StateMachine",
+      "Skeleton": "MaleMannequin_Skeleton",
+      "Animation": "MaleMannequin_RestPoseAndIdles",
+      "Inertialization": true,
+      "Entry": "Idle",
+      "Parameters": [
+        {
+          "Name": "Speed",
+          "Type": "float",
+          "Default": 0.0
+        },
+        {
+          "Name": "Hit",
+          "Type": "trigger",
+          "Default": false
+        }
+      ],
+      "States": [
+        {
+          "Name": "Idle",
+          "Animation": "MaleMannequin_RestPoseAndIdles",
+          "Clip": "Idle",
+          "Loop": "Repeat",
+          "Rate": 1.0,
+          "Blend": 0.2
+        },
+        {
+          "Name": "Walk",
+          "Animation": "MaleMannequin_Movement",
+          "Clip": "Walk",
+          "Loop": "Repeat",
+          "Rate": 1.0,
+          "Blend": 0.2
+        },
+        {
+          "Name": "Jog",
+          "Animation": "MaleMannequin_Movement",
+          "Clip": "Jog Forward",
+          "Loop": "Repeat",
+          "Rate": 1.0,
+          "Blend": 0.2
+        },
+        {
+          "Name": "Sprint",
+          "Animation": "MaleMannequin_Movement",
+          "Clip": "Sprint",
+          "Loop": "Repeat",
+          "Rate": 1.0,
+          "Blend": 0.2
+        },
+        {
+          "Name": "Hit",
+          "Animation": "MaleMannequin_Combat",
+          "Clip": "Hit Chest",
+          "Loop": "Once",
+          "Rate": 1.0,
+          "Blend": 0.1
+        }
+      ],
+      "Transitions": [
+        {
+          "From": "Any",
+          "To": "Hit",
+          "Priority": 10,
+          "Blend": 0.1,
+          "Conditions": [
+            {
+              "Param": "Hit",
+              "Op": "trigger",
+              "Value": 0.0
+            }
+          ]
+        },
+        {
+          "From": "Idle",
+          "To": "Walk",
+          "Priority": 0,
+          "Blend": 0.2,
+          "Conditions": [
+            {
+              "Param": "Speed",
+              "Op": ">",
+              "Value": 0.1
+            }
+          ]
+        },
+        {
+          "From": "Walk",
+          "To": "Idle",
+          "Priority": 0,
+          "Blend": 0.2,
+          "Conditions": [
+            {
+              "Param": "Speed",
+              "Op": "<=",
+              "Value": 0.1
+            }
+          ]
+        },
+        {
+          "From": "Walk",
+          "To": "Jog",
+          "Priority": 0,
+          "Blend": 0.2,
+          "Conditions": [
+            {
+              "Param": "Speed",
+              "Op": ">",
+              "Value": 1.0
+            }
+          ]
+        },
+        {
+          "From": "Jog",
+          "To": "Walk",
+          "Priority": 0,
+          "Blend": 0.2,
+          "Conditions": [
+            {
+              "Param": "Speed",
+              "Op": "<=",
+              "Value": 1.0
+            }
+          ]
+        },
+        {
+          "From": "Jog",
+          "To": "Sprint",
+          "Priority": 0,
+          "Blend": 0.2,
+          "Conditions": [
+            {
+              "Param": "Speed",
+              "Op": ">",
+              "Value": 2.0
+            }
+          ]
+        },
+        {
+          "From": "Sprint",
+          "To": "Jog",
+          "Priority": 0,
+          "Blend": 0.2,
+          "Conditions": [
+            {
+              "Param": "Speed",
+              "Op": "<=",
+              "Value": 2.0
+            }
+          ]
+        },
+        {
+          "From": "Hit",
+          "To": "Idle",
+          "Priority": 0,
+          "Blend": 0.2,
+          "MinTime": 0.0,
+          "UseClipDuration": true,
+          "Conditions": []
+        }
+      ]
+    }
+  ],
+  "Nodes": [
+    {
+      "Name": "SM",
+      "Type": "StateMachine",
+      "StateMachine": "MaleMannequin_StateMachine"
+    },
+    {
+      "Name": "Output",
+      "Type": "Output",
+      "Inputs": ["SM"]
+    }
+  ],
+  "Output": "Output"
+}

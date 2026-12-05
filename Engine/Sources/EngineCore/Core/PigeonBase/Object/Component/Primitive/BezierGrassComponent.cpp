@@ -2,12 +2,6 @@
 #include <RenderProxy/BezierGrassSceneProxy.h>
 #include <PigeonBase/Object/World/World.h>
 #include <Renderer/RenderInterface.h>
-#include <ShaderAsset/ShaderParameterSet.h>
-
-#if ENGINE_EDITOR_ONLY
-#include <imgui.h>
-#include <Editor/ShaderParameterEditor.h>
-#endif
 
 namespace PigeonEngine
 {
@@ -56,49 +50,18 @@ namespace PigeonEngine
 	{
 		return ComputeMaterialAsset;
 	}
-	void PBezierGrassComponent::SetMaterialInstance(const EShaderInstance* InInstance)
-	{
-		if (MaterialAsset == InInstance)
-		{
-			return;
-		}
-		MaterialAsset = InInstance;
-		ApplyMaterialProperties();
-		MarkAsDirty(PBezierGrassUpdateState::BEZIER_GRASS_UPDATE_STATE_ASSET);
-	}
-	void PBezierGrassComponent::SetComputeMaterialInstance(const EShaderInstance* InInstance)
-	{
-		if (ComputeMaterialAsset == InInstance)
-		{
-			return;
-		}
-		ComputeMaterialAsset = InInstance;
-		MarkAsDirty(PBezierGrassUpdateState::BEZIER_GRASS_UPDATE_STATE_ASSET);
-	}
-	void PBezierGrassComponent::ApplyMaterialProperties()
-	{
-		if ((!MaterialAsset) || (bHasMaterialProperties == FALSE))
-		{
-			return;
-		}
-		EShaderParameterSet& Parameters = const_cast<EShaderParameterSet&>(MaterialAsset->GetParameters());
-		const EName BlockName(PE_TEXT("MaterialParams"));
-		const FLOAT RootColor[4] = { MaterialRootColor.x, MaterialRootColor.y, MaterialRootColor.z, MaterialRootColor.w };
-		const FLOAT TipColor[4] = { MaterialTipColor.x, MaterialTipColor.y, MaterialTipColor.z, MaterialTipColor.w };
-		Parameters.SetFloatArray(BlockName, EName(PE_TEXT("RootColor")), RootColor, 4u);
-		Parameters.SetFloatArray(BlockName, EName(PE_TEXT("TipColor")), TipColor, 4u);
-		Parameters.SetScalar(BlockName, EName(PE_TEXT("Roughness")), MaterialRoughness);
-		Parameters.SetScalar(BlockName, EName(PE_TEXT("Metallic")), MaterialMetallic);
-	}
 	void PBezierGrassComponent::SetProperty(BOOL8 InIsWireframe, FLOAT InLOD, FLOAT InLeafWidth, Color4 InRootColor, Color4 InTipColor, FLOAT InBentBezierT, FLOAT InRoughness, FLOAT InMetallic)
 	{
-		bWireframe = InIsWireframe;
-		MaterialRootColor = InRootColor;
-		MaterialTipColor = InTipColor;
-		MaterialRoughness = InRoughness;
-		MaterialMetallic = InMetallic;
-		bHasMaterialProperties = TRUE;
-		ApplyMaterialProperties();
+#if 0
+		Property.bWireframe = InIsWireframe;
+		Property.LOD        = InLOD;
+		Property.LeafWidth  = InLeafWidth;
+		Property.RootColor  = InRootColor;
+		Property.TipColor   = InTipColor;
+		Property.BentBezierT = InBentBezierT;
+		Property.Roughness  = InRoughness;
+		Property.Metallic   = InMetallic;
+#endif
 		MarkAsDirty(PBezierGrassUpdateState::BEZIER_GRASS_UPDATE_STATE_ASSET);
 	}
 	void PBezierGrassComponent::SetLayerTypeData(const EBezierGrassLayerTypeData& InLayerData)
@@ -423,19 +386,40 @@ namespace PigeonEngine
 		PPrimitiveComponent::CreateRenderState();
 		if (ShouldRender())
 		{
-			this->GetWorld()->GetRenderScene()->AddBezierGrass(this);
+			if (PWorld* World = this->GetWorld())
+			{
+				if (RSceneInterface* RenderScene = World->GetRenderScene())
+				{
+					RenderScene->AddBezierGrass(this);
+				}
+			}
 		}
 	}
 	void PBezierGrassComponent::DestroyRenderState()
 	{
-		this->GetWorld()->GetRenderScene()->RemoveBezierGrass(this);
+		// A component that never joined a world - or whose world already released its
+		// render scene - has nothing registered; the guard turns that teardown into a
+		// no-op instead of a null dereference.
+		if (PWorld* World = this->GetWorld())
+		{
+			if (RSceneInterface* RenderScene = World->GetRenderScene())
+			{
+				RenderScene->RemoveBezierGrass(this);
+			}
+		}
 		PPrimitiveComponent::DestroyRenderState();
 	}
 	void PBezierGrassComponent::SendUpdateRenderState()
 	{
 		if (ShouldRender() && IsRenderStateDirty())
 		{
-			this->GetWorld()->GetRenderScene()->UpdateBezierGrass(this);
+			if (PWorld* World = this->GetWorld())
+			{
+				if (RSceneInterface* RenderScene = World->GetRenderScene())
+				{
+					RenderScene->UpdateBezierGrass(this);
+				}
+			}
 		}
 		PPrimitiveComponent::SendUpdateRenderState();
 	}
@@ -466,120 +450,5 @@ namespace PigeonEngine
 		PPrimitiveComponent::CleanMarkRenderStateDirty();
 	}
 	// Render proxy functions END
-
-#if ENGINE_EDITOR_ONLY
-	void PBezierGrassComponent::GenerateComponentOutline(const class PActorComponent* WorldCurrentSelectedComponent)
-	{
-		PPrimitiveComponent::GenerateComponentOutline(WorldCurrentSelectedComponent);
-	}
-	void PBezierGrassComponent::GenerateComponentDetail()
-	{
-		PPrimitiveComponent::GenerateComponentDetail();
-
-#if 0
-		const BOOL8 bBezierGrassExpand = ImGui::TreeNodeEx("BezierGrass");
-		if (bBezierGrassExpand)
-		{
-			if (ImGui::TreeNodeEx("Property"))
-			{
-				FLOAT TempLOD = Property.LOD;
-				FLOAT TempLeafWidth = Property.LeafWidth;
-				FLOAT TempRootColor[3] = { Property.RootColor.r, Property.RootColor.g, Property.RootColor.b };
-				FLOAT TempTipColor[3] = {Property.TipColor.r, Property.TipColor.g, Property.TipColor.b};
-				FLOAT TempBentBezierT = Property.BentBezierT;
-				FLOAT TempRoughness = Property.Roughness;
-				FLOAT TempMetallic = Property.Metallic;
-
-				const FLOAT LODMin = 0.f, LODMax = (FLOAT)BEZIER_GRASS_MAX_LOD_INDEX;
-				const BOOL8 bChangedWireframe = ImGui::Button("ToggleWireframe");
-				const BOOL8 bChangedLOD = ImGui::SliderScalar(TEXT("LOD"), ImGuiDataType_Float, &TempLOD, &LODMin, &LODMax, "%.3f");
-				const FLOAT LeafWidthMin = 0.01f, LeafWidthMax = 50.0f;
-				const BOOL8 bChangedLeafWidth = ImGui::SliderScalar(TEXT("LeafWidth"), ImGuiDataType_Float, &TempLeafWidth, &LeafWidthMin, &LeafWidthMax, "%.3f");
-				const BOOL8 bChangedTipColor = ImGui::ColorEdit3(TEXT("TipColor"), TempTipColor);
-				const BOOL8 bChangedRootColor = ImGui::ColorEdit3(TEXT("RootColor"), TempRootColor);
-				const FLOAT BentBezierTMin = 0.2f, BentBezierTMax = 0.8f;
-				const BOOL8 bChangedBentBezierT = ImGui::SliderScalar(TEXT("BentBezierT"), ImGuiDataType_Float, &TempBentBezierT, &BentBezierTMin, &BentBezierTMax, "%.3f");
-				const FLOAT RoughnessMin = 0.0f, RoughnessMax = 1.0f;
-				const BOOL8 bChangedRoughness = ImGui::SliderScalar(TEXT("Roughness"), ImGuiDataType_Float, &TempRoughness, &RoughnessMin, &RoughnessMax, "%.3f");
-				const FLOAT MetallicMin = 0.0f, MetallicMax = 1.0f;
-				const BOOL8 bChangedMetallic = ImGui::SliderScalar(TEXT("Metallic"), ImGuiDataType_Float, &TempMetallic, &MetallicMin, &MetallicMax, "%.3f");
-				if (bChangedWireframe || bChangedLOD || bChangedLeafWidth || bChangedTipColor || bChangedRootColor || bChangedBentBezierT || bChangedRoughness || bChangedMetallic)
-				{
-					if (bChangedWireframe)
-					{
-						bWireframe = bWireframe ^ 0x1u;
-					}
-					SetProperty(bWireframe, TempLOD, TempLeafWidth, Color4(TempRootColor[0], TempRootColor[1], TempRootColor[2]), Color4(TempTipColor[0], TempTipColor[1], TempTipColor[2]), TempBentBezierT, TempRoughness, TempMetallic);
-				}
-				ImGui::TreePop();
-			}
-
-			if (ImGui::TreeNodeEx("LayerType"))
-			{
-				FLOAT TempHeight[3] = { LayerTypeData.Height.x, LayerTypeData.Height.y, LayerTypeData.Height.z };
-				FLOAT TempWidth[3] = { LayerTypeData.Width.x, LayerTypeData.Width.y, LayerTypeData.Width.z };
-				BOOL8 bChanged = FALSE;
-				bChanged |= ImGui::DragFloat3("Height(Base,Min,Max)", TempHeight, 0.1f);
-				bChanged |= ImGui::DragFloat3("Width(Base,Min,Max)", TempWidth, 0.01f);
-				if (bChanged)
-				{
-					LayerTypeData.Height = Vector3(TempHeight[0], TempHeight[1], TempHeight[2]);
-					LayerTypeData.Width = Vector3(TempWidth[0], TempWidth[1], TempWidth[2]);
-					SetLayerTypeData(LayerTypeData);
-				}
-				ImGui::TreePop();
-			}
-
-			if (ImGui::TreeNodeEx("Tile"))
-			{
-				FLOAT TempAnchor[2] = { TileAnchor.x, TileAnchor.y };
-				FLOAT TempSize[2] = { TileSize.x, TileSize.y };
-				INT32 TempNumTiles[2] = { (INT32)NumTilesX, (INT32)NumTilesZ };
-				BOOL8 bChanged = FALSE;
-				bChanged |= ImGui::DragFloat2("TileAnchor", TempAnchor, 1.0f);
-				bChanged |= ImGui::DragFloat2("TileSize", TempSize, 1.0f);
-				bChanged |= ImGui::DragInt2("NumTiles(X,Z)", TempNumTiles, 1.0f, 1, 16);
-				if (bChanged)
-				{
-					SetTileParams(Vector2(TempAnchor[0], TempAnchor[1]), Vector2(TempSize[0], TempSize[1]), TempNumTiles[0], TempNumTiles[1]);
-				}
-				ImGui::TreePop();
-			}
-
-			if (ImGui::TreeNodeEx("Wind"))
-			{
-				FLOAT TempDir[3] = { WindDirection.x, WindDirection.y, WindDirection.z };
-				FLOAT TempStrength = WindStrength;
-				BOOL8 bChanged = FALSE;
-				bChanged |= ImGui::DragFloat3("Direction", TempDir, 0.01f);
-				bChanged |= ImGui::DragFloat("Strength", &TempStrength, 0.1f, 0.0f, 10.0f);
-				if (bChanged)
-				{
-					SetWindParams(Vector3(TempDir[0], TempDir[1], TempDir[2]), TempStrength);
-				}
-				ImGui::TreePop();
-			}
-
-			ImGui::TreePop();
-		}
-#endif
-	}
-	void PBezierGrassComponent::CollectEditorShaderParameters(TArray<FEditorShaderParameterSource>& OutSources) const
-	{
-		PPrimitiveComponent::CollectEditorShaderParameters(OutSources);
-		if (MaterialAsset)
-		{
-			AddEditorShaderInstanceSource(OutSources, *MaterialAsset, EString(PE_TEXT("Grass Material")));
-		}
-		if (ComputeMaterialAsset)
-		{
-			AddEditorShaderInstanceSource(OutSources, *ComputeMaterialAsset, EString(PE_TEXT("Grass Compute")));
-		}
-	}
-	void PBezierGrassComponent::OnSelectedByImGui()
-	{
-		PPrimitiveComponent::OnSelectedByImGui();
-	}
-#endif
 
 }

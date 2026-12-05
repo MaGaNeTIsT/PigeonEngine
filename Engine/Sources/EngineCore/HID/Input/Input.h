@@ -105,6 +105,9 @@ public:
 	public:
 		// WIndow message handler
 		static LRESULT	HandleMsg(HWND hWnd, UINT32 msg, WPARAM wParam, LPARAM lParam);
+		// Translates a WM_KEYDOWN/WM_KEYUP payload into the keycode gameplay binds against.
+		// Exposed so the message translation can be tested without broadcasting a key event.
+		static UINT32	ResolveKeycodeForInput(HWND hWnd, WPARAM wParam, LPARAM lParam, BOOL32 bTextInputEnabled);
 	public:
 		static IController	Controller;
 

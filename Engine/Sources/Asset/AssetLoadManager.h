@@ -90,6 +90,31 @@ namespace PigeonEngine
 		BOOL32	bIsOptimizeMeshes	= TRUE;
 		// Texture import only: answers for an image that declares no colour space of its own.
 		BOOL32	bFallbackSRGB		= FALSE;
+		// Animation import only: skeleton/root-bone hints and optional authoring tags applied to
+		// the imported clips. SkeletonName/RootBoneName may be empty; tags merge with the sidecar.
+		EString	SkeletonName;
+		EString	RootBoneName;
+		TArray<EString> Tags;
+		// Animation import only: when set, the imported asset keeps just this clip. The name is
+		// the post-import clip name; single-take sources name their clip after the output asset.
+		EString	ClipName;
+		// Animation import only: drop redundant interior keys and quantise transform keys.
+		// Turning quantisation off keeps float key arrays in the PAsset (larger, exact values).
+		BOOL32	bReduceAnimationKeys	= TRUE;
+		BOOL32	bQuantizeAnimationKeys	= TRUE;
+		// Animation import only: quantization grid width (4..16). Packed keys still occupy
+		// UINT16 storage; fewer bits trade precision for a smaller effective value range.
+		INT32	QuantizeBits = 16;
+		// Animation import only: zero the root bone's position curve so the clip plays in
+		// place. Rotation is kept so authored turns survive.
+		BOOL32	bStripRootTranslation = FALSE;
+		// Animation import only: drop bone curves deeper than this hierarchy depth. 0 keeps
+		// every bone. This bakes an asset-level LOD into the clip at import time.
+		INT32	ImportBoneLODDepth = 0;
+		// Animation import only: named sync marker curves. Grammar:
+		// "Curve:t1,t2;Curve2:t1,t2" with times in seconds. The importer writes one float
+		// curve per name with value 1 at each time; an existing sidecar curve is replaced.
+		EString	SyncMarkers;
 	public:
 		PE_NODISCARD BOOL32	IsValid() const
 		{

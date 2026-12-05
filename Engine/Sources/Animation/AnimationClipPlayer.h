@@ -10,7 +10,9 @@ namespace PigeonEngine
 {
 
 	struct ESkeletonAnimationClip;
+	struct FAnimPose;
 	class ESkeletonBinding;
+	class FBoneContainer;
 
 	/*
 	* Playback state for one animation clip.
@@ -50,6 +52,10 @@ namespace PigeonEngine
 		PE_NODISCARD FLOAT GetPreviousPositionSeconds() const;
 		PE_NODISCARD BOOL32 HasLoopedLastAdvance() const;
 		PE_NODISCARD FLOAT GetClipDurationSeconds() const;
+		// Ping-pong travel direction; +1 forward, -1 backward. Other loop modes derive their
+		// direction from the play rate sign, so preserving this only matters for ping-pong.
+		PE_NODISCARD INT32 GetPlayDirection() const;
+		void SetPlayDirection(INT32 InDirection);
 
 		/*
 		* Advances the playback position by InDeltaSeconds according to the loop mode. A
@@ -65,6 +71,18 @@ namespace PigeonEngine
 		* or no usable binding.
 		*/
 		BOOL32 Evaluate(const ESkeletonBinding& InBinding, TArray<EBoneTransform>& InOutPose) const;
+		/*
+		* Samples bones and the clip's named float curves. The pose's curve list is replaced
+		* with the clip's values; callers that blend poses merge the lists by name.
+		*/
+		BOOL32 Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose) const;
+		/*
+		* Compact form: curves are still resolved to skeleton indices by the binding, then
+		* mapped through InBoneContainer. The caller fills the pose with the container's bind
+		* pose first; inactive or unbound bones are skipped.
+		*/
+		BOOL32 Evaluate(const ESkeletonBinding& InBinding, const FBoneContainer& InBoneContainer
+			, FAnimPose& InOutPose) const;
 
 	private:
 		PE_NODISCARD FLOAT GetTicksPerSecond() const;
