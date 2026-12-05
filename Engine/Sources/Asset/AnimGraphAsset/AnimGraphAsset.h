@@ -3,7 +3,7 @@
 #include <CoreMinimal.h>
 #include <BaseAsset.h>
 #include <AssetLoadManager.h>
-#include <Animation/AnimGraph.h>
+#include <Animation/Graph/AnimGraph.h>
 
 namespace PigeonEngine
 {

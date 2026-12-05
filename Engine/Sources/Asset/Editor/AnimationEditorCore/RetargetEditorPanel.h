@@ -9,8 +9,8 @@
 #include "AnimationEditorLayout.h"
 #include "RetargetDocument.h"
 #include "TransportBar.h"
-#include <Animation/AnimGraph.h>
-#include <Animation/AnimRetarget.h>
+#include <Animation/Graph/AnimGraph.h>
+#include <Animation/Retarget/AnimRetarget.h>
 
 namespace PigeonEngine
 {

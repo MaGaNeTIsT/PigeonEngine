@@ -1,5 +1,5 @@
 #include "SkeletalMeshComponent.h"
-#include <Animation/AnimInstance.h>
+#include <Animation/Runtime/AnimInstance.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <AnimationBlendSpaceAsset/AnimationBlendSpaceAsset.h>
 #include <AnimGraphAsset/AnimGraphAsset.h>

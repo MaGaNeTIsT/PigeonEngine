@@ -3,7 +3,7 @@
 #include <CoreMinimal.h>
 #include "MeshSceneProxy.h"
 #include <SkeletonAsset/SkeletonAsset.h>
-#include <Animation/SkeletalPaletteMapping.h>
+#include <Animation/Core/SkeletalPaletteMapping.h>
 #include <PigeonBase/Object/Component/Primitive/SkeletalMeshComponent.h>
 
 namespace PigeonEngine

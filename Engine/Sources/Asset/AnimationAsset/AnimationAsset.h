@@ -5,7 +5,7 @@
 #include <BaseAsset.h>
 #include <AssetLoadManager.h>
 #include <MultiThread/Atomic.h>
-#include <Animation/AnimationNotify.h>
+#include <Animation/Runtime/AnimationNotify.h>
 
 namespace PigeonEngine
 {

@@ -5,7 +5,7 @@
 #include <AnimationAsset/AnimationAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <Editor/Asset/AssetManager.h>
-#include <Animation/AnimationNotify.h>
+#include <Animation/Runtime/AnimationNotify.h>
 #include <Config/EngineConfig.h>
 #include <imgui.h>
 #include <cfloat>

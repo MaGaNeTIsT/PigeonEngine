@@ -8,7 +8,7 @@
 #include "AnimationEditorLayout.h"
 #include "MotionDatabaseDocument.h"
 #include "TransportBar.h"
-#include <Animation/MotionDatabaseBake.h>
+#include <Animation/MotionMatching/MotionDatabaseBake.h>
 
 namespace PigeonEngine
 {

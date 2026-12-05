@@ -6,7 +6,7 @@
 #include <PigeonBase/Object/Component/Navigation/NavObstacleComponent.h>
 #include <PigeonBase/Object/Component/Water/WaterBodyTypes.h>
 #include <Navigation/NavigationTypes.h>
-#include <Animation/AnimationTypes.h>
+#include <Animation/Core/AnimationTypes.h>
 #include "EnumRegistry.h"
 
 namespace PigeonEngine

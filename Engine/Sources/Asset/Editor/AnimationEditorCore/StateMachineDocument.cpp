@@ -1,9 +1,9 @@
 #include "StateMachineDocument.h"
-#include <Animation/AnimGraph.h>
+#include <Animation/Graph/AnimGraph.h>
 
 #if ENGINE_EDITOR_ONLY
 
-#include <Animation/AnimationStateMachineJson.h>
+#include <Animation/Graph/AnimationStateMachineJson.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <Base/DataStructure/Text/Path.h>
 #include <Config/EngineConfig.h>

@@ -2,9 +2,9 @@
 
 #include <CoreMinimal.h>
 #include "MeshComponent.h"
-#include <Animation/AnimationBoneLOD.h>
-#include <Animation/AnimationNotify.h>
-#include <Animation/AnimationTypes.h>
+#include <Animation/Core/AnimationBoneLOD.h>
+#include <Animation/Runtime/AnimationNotify.h>
+#include <Animation/Core/AnimationTypes.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 
 namespace PigeonEngine

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <CoreMinimal.h>
-#include <Animation/MotionDatabase.h>
+#include <Animation/MotionMatching/MotionDatabase.h>
 
 namespace PigeonEngine
 {

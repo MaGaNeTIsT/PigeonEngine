@@ -1,15 +1,15 @@
 #include "AnimGraphAsset.h"
 
 #include <IO/FileHelper.h>
-#include <Animation/AnimationStateMachineJson.h>
-#include <Animation/AnimationStateMachine.h>
+#include <Animation/Graph/AnimationStateMachineJson.h>
+#include <Animation/Graph/AnimationStateMachine.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <AnimationBlendSpaceAsset/AnimationBlendSpaceAsset.h>
 #include <AnimRetargetAsset/AnimRetargetAsset.h>
 #include <MotionDatabaseAsset/MotionDatabaseAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <Asset/AssetSourceRegistry.h>
-#include <Animation/AnimationGraphCompileService.h>
+#include <Animation/Graph/AnimationGraphCompileService.h>
 #include <RapidJson/Headers/JsonObject.h>
 #if ENGINE_EDITOR_ONLY
 #include <Development/EditorLogManager.h>

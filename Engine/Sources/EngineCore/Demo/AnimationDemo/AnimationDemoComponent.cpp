@@ -1,10 +1,10 @@
 #include "AnimationDemoComponent.h"
 
-#include <Animation/AnimInstance.h>
+#include <Animation/Runtime/AnimInstance.h>
 #include <AnimGraphAsset/AnimGraphAsset.h>
-#include <Animation/AnimationMontage.h>
-#include <Animation/AnimationStateMachine.h>
-#include <Animation/AnimationTypes.h>
+#include <Animation/Runtime/AnimationMontage.h>
+#include <Animation/Graph/AnimationStateMachine.h>
+#include <Animation/Core/AnimationTypes.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <AnimationMontageAsset/AnimationMontageAsset.h>
 #include <Config/EngineConfig.h>

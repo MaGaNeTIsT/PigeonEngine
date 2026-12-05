@@ -2,7 +2,7 @@
 
 #if ENGINE_EDITOR_ONLY
 
-#include <Animation/AnimRetarget.h>
+#include <Animation/Retarget/AnimRetarget.h>
 #include <AnimRetargetAsset/AnimRetargetAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <RapidJson/Headers/JsonObject.h>

@@ -2,7 +2,7 @@
 
 #if ENGINE_EDITOR_ONLY
 
-#include <Animation/AnimationBlendSpace.h>
+#include <Animation/BlendSpace/AnimationBlendSpace.h>
 #include <AnimationBlendSpaceAsset/AnimationBlendSpaceAsset.h>
 #include <RapidJson/Headers/JsonObject.h>
 

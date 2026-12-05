@@ -3,7 +3,7 @@
 #include <CoreMinimal.h>
 #include <BaseAsset.h>
 #include <AssetLoadManager.h>
-#include <Animation/AnimationBlendSpace.h>
+#include <Animation/BlendSpace/AnimationBlendSpace.h>
 
 namespace PigeonEngine
 {

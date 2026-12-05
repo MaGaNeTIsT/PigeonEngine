@@ -1,7 +1,7 @@
 #include "AnimationAsset.h"
 #include <Asset/AssetLoadManager.h>
 #include <Asset/AssetSourceRegistry.h>
-#include <Animation/AnimationSampler.h>
+#include <Animation/Core/AnimationSampler.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <AnimationNotifyAsset/AnimationNotifyAsset.h>
 #include <Development/EditorLogManager.h>

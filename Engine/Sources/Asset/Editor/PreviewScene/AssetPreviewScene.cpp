@@ -2,10 +2,10 @@
 
 #if ENGINE_EDITOR_ONLY
 
-#include <Animation/AnimInstance.h>
-#include <Animation/AnimationMontage.h>
-#include <Animation/AnimationStateMachine.h>
-#include <Animation/AnimationPoseMath.h>
+#include <Animation/Runtime/AnimInstance.h>
+#include <Animation/Runtime/AnimationMontage.h>
+#include <Animation/Graph/AnimationStateMachine.h>
+#include <Animation/Core/AnimationPoseMath.h>
 
 #include <cmath>
 #include <cfloat>

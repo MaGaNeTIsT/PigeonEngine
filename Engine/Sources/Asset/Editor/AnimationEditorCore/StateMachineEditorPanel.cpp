@@ -1,5 +1,5 @@
 #include "StateMachineEditorPanel.h"
-#include <Animation/AnimationStateMachine.h>
+#include <Animation/Graph/AnimationStateMachine.h>
 
 #if ENGINE_EDITOR_ONLY
 

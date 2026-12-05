@@ -3,7 +3,7 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <AnimationAsset/AnimationAsset.h>
-#include <Animation/AnimationNotify.h>
+#include <Animation/Runtime/AnimationNotify.h>
 #include <AnimationNotifyAsset/AnimationNotifyAsset.h>
 #include <Asset/AssetSourceRegistry.h>
 #include "PreviewRotationControl.h"

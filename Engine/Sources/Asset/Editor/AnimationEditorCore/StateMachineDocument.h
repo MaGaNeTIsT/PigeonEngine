@@ -3,7 +3,7 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <CoreMinimal.h>
-#include <Animation/AnimationTypes.h>
+#include <Animation/Core/AnimationTypes.h>
 #include "AnimationDocument.h"
 
 namespace PigeonEngine

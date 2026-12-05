@@ -5,12 +5,12 @@
 #include "AnimationDemoComponent.h"
 #include "AnimationDemoDirectorComponent.h"
 
-#include <Animation/AnimInstance.h>
-#include <Animation/AnimationGraph.h>
-#include <Animation/MotionDatabase.h>
+#include <Animation/Runtime/AnimInstance.h>
+#include <Animation/Graph/AnimationGraph.h>
+#include <Animation/MotionMatching/MotionDatabase.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
-#include <Animation/AnimationStateMachine.h>
+#include <Animation/Graph/AnimationStateMachine.h>
 #include <PigeonBase/Object/Actor.h>
 #include <PigeonBase/Object/Component/Primitive/SkeletalMeshComponent.h>
 #include <PigeonBase/Object/World/World.h>

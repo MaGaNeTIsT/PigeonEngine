@@ -3,9 +3,9 @@
 
 #if ENGINE_EDITOR_ONLY
 
-#include <Animation/MotionDatabase.h>
+#include <Animation/MotionMatching/MotionDatabase.h>
 #include "MotionDatabasePreviewTrajectory.h"
-#include <Animation/MotionDatabaseContactTimeline.h>
+#include <Animation/MotionMatching/MotionDatabaseContactTimeline.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <Asset/AssetSourceRegistry.h>

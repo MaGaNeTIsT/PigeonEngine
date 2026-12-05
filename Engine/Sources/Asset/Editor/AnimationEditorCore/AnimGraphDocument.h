@@ -3,7 +3,7 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <CoreMinimal.h>
-#include <Animation/AnimGraph.h>
+#include <Animation/Graph/AnimGraph.h>
 #include <AnimGraphAsset/AnimGraphAsset.h>
 #include "AnimationDocument.h"
 #include "StateMachineDocument.h"

@@ -3,8 +3,8 @@
 #include "AnimationDemoComponent.h"
 
 #include <AnimGraphAsset/AnimGraphAsset.h>
-#include <Animation/AnimInstance.h>
-#include <Animation/AnimationPose.h>
+#include <Animation/Runtime/AnimInstance.h>
+#include <Animation/Core/AnimationPose.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <MeshAsset/MeshAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>

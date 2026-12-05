@@ -2,7 +2,7 @@
 
 #if ENGINE_EDITOR_ONLY
 
-#include <Animation/AnimationBlendSpace.h>
+#include <Animation/BlendSpace/AnimationBlendSpace.h>
 #include "PreviewRotationControl.h"
 #include <AnimationBlendSpaceAsset/AnimationBlendSpaceAsset.h>
 #include <MeshAsset/MeshAsset.h>

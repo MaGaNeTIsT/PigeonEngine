@@ -3,7 +3,7 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <CoreMinimal.h>
-#include <Animation/AnimationNotify.h>
+#include <Animation/Runtime/AnimationNotify.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include "AnimationDocument.h"
 

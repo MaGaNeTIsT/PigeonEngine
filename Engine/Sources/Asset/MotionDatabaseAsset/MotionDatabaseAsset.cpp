@@ -1,6 +1,6 @@
 #include "MotionDatabaseAsset.h"
 
-#include <Animation/MotionDatabaseBake.h>
+#include <Animation/MotionMatching/MotionDatabaseBake.h>
 #include <Asset/AssetSourceRegistry.h>
 #include <Base/Memory/Memory.h>
 #include <Config/EngineConfig.h>

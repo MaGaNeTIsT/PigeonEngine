@@ -3,7 +3,7 @@
 #include <CoreMinimal.h>
 #include <BaseAsset.h>
 #include <AssetLoadManager.h>
-#include <Animation/AnimationNotify.h>
+#include <Animation/Runtime/AnimationNotify.h>
 
 namespace PigeonEngine
 {

@@ -7,7 +7,7 @@
 
 #include <Base/DataStructure/BuiltInType.h>
 #include <Base/DataStructure/Text/String.h>
-#include <Animation/AnimationTypes.h>
+#include <Animation/Core/AnimationTypes.h>
 #include <Main/FrameRenderer.h>
 
 namespace PigeonEngine

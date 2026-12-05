@@ -1,6 +1,6 @@
 #include "StateMachinePreviewPanel.h"
-#include <Animation/AnimationStateMachine.h>
-#include <Animation/AnimGraph.h>
+#include <Animation/Graph/AnimationStateMachine.h>
+#include <Animation/Graph/AnimGraph.h>
 
 #if ENGINE_EDITOR_ONLY
 

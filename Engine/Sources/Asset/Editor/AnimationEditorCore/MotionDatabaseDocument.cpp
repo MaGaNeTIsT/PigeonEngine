@@ -2,7 +2,7 @@
 
 #if ENGINE_EDITOR_ONLY
 
-#include <Animation/MotionDatabase.h>
+#include <Animation/MotionMatching/MotionDatabase.h>
 #include <MotionDatabaseAsset/MotionDatabaseAsset.h>
 #include <Asset/AssetSourceRegistry.h>
 #include <IO/FileHelper.h>
