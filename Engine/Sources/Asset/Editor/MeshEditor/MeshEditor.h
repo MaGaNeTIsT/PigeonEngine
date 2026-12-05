@@ -6,7 +6,7 @@
 #include <Base/DataStructure/Container/Array.h>
 #include <Base/DataStructure/Text/String.h>
 
-#include "../PreviewScene/AssetPreviewScene.h"
+#include <Editor/PreviewScene/AssetPreviewScene.h>
 
 namespace PigeonEngine
 {

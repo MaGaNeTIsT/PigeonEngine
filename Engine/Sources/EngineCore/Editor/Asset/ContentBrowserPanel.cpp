@@ -8,7 +8,7 @@
 #include <Editor/Asset/AssetManager.h>
 #include <Editor/Asset/AssetTypeUtil.h>
 #include <Editor/Asset/AssetUsage.h>
-#include <Editor/AnimationEditorCore/AnimationWorkspace.h>
+#include <Editor/AnimationEditorCore/Workspace/AnimationWorkspace.h>
 #include <Editor/MeshEditor/MeshEditor.h>
 #include <Editor/AssetImporter/ImportManager.h>
 

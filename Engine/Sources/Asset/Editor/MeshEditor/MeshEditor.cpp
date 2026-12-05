@@ -11,7 +11,7 @@
 #include <MeshAsset/MeshAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <Base/DataStructure/Text/Path.h>
-#include <Asset/Editor/AnimationEditorCore/PreviewRotationControl.h>
+#include <Asset/Editor/AnimationEditorCore/Preview/PreviewRotationControl.h>
 
 namespace PigeonEngine
 {

@@ -5,7 +5,7 @@
 #include <Editor/Asset/AssetIconRegistry.h>
 #include <Editor/Asset/ContentBrowserPanel.h>
 #include <Editor/AssetImporter/ImportManager.h>
-#include <Editor/AnimationEditorCore/AnimationWorkspace.h>
+#include <Editor/AnimationEditorCore/Workspace/AnimationWorkspace.h>
 #include <Editor/Manager/EditorWindowRegistry.h>
 #include <Editor/MeshEditor/MeshEditor.h>
 
