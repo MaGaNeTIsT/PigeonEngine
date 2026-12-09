@@ -1224,7 +1224,7 @@ namespace PigeonEngine
 		}
 	}
 
-	BOOL32 FAnimNode_GraphStateMachine::Configure(const EAnimStateMachine* InMachine
+	BOOL32 FAnimNode_StateMachine::ConfigureGraphNode(const EAnimStateMachine* InMachine
 		, const ESkeleton* InSkeleton, const ESkeletonBinding* InBinding
 		, const ESkeletonAnimation* InAnimation, FAnimParameterBlock& InParameters
 		, const FBoneContainer* InBoneContainer
@@ -1235,96 +1235,34 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		BoneContainer = InBoneContainer;
-		StateMachineNode.SetOwnerGraph(InOwnerGraph);
-		StateMachineNode.SetExternalContext(InExternalContext);
-		StateMachineNode.SetForcePerStateSources(TRUE);
-		StateMachineNode.SetContext(InSkeleton, InBinding, InAnimation, InBoneContainer);
+		SetOwnerGraph(InOwnerGraph);
+		SetExternalContext(InExternalContext);
+		SetForcePerStateSources(TRUE);
+		SetContext(InSkeleton, InBinding, InAnimation, InBoneContainer);
 		// The root graph schema already exists; the machine only maps/extends it. LOD depth is
 		// applied after SetMachine, which creates the per-state runtimes it forwards to.
-		const BOOL32 bBuilt = StateMachineNode.SetMachine(InMachine, InParameters, FALSE, InParameterNameMap);
+		const BOOL32 bBuilt = SetMachine(InMachine, InParameters, FALSE, InParameterNameMap);
 		if (bBuilt != FALSE)
 		{
-			StateMachineNode.SetBoneLODDepth(InBinding->GetBoneLODDepth());
+			SetBoneLODDepth(InBinding->GetBoneLODDepth());
 		}
 		return bBuilt;
 	}
 
-	void FAnimNode_GraphStateMachine::Update(const FAnimUpdateContext& InContext)
+	void FAnimNode_StateMachine::Update(const FAnimUpdateContext& InContext)
 	{
-		StateMachineNode.Update(InContext.DeltaSeconds);
+		Update(InContext.DeltaSeconds);
 	}
 
-	void FAnimNode_GraphStateMachine::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
-	{
-		StateMachineNode.Evaluate(InContext, OutPose);
-	}
-
-	void FAnimNode_GraphStateMachine::SetBoneContainer(const FBoneContainer* InBoneContainer)
-	{
-		BoneContainer = InBoneContainer;
-		StateMachineNode.SetBoneContainer(InBoneContainer);
-	}
-
-	void FAnimNode_GraphStateMachine::SetBoneLODDepth(INT32 InDepth)
-	{
-		StateMachineNode.SetBoneLODDepth(InDepth);
-	}
-
-	void FAnimNode_GraphStateMachine::Pause()
-	{
-		StateMachineNode.Pause();
-	}
-
-	void FAnimNode_GraphStateMachine::Resume()
-	{
-		StateMachineNode.Resume();
-	}
-
-	void FAnimNode_GraphStateMachine::Stop()
-	{
-		StateMachineNode.Stop();
-	}
-
-	void FAnimNode_GraphStateMachine::SetPlayRate(FLOAT InPlayRate)
-	{
-		StateMachineNode.SetPlayRate(InPlayRate);
-	}
-
-	void FAnimNode_GraphStateMachine::SetPositionSeconds(FLOAT InPositionSeconds)
-	{
-		StateMachineNode.SetPositionSeconds(InPositionSeconds);
-	}
-
-	BOOL32 FAnimNode_GraphStateMachine::IsPlaying() const
-	{
-		return StateMachineNode.IsPlaying();
-	}
-
-	void FAnimNode_GraphStateMachine::GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const
-	{
-		StateMachineNode.GetNotifyPlayers(OutPlayers);
-	}
-
-	void FAnimNode_GraphStateMachine::CollectNotifyPlayers(FLOAT InWeight
+	void FAnimNode_StateMachine::CollectNotifyPlayers(FLOAT InWeight
 		, TArray<FAnimNotifyPlayerRef>& OutPlayers) const
 	{
-		StateMachineNode.GetNotifyPlayerRefs(OutPlayers, InWeight);
+		GetNotifyPlayerRefs(OutPlayers, InWeight);
 	}
 
-	BOOL32 FAnimNode_GraphStateMachine::UsesSlotNode() const
+	EAnimStateMachineInstance* FAnimNode_StateMachine::GetStateMachineInstance() const
 	{
-		return StateMachineNode.UsesSlotNode();
-	}
-
-	BOOL32 FAnimNode_GraphStateMachine::UsesIKNode() const
-	{
-		return StateMachineNode.UsesIKNode();
-	}
-
-	EAnimStateMachineInstance* FAnimNode_GraphStateMachine::GetStateMachineInstance() const
-	{
-		return StateMachineNode.GetInstance();
+		return GetInstance();
 	}
 
 }

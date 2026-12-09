@@ -36,8 +36,16 @@ namespace PigeonEngine
 		*/
 		void SetContext(const ESkeleton* InSkeleton, const ESkeletonBinding* InBinding
 			, const ESkeletonAnimation* InAnimation, const FBoneContainer* InBoneContainer);
-		void SetBoneLODDepth(INT32 InDepth);
-		void SetBoneContainer(const FBoneContainer* InBoneContainer);
+		// Graph-node configuration: forces per-state pose sources and forwards the graph
+		// parameter map/owner/external context before SetMachine builds the states.
+		BOOL32 ConfigureGraphNode(const EAnimStateMachine* InMachine, const ESkeleton* InSkeleton
+			, const ESkeletonBinding* InBinding, const ESkeletonAnimation* InAnimation
+			, FAnimParameterBlock& InParameters, const FBoneContainer* InBoneContainer
+			, const TMap<EString, EString>* InParameterNameMap = nullptr
+			, const EAnimGraph* InOwnerGraph = nullptr
+			, const FAnimGraphExternalContext* InExternalContext = nullptr);
+		virtual void SetBoneLODDepth(INT32 InDepth) override;
+		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
 		// Forces clip states into per-state players so the node can be embedded in a graph.
 		void SetForcePerStateSources(BOOL32 bInForce);
 		// Lets an owner inject a graph without going through the asset manager (tests, preview).
@@ -49,30 +57,33 @@ namespace PigeonEngine
 		BOOL32 SetMachine(const EAnimStateMachine* InMachine, FAnimParameterBlock& InOutParameters
 			, BOOL32 bInInitializeParameters = TRUE
 			, const TMap<EString, EString>* InParameterNameMap = nullptr);
-		PE_NODISCARD BOOL32 UsesSlotNode() const;
-		PE_NODISCARD BOOL32 UsesIKNode() const;
+		PE_NODISCARD BOOL32 UsesSlotNode() const override;
+		PE_NODISCARD BOOL32 UsesIKNode() const override;
 		void Clear();
 		BOOL32 Update(FLOAT InDeltaSeconds);
+		virtual void Update(const FAnimUpdateContext& InContext) override;
 		// Re-enters the current state after a compatible animation-asset rebind.
 		BOOL32 RestartCurrentState();
 
 		PE_NODISCARD EAnimStateMachineInstance* GetInstance() const;
+		virtual EAnimStateMachineInstance* GetStateMachineInstance() const override;
 		PE_NODISCARD BOOL32 HasMachine() const;
 		// TRUE when a state references an AnimGraph; the node then owns the base pose.
 		PE_NODISCARD BOOL32 UsesPerStateSources() const;
 
-		void Pause();
-		void Resume();
-		void Stop();
-		void SetPlayRate(FLOAT InPlayRate);
-		void SetPositionSeconds(FLOAT InPositionSeconds);
+		virtual void Pause() override;
+		virtual void Resume() override;
+		virtual void Stop() override;
+		virtual void SetPlayRate(FLOAT InPlayRate) override;
+		virtual void SetPositionSeconds(FLOAT InPositionSeconds) override;
 		void SetLoopMode(EAnimationLoopMode InLoopMode);
 		PE_NODISCARD FLOAT GetPositionSeconds() const;
-		PE_NODISCARD BOOL32 IsPlaying() const;
+		virtual BOOL32 IsPlaying() const override;
 		PE_NODISCARD const ESkeletonAnimationClip* GetCurrentClip() const;
 		PE_NODISCARD INT32 GetCurrentClipIndex() const;
 		// Playing players from the active state (and the outgoing one during a crossfade).
-		void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const;
+		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
+		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
 		void GetNotifyPlayerRefs(TArray<FAnimNotifyPlayerRef>& OutPlayers, FLOAT InBaseWeight = 1.0f) const;
 
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
@@ -164,40 +175,9 @@ namespace PigeonEngine
 	* StateMachine as a data-graph node.
 	*
 	* The existing FAnimNode_StateMachine already owns transition/crossfade/per-state pose
-	* logic. This adapter only gives it the graph node lifecycle: graph Update advances the
-	* machine, graph Evaluate returns its pose, and graph/state-machine controls/LOD/notify
-	* are forwarded. Wrapper machines always use per-state pose sources; the legacy
+	* logic. It implements the graph node lifecycle directly: graph Update advances the
+	* machine, graph Evaluate returns its pose, and controls/LOD/notify are the same methods.
+	* Graph-embedded machines always use per-state pose sources; the legacy
 	* IAnimStateMachinePlayback path toward EAnimInstance is not used inside a graph.
 	*/
-	class FAnimNode_GraphStateMachine final : public FAnimNode
-	{
-	public:
-		BOOL32 Configure(const EAnimStateMachine* InMachine, const ESkeleton* InSkeleton
-			, const ESkeletonBinding* InBinding, const ESkeletonAnimation* InAnimation
-			, FAnimParameterBlock& InParameters, const FBoneContainer* InBoneContainer
-			, const TMap<EString, EString>* InParameterNameMap = nullptr
-			, const EAnimGraph* InOwnerGraph = nullptr
-			, const FAnimGraphExternalContext* InExternalContext = nullptr);
-
-		virtual void Update(const FAnimUpdateContext& InContext) override;
-		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
-		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
-		virtual void SetBoneLODDepth(INT32 InDepth) override;
-		virtual void Pause() override;
-		virtual void Resume() override;
-		virtual void Stop() override;
-		virtual void SetPlayRate(FLOAT InPlayRate) override;
-		virtual void SetPositionSeconds(FLOAT InPositionSeconds) override;
-		virtual BOOL32 IsPlaying() const override;
-		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
-		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
-		virtual BOOL32 UsesSlotNode() const override;
-		virtual BOOL32 UsesIKNode() const override;
-		virtual EAnimStateMachineInstance* GetStateMachineInstance() const override;
-
-	private:
-		FAnimNode_StateMachine	StateMachineNode;
-		const FBoneContainer*	BoneContainer = nullptr;
-	};
-
 }
