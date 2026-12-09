@@ -21,7 +21,16 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
-		if ((InSettings.LowerBoneIndex >= Bones.Num()) || (InSettings.EndBoneIndex >= Bones.Num()))
+		if ((InSettings.UpperBoneIndex >= Bones.Num())
+			|| (InSettings.LowerBoneIndex >= Bones.Num())
+			|| (InSettings.EndBoneIndex >= Bones.Num()))
+		{
+			return FALSE;
+		}
+		if ((!EMath::IsFinite(InSettings.TargetLocation.x)) || (!EMath::IsFinite(InSettings.TargetLocation.y))
+			|| (!EMath::IsFinite(InSettings.TargetLocation.z))
+			|| (!EMath::IsFinite(InSettings.PoleLocation.x)) || (!EMath::IsFinite(InSettings.PoleLocation.y))
+			|| (!EMath::IsFinite(InSettings.PoleLocation.z)))
 		{
 			return FALSE;
 		}
@@ -49,8 +58,8 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		const Vector3 Forward = ToTarget / TargetDistance;
-		const FLOAT MinReach = EMath::Abs(UpperLength - LowerLength) + TwoBoneIKEpsilon;
 		const FLOAT MaxReach = UpperLength + LowerLength - TwoBoneIKEpsilon;
+		const FLOAT MinReach = EMath::Min(EMath::Abs(UpperLength - LowerLength) + TwoBoneIKEpsilon, MaxReach);
 		const FLOAT ClampedDistance = EMath::Clamp(TargetDistance, MinReach, MaxReach);
 
 		// Law of cosines: the angle between the upper bone and the target direction.

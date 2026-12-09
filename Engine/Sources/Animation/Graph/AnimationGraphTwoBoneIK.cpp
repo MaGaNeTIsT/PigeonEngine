@@ -106,6 +106,11 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
+		if ((InSettings.UpperBoneIndex >= InOutPose.LocalTransforms.Num())
+			|| (InSettings.LowerBoneIndex >= InOutPose.LocalTransforms.Num()))
+		{
+			return FALSE;
+		}
 		const Quaternion UpperOriginal = InOutPose.LocalTransforms[InSettings.UpperBoneIndex].Rotation;
 		const Quaternion LowerOriginal = InOutPose.LocalTransforms[InSettings.LowerBoneIndex].Rotation;
 		InOutPose.LocalTransforms[InSettings.UpperBoneIndex].Rotation = Quaternion::SLerp(

@@ -50,12 +50,12 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		if (MaxX <= MinX)
+		if ((!EMath::IsFinite(MinX)) || (!EMath::IsFinite(MaxX)) || (MaxX <= MinX))
 		{
 			return FALSE;
 		}
 		const BOOL32 bTwoDimensional = Is2D();
-		if ((bTwoDimensional) && (MaxY <= MinY))
+		if ((bTwoDimensional) && ((!EMath::IsFinite(MinY)) || (!EMath::IsFinite(MaxY)) || (MaxY <= MinY)))
 		{
 			return FALSE;
 		}
@@ -69,12 +69,12 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
-			if ((Sample.X < (MinX - RangeTolerance)) || (Sample.X > (MaxX + RangeTolerance)))
+			if ((!EMath::IsFinite(Sample.X)) || (Sample.X < (MinX - RangeTolerance)) || (Sample.X > (MaxX + RangeTolerance)))
 			{
 				return FALSE;
 			}
 			if ((bTwoDimensional)
-				&& ((Sample.Y < (MinY - RangeTolerance)) || (Sample.Y > (MaxY + RangeTolerance))))
+				&& ((!EMath::IsFinite(Sample.Y)) || (Sample.Y < (MinY - RangeTolerance)) || (Sample.Y > (MaxY + RangeTolerance))))
 			{
 				return FALSE;
 			}
@@ -113,11 +113,19 @@ namespace PigeonEngine
 
 	FLOAT EAnimBlendSpace::ClampAxisX(FLOAT InX) const
 	{
+		if (!EMath::IsFinite(InX))
+		{
+			return MinX;
+		}
 		return EMath::Clamp(InX, MinX, MaxX);
 	}
 
 	FLOAT EAnimBlendSpace::ClampAxisY(FLOAT InY) const
 	{
+		if (!EMath::IsFinite(InY))
+		{
+			return MinY;
+		}
 		return EMath::Clamp(InY, MinY, MaxY);
 	}
 

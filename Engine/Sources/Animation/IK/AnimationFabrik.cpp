@@ -70,6 +70,11 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
+		if ((!EMath::IsFinite(InSettings.TargetLocation.x)) || (!EMath::IsFinite(InSettings.TargetLocation.y))
+			|| (!EMath::IsFinite(InSettings.TargetLocation.z)))
+		{
+			return FALSE;
+		}
 		const Vector3 RootPosition = Joints[0];
 		Vector3 Target = InSettings.TargetLocation;
 		Vector3 ToTarget = Target - RootPosition;
@@ -122,7 +127,10 @@ namespace PigeonEngine
 
 		// Optional pole: rotate the solved chain around the root->target axis so the first
 		// interior joint follows the authored bend plane. The effector stays on the target.
-		if ((JointNum > 2) && (InSettings.PoleLocation.Length() > FabrikEpsilon))
+		if ((JointNum > 2)
+			&& (EMath::IsFinite(InSettings.PoleLocation.x)) && (EMath::IsFinite(InSettings.PoleLocation.y))
+			&& (EMath::IsFinite(InSettings.PoleLocation.z))
+			&& (InSettings.PoleLocation.Length() > FabrikEpsilon))
 		{
 			Vector3 Axis;
 			if (NormalizeOrZero(Target - RootPosition, Axis))
@@ -131,10 +139,16 @@ namespace PigeonEngine
 				CurrentDirection = CurrentDirection - (Axis * Vector3::Dot(CurrentDirection, Axis));
 				Vector3 PoleDirection = InSettings.PoleLocation - RootPosition;
 				PoleDirection = PoleDirection - (Axis * Vector3::Dot(PoleDirection, Axis));
-				if ((CurrentDirection.Length() > FabrikEpsilon) && (PoleDirection.Length() > FabrikEpsilon))
+				Vector3 CurrentNorm;
+				Vector3 PoleNorm;
+				if ((NormalizeOrZero(CurrentDirection, CurrentNorm)) && (NormalizeOrZero(PoleDirection, PoleNorm)))
 				{
-					const Quaternion PoleRotation = EAnimPoseMath::MakeShortestFromTo(
-						CurrentDirection, PoleDirection);
+					// Rotate strictly around Axis so antiparallel directions spin 180 degrees
+					// about the root->target axis instead of flipping the effector off-target.
+					const FLOAT CosAngle = EMath::Clamp(Vector3::Dot(CurrentNorm, PoleNorm), -1.0f, 1.0f);
+					const FLOAT SinAngle = Vector3::Dot(Vector3::Cross(CurrentNorm, PoleNorm), Axis);
+					const FLOAT PoleAngle = EMath::Atan2(SinAngle, CosAngle);
+					const Quaternion PoleRotation = MakeQuaternion(Axis, PoleAngle);
 					for (INT32 JointIndex = 1; JointIndex < JointNum; JointIndex++)
 					{
 						Joints[JointIndex] = RootPosition

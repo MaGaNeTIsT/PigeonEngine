@@ -158,8 +158,10 @@ namespace PigeonEngine
 
 			EBoneTransform& Delta = OutPose.LocalTransforms[BoneIndex];
 			Delta.Position = SourceTransform.Position - ReferenceTransform.Position;
+			// Row-vector convention: Base * Delta yields Source when Base == Reference
+			// iff Delta = Inverse(Reference) * Source.
 			Delta.Rotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
-				SourceTransform.Rotation, Quaternion::Inverse(ReferenceTransform.Rotation)));
+				Quaternion::Inverse(ReferenceTransform.Rotation), SourceTransform.Rotation));
 			Delta.Scaling = Vector3(
 				(EMath::Abs(ReferenceTransform.Scaling.x) > 1.0e-5f)
 					? (SourceTransform.Scaling.x / ReferenceTransform.Scaling.x) : 1.0f,

@@ -840,8 +840,9 @@ namespace PigeonEngine
 			return;
 		}
 
-		const FLOAT PositionX = BlendSpace->ClampAxisX(SampleX);
-		const FLOAT PositionY = (BlendSpace->Is2D() ? BlendSpace->ClampAxisY(SampleY) : 0.0f);
+		const FLOAT PositionX = BlendSpace->ClampAxisX(EMath::IsFinite(SampleX) ? SampleX : 0.0f);
+		const FLOAT PositionY = (BlendSpace->Is2D()
+			? BlendSpace->ClampAxisY(EMath::IsFinite(SampleY) ? SampleY : 0.0f) : 0.0f);
 
 		if (!BlendSpace->Is2D())
 		{
@@ -854,6 +855,10 @@ namespace PigeonEngine
 					continue;
 				}
 				const FLOAT SamplePositionX = BlendSpace->Samples[SampleIndex].X;
+				if (!EMath::IsFinite(SamplePositionX))
+				{
+					continue;
+				}
 				if (SamplePositionX <= PositionX)
 				{
 					if ((LeftIndex < 0) || (SamplePositionX > BlendSpace->Samples[LeftIndex].X))
@@ -868,6 +873,10 @@ namespace PigeonEngine
 						RightIndex = SampleIndex;
 					}
 				}
+			}
+			if ((LeftIndex < 0) && (RightIndex < 0))
+			{
+				return;
 			}
 			if (LeftIndex < 0)
 			{

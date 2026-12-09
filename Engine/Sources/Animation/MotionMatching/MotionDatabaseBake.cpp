@@ -644,6 +644,7 @@ namespace PigeonEngine
 			}
 			if (((FrameRole == EMotionDatabaseClipRole::Start)
 					|| (FrameRole == EMotionDatabaseClipRole::Stop))
+				&& (Frame.ClipIndex >= 0)
 				&& (Frame.ClipIndex < InData.ClipStartSpeeds.Num())
 				&& (Frame.ClipIndex < InData.ClipEndSpeeds.Num()))
 			{
@@ -665,6 +666,7 @@ namespace PigeonEngine
 			}
 			if ((FrameRole == EMotionDatabaseClipRole::Transition)
 				&& (InQuery.CurrentClipSpeed > 0.0f) && (InQuery.DesiredSpeed > 0.0f)
+				&& (Frame.ClipIndex >= 0)
 				&& (Frame.ClipIndex < InData.ClipStartSpeeds.Num())
 				&& (Frame.ClipIndex < InData.ClipEndSpeeds.Num()))
 			{
