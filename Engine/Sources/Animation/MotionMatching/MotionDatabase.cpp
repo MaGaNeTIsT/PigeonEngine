@@ -56,6 +56,24 @@ namespace PigeonEngine
 		return EMotionDatabaseClipRole::Auto;
 	}
 
+	BOOL32 IsMotionDatabaseOneShotRole(EMotionDatabaseClipRole InRole)
+	{
+		switch (InRole)
+		{
+		case EMotionDatabaseClipRole::Start:
+		case EMotionDatabaseClipRole::Stop:
+		case EMotionDatabaseClipRole::Transition:
+		case EMotionDatabaseClipRole::Turn:
+		case EMotionDatabaseClipRole::Jump:
+		case EMotionDatabaseClipRole::Land:
+		case EMotionDatabaseClipRole::CrouchEnter:
+		case EMotionDatabaseClipRole::CrouchExit:
+			return TRUE;
+		default:
+			return FALSE;
+		}
+	}
+
 	const CHAR* GetMotionDatabaseStanceName(EMotionDatabaseStance InStance)
 	{
 		const INT32 StanceIndex = static_cast<INT32>(InStance);
@@ -98,7 +116,9 @@ namespace PigeonEngine
 		FootContactSpeed = 25.0f;
 		FootContactUpAxis = Vector3::YVector();
 		GroundAxisX = Vector3::XVector();
-		GroundAxisY = Vector3::YVector();
+		// Ground axes must be perpendicular to the default +Y up axis. The old +Y default
+		// made a fresh recipe fail its own ground-plane validation.
+		GroundAxisY = Vector3::ZVector();
 		TurnUpAxis = Vector3::Zero();
 		FootLockBones.Empty();
 		bFootLockEnabled = FALSE;
@@ -135,30 +155,65 @@ namespace PigeonEngine
 
 	BOOL32 EAnimMotionDatabase::IsValid() const
 	{
-		if ((SkeletonName.Length() <= 0u) || (Clips.Num() <= 0) || (SampleRate <= 0.0f)
-			|| (TrajectoryOffsets.Num() != 3) || (FootBones.Num() > 2))
+		auto IsFiniteVector = [](const Vector3& InValue) -> BOOL32
+		{
+			return ((EMath::IsFinite(InValue.x)) && (EMath::IsFinite(InValue.y))
+				&& (EMath::IsFinite(InValue.z))) ? TRUE : FALSE;
+		};
+		auto IsFiniteWeight = [](FLOAT InValue) -> BOOL32
+		{
+			// Negative weights are a tuning problem reported by CollectValidationIssues and
+			// clamped by the search; only non-finite values make the recipe unusable.
+			return EMath::IsFinite(InValue);
+		};
+		if ((SkeletonName.Length() <= 0u) || (Clips.Num() <= 0) || (!EMath::IsFinite(SampleRate))
+			|| (SampleRate <= 0.0f) || (TrajectoryOffsets.Num() != 3) || (FootBones.Num() > 2)
+			|| (RootBone.Length() <= 0u))
 		{
 			return FALSE;
 		}
 		for (INT32 OffsetIndex = 0; OffsetIndex < TrajectoryOffsets.Num(); OffsetIndex++)
 		{
-			if ((TrajectoryOffsets[OffsetIndex] <= 0.0f)
+			if ((!EMath::IsFinite(TrajectoryOffsets[OffsetIndex]))
+				|| (TrajectoryOffsets[OffsetIndex] <= 0.0f)
 				|| ((OffsetIndex > 0) && (TrajectoryOffsets[OffsetIndex] <= TrajectoryOffsets[OffsetIndex - 1])))
 			{
 				return FALSE;
 			}
 		}
+		if ((!EMath::IsFinite(FootContactHeight)) || (FootContactHeight < 0.0f)
+			|| (!EMath::IsFinite(FootContactSpeed)) || (FootContactSpeed < 0.0f)
+			|| (!EMath::IsFinite(FootLockWeight)) || (!EMath::IsFinite(FootLockBlendSeconds))
+			|| (FootLockBlendSeconds < 0.0f) || (!EMath::IsFinite(FootGroundTraceDistance))
+			|| (FootGroundTraceDistance <= 0.0f) || (!EMath::IsFinite(FootGroundMaxStep))
+			|| (FootGroundMaxStep < 0.0f) || (!EMath::IsFinite(FootPlacementMaxPelvisOffset))
+			|| (FootPlacementMaxPelvisOffset < 0.0f) || (!EMath::IsFinite(FootRollWeight)))
+		{
+			return FALSE;
+		}
+		if ((!IsFiniteVector(FootContactUpAxis)) || (FootContactUpAxis.Length() <= 1.0e-4f)
+			|| (!IsFiniteVector(GroundAxisX)) || (GroundAxisX.Length() <= 1.0e-4f)
+			|| (!IsFiniteVector(GroundAxisY)) || (GroundAxisY.Length() <= 1.0e-4f)
+			|| (!IsFiniteVector(TurnUpAxis)))
+		{
+			return FALSE;
+		}
+		if ((!IsFiniteWeight(Weights.RootVelocity)) || (!IsFiniteWeight(Weights.Trajectory))
+			|| (!IsFiniteWeight(Weights.FootPosition)) || (!IsFiniteWeight(Weights.FootVelocity))
+			|| (!IsFiniteWeight(Weights.TurnRate)) || (!IsFiniteWeight(Weights.OneShotEntry))
+			|| (!IsFiniteWeight(Weights.Contact)) || (!IsFiniteWeight(Weights.Continuity)))
+		{
+			return FALSE;
+		}
 		for (INT32 ClipIndex = 0; ClipIndex < Clips.Num(); ClipIndex++)
 		{
 			if ((Clips[ClipIndex].AnimationAssetName.Length() <= 0u)
-				|| (Clips[ClipIndex].ClipName.Length() <= 0u))
+				|| (Clips[ClipIndex].ClipName.Length() <= 0u)
+				|| (static_cast<UINT32>(Clips[ClipIndex].Role) >= static_cast<UINT32>(EMotionDatabaseClipRole::Count))
+				|| (static_cast<UINT32>(Clips[ClipIndex].Stance) >= static_cast<UINT32>(EMotionDatabaseStance::Count)))
 			{
 				return FALSE;
 			}
-		}
-		if (RootBone.Length() <= 0u)
-		{
-			return FALSE;
 		}
 		return TRUE;
 	}
@@ -241,14 +296,7 @@ namespace PigeonEngine
 					+ EString(PE_TEXT("]")), EString(PE_TEXT("has an empty animation or clip name")), TRUE);
 				continue;
 			}
-			const BOOL32 bRoleNeedsOneShot = ((Clip.Role == EMotionDatabaseClipRole::Start)
-				|| (Clip.Role == EMotionDatabaseClipRole::Stop)
-				|| (Clip.Role == EMotionDatabaseClipRole::Transition)
-				|| (Clip.Role == EMotionDatabaseClipRole::Turn)
-				|| (Clip.Role == EMotionDatabaseClipRole::Jump)
-				|| (Clip.Role == EMotionDatabaseClipRole::Land)
-				|| (Clip.Role == EMotionDatabaseClipRole::CrouchEnter)
-				|| (Clip.Role == EMotionDatabaseClipRole::CrouchExit)) ? TRUE : FALSE;
+			const BOOL32 bRoleNeedsOneShot = IsMotionDatabaseOneShotRole(Clip.Role);
 			if ((bRoleNeedsOneShot != FALSE) && (Clip.bLoop != FALSE))
 			{
 				AddIssue(EString(PE_TEXT("Clips[")) + EString::FromInt(static_cast<UINT32>(ClipIndex))
@@ -425,9 +473,11 @@ namespace PigeonEngine
 		TArray<EString> FootBones;
 		if (Root.GetStringArrayField(PE_TEXT("FootBones"), FootBones))
 		{
+			// An explicit empty array means "this rig has no foot bones" (foot features stay
+			// zero); only a missing key gets the authored default names.
 			Database->FootBones = FootBones;
 		}
-		if (Database->FootBones.Num() <= 0)
+		else
 		{
 			Database->FootBones.Add(EString(PE_TEXT("foot_l")));
 			Database->FootBones.Add(EString(PE_TEXT("foot_r")));
@@ -530,9 +580,11 @@ namespace PigeonEngine
 		TArray<FLOAT> Offsets;
 		if (Root.GetFloatArrayField(PE_TEXT("TrajectoryOffsets"), Offsets))
 		{
+			// Keep an explicit empty/wrong-length array so IsValid rejects the recipe instead
+			// of silently replacing authored data with defaults.
 			Database->TrajectoryOffsets = Offsets;
 		}
-		if (Database->TrajectoryOffsets.Num() <= 0)
+		else
 		{
 			Database->TrajectoryOffsets.Add(0.2f);
 			Database->TrajectoryOffsets.Add(0.4f);

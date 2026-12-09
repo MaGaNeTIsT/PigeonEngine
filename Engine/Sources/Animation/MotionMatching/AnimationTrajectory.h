@@ -29,8 +29,17 @@ namespace PigeonEngine
 		UINT32							Version = 0u;
 	};
 
-	// Builds the fixed 0.2/0.4/0.6s future samples from a constant local desired velocity.
+	/*
+	* Builds the local-space desired trajectory. A non-zero yaw rate integrates an arc in
+	* the (GroundAxisX, GroundAxisY) ground plane instead of extrapolating a straight line.
+	* InOffsets may point at the database's authored offsets; null uses the built-in
+	* 0.2/0.4/0.6 defaults for callers that have no database yet.
+	*/
 	void BuildDesiredTrajectory(const Vector3& InDesiredVelocityLocal
-		, FAnimTrajectory& OutTrajectory, FLOAT InDesiredYawRate = 0.0f);
+		, FAnimTrajectory& OutTrajectory, FLOAT InDesiredYawRate = 0.0f
+		, const TArray<FLOAT>* InOffsets = nullptr
+		, const Vector3& InGroundAxisX = Vector3::XVector()
+		, const Vector3& InGroundAxisY = Vector3::YVector()
+		, const Vector3& InUpAxis = Vector3::ZVector());
 
 }

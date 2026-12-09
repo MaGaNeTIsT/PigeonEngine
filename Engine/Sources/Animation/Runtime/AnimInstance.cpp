@@ -1363,7 +1363,6 @@ namespace PigeonEngine
 	void EAnimInstance::SetMotionMatchingInput(const Vector3& InDesiredVelocityLocal
 		, FLOAT InDesiredYawRate)
 	{
-		MotionMatchingTrajectory.Version += 1u;
 		BuildDesiredTrajectory(InDesiredVelocityLocal, MotionMatchingTrajectory, InDesiredYawRate);
 		bMotionMatchingInputValid = TRUE;
 		GraphExternalContext.MotionMatchingTrajectory = &MotionMatchingTrajectory;

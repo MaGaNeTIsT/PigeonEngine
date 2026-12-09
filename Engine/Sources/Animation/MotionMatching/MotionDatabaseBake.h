@@ -51,6 +51,11 @@ namespace PigeonEngine
 		TArray<FLOAT>					ClipStartSpeeds;
 		TArray<FLOAT>					ClipEndSpeeds;
 		FLOAT							MaxClipSpeed = 0.0f;
+		// Per-channel normalization for the raw cm/cm-per-second/degrees-per-second features.
+		// Features are stored as (raw - Mean) * InvStdDev; the clip speeds above stay raw.
+		TArray<FLOAT>					FeatureMean;
+		TArray<FLOAT>					FeatureInvStdDev;
+		BOOL32							bFeaturesNormalized = FALSE;
 		// Wall-clock time of the last bake. Cache hits keep the original value so the editor
 		// can show what the shared payload cost.
 		FLOAT							BakeMilliseconds = 0.0f;
@@ -74,6 +79,8 @@ namespace PigeonEngine
 		// Role policy speed inputs (cm/s). Zero leaves the transition direction filter disabled.
 		FLOAT			CurrentClipSpeed = 0.0f;
 		FLOAT			DesiredSpeed = 0.0f;
+		// Raw signed yaw rate for role thresholds; Features[20] is a normalized score.
+		FLOAT			DesiredYawRateDegrees = 0.0f;
 		// Optional role filter for start/stop/transition intent. All roles by default so editor
 		// previews and legacy recipes keep the flat search behavior.
 		UINT32			RoleMask = MotionDatabaseAllRoleMask;
@@ -129,6 +136,7 @@ namespace PigeonEngine
 		FLOAT	TurnRateCost = 0.0f;
 		FLOAT	EntryCost = 0.0f;
 		FLOAT	ContactCost = 0.0f;
+		FLOAT	ContinuityCost = 0.0f;
 		FLOAT	SearchMilliseconds = 0.0f;
 		// Best candidate inside the current clip, used by the clip-switch hysteresis. It is the
 		// same weighted score as Cost, without any cross-clip bias.
@@ -175,7 +183,8 @@ namespace PigeonEngine
 			, const TArray<Vector3>& InFootVelocities
 			, FMotionSearchQuery& OutQuery
 			, const Vector3& InGroundAxisX = Vector3::XVector()
-			, const Vector3& InGroundAxisY = Vector3::YVector());
+			, const Vector3& InGroundAxisY = Vector3::YVector()
+			, const FMotionDatabaseBakedData* InBakedData = nullptr);
 		// Role filter for the next search. Current speed comes from the baked start/end speeds of
 		// the current clip; desired speed comes from the query features. Auto/Crouch (or a missing
 		// current clip) returns all roles so legacy recipes keep the flat search.

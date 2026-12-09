@@ -1223,6 +1223,27 @@ namespace PigeonEngine
 		TArray<Vector3> FootVelocities;
 		FootPositions.SetNum(2);
 		FootVelocities.SetNum(2);
+		// The baked foot features are expressed in the frame's facing space. Rotate the current
+		// root-relative feet by the inverse pelvis/root heading so the query uses the same space.
+		Quaternion HeadingInverse = Quaternion::Identity();
+		const INT32 HeadingBoneIndex = ((PelvisBoneIndex >= 0) ? PelvisBoneIndex : RootBoneIndex);
+		if ((CurrentPose.bValid != FALSE) && (HeadingBoneIndex >= 0) && (Skeleton))
+		{
+			if ((BoneContainer) && (BoneContainer->IsValid()))
+			{
+				const INT32 CompactHeading = ResolveCompactBoneIndex(HeadingBoneIndex);
+				if ((CompactHeading >= 0) && (CompactHeading < CurrentPose.LocalTransforms.Num()))
+				{
+					HeadingInverse = Quaternion::Inverse(EAnimPoseMath::GetBoneComponentRotation(
+						*BoneContainer, CurrentPose.LocalTransforms, CompactHeading));
+				}
+			}
+			else if (HeadingBoneIndex < CurrentPose.LocalTransforms.Num())
+			{
+				HeadingInverse = Quaternion::Inverse(EAnimPoseMath::GetBoneComponentRotation(
+					*Skeleton, CurrentPose.LocalTransforms, HeadingBoneIndex));
+			}
+		}
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
 			FootPositions[FootIndex] = Vector3::Zero();
@@ -1234,16 +1255,36 @@ namespace PigeonEngine
 				// at the current playhead lives in PreviousRootTransform.
 				const Vector3 Root = PreviousRootTransform.Position;
 				const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-				FootPositions[FootIndex] = Vector3(Foot.x - Root.x, Foot.y - Root.y, Foot.z - Root.z);
+				FootPositions[FootIndex] = QuaternionTransformVector(HeadingInverse
+					, Vector3(Foot.x - Root.x, Foot.y - Root.y, Foot.z - Root.z));
 			}
 			if ((bHasLastFootPositions != FALSE) && (FootIndex < LastFootVelocities.Num()))
 			{
-				FootVelocities[FootIndex] = LastFootVelocities[FootIndex];
+				FootVelocities[FootIndex] = QuaternionTransformVector(HeadingInverse
+					, LastFootVelocities[FootIndex]);
 			}
 		}
+		// Rebuild the trajectory with the database's authored offsets and an arc that matches
+		// the requested yaw rate. The instance-level trajectory only carries the desired
+		// velocity/yaw and default offsets because it has no database.
+		Vector3 TrajectoryUpAxis = Database->TurnUpAxis;
+		if (TrajectoryUpAxis.Length() <= 1.0e-4f)
+		{
+			TrajectoryUpAxis = Database->FootContactUpAxis;
+		}
+		if (TrajectoryUpAxis.Length() <= 1.0e-4f)
+		{
+			TrajectoryUpAxis = Vector3::YVector();
+		}
+		const FAnimTrajectory& InputTrajectory = *ExternalContext->MotionMatchingTrajectory;
+		FAnimTrajectory SearchTrajectory;
+		BuildDesiredTrajectory(InputTrajectory.DesiredVelocity, SearchTrajectory
+			, InputTrajectory.DesiredYawRate, &Database->TrajectoryOffsets
+			, Database->GroundAxisX, Database->GroundAxisY, TrajectoryUpAxis);
 		FMotionSearchQuery Query;
-		FAnimMotionDatabaseSearch::BuildQuery(*ExternalContext->MotionMatchingTrajectory
-			, FootPositions, FootVelocities, Query, Database->GroundAxisX, Database->GroundAxisY);
+		FAnimMotionDatabaseSearch::BuildQuery(SearchTrajectory
+			, FootPositions, FootVelocities, Query, Database->GroundAxisX, Database->GroundAxisY
+			, BakedData.get());
 		const FMotionMatchingIntent* Intent = ((ExternalContext->bMotionMatchingIntentValid != FALSE)
 			? &ExternalContext->MotionMatchingIntent : nullptr);
 		if (Intent)
@@ -1256,20 +1297,13 @@ namespace PigeonEngine
 		Query.CurrentClipIndex = CurrentBindingIndex;
 		Query.CurrentTime = ((CurrentBindingIndex >= 0) ? CurrentPlayer.GetPositionSeconds() : 0.0f);
 		Query.FootContactMask = LastFootContactMask;
-		Query.DesiredSpeed = EMath::Sqrt(Query.Features[0] * Query.Features[0]
-			+ Query.Features[1] * Query.Features[1]);
+		// BuildQuery already filled the raw desired speed; Features[0/1] are normalized.
 		if ((CurrentBindingIndex >= 0) && (CurrentBindingIndex < BakedData->ClipStartSpeeds.Num())
 			&& (CurrentBindingIndex < BakedData->ClipEndSpeeds.Num())
 			&& (CurrentBindingIndex < Database->Clips.Num()))
 		{
 			const EMotionDatabaseClipRole CurrentRole = Database->Clips[CurrentBindingIndex].Role;
-			const BOOL32 bOneShotRole = ((CurrentRole == EMotionDatabaseClipRole::Start)
-				|| (CurrentRole == EMotionDatabaseClipRole::Stop)
-				|| (CurrentRole == EMotionDatabaseClipRole::Transition)
-				|| (CurrentRole == EMotionDatabaseClipRole::Jump)
-				|| (CurrentRole == EMotionDatabaseClipRole::Land)
-				|| (CurrentRole == EMotionDatabaseClipRole::CrouchEnter)
-				|| (CurrentRole == EMotionDatabaseClipRole::CrouchExit)) ? TRUE : FALSE;
+			const BOOL32 bOneShotRole = IsMotionDatabaseOneShotRole(CurrentRole);
 			Query.CurrentClipSpeed = ((bOneShotRole != FALSE)
 				? BakedData->ClipEndSpeeds[CurrentBindingIndex]
 				: ((BakedData->ClipStartSpeeds[CurrentBindingIndex]
@@ -1527,13 +1561,7 @@ namespace PigeonEngine
 		{
 			bPendingLandHandoff = FALSE;
 		}
-		bCommittedOneShot = ((SelectedRole == EMotionDatabaseClipRole::Start)
-			|| (SelectedRole == EMotionDatabaseClipRole::Stop)
-			|| (SelectedRole == EMotionDatabaseClipRole::Transition)
-			|| (SelectedRole == EMotionDatabaseClipRole::Jump)
-			|| (SelectedRole == EMotionDatabaseClipRole::Land)
-			|| (SelectedRole == EMotionDatabaseClipRole::CrouchEnter)
-			|| (SelectedRole == EMotionDatabaseClipRole::CrouchExit)) ? TRUE : FALSE;
+		bCommittedOneShot = IsMotionDatabaseOneShotRole(SelectedRole);
 		CommittedClipIndex = (bCommittedOneShot != FALSE) ? Frame.ClipIndex : -1;
 		CommittedRole = (bCommittedOneShot != FALSE) ? SelectedRole : EMotionDatabaseClipRole::Auto;
 		bForceSwitchAfterOneShot = FALSE;
@@ -1914,10 +1942,27 @@ namespace PigeonEngine
 					}
 				}
 			}
-			else if ((bContact != FALSE) && (Lock.bActive != FALSE))
-			{
-				AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
-				Lock.bGroundValid = FALSE;
+				else if ((bContact == FALSE) && (Lock.bActive != FALSE))
+				{
+					// The authored foot is lifting, but the lock target must keep following root
+					// motion while its weight fades; freezing it in component space would drag
+					// the foot backward through the world during the blend-out.
+					AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
+					if (FootBoneIndices[FootIndex] >= 0)
+					{
+						const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
+						const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
+						Lock.TargetEnd = Lock.TargetBall - (Ball - Foot);
+					}
+					else
+					{
+						Lock.TargetEnd = Lock.TargetBall;
+					}
+				}
+				else if ((bContact != FALSE) && (Lock.bActive != FALSE))
+				{
+					AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
+					Lock.bGroundValid = FALSE;
 				if ((ExternalContext != nullptr) && (ExternalContext->FootGround[FootIndex].bValid != FALSE))
 				{
 					const Vector3 UpAxis = Database->FootContactUpAxis;
@@ -2036,7 +2081,14 @@ namespace PigeonEngine
 							, CurrentPose.LocalTransforms, static_cast<INT32>(Parent));
 					}
 				}
-				const Vector4 LocalDelta = Matrix4x4TransformVector(ParentMatrix.Inverse()
+				// A zero-scale or otherwise singular parent would make XMMatrixInverse produce
+				// NaN and poison the whole pose; fall back to an identity mapping.
+				Vector4 Determinant = Vector4::Zero();
+				const Matrix4x4 ParentInverse = InverseMatrix4x4(ParentMatrix, &Determinant);
+				const BOOL32 bParentInvertible = ((EMath::IsFinite(Determinant.x))
+					&& (EMath::Abs(Determinant.x) > 1.0e-8f)) ? TRUE : FALSE;
+				const Vector4 LocalDelta = Matrix4x4TransformVector(
+					(bParentInvertible != FALSE) ? ParentInverse : Matrix4x4::Identity()
 					, Vector4(ComponentDelta.x, ComponentDelta.y, ComponentDelta.z, 0.0f));
 				CurrentPose.LocalTransforms[PelvisLocal].Position += Vector3(LocalDelta.x
 					, LocalDelta.y, LocalDelta.z);

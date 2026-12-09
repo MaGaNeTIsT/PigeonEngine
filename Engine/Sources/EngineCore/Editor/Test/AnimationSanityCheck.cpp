@@ -4577,7 +4577,8 @@ namespace PigeonEngine
 			const EString Json(PE_TEXT(
 				"{\"Name\":\"SanityMMDB\",\"Skeleton\":\"SanityMMSkeleton\",\"SampleRate\":10.0,"
 				"\"RootBone\":\"root\",\"FootBones\":[\"foot_l\",\"foot_r\"],"
-				"\"FootContactUpAxis\":[0.0,0.0,1.0],\"PelvisBone\":\"pelvis\",\"TurnBone\":\"root\","
+				"\"FootContactUpAxis\":[0.0,0.0,1.0],\"GroundAxisX\":[1.0,0.0,0.0],"
+				"\"GroundAxisY\":[0.0,1.0,0.0],\"PelvisBone\":\"pelvis\",\"TurnBone\":\"root\","
 				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
 				"\"Weights\":{\"RootVelocity\":1.0,\"Trajectory\":1.0,\"FootPosition\":0.0,"
 				"\"FootVelocity\":0.0,\"TurnRate\":0.5,\"OneShotEntry\":10.0,\"Continuity\":0.0},"
@@ -4602,14 +4603,24 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			const FLOAT ExpectedTimes[3] = { 0.2f, 0.4f, 0.6f };
+			const FLOAT YawRate = 1.25f;
 			for (INT32 SampleIndex = 0; SampleIndex < Trajectory.Samples.Num(); SampleIndex++)
 			{
 				const FAnimTrajectorySample& Sample = Trajectory.Samples[SampleIndex];
+				const FLOAT Angle = YawRate * ExpectedTimes[SampleIndex];
+				const FLOAT SinAngle = EMath::Sin(Angle);
+				const FLOAT CosAngle = EMath::Cos(Angle);
+				const Vector3 ExpectedPosition(
+					((100.0f * SinAngle) + (20.0f * (CosAngle - 1.0f))) / YawRate,
+					((100.0f * (1.0f - CosAngle)) + (20.0f * SinAngle)) / YawRate,
+					0.0f);
+				const Vector3 ExpectedVelocity(
+					(100.0f * CosAngle) - (20.0f * SinAngle),
+					(100.0f * SinAngle) + (20.0f * CosAngle),
+					0.0f);
 				if ((EMath::Abs(Sample.Time - ExpectedTimes[SampleIndex]) > 1.0e-4f)
-					|| (!IsVectorNearlyEqual(Sample.Position
-						, Vector3(100.0f * ExpectedTimes[SampleIndex], 20.0f * ExpectedTimes[SampleIndex], 0.0f)
-						, 1.0e-3f))
-					|| (!IsVectorNearlyEqual(Sample.Velocity, Vector3(100.0f, 20.0f, 0.0f), 1.0e-4f)))
+					|| (!IsVectorNearlyEqual(Sample.Position, ExpectedPosition, 1.0e-3f))
+					|| (!IsVectorNearlyEqual(Sample.Velocity, ExpectedVelocity, 1.0e-3f)))
 				{
 					return FALSE;
 				}
@@ -6065,10 +6076,12 @@ namespace PigeonEngine
 				delete Database;
 				return FALSE;
 			}
-			auto SearchName = [&Database, &BakedData](FLOAT InVelocityX, FLOAT InYawRate) -> EString
-			{
-				FAnimTrajectory Trajectory;
-				BuildDesiredTrajectory(Vector3(InVelocityX, 0.0f, 0.0f), Trajectory, InYawRate);
+				auto SearchName = [&Database, &BakedData](FLOAT InVelocityX, FLOAT InYawRate) -> EString
+				{
+					FAnimTrajectory Trajectory;
+					BuildDesiredTrajectory(Vector3(InVelocityX, 0.0f, 0.0f), Trajectory, InYawRate
+						, &Database->TrajectoryOffsets, Database->GroundAxisX, Database->GroundAxisY
+						, Database->FootContactUpAxis);
 				TArray<Vector3> FootPositions;
 				TArray<Vector3> FootVelocities;
 				FootPositions.SetNum(2);
@@ -6079,7 +6092,8 @@ namespace PigeonEngine
 					FootVelocities[FootIndex] = Vector3::Zero();
 				}
 				FMotionSearchQuery Query;
-				FAnimMotionDatabaseSearch::BuildQuery(Trajectory, FootPositions, FootVelocities, Query);
+				FAnimMotionDatabaseSearch::BuildQuery(Trajectory, FootPositions, FootVelocities, Query
+					, Vector3::XVector(), Vector3::YVector(), &BakedData);
 				FMotionSearchResult Result = FAnimMotionDatabaseSearch::FindBest(BakedData, *Database, Query);
 				if ((!Result.bFound) || (Result.FrameIndex < 0) || (Result.FrameIndex >= BakedData.Frames.Num()))
 				{
@@ -6104,49 +6118,86 @@ namespace PigeonEngine
 				delete Database;
 				return FALSE;
 			}
-			// Feet are rigid children of the moving root in this rig, so their root-relative
-			// velocity is zero. A bake that differentiates absolute component positions would
-			// report the root velocity here and bias every foot-velocity query.
+			// Features are normalized z-scores, so compare clips/frames rather than raw units.
+			// A constant-velocity clip has a constant normalized root channel, and a foot that
+			// is rigidly parented to the root must produce the same normalized foot velocity in
+			// WalkF and WalkB; differentiating absolute positions would flip its sign.
+			struct FFeatureRange
+			{
+				FLOAT Min[4] = { FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX };
+				FLOAT Max[4] = { -FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX };
+				INT32 Count = 0;
+			};
+			TMap<EString, FFeatureRange> Ranges;
 			for (INT32 FrameIndex = 0; FrameIndex < BakedData.Frames.Num(); FrameIndex++)
 			{
 				const FMotionDatabaseFrame& Frame = BakedData.Frames[FrameIndex];
 				const FLOAT* Feature = BakedData.Features.GetData() + Frame.FeatureOffset;
-				const BOOL32 bRotatingClip = ((Frame.ClipName == EString(PE_TEXT("TurnL")))
-					|| (Frame.ClipName == EString(PE_TEXT("TurnR")))) ? TRUE : FALSE;
-				for (INT32 FeatureIndex = 14; (bRotatingClip == FALSE) && (FeatureIndex < 20); FeatureIndex++)
+				FFeatureRange* Range = Ranges.FindValueAsPtr(Frame.ClipName);
+				if (!Range)
 				{
-					if (EMath::Abs(Feature[FeatureIndex]) > 1.0e-2f)
-					{
-						PE_LOG_ERROR(EString(PE_TEXT("MM foot velocity leaked root motion at frame "))
-							+ EString::FromInt(FrameIndex) + EString(PE_TEXT(": "))
-							+ EString::FromFloat(Feature[FeatureIndex]));
-						delete Database;
-						return FALSE;
-					}
+					Ranges.Add(Frame.ClipName, FFeatureRange());
+					Range = Ranges.FindValueAsPtr(Frame.ClipName);
 				}
-				const BOOL32 bTurnFeatureInvalid = ((Frame.ClipName == EString(PE_TEXT("TurnL")))
-					&& (Feature[20] < 0.5f))
-					|| ((Frame.ClipName == EString(PE_TEXT("TurnR"))) && (Feature[20] > -0.5f))
-					|| ((Frame.ClipName == EString(PE_TEXT("WalkF"))) && (EMath::Abs(Feature[20]) > 1.0e-2f));
-				if (bTurnFeatureInvalid != FALSE)
+				if (!Range)
 				{
-					PE_LOG_ERROR(EString(PE_TEXT("MM turn-rate feature at frame "))
-						+ EString::FromInt(FrameIndex) + EString(PE_TEXT(" clip ")) + Frame.ClipName
-						+ EString(PE_TEXT(": ")) + EString::FromFloat(Feature[20]));
 					delete Database;
 					return FALSE;
 				}
-				if (FrameIndex == (BakedData.Frames.Num() - 1))
+				const FLOAT Values[4] = { Feature[0], Feature[14], Feature[20], Feature[8] };
+				for (INT32 ValueIndex = 0; ValueIndex < 4; ValueIndex++)
 				{
-					if ((Feature[0] < -1.0e-2f) || (Feature[0] > 100.0f))
-					{
-						PE_LOG_ERROR(EString(PE_TEXT("MM loop seam root velocity: "))
-							+ EString::FromFloat(Feature[0]) + EString(PE_TEXT(", "))
-							+ EString::FromFloat(Feature[1]));
-						delete Database;
-						return FALSE;
-					}
+					Range->Min[ValueIndex] = EMath::Min(Range->Min[ValueIndex], Values[ValueIndex]);
+					Range->Max[ValueIndex] = EMath::Max(Range->Max[ValueIndex], Values[ValueIndex]);
 				}
+				Range->Count += 1;
+			}
+			auto RangeSpan = [&Ranges](const EString& InClip, INT32 InIndex) -> FLOAT
+			{
+				const FFeatureRange* Range = Ranges.FindValueAsPtr(InClip);
+				return (Range ? (Range->Max[InIndex] - Range->Min[InIndex]) : FLT_MAX);
+			};
+			auto RangeMid = [&Ranges](const EString& InClip, INT32 InIndex) -> FLOAT
+			{
+				const FFeatureRange* Range = Ranges.FindValueAsPtr(InClip);
+				return (Range ? ((Range->Max[InIndex] + Range->Min[InIndex]) * 0.5f) : 0.0f);
+			};
+			const EString WalkFName(PE_TEXT("WalkF"));
+			const EString WalkBName(PE_TEXT("WalkB"));
+			const EString TurnLName(PE_TEXT("TurnL"));
+			const EString TurnRName(PE_TEXT("TurnR"));
+			// Root velocity and foot features stay constant inside each clip.
+			if ((RangeSpan(WalkFName, 0) > 1.0e-3f) || (RangeSpan(WalkBName, 0) > 1.0e-3f)
+				|| (RangeSpan(TurnLName, 0) > 1.0e-3f) || (RangeSpan(TurnRName, 0) > 1.0e-3f)
+				|| (RangeSpan(WalkFName, 1) > 1.0e-3f) || (RangeSpan(WalkBName, 1) > 1.0e-3f))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("MM feature range: WalkF root/foot span="))
+					+ EString::FromFloat(RangeSpan(WalkFName, 0)) + EString(PE_TEXT("/"))
+					+ EString::FromFloat(RangeSpan(WalkFName, 1)));
+				delete Database;
+				return FALSE;
+			}
+			// A rigidly parented foot has raw zero velocity in both directions; normalized values
+			// must match, while a leaked root velocity would have opposite signs.
+			if (EMath::Abs(RangeMid(WalkFName, 1) - RangeMid(WalkBName, 1)) > 1.0e-3f)
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("MM foot velocity leaked root motion: "))
+					+ EString::FromFloat(RangeMid(WalkFName, 1)) + EString(PE_TEXT("/"))
+					+ EString::FromFloat(RangeMid(WalkBName, 1)));
+				delete Database;
+				return FALSE;
+			}
+			// Turn clips keep the sign of their average yaw rate relative to the walk clips.
+			if ((RangeMid(TurnLName, 2) <= RangeMid(WalkFName, 2))
+				|| (RangeMid(TurnRName, 2) >= RangeMid(WalkFName, 2))
+				|| (EMath::Abs(RangeMid(WalkFName, 2) - RangeMid(WalkBName, 2)) > 1.0e-3f))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("MM turn-rate sign: "))
+					+ EString::FromFloat(RangeMid(TurnLName, 2)) + EString(PE_TEXT("/"))
+					+ EString::FromFloat(RangeMid(WalkFName, 2)) + EString(PE_TEXT("/"))
+					+ EString::FromFloat(RangeMid(TurnRName, 2)));
+				delete Database;
+				return FALSE;
 			}
 
 			FAnimGraphExternalContext Context;
@@ -6358,6 +6409,447 @@ namespace PigeonEngine
 				&& (bSelected != FALSE)) ? TRUE : FALSE;
 		}
 
+		BOOL32 AddTurnClip(ESkeletonAnimation& InOutAnimation, const CHAR* InName
+			, FLOAT InYawDegrees, BOOL32 bInStepped)
+		{
+			ESkeletonAnimationClip Clip = ESkeletonAnimationClip(EString(InName));
+			Clip.Duration = 30.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve RootCurve(EString(PE_TEXT("root")));
+			if (bInStepped != FALSE)
+			{
+				for (INT32 KeyIndex = 0; KeyIndex <= 4; KeyIndex++)
+				{
+					const FLOAT Time = static_cast<FLOAT>(KeyIndex) * 7.5f;
+					const FLOAT Yaw = EMath::DegreesToRadians(InYawDegrees * static_cast<FLOAT>(KeyIndex) * 0.25f);
+					RootCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(Time
+						, MakeQuaternion(Vector3::ZVector(), Yaw)));
+				}
+			}
+			else
+			{
+				RootCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(0.0f, Quaternion::Identity()));
+				RootCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(30.0f
+					, MakeQuaternion(Vector3::ZVector(), EMath::DegreesToRadians(InYawDegrees))));
+			}
+			Clip.AnimationCurves.Add(RootCurve);
+			return InOutAnimation.AddAnimationClip(Clip);
+		}
+
+		BOOL32 CheckMotionMatchingYawRate()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMMYawSkeleton")));
+			if (!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, TArray<SHORT>()))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMMYawAnim")));
+			ESkeletonAnimationClip Idle = ESkeletonAnimationClip(EString(PE_TEXT("Idle")));
+			Idle.Duration = 30.0f;
+			Idle.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve IdleRootCurve(EString(PE_TEXT("root")));
+			IdleRootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			Idle.AnimationCurves.Add(IdleRootCurve);
+			if ((!Animation.AddAnimationClip(Idle))
+				|| (!AddTurnClip(Animation, "Turn90", 90.0f, FALSE))
+				|| (!AddTurnClip(Animation, "TurnNeg90", -90.0f, FALSE))
+				|| (!AddTurnClip(Animation, "Turn360", 360.0f, TRUE)))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMMYawDB\",\"Skeleton\":\"SanityMMYawSkeleton\",\"SampleRate\":30.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[],\"FootContactUpAxis\":[0.0,0.0,1.0],"
+				"\"GroundAxisX\":[1.0,0.0,0.0],\"GroundAxisY\":[0.0,1.0,0.0],"
+				"\"TurnUpAxis\":[0.0,0.0,1.0],\"TurnBone\":\"root\","
+				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"Weights\":{\"TurnRate\":1.0},"
+				"\"Clips\":["
+				"{\"Animation\":\"SanityMMYawAnim\",\"Clip\":\"Idle\"},"
+				"{\"Animation\":\"SanityMMYawAnim\",\"Clip\":\"Turn90\"},"
+				"{\"Animation\":\"SanityMMYawAnim\",\"Clip\":\"TurnNeg90\"},"
+				"{\"Animation\":\"SanityMMYawAnim\",\"Clip\":\"Turn360\"}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if (!Database)
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(Database->Clips.Num());
+			for (INT32 ClipIndex = 0; ClipIndex < Animations.Num(); ClipIndex++)
+			{
+				Animations[ClipIndex] = &Animation;
+			}
+			FMotionDatabaseBakedData BakedData;
+			if (!FAnimMotionDatabaseBaker::Bake(*Database, Skeleton, Animations, BakedData, Error))
+			{
+				delete Database;
+				return FALSE;
+			}
+			TMap<EString, FLOAT> TurnByClip;
+			for (INT32 FrameIndex = 0; FrameIndex < BakedData.Frames.Num(); FrameIndex++)
+			{
+				const FMotionDatabaseFrame& Frame = BakedData.Frames[FrameIndex];
+				const FLOAT Value = BakedData.Features[static_cast<INT32>(Frame.FeatureOffset) + 20];
+				FLOAT* Existing = TurnByClip.FindValueAsPtr(Frame.ClipName);
+				if (Existing)
+				{
+					*Existing += Value;
+				}
+				else
+				{
+					TurnByClip.Add(Frame.ClipName, Value);
+				}
+			}
+			const FLOAT IdleTurn = ((TurnByClip.FindValueAsPtr(EString(PE_TEXT("Idle"))) != nullptr) ? *TurnByClip.FindValueAsPtr(EString(PE_TEXT("Idle"))) : 0.0f);
+			const FLOAT Turn90 = ((TurnByClip.FindValueAsPtr(EString(PE_TEXT("Turn90"))) != nullptr) ? *TurnByClip.FindValueAsPtr(EString(PE_TEXT("Turn90"))) : 0.0f);
+			const FLOAT TurnNeg90 = ((TurnByClip.FindValueAsPtr(EString(PE_TEXT("TurnNeg90"))) != nullptr) ? *TurnByClip.FindValueAsPtr(EString(PE_TEXT("TurnNeg90"))) : 0.0f);
+			const FLOAT Turn360 = ((TurnByClip.FindValueAsPtr(EString(PE_TEXT("Turn360"))) != nullptr) ? *TurnByClip.FindValueAsPtr(EString(PE_TEXT("Turn360"))) : 0.0f);
+			delete Database;
+			// A full 360-degree turn must not wrap to zero, and the sign of a negative turn
+			// must survive per-frame integration and normalization.
+			return ((Turn360 > Turn90) && (Turn90 > IdleTurn) && (IdleTurn > TurnNeg90)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMotionMatchingLoopTrajectory()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMMLoopSkeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			RootChildren.Add(2);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("foot_l")), Vector3(10.0f, 10.0f, 0.0f), 0, TArray<SHORT>()))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("foot_r")), Vector3(-10.0f, 10.0f, 0.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMMLoopAnim")));
+			ESkeletonAnimationClip Walk = ESkeletonAnimationClip(EString(PE_TEXT("WalkF")));
+			Walk.Duration = 30.0f;
+			Walk.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve RootCurve(EString(PE_TEXT("root")));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(100.0f, 0.0f, 0.0f)));
+			Walk.AnimationCurves.Add(RootCurve);
+			ESkeletonAnimationClip Idle = ESkeletonAnimationClip(EString(PE_TEXT("Idle")));
+			Idle.Duration = 30.0f;
+			Idle.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve IdleRootCurve(EString(PE_TEXT("root")));
+			IdleRootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			Idle.AnimationCurves.Add(IdleRootCurve);
+			if ((!Animation.AddAnimationClip(Walk)) || (!Animation.AddAnimationClip(Idle)))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMMLoopDB\",\"Skeleton\":\"SanityMMLoopSkeleton\",\"SampleRate\":10.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[\"foot_l\",\"foot_r\"],"
+				"\"FootContactUpAxis\":[0.0,0.0,1.0],\"GroundAxisX\":[1.0,0.0,0.0],"
+				"\"GroundAxisY\":[0.0,1.0,0.0],\"TurnBone\":\"root\","
+				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"Clips\":[{\"Animation\":\"SanityMMLoopAnim\",\"Clip\":\"WalkF\"},"
+				"{\"Animation\":\"SanityMMLoopAnim\",\"Clip\":\"Idle\"}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if (!Database)
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(Database->Clips.Num());
+			for (INT32 ClipIndex = 0; ClipIndex < Animations.Num(); ClipIndex++)
+			{
+				Animations[ClipIndex] = &Animation;
+			}
+			FMotionDatabaseBakedData BakedData;
+			if (!FAnimMotionDatabaseBaker::Bake(*Database, Skeleton, Animations, BakedData, Error))
+			{
+				delete Database;
+				return FALSE;
+			}
+			FLOAT MinFuture = FLT_MAX;
+			FLOAT MaxFuture = -FLT_MAX;
+			for (INT32 FrameIndex = 0; FrameIndex < BakedData.Frames.Num(); FrameIndex++)
+			{
+				const FMotionDatabaseFrame& Frame = BakedData.Frames[FrameIndex];
+				if (Frame.ClipName != EString(PE_TEXT("WalkF")))
+				{
+					continue;
+				}
+				const FLOAT Value = BakedData.Features[static_cast<INT32>(Frame.FeatureOffset) + 2];
+				MinFuture = EMath::Min(MinFuture, Value);
+				MaxFuture = EMath::Max(MaxFuture, Value);
+			}
+			delete Database;
+			// Extrapolating past the tail keeps the 0.2s future displacement constant; the old
+			// clamp made the last frames look like the character was stopping.
+			return ((MaxFuture - MinFuture) < 1.0e-3f) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMotionMatchingFeatureNormalization()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMMNormSkeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("foot_l")), Vector3(10.0f, 10.0f, 0.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMMNormAnim")));
+			ESkeletonAnimationClip Walk = ESkeletonAnimationClip(EString(PE_TEXT("WalkF")));
+			Walk.Duration = 30.0f;
+			Walk.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve RootCurve(EString(PE_TEXT("root")));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(100.0f, 0.0f, 0.0f)));
+			Walk.AnimationCurves.Add(RootCurve);
+			if (!Animation.AddAnimationClip(Walk))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMMNormDB\",\"Skeleton\":\"SanityMMNormSkeleton\",\"SampleRate\":10.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[\"foot_l\"],\"FootContactUpAxis\":[0.0,0.0,1.0],"
+				"\"GroundAxisX\":[1.0,0.0,0.0],\"GroundAxisY\":[0.0,1.0,0.0],\"TurnBone\":\"root\","
+				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"Clips\":[{\"Animation\":\"SanityMMNormAnim\",\"Clip\":\"WalkF\"}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if (!Database)
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(Database->Clips.Num());
+			for (INT32 ClipIndex = 0; ClipIndex < Animations.Num(); ClipIndex++)
+			{
+				Animations[ClipIndex] = &Animation;
+			}
+			FMotionDatabaseBakedData BakedData;
+			if ((!FAnimMotionDatabaseBaker::Bake(*Database, Skeleton, Animations, BakedData, Error))
+				|| (BakedData.bFeaturesNormalized == FALSE)
+				|| (BakedData.FeatureMean.Num() != MotionDatabaseFeatureNum)
+				|| (BakedData.FeatureInvStdDev.Num() != MotionDatabaseFeatureNum)
+				|| (BakedData.ClipStartSpeeds.Num() != 1))
+			{
+				delete Database;
+				return FALSE;
+			}
+			const FLOAT RawStartSpeed = BakedData.ClipStartSpeeds[0];
+			for (INT32 FeatureIndex = 0; FeatureIndex < MotionDatabaseFeatureNum; FeatureIndex++)
+			{
+				FLOAT Mean = 0.0f;
+				for (INT32 FrameIndex = 0; FrameIndex < BakedData.Frames.Num(); FrameIndex++)
+				{
+					Mean += BakedData.Features[static_cast<INT32>(BakedData.Frames[FrameIndex].FeatureOffset)
+						+ FeatureIndex];
+				}
+				Mean /= static_cast<FLOAT>(BakedData.Frames.Num());
+				if (EMath::Abs(Mean) > 1.0e-2f)
+				{
+					delete Database;
+					return FALSE;
+				}
+			}
+			delete Database;
+			// Clip speeds stay in physical cm/s; only Features[] are normalized.
+			return (EMath::Abs(RawStartSpeed - 100.0f) < 1.0f) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMotionMatchingContactAndContinuity()
+		{
+			EAnimMotionDatabase Database;
+			FMotionDatabaseClip Clip;
+			Clip.AnimationAssetName = EString(PE_TEXT("A"));
+			Clip.ClipName = EString(PE_TEXT("C"));
+			Database.Clips.Add(Clip);
+			Database.Clips.Add(Clip);
+			Database.Weights = FMotionDatabaseFeatureWeights();
+			Database.Weights.RootVelocity = 0.0f;
+			Database.Weights.Trajectory = 0.0f;
+			Database.Weights.TurnRate = 0.0f;
+			Database.Weights.OneShotEntry = 0.0f;
+			Database.Weights.Contact = 1.0f;
+			Database.Weights.Continuity = 1.0f;
+
+			FMotionDatabaseBakedData BakedData;
+			BakedData.FeatureNum = MotionDatabaseFeatureNum;
+			BakedData.Features.SetNum(3 * MotionDatabaseFeatureNum);
+			for (INT32 FeatureIndex = 0; FeatureIndex < BakedData.Features.Num(); FeatureIndex++)
+			{
+				BakedData.Features[FeatureIndex] = 0.0f;
+			}
+			auto AddFrame = [&BakedData](INT32 InClip, FLOAT InTime, UINT8 InMask) -> void
+			{
+				FMotionDatabaseFrame Frame;
+				Frame.ClipIndex = InClip;
+				Frame.Time = InTime;
+				Frame.FeatureOffset = static_cast<UINT32>(BakedData.Frames.Num() * MotionDatabaseFeatureNum);
+				Frame.Contact.Mask = InMask;
+				BakedData.Frames.Add(Frame);
+			};
+			AddFrame(0, 0.0f, 3u);
+			AddFrame(0, 0.2f, 3u);
+			AddFrame(1, 0.0f, 0u);
+
+			FMotionSearchQuery Query;
+			Query.Features.SetNum(MotionDatabaseFeatureNum);
+			for (INT32 FeatureIndex = 0; FeatureIndex < Query.Features.Num(); FeatureIndex++)
+			{
+				Query.Features[FeatureIndex] = 0.0f;
+			}
+			Query.CurrentClipIndex = 0;
+			Query.CurrentTime = 0.0f;
+			Query.FootContactMask = 3u;
+			FMotionSearchResult Result = FAnimMotionDatabaseSearch::FindBest(BakedData, Database, Query);
+			if (!Result.bFound)
+			{
+				return FALSE;
+			}
+			FLOAT SwitchContinuity = -1.0f;
+			FLOAT SwitchContact = -1.0f;
+			FLOAT StayContinuity = -1.0f;
+			for (INT32 CandidateIndex = 0; CandidateIndex < Result.CandidateNum; CandidateIndex++)
+			{
+				const FMotionSearchCandidate& Candidate = Result.Candidates[CandidateIndex];
+				if (Candidate.FrameIndex == 2)
+				{
+					SwitchContinuity = Candidate.ContinuityCost;
+					SwitchContact = Candidate.ContactCost;
+				}
+				else if (Candidate.FrameIndex == 1)
+				{
+					StayContinuity = Candidate.ContinuityCost;
+				}
+			}
+			// Two missing contacts cost 2 * weight; switching clips pays 0.25 * weight, which
+			// is now more expensive than a small time step within the current clip.
+			return ((SwitchContact == 2.0f) && (SwitchContinuity == 0.25f)
+				&& (StayContinuity >= 0.0f) && (SwitchContinuity > StayContinuity)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMotionMatchingMissingFootBones()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMMFootSkeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("foot_l")), Vector3(10.0f, 10.0f, 0.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMMFootAnim")));
+			ESkeletonAnimationClip Idle = ESkeletonAnimationClip(EString(PE_TEXT("Idle")));
+			Idle.Duration = 30.0f;
+			Idle.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve IdleRootCurve(EString(PE_TEXT("root")));
+			IdleRootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			Idle.AnimationCurves.Add(IdleRootCurve);
+			if (!Animation.AddAnimationClip(Idle))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMMFootDB\",\"Skeleton\":\"SanityMMFootSkeleton\",\"SampleRate\":10.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[\"foot_l\",\"missing_foot\"],"
+				"\"FootContactUpAxis\":[0.0,0.0,1.0],\"GroundAxisX\":[1.0,0.0,0.0],"
+				"\"GroundAxisY\":[0.0,1.0,0.0],\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"Clips\":[{\"Animation\":\"SanityMMFootAnim\",\"Clip\":\"Idle\"}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if (!Database)
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(1);
+			Animations[0] = &Animation;
+			FMotionDatabaseBakedData BakedData;
+			if (!FAnimMotionDatabaseBaker::Bake(*Database, Skeleton, Animations, BakedData, Error))
+			{
+				delete Database;
+				return FALSE;
+			}
+			BOOL32 bResult = TRUE;
+			for (INT32 FrameIndex = 0; FrameIndex < BakedData.Frames.Num(); FrameIndex++)
+			{
+				const FMotionDatabaseFrame& Frame = BakedData.Frames[FrameIndex];
+				if ((Frame.Contact.Mask & 2u) != 0u)
+				{
+					bResult = FALSE;
+					break;
+				}
+				const FLOAT* Feature = BakedData.Features.GetData() + Frame.FeatureOffset;
+				for (INT32 Index = 11; Index < 14; Index++)
+				{
+					if (EMath::Abs(Feature[Index]) > 1.0e-3f)
+					{
+						bResult = FALSE;
+						break;
+					}
+				}
+			}
+			delete Database;
+			return bResult;
+		}
+
+		BOOL32 CheckMotionDatabaseDefaultsAndFinite()
+		{
+			EAnimMotionDatabase Defaults;
+			if (!IsVectorNearlyEqual(Defaults.GroundAxisY, Vector3::ZVector(), 1.0e-4f))
+			{
+				return FALSE;
+			}
+			Defaults.SkeletonName = EString(PE_TEXT("S"));
+			Defaults.RootBone = EString(PE_TEXT("root"));
+			Defaults.FootBones.Empty();
+			Defaults.TrajectoryOffsets.Add(0.2f);
+			Defaults.TrajectoryOffsets.Add(0.4f);
+			Defaults.TrajectoryOffsets.Add(0.6f);
+			FMotionDatabaseClip Clip;
+			Clip.AnimationAssetName = EString(PE_TEXT("A"));
+			Clip.ClipName = EString(PE_TEXT("C"));
+			Defaults.Clips.Add(Clip);
+			if (Defaults.IsValid() == FALSE)
+			{
+				return FALSE;
+			}
+			Defaults.SampleRate = NAN;
+			if (Defaults.IsValid() != FALSE)
+			{
+				return FALSE;
+			}
+			Defaults.SampleRate = 30.0f;
+			Defaults.Weights.Contact = NAN;
+			if (Defaults.IsValid() != FALSE)
+			{
+				return FALSE;
+			}
+			Defaults.Weights.Contact = 0.0f;
+
+			EString Error;
+			const EString EmptyFeetJson(PE_TEXT(
+				"{\"Name\":\"SanityMMEmptyFeet\",\"Skeleton\":\"S\",\"RootBone\":\"root\","
+				"\"FootBones\":[],\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"Clips\":[{\"Animation\":\"A\",\"Clip\":\"C\"}]}"));
+			EAnimMotionDatabase* EmptyFeet = BuildTransientMotionDatabase(EmptyFeetJson, Error);
+			if ((!EmptyFeet) || (EmptyFeet->FootBones.Num() != 0))
+			{
+				delete EmptyFeet;
+				return FALSE;
+			}
+			delete EmptyFeet;
+			const EString EmptyOffsetsJson(PE_TEXT(
+				"{\"Name\":\"SanityMMEmptyOffsets\",\"Skeleton\":\"S\",\"RootBone\":\"root\","
+				"\"TrajectoryOffsets\":[],\"Clips\":[{\"Animation\":\"A\",\"Clip\":\"C\"}]}"));
+			EAnimMotionDatabase* EmptyOffsets = BuildTransientMotionDatabase(EmptyOffsetsJson, Error);
+			const BOOL32 bOffsetsRejected = ((EmptyOffsets == nullptr) ? TRUE : FALSE);
+			delete EmptyOffsets;
+			return bOffsetsRejected;
+		}
+
 		BOOL32 CheckMotionMatchingRoleSelection()
 		{
 			EAnimMotionDatabase Database;
@@ -6410,6 +6902,9 @@ namespace PigeonEngine
 			{
 				Query.Features[0] = DesiredSpeed;
 				Query.Features[20] = YawRate;
+				// Role thresholds read the raw policy inputs; Features[] are normalized scores.
+				Query.DesiredSpeed = DesiredSpeed;
+				Query.DesiredYawRateDegrees = YawRate;
 				const UINT32 Mask = FAnimMotionDatabaseSearch::ResolveRoleMask(BakedData, Database, Query
 					, CurrentClip);
 				return (Mask == ExpectedMask) ? TRUE : FALSE;
@@ -6534,6 +7029,7 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			Query.Features[0] = 100.0f;
+			Query.DesiredSpeed = 100.0f;
 			return ((ExpectMask(1, CrouchIntent, CrouchMask) != FALSE) ? TRUE : FALSE);
 		}
 
@@ -6757,7 +7253,8 @@ namespace PigeonEngine
 			const EString Json(PE_TEXT(
 				"{\"Name\":\"SanityMMOneShotDB\",\"Skeleton\":\"SanityMMOneShotSkeleton\",\"SampleRate\":10.0,"
 				"\"RootBone\":\"root\",\"FootBones\":[\"foot_l\",\"foot_r\"],"
-				"\"FootContactUpAxis\":[0.0,0.0,1.0],\"TurnBone\":\"root\","
+				"\"FootContactUpAxis\":[0.0,0.0,1.0],\"GroundAxisX\":[1.0,0.0,0.0],"
+				"\"GroundAxisY\":[0.0,1.0,0.0],\"TurnBone\":\"root\","
 				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
 				"\"Weights\":{\"RootVelocity\":1.0,\"Trajectory\":1.0,\"FootPosition\":0.0,"
 				"\"FootVelocity\":0.0,\"TurnRate\":0.0,\"OneShotEntry\":0.0,\"Continuity\":0.0},"
@@ -11653,6 +12150,48 @@ namespace PigeonEngine
 		const BOOL32 bMotionDatabaseSearch = CheckMotionDatabaseBakeAndSearch();
 		ReportSanityResult(EString(PE_TEXT("animation motion database bake search")), bMotionDatabaseSearch);
 		if (!bMotionDatabaseSearch)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMotionYawRate = CheckMotionMatchingYawRate();
+		ReportSanityResult(EString(PE_TEXT("animation motion matching yaw rate")), bMotionYawRate);
+		if (!bMotionYawRate)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMotionLoopTrajectory = CheckMotionMatchingLoopTrajectory();
+		ReportSanityResult(EString(PE_TEXT("animation motion matching loop trajectory")), bMotionLoopTrajectory);
+		if (!bMotionLoopTrajectory)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMotionNormalization = CheckMotionMatchingFeatureNormalization();
+		ReportSanityResult(EString(PE_TEXT("animation motion matching feature normalization")), bMotionNormalization);
+		if (!bMotionNormalization)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMotionContactContinuity = CheckMotionMatchingContactAndContinuity();
+		ReportSanityResult(EString(PE_TEXT("animation motion matching contact and continuity")), bMotionContactContinuity);
+		if (!bMotionContactContinuity)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMotionMissingFeet = CheckMotionMatchingMissingFootBones();
+		ReportSanityResult(EString(PE_TEXT("animation motion matching missing foot bones")), bMotionMissingFeet);
+		if (!bMotionMissingFeet)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMotionDefaults = CheckMotionDatabaseDefaultsAndFinite();
+		ReportSanityResult(EString(PE_TEXT("animation motion database defaults and finite")), bMotionDefaults);
+		if (!bMotionDefaults)
 		{
 			InOutFailedCount += 1u;
 		}

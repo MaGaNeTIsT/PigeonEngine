@@ -40,8 +40,11 @@ namespace PigeonEngine
 		FLOAT ResolveYawRate(const Quaternion& InFrom, const Quaternion& InTo
 			, const Vector3& InUpAxis, FLOAT InSampleRate)
 		{
+			// Row-vector composition: the delta from InFrom to InTo is Inverse(From) * To.
+			// To * Inverse(From) is the column-vector order and flips the axis frame when the
+			// body carries pitch/roll.
 			Quaternion Delta = Quaternion::Normalize(
-				Quaternion::MultiplyQuaternion(InTo, Quaternion::Inverse(InFrom)));
+				Quaternion::MultiplyQuaternion(Quaternion::Inverse(InFrom), InTo));
 			// q and -q describe the same rotation; without a hemisphere guard atan2 sees the
 			// opposite signed short arc (a right turn can report as a large left turn).
 			if (Delta.w < 0.0f)
@@ -72,6 +75,14 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		// Callers may pass an unnormalized authored axis; height thresholds and the
+		// horizontal-projection below would silently scale with it.
+		if ((!EMath::IsFinite(InUpAxis.x)) || (!EMath::IsFinite(InUpAxis.y))
+			|| (!EMath::IsFinite(InUpAxis.z)) || (InUpAxis.Length() <= 1.0e-5f))
+		{
+			return;
+		}
+		const Vector3 UpAxis = Vector3::Normalize(InUpAxis);
 
 		const INT32 MinContactFrames = EMath::Max(2, static_cast<INT32>(0.05f * InSampleRate + 0.5f));
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
@@ -84,15 +95,27 @@ namespace PigeonEngine
 			FLOAT MinHeight = FLT_MAX;
 			for (INT32 FrameIndex = 0; FrameIndex < Positions.Num(); FrameIndex++)
 			{
-				MinHeight = EMath::Min(MinHeight, Vector3::Dot(Positions[FrameIndex], InUpAxis));
+				MinHeight = EMath::Min(MinHeight, Vector3::Dot(Positions[FrameIndex], UpAxis));
 			}
 			const FLOAT HeightLimit = MinHeight + EMath::Max(InHeightThreshold, 0.0f);
+			const UINT8 FootBit = static_cast<UINT8>((FootIndex == 0) ? 1u : 2u);
+			if (Positions.Num() == 1)
+			{
+				// A single-frame clip is a static pose; there is no speed signal, so the
+				// height test alone decides contact.
+				if (Vector3::Dot(Positions[0], UpAxis) <= HeightLimit)
+				{
+					OutContacts[0].Mask |= FootBit;
+					OutContacts[0].Phase[FootIndex] = 0.5f;
+				}
+				continue;
+			}
 			TArray<BOOL32> ContactCandidate;
 			ContactCandidate.SetNum(Positions.Num());
 			for (INT32 FrameIndex = 0; FrameIndex < Positions.Num(); FrameIndex++)
 			{
 				ContactCandidate[FrameIndex] = FALSE;
-				if (Vector3::Dot(Positions[FrameIndex], InUpAxis) > HeightLimit)
+				if (Vector3::Dot(Positions[FrameIndex], UpAxis) > HeightLimit)
 				{
 					continue;
 				}
@@ -108,7 +131,7 @@ namespace PigeonEngine
 				// signal. In-place clips move the foot backward under a fixed root and
 				// intentionally report no contact here.
 				Vector3 Delta = Positions[NextFrame] - Positions[PreviousFrame];
-				Delta = Delta - InUpAxis * Vector3::Dot(Delta, InUpAxis);
+				Delta = Delta - UpAxis * Vector3::Dot(Delta, UpAxis);
 				const FLOAT HorizontalSpeed = Delta.Length() / StepSeconds;
 				ContactCandidate[FrameIndex] = (HorizontalSpeed <= EMath::Max(InSpeedThreshold, 0.0f)) ? TRUE : FALSE;
 			}
@@ -128,7 +151,6 @@ namespace PigeonEngine
 				const INT32 RunLength = RunEnd - RunStart;
 				if (RunLength >= MinContactFrames)
 				{
-					const UINT8 FootBit = static_cast<UINT8>((FootIndex == 0) ? 1u : 2u);
 					for (INT32 FrameIndex = RunStart; FrameIndex < RunEnd; FrameIndex++)
 					{
 						OutContacts[FrameIndex].Mask |= FootBit;
@@ -153,31 +175,71 @@ namespace PigeonEngine
 		HashString(Hash, InDatabase.SkeletonName);
 		HashString(Hash, InDatabase.RootBone);
 		HashFloat(Hash, InDatabase.SampleRate);
-		HashU64(Hash, static_cast<UINT64>(reinterpret_cast<size_t>(&InSkeleton)));
-		HashU32(Hash, static_cast<UINT32>(InSkeleton.GetBoneCount()));
+		HashString(Hash, InDatabase.PelvisBone);
+		HashString(Hash, InDatabase.TurnBone);
+		HashU32(Hash, static_cast<UINT32>(InDatabase.FootBones.Num()));
+		for (INT32 BoneIndex = 0; BoneIndex < InDatabase.FootBones.Num(); BoneIndex++)
+		{
+			HashString(Hash, InDatabase.FootBones[BoneIndex]);
+		}
+		HashU32(Hash, static_cast<UINT32>(InDatabase.FootLockBones.Num()));
+		for (INT32 BoneIndex = 0; BoneIndex < InDatabase.FootLockBones.Num(); BoneIndex++)
+		{
+			HashString(Hash, InDatabase.FootLockBones[BoneIndex]);
+		}
+		HashFloat(Hash, InDatabase.FootContactHeight);
+		HashFloat(Hash, InDatabase.FootContactSpeed);
+		HashVector3(Hash, InDatabase.FootContactUpAxis);
+		HashVector3(Hash, InDatabase.GroundAxisX);
+		HashVector3(Hash, InDatabase.GroundAxisY);
+		HashVector3(Hash, InDatabase.TurnUpAxis);
+		HashU32(Hash, static_cast<UINT32>(InDatabase.bFootLockEnabled));
+		HashFloat(Hash, InDatabase.FootLockWeight);
+		HashFloat(Hash, InDatabase.FootLockBlendSeconds);
+		HashU32(Hash, static_cast<UINT32>(InDatabase.bInertializationEnabled));
+		HashU32(Hash, static_cast<UINT32>(InDatabase.bFootPlacementEnabled));
+		HashFloat(Hash, InDatabase.FootGroundTraceDistance);
+		HashFloat(Hash, InDatabase.FootGroundMaxStep);
+		HashFloat(Hash, InDatabase.FootPlacementMaxPelvisOffset);
+		HashFloat(Hash, InDatabase.FootRollWeight);
+		HashU32(Hash, static_cast<UINT32>(InDatabase.TrajectoryOffsets.Num()));
+		for (INT32 OffsetIndex = 0; OffsetIndex < InDatabase.TrajectoryOffsets.Num(); OffsetIndex++)
+		{
+			HashFloat(Hash, InDatabase.TrajectoryOffsets[OffsetIndex]);
+		}
+		HashFloat(Hash, InDatabase.Weights.RootVelocity);
+		HashFloat(Hash, InDatabase.Weights.Trajectory);
+		HashFloat(Hash, InDatabase.Weights.FootPosition);
+		HashFloat(Hash, InDatabase.Weights.FootVelocity);
+		HashFloat(Hash, InDatabase.Weights.TurnRate);
+		HashFloat(Hash, InDatabase.Weights.OneShotEntry);
+		HashFloat(Hash, InDatabase.Weights.Contact);
+		HashFloat(Hash, InDatabase.Weights.Continuity);
+		// Full skeleton/clip content rather than resource addresses: the cache then survives a
+		// reload of unchanged assets and still invalidates on any authored key change.
+		HashSkeletonBakeInput(Hash, InSkeleton);
 		HashU32(Hash, static_cast<UINT32>(InAnimations.Num()));
 		for (INT32 ClipIndex = 0; ClipIndex < InAnimations.Num(); ClipIndex++)
 		{
 			const ESkeletonAnimation* Animation = InAnimations[ClipIndex];
-			HashU64(Hash, static_cast<UINT64>(reinterpret_cast<size_t>(Animation)));
-			if (ClipIndex < InDatabase.Clips.Num())
+			HashU32(Hash, (Animation ? 1u : 0u));
+			if ((!Animation) || (ClipIndex >= InDatabase.Clips.Num()))
 			{
-				const FMotionDatabaseClip& DatabaseClip = InDatabase.Clips[ClipIndex];
-				HashString(Hash, DatabaseClip.AnimationAssetName);
-				HashString(Hash, DatabaseClip.ClipName);
-				if (Animation)
-				{
-					HashString(Hash, Animation->GetAnimationName());
-					const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(DatabaseClip.ClipName);
-					HashU32(Hash, (Clip ? 1u : 0u));
-					if (Clip)
-					{
-						HashU64(Hash, Clip->ClipId);
-						HashFloat(Hash, Clip->Duration);
-						HashFloat(Hash, Clip->TicksPerSecond);
-						HashU32(Hash, static_cast<UINT32>(Clip->AnimationCurves.Num()));
-					}
-				}
+				continue;
+			}
+			const FMotionDatabaseClip& DatabaseClip = InDatabase.Clips[ClipIndex];
+			HashString(Hash, DatabaseClip.AnimationAssetName);
+			HashString(Hash, DatabaseClip.ClipName);
+			HashU32(Hash, static_cast<UINT32>(DatabaseClip.bLoop));
+			HashU32(Hash, static_cast<UINT32>(DatabaseClip.Role));
+			HashU32(Hash, static_cast<UINT32>(DatabaseClip.Stance));
+			HashString(Hash, Animation->GetAnimationName());
+			HashString(Hash, Animation->GetSkeletonName());
+			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(DatabaseClip.ClipName);
+			HashU32(Hash, (Clip ? 1u : 0u));
+			if (Clip)
+			{
+				HashAnimationClipBakeInput(Hash, *Clip);
 			}
 		}
 		return Hash;
@@ -282,8 +344,10 @@ namespace PigeonEngine
 			TArray<Vector3> FootPositions[2];
 			TArray<Quaternion> BodyRotations;
 			RootPositions.SetNum(FrameNum);
-			FootPositions[0].SetNum(FrameNum);
-			FootPositions[1].SetNum(FrameNum);
+			// A missing foot bone keeps an empty array: filling it with the root would
+			// manufacture a planted foot at the root and a false contact mask.
+			FootPositions[0].SetNum((FootBoneIndices[0] >= 0) ? FrameNum : 0);
+			FootPositions[1].SetNum((FootBoneIndices[1] >= 0) ? FrameNum : 0);
 			BodyRotations.SetNum(FrameNum);
 			FAnimPose Pose;
 			for (INT32 FrameIndex = 0; FrameIndex < FrameNum; FrameIndex++)
@@ -302,9 +366,11 @@ namespace PigeonEngine
 					InSkeleton, Pose.LocalTransforms, TurnBoneIndex);
 				for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 				{
-					FootPositions[FootIndex][FrameIndex] = ((FootBoneIndices[FootIndex] >= 0)
-						? EAnimPoseMath::GetBoneComponentPosition(InSkeleton, Pose.LocalTransforms
-							, FootBoneIndices[FootIndex]) : RootPositions[FrameIndex]);
+					if (FootBoneIndices[FootIndex] >= 0)
+					{
+						FootPositions[FootIndex][FrameIndex] = EAnimPoseMath::GetBoneComponentPosition(
+							InSkeleton, Pose.LocalTransforms, FootBoneIndices[FootIndex]);
+					}
 				}
 			}
 			TArray<FMotionDatabaseFootContact> Contacts;
@@ -319,11 +385,29 @@ namespace PigeonEngine
 			OutData.ClipDurations.Add(Duration);
 			// A whole-clip average identifies the clip's turning intent even when the authored
 			// rotation happens late in the clip (directional run turns start almost straight and pivot
-			// near the end). Per-frame yaw would make their first frames look like a forward loop.
-			const FLOAT ClipTurnRate = ((FrameNum > 1)
-				? ResolveYawRate(BodyRotations[0], BodyRotations[FrameNum - 1], TurnUpAxis
-					, SampleRate / static_cast<FLOAT>(FrameNum - 1))
-				: 0.0f);
+			// near the end). Summing per-frame signed deltas avoids the single-delta 180-degree
+			// hemisphere flip and the 360-degree wrap-to-zero case.
+			FLOAT ClipTurnRate = 0.0f;
+			if (FrameNum > 1)
+			{
+				FLOAT TotalYawDegrees = 0.0f;
+				for (INT32 FrameIndex = 1; FrameIndex < FrameNum; FrameIndex++)
+				{
+					TotalYawDegrees += ResolveYawRate(BodyRotations[FrameIndex - 1]
+						, BodyRotations[FrameIndex], TurnUpAxis, 1.0f);
+				}
+				ClipTurnRate = TotalYawDegrees / Duration;
+			}
+			// Loop future samples extrapolate with the clip's opening root velocity. Locomotion
+			// loops are authored at a steady speed, so this keeps their tail from looking like a
+			// decelerating stop when the requested offset crosses the seam.
+			Vector3 LoopRootDelta = Vector3::Zero();
+			if ((DatabaseClip.bLoop != FALSE) && (FrameNum > 1))
+			{
+				LoopRootDelta = Vector3(RootPositions[1].x - RootPositions[0].x
+					, RootPositions[1].y - RootPositions[0].y
+					, RootPositions[1].z - RootPositions[0].z);
+			}
 			for (INT32 FrameIndex = 0; FrameIndex < FrameNum; FrameIndex++)
 			{
 				FMotionDatabaseFrame Frame;
@@ -357,29 +441,51 @@ namespace PigeonEngine
 				const Vector3 RootDelta = ((bHasNextFrame != FALSE)
 					? Vector3(RootNext.x - Root.x, RootNext.y - Root.y, RootNext.z - Root.z)
 					: Vector3(Root.x - RootPrevious.x, Root.y - RootPrevious.y, Root.z - RootPrevious.z));
-				Feature[0] = Vector3::Dot(RootDelta, GroundAxisX) * SampleRate;
-				Feature[1] = Vector3::Dot(RootDelta, GroundAxisY) * SampleRate;
+				// Baked features live in the current frame's facing space. The query trajectory
+				// is built from the actor-local desired velocity, so world/component-space deltas
+				// would make turned clips look like they travel sideways or backward.
+				const Quaternion FrameHeadingInverse = Quaternion::Inverse(BodyRotations[FrameIndex]);
+				auto ToHeadingLocal = [&FrameHeadingInverse](const Vector3& InVector) -> Vector3
+				{
+					return QuaternionTransformVector(FrameHeadingInverse, InVector);
+				};
+				const Vector3 RootDeltaLocal = ToHeadingLocal(RootDelta);
+				Feature[0] = Vector3::Dot(RootDeltaLocal, GroundAxisX) * SampleRate;
+				Feature[1] = Vector3::Dot(RootDeltaLocal, GroundAxisY) * SampleRate;
 				Feature[20] = ClipTurnRate;
 				for (INT32 OffsetIndex = 0; (OffsetIndex < 3) && (OffsetIndex < InDatabase.TrajectoryOffsets.Num()); OffsetIndex++)
 				{
-					const INT32 FutureFrame = ClampFrameIndex(FrameIndex
-						+ EMath::Max(1, static_cast<INT32>(InDatabase.TrajectoryOffsets[OffsetIndex] * SampleRate))
-						, FrameNum);
-					const Vector3 FutureRoot = RootPositions[FutureFrame];
-					const Vector3 FutureDelta(FutureRoot.x - Root.x, FutureRoot.y - Root.y, FutureRoot.z - Root.z);
+					const INT32 OffsetFrames = EMath::Max(1, static_cast<INT32>(
+						InDatabase.TrajectoryOffsets[OffsetIndex] * SampleRate + 0.5f));
+					const INT32 FutureFrame = FrameIndex + OffsetFrames;
+					Vector3 FutureRoot = RootPositions[FrameNum - 1];
+					if (FutureFrame < FrameNum)
+					{
+						FutureRoot = RootPositions[FutureFrame];
+					}
+					else if (DatabaseClip.bLoop != FALSE)
+					{
+						const INT32 ExtraFrames = FutureFrame - (FrameNum - 1);
+						FutureRoot = RootPositions[FrameNum - 1] + (LoopRootDelta * static_cast<FLOAT>(ExtraFrames));
+					}
+					const Vector3 FutureDelta = ToHeadingLocal(FutureRoot - Root);
 					Feature[2 + OffsetIndex * 2 + 0] = Vector3::Dot(FutureDelta, GroundAxisX);
 					Feature[2 + OffsetIndex * 2 + 1] = Vector3::Dot(FutureDelta, GroundAxisY);
 				}
 				for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 				{
+					if ((FootBoneIndices[FootIndex] < 0) || (FootPositions[FootIndex].Num() != FrameNum))
+					{
+						continue;
+					}
 					const Vector3 Foot = FootPositions[FootIndex][FrameIndex];
 					const Vector3 FootNext = FootPositions[FootIndex][NextFrame];
 					const Vector3 FootPrevious = FootPositions[FootIndex][PreviousFrame];
-					const Vector3 Relative = Vector3(Foot.x - Root.x, Foot.y - Root.y, Foot.z - Root.z);
-					const Vector3 RelativeNext = Vector3(FootNext.x - RootNext.x
-						, FootNext.y - RootNext.y, FootNext.z - RootNext.z);
-					const Vector3 RelativePrevious = Vector3(FootPrevious.x - RootPrevious.x
-						, FootPrevious.y - RootPrevious.y, FootPrevious.z - RootPrevious.z);
+					const Vector3 Relative = ToHeadingLocal(Vector3(Foot.x - Root.x, Foot.y - Root.y, Foot.z - Root.z));
+					const Vector3 RelativeNext = ToHeadingLocal(Vector3(FootNext.x - RootNext.x
+						, FootNext.y - RootNext.y, FootNext.z - RootNext.z));
+					const Vector3 RelativePrevious = ToHeadingLocal(Vector3(FootPrevious.x - RootPrevious.x
+						, FootPrevious.y - RootPrevious.y, FootPrevious.z - RootPrevious.z));
 					Feature[8 + FootIndex * 3 + 0] = Relative.x;
 					Feature[8 + FootIndex * 3 + 1] = Relative.y;
 					Feature[8 + FootIndex * 3 + 2] = Relative.z;
@@ -411,6 +517,42 @@ namespace PigeonEngine
 			OutData.MaxClipSpeed = EMath::Max(OutData.MaxClipSpeed, EMath::Max(StartSpeed, EndSpeed));
 			(void)ClipFrameBase;
 		}
+		// Normalize each channel after the raw clip speeds were captured: cm, cm/s and deg/s
+		// otherwise mix in one squared cost and the largest unit always dominates.
+		OutData.FeatureMean.SetNum(FeatureNum);
+		OutData.FeatureInvStdDev.SetNum(FeatureNum);
+		const INT32 SampleNum = OutData.Frames.Num();
+		for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+		{
+			FLOAT Mean = 0.0f;
+			for (INT32 FrameIndex = 0; FrameIndex < SampleNum; FrameIndex++)
+			{
+				Mean += OutData.Features[static_cast<INT32>(OutData.Frames[FrameIndex].FeatureOffset) + FeatureIndex];
+			}
+			Mean = ((SampleNum > 0) ? (Mean / static_cast<FLOAT>(SampleNum)) : 0.0f);
+			FLOAT Variance = 0.0f;
+			for (INT32 FrameIndex = 0; FrameIndex < SampleNum; FrameIndex++)
+			{
+				const FLOAT Delta = OutData.Features[static_cast<INT32>(OutData.Frames[FrameIndex].FeatureOffset)
+					+ FeatureIndex] - Mean;
+				Variance += Delta * Delta;
+			}
+			Variance = ((SampleNum > 0) ? (Variance / static_cast<FLOAT>(SampleNum)) : 0.0f);
+			const FLOAT StdDev = EMath::Sqrt(Variance);
+			OutData.FeatureMean[FeatureIndex] = (EMath::IsFinite(Mean) ? Mean : 0.0f);
+			OutData.FeatureInvStdDev[FeatureIndex] = ((EMath::IsFinite(StdDev) && (StdDev > 1.0e-3f))
+				? (1.0f / StdDev) : 1000.0f);
+		}
+		for (INT32 FrameIndex = 0; FrameIndex < SampleNum; FrameIndex++)
+		{
+			FLOAT* Feature = OutData.Features.GetData() + OutData.Frames[FrameIndex].FeatureOffset;
+			for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+			{
+				Feature[FeatureIndex] = (Feature[FeatureIndex] - OutData.FeatureMean[FeatureIndex])
+					* OutData.FeatureInvStdDev[FeatureIndex];
+			}
+		}
+		OutData.bFeaturesNormalized = TRUE;
 		OutData.BakeMilliseconds = std::chrono::duration<FLOAT, std::milli>(
 			std::chrono::steady_clock::now() - BakeStart).count();
 		return (OutData.Frames.Num() > 0) ? TRUE : FALSE;
@@ -421,7 +563,8 @@ namespace PigeonEngine
 		, const TArray<Vector3>& InFootVelocities
 		, FMotionSearchQuery& OutQuery
 		, const Vector3& InGroundAxisX
-		, const Vector3& InGroundAxisY)
+		, const Vector3& InGroundAxisY
+		, const FMotionDatabaseBakedData* InBakedData)
 	{
 		OutQuery.Features.SetNum(MotionDatabaseFeatureNum);
 		for (INT32 FeatureIndex = 0; FeatureIndex < MotionDatabaseFeatureNum; FeatureIndex++)
@@ -459,6 +602,21 @@ namespace PigeonEngine
 				OutQuery.Features[14 + FootIndex * 3 + 2] = Velocity.z;
 			}
 		}
+		// Raw policy inputs stay in physical units; Features[] below become normalized scores.
+		OutQuery.DesiredSpeed = EMath::Sqrt((InTrajectory.DesiredVelocity.x * InTrajectory.DesiredVelocity.x)
+			+ (InTrajectory.DesiredVelocity.y * InTrajectory.DesiredVelocity.y)
+			+ (InTrajectory.DesiredVelocity.z * InTrajectory.DesiredVelocity.z));
+		OutQuery.DesiredYawRateDegrees = EMath::RadiansToDegrees(InTrajectory.DesiredYawRate);
+		if ((InBakedData) && (InBakedData->bFeaturesNormalized != FALSE)
+			&& (InBakedData->FeatureMean.Num() == MotionDatabaseFeatureNum)
+			&& (InBakedData->FeatureInvStdDev.Num() == MotionDatabaseFeatureNum))
+		{
+			for (INT32 FeatureIndex = 0; FeatureIndex < MotionDatabaseFeatureNum; FeatureIndex++)
+			{
+				OutQuery.Features[FeatureIndex] = (OutQuery.Features[FeatureIndex]
+					- InBakedData->FeatureMean[FeatureIndex]) * InBakedData->FeatureInvStdDev[FeatureIndex];
+			}
+		}
 	}
 
 	UINT32 FAnimMotionDatabaseSearch::ResolveRoleMask(const FMotionDatabaseBakedData& InData
@@ -486,13 +644,10 @@ namespace PigeonEngine
 
 		const FLOAT StartSpeed = InData.ClipStartSpeeds[InCurrentClipIndex];
 		const FLOAT EndSpeed = InData.ClipEndSpeeds[InCurrentClipIndex];
-		const BOOL32 bOneShotRole = ((CurrentRole == EMotionDatabaseClipRole::Start)
-			|| (CurrentRole == EMotionDatabaseClipRole::Stop)
-			|| (CurrentRole == EMotionDatabaseClipRole::Transition)) ? TRUE : FALSE;
+		const BOOL32 bOneShotRole = IsMotionDatabaseOneShotRole(CurrentRole);
 		const FLOAT CurrentSpeed = ((bOneShotRole != FALSE)
 			? EndSpeed : ((StartSpeed + EndSpeed) * 0.5f));
-		const FLOAT DesiredSpeed = EMath::Sqrt(InQuery.Features[0] * InQuery.Features[0]
-			+ InQuery.Features[1] * InQuery.Features[1]);
+		const FLOAT DesiredSpeed = InQuery.DesiredSpeed;
 		// Relative thresholds keep walk/run/sprint scales valid across skeletons.
 		const FLOAT LowSpeed = MaxClipSpeed * 0.10f;
 		const FLOAT TransitionDelta = MaxClipSpeed * 0.20f;
@@ -534,7 +689,7 @@ namespace PigeonEngine
 				{
 					return MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Transition);
 				}
-				const FLOAT DesiredYawRate = ((InQuery.Features.Num() > 20) ? InQuery.Features[20] : 0.0f);
+				const FLOAT DesiredYawRate = InQuery.DesiredYawRateDegrees;
 				return MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Crouch)
 					| ((EMath::Abs(DesiredYawRate) > 1.0f)
 						? MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Turn) : 0u);
@@ -554,7 +709,7 @@ namespace PigeonEngine
 		{
 			return MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Transition);
 		}
-		const FLOAT DesiredYawRate = ((InQuery.Features.Num() > 20) ? InQuery.Features[20] : 0.0f);
+		const FLOAT DesiredYawRate = InQuery.DesiredYawRateDegrees;
 		return MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Locomotion)
 			| ((EMath::Abs(DesiredYawRate) > 1.0f)
 				? MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Turn) : 0u);
@@ -571,8 +726,18 @@ namespace PigeonEngine
 		{
 			return Result;
 		}
-		const FMotionDatabaseFeatureWeights& Weights = ((InWeightsOverride != nullptr)
+		// Every cost weight is a penalty; negative or non-finite values would silently reward
+		// bad matches, so clamp the whole set once.
+		FMotionDatabaseFeatureWeights Weights = ((InWeightsOverride != nullptr)
 			? *InWeightsOverride : InDatabase.Weights);
+		Weights.RootVelocity = EMath::Max((EMath::IsFinite(Weights.RootVelocity) ? Weights.RootVelocity : 0.0f), 0.0f);
+		Weights.Trajectory = EMath::Max((EMath::IsFinite(Weights.Trajectory) ? Weights.Trajectory : 0.0f), 0.0f);
+		Weights.FootPosition = EMath::Max((EMath::IsFinite(Weights.FootPosition) ? Weights.FootPosition : 0.0f), 0.0f);
+		Weights.FootVelocity = EMath::Max((EMath::IsFinite(Weights.FootVelocity) ? Weights.FootVelocity : 0.0f), 0.0f);
+		Weights.TurnRate = EMath::Max((EMath::IsFinite(Weights.TurnRate) ? Weights.TurnRate : 0.0f), 0.0f);
+		Weights.OneShotEntry = EMath::Max((EMath::IsFinite(Weights.OneShotEntry) ? Weights.OneShotEntry : 0.0f), 0.0f);
+		Weights.Contact = EMath::Max((EMath::IsFinite(Weights.Contact) ? Weights.Contact : 0.0f), 0.0f);
+		Weights.Continuity = EMath::Max((EMath::IsFinite(Weights.Continuity) ? Weights.Continuity : 0.0f), 0.0f);
 		auto InsertCandidate = [&Result](const FMotionSearchCandidate& InCandidate) -> void
 		{
 			INT32 InsertIndex = -1;
@@ -624,13 +789,7 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			const BOOL32 bOneShotRole = ((FrameRole == EMotionDatabaseClipRole::Start)
-				|| (FrameRole == EMotionDatabaseClipRole::Stop)
-				|| (FrameRole == EMotionDatabaseClipRole::Transition)
-				|| (FrameRole == EMotionDatabaseClipRole::Jump)
-				|| (FrameRole == EMotionDatabaseClipRole::Land)
-				|| (FrameRole == EMotionDatabaseClipRole::CrouchEnter)
-				|| (FrameRole == EMotionDatabaseClipRole::CrouchExit)) ? TRUE : FALSE;
+			const BOOL32 bOneShotRole = IsMotionDatabaseOneShotRole(FrameRole);
 			if (bOneShotRole != FALSE)
 			{
 				// Start/Stop/Transition are authored from their first pose. A soft entry cost is
@@ -720,27 +879,32 @@ namespace PigeonEngine
 				&& (InDatabase.Clips[Frame.ClipIndex].bLoop != FALSE)) ? TRUE : FALSE;
 			const FLOAT EntryCost = ((bLoopClip == FALSE)
 				? Frame.Time * Weights.OneShotEntry : 0.0f);
+			// Continuity: staying in the current clip is cheap near the next playhead; switching
+			// clips pays a fixed penalty. The old code charged the fixed term to the switch and
+			// a growing term to staying, which made every frame switch clips.
 			FLOAT ContinuityCost = 0.0f;
 			if (Frame.ClipIndex == InQuery.CurrentClipIndex)
 			{
 				const FLOAT TimeDelta = Frame.Time - InQuery.CurrentTime;
 				ContinuityCost = TimeDelta * TimeDelta * Weights.Continuity;
 			}
-			else
+			else if (InQuery.CurrentClipIndex >= 0)
 			{
-				ContinuityCost = Weights.Continuity * 0.01f;
+				ContinuityCost = Weights.Continuity * 0.25f;
+			}
+			// Additive contact penalty: only feet the query expects to be planted but the baked
+			// frame swings are charged. This keeps idle (two contacts) compatible with a
+			// single-support walk frame.
+			UINT8 MissingContact = static_cast<UINT8>(InQuery.FootContactMask & (~Frame.Contact.Mask));
+			FLOAT ContactCost = 0.0f;
+			while (MissingContact != 0u)
+			{
+				ContactCost += Weights.Contact;
+				MissingContact = static_cast<UINT8>(MissingContact & (MissingContact - 1u));
 			}
 			const FLOAT BaseCost = RootCost + TrajectoryCost + FootPositionCost + FootVelocityCost
 				+ TurnRateCost + EntryCost + ContinuityCost;
-			// While moving, prefer frames with at least one planted foot. Comparing the exact
-			// mask would lock an idle character (two contacts) out of single-support walk clips,
-			// so the query mask is diagnostic input only.
-			const FLOAT DesiredSpeedSq = (InQuery.Features[0] * InQuery.Features[0])
-				+ (InQuery.Features[1] * InQuery.Features[1]);
-			const FLOAT ContactMultiplier = ((DesiredSpeedSq > 1.0f) && (Frame.Contact.Mask == 0u))
-				? (1.0f + EMath::Max(Weights.Contact, 0.0f)) : 1.0f;
-			const FLOAT Cost = BaseCost * ContactMultiplier;
-			const FLOAT ContactCost = Cost - BaseCost;
+			const FLOAT Cost = BaseCost + ContactCost;
 			if ((Frame.ClipIndex == InQuery.CurrentClipIndex) && (Cost < BestCurrentClipCost))
 			{
 				BestCurrentClipCost = Cost;
@@ -774,6 +938,7 @@ namespace PigeonEngine
 			Result.TurnRateCost = Best.TurnRateCost;
 			Result.EntryCost = Best.EntryCost;
 			Result.ContactCost = Best.ContactCost;
+			Result.ContinuityCost = Best.ContinuityCost;
 			Result.FootCost = Best.FootPositionCost + Best.FootVelocityCost + Best.ContactCost;
 		}
 		const auto EndTime = std::chrono::steady_clock::now();

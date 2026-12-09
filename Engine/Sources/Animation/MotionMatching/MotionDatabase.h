@@ -34,6 +34,10 @@ namespace PigeonEngine
 	}
 	const CHAR* GetMotionDatabaseClipRoleName(EMotionDatabaseClipRole InRole);
 	EMotionDatabaseClipRole ParseMotionDatabaseClipRole(const EString& InName);
+	// Roles that are authored as one-shots and must be entered at their start frame. Keep the
+	// search, selection and validation paths on this single definition so their sets cannot
+	// drift apart.
+	BOOL32 IsMotionDatabaseOneShotRole(EMotionDatabaseClipRole InRole);
 
 	enum class EMotionDatabaseStance : UINT8
 	{

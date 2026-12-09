@@ -33,6 +33,17 @@ namespace PigeonEngine
 			return;
 		}
 		const FLOAT FrameStep = ((InSampleRate > 1.0e-4f) ? (1.0f / InSampleRate) : 0.0333333f);
+		// One frame step past the last sample is a contact-window convenience, but a segment
+		// must never run past its clip's authored duration.
+		auto ResolveSegmentEnd = [&InData](INT32 InClipIndex, FLOAT InEndTime) -> FLOAT
+		{
+			if ((InClipIndex >= 0) && (InClipIndex < InData.ClipDurations.Num())
+				&& (InData.ClipDurations[InClipIndex] > 0.0f))
+			{
+				return EMath::Min(InEndTime, InData.ClipDurations[InClipIndex]);
+			}
+			return InEndTime;
+		};
 		INT32 CurrentClip = -1;
 		UINT8 CurrentMask = 0u;
 		FLOAT SegmentStart = 0.0f;
@@ -50,8 +61,8 @@ namespace PigeonEngine
 					FMotionDatabaseContactSegment Segment;
 					Segment.ClipIndex = CurrentClip;
 					Segment.StartTime = SegmentStart;
-					Segment.EndTime = ((Frame.ClipIndex != CurrentClip)
-						? (LastTime + FrameStep) : FrameTime);
+					Segment.EndTime = ResolveSegmentEnd(CurrentClip, ((Frame.ClipIndex != CurrentClip)
+						? (LastTime + FrameStep) : FrameTime));
 					Segment.FootMask = CurrentMask;
 					if (Segment.EndTime > Segment.StartTime + 1.0e-5f)
 					{
@@ -70,7 +81,7 @@ namespace PigeonEngine
 			FMotionDatabaseContactSegment Segment;
 			Segment.ClipIndex = CurrentClip;
 			Segment.StartTime = SegmentStart;
-			Segment.EndTime = LastTime + FrameStep;
+			Segment.EndTime = ResolveSegmentEnd(CurrentClip, LastTime + FrameStep);
 			Segment.FootMask = CurrentMask;
 			if (Segment.EndTime > Segment.StartTime + 1.0e-5f)
 			{
