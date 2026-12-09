@@ -192,21 +192,37 @@ namespace PigeonEngine
 
 		Quaternion MakeShortestFromTo(const Vector3& InFrom, const Vector3& InTo)
 		{
+			if ((InFrom.Length() <= PoseMathEpsilon) || (InTo.Length() <= PoseMathEpsilon))
+			{
+				return Quaternion::Identity();
+			}
 			const Vector3 FromDirection = Vector3::Normalize(InFrom);
 			const Vector3 ToDirection = Vector3::Normalize(InTo);
-			if (Vector3::Dot(FromDirection, ToDirection) <= -0.9999f)
+			const FLOAT Dot = EMath::Clamp(Vector3::Dot(FromDirection, ToDirection), -1.0f, 1.0f);
+			const Vector3 Cross = Vector3::Cross(FromDirection, ToDirection);
+			const FLOAT Sin = Cross.Length();
+			if (Sin > 1.0e-6f)
 			{
-				// MakeQuaternion(from,to) returns identity for antiparallel vectors; pick a
-				// stable perpendicular axis for the 180-degree case instead.
-				const Vector3 FallbackAxis = (EMath::Abs(FromDirection.z) < 0.9f) ? Vector3::ZVector() : Vector3::YVector();
-				Vector3 Axis = Vector3::Cross(FromDirection, FallbackAxis);
-				if (Axis.Length() <= PoseMathEpsilon)
-				{
-					Axis = Vector3::Cross(FromDirection, Vector3::XVector());
-				}
-				return MakeQuaternion(Vector3::Normalize(Axis), PoseMathPi);
+				// Build the axis-angle directly instead of relying on MakeQuaternion's 1e-3
+				// cross-length dead zone, which turns small but real rotations into identity.
+				return MakeQuaternion(Cross / Sin, EMath::ACos(Dot));
 			}
-			return MakeQuaternion(FromDirection, ToDirection);
+			if (Dot >= 0.0f)
+			{
+				return Quaternion::Identity();
+			}
+			// Antiparallel: pick a stable perpendicular axis for the 180-degree case.
+			const Vector3 FallbackAxis = (EMath::Abs(FromDirection.z) < 0.9f) ? Vector3::ZVector() : Vector3::YVector();
+			Vector3 Axis = Vector3::Cross(FromDirection, FallbackAxis);
+			if (Axis.Length() <= PoseMathEpsilon)
+			{
+				Axis = Vector3::Cross(FromDirection, Vector3::XVector());
+			}
+			if (Axis.Length() <= PoseMathEpsilon)
+			{
+				return Quaternion::Identity();
+			}
+			return MakeQuaternion(Vector3::Normalize(Axis), PoseMathPi);
 		}
 	}
 

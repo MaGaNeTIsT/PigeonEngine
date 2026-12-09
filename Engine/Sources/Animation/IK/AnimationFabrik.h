@@ -19,6 +19,7 @@ namespace PigeonEngine
 		Vector3			PoleLocation = Vector3::Zero();
 		INT32			Iterations = 8;
 		FLOAT			Tolerance = 1.0f;
+		BOOL32			bUsePole = FALSE;
 	};
 
 	struct FFabrikResult

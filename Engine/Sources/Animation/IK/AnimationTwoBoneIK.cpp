@@ -68,8 +68,12 @@ namespace PigeonEngine
 			/ (2.0f * UpperLength * ClampedDistance), -1.0f, 1.0f);
 		const FLOAT SinUpperAngle = EMath::Sqrt(EMath::Max(1.0f - (CosUpperAngle * CosUpperAngle), 0.0f));
 
-		Vector3 PoleDirection = InSettings.PoleLocation - UpperPosition;
-		PoleDirection = PoleDirection - (Forward * Vector3::Dot(PoleDirection, Forward));
+		Vector3 PoleDirection = Vector3::Zero();
+		if (InSettings.bUsePole != FALSE)
+		{
+			PoleDirection = InSettings.PoleLocation - UpperPosition;
+			PoleDirection = PoleDirection - (Forward * Vector3::Dot(PoleDirection, Forward));
+		}
 		if (PoleDirection.Length() <= TwoBoneIKEpsilon)
 		{
 			// No usable pole: keep the current bend plane if there is one.

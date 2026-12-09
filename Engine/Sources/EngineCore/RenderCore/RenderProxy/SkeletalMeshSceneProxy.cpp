@@ -94,19 +94,64 @@ namespace PigeonEngine
 		}
 		TArray<Matrix4x4> ComponentMatrices;
 		ComponentMatrices.SetNum(Bones.Num());
-		Vector3 Min(PE_FLOAT32_MAX, PE_FLOAT32_MAX, PE_FLOAT32_MAX);
-		Vector3 Max(-PE_FLOAT32_MAX, -PE_FLOAT32_MAX, -PE_FLOAT32_MAX);
+		TArray<BOOL32> Computed;
+		Computed.SetNum(Bones.Num());
 		for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
 		{
-			const EBoneData& Bone = Bones[BoneIndex];
-			const Matrix4x4 Local = MakeMatrix4x4(Bone.DefaultPosition, Bone.DefaultRotation
-				, Bone.DefaultScaling);
-			ComponentMatrices[BoneIndex] = ((Bone.Parent >= 0) && (Bone.Parent < BoneIndex))
-				? Matrix4x4::MultiplyMatrix(Local, ComponentMatrices[Bone.Parent]) : Local;
-			const Vector3 Position = Matrix4x4TransformPosition(ComponentMatrices[BoneIndex]
-				, Vector3::Zero());
-			Min = MinVector3(Min, Position);
-			Max = MaxVector3(Max, Position);
+			Computed[BoneIndex] = FALSE;
+		}
+		Vector3 Min(PE_FLOAT32_MAX, PE_FLOAT32_MAX, PE_FLOAT32_MAX);
+		Vector3 Max(-PE_FLOAT32_MAX, -PE_FLOAT32_MAX, -PE_FLOAT32_MAX);
+		// Skeletons are not required to store a parent before its children. Resolve in
+		// dependency order instead of assuming Parent < BoneIndex.
+		INT32 Remaining = Bones.Num();
+		while (Remaining > 0)
+		{
+			BOOL32 bProgress = FALSE;
+			for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+			{
+				if (Computed[BoneIndex] != FALSE)
+				{
+					continue;
+				}
+				const EBoneData& Bone = Bones[BoneIndex];
+				const BOOL32 bParentReady = ((Bone.Parent < 0) || (Bone.Parent >= Bones.Num())
+					|| (Computed[Bone.Parent] != FALSE)) ? TRUE : FALSE;
+				if (bParentReady == FALSE)
+				{
+					continue;
+				}
+				const Matrix4x4 Local = MakeMatrix4x4(Bone.DefaultPosition, Bone.DefaultRotation
+					, Bone.DefaultScaling);
+				ComponentMatrices[BoneIndex] = ((Bone.Parent >= 0) && (Bone.Parent < Bones.Num()))
+					? Matrix4x4::MultiplyMatrix(Local, ComponentMatrices[Bone.Parent]) : Local;
+				const Vector3 Position = Matrix4x4TransformPosition(ComponentMatrices[BoneIndex]
+					, Vector3::Zero());
+				Min = MinVector3(Min, Position);
+				Max = MaxVector3(Max, Position);
+				Computed[BoneIndex] = TRUE;
+				Remaining -= 1;
+				bProgress = TRUE;
+			}
+			if (bProgress == FALSE)
+			{
+				// A parent cycle: treat the remaining bones as roots rather than looping forever.
+				for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+				{
+					if (Computed[BoneIndex] == FALSE)
+					{
+						const EBoneData& Bone = Bones[BoneIndex];
+						ComponentMatrices[BoneIndex] = MakeMatrix4x4(Bone.DefaultPosition
+							, Bone.DefaultRotation, Bone.DefaultScaling);
+						const Vector3 Position = Matrix4x4TransformPosition(ComponentMatrices[BoneIndex]
+							, Vector3::Zero());
+						Min = MinVector3(Min, Position);
+						Max = MaxVector3(Max, Position);
+						Computed[BoneIndex] = TRUE;
+					}
+				}
+				break;
+			}
 		}
 		const Vector3 Padding = (Max - Min) * 0.05f;
 		SkeletonBindBound = EBoundAABB(Min - Padding, Max + Padding, TRUE);
@@ -199,10 +244,8 @@ namespace PigeonEngine
 							BoneValues[BoneIndex] = Matrix4x4::Identity();
 						}
 					}
-					// Until the first skeleton update the authored bound is the bound. It keeps the
-					// primitive cullable and is the shipping answer; the measured variant below is
-					// opt in because it costs a transform per bone.
-					SkinnedLocalBound = SkinnedMesh->GetAdjustedBoundAABB();
+					// Keep the authored bound merged with SkeletonBindBound above. Overwriting it
+					// here discarded the skeleton union for every mesh with compact bones.
 				}
 			}
 		}

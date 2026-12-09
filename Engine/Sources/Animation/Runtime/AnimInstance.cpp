@@ -2214,7 +2214,9 @@ namespace PigeonEngine
 		}
 		if (AnimGraph)
 		{
-			if ((!bBound) || (!BindAnimGraph()))
+			// A pure graph instance has no base animation asset, but BindAnimGraph only needs
+			// the component skeleton; never destroy the graph just because bBound is false.
+			if (!BindAnimGraph())
 			{
 				PE_LOG_WARN(EString(PE_TEXT("Animation: AnimGraph did not rebind after a skeleton change: "))
 					+ AnimGraph->Name);

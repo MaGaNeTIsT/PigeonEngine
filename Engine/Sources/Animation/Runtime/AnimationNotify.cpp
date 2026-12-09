@@ -1,17 +1,32 @@
 #include <Animation/Runtime/AnimationNotify.h>
 
 #include <Development/EditorLogManager.h>
+#include <MultiThread/Mutex.h>
 
 namespace PigeonEngine
 {
 
 	namespace
 	{
-		TMap<EString, EAnimNotifyRegistry::EAnimNotifyFactory>& GetNotifyRegistry()
+		struct FNotifyRegistryEntry
+		{
+			EAnimNotifyRegistry::EAnimNotifyFactory	Factory;
+			BOOL32									bIsState = FALSE;
+		};
+
+		TMap<EString, FNotifyRegistryEntry>& GetNotifyRegistry()
 		{
 			// Function-local so registration order between translation units is not a problem.
-			static TMap<EString, EAnimNotifyRegistry::EAnimNotifyFactory> Registry;
+			static TMap<EString, FNotifyRegistryEntry> Registry;
 			return Registry;
+		}
+
+		EMutex& GetNotifyRegistryMutex()
+		{
+			// Registration happens during static initialization; queries can come from a
+			// background asset load, so the table is guarded.
+			static EMutex RegistryMutex;
+			return RegistryMutex;
 		}
 
 		/*
@@ -55,11 +70,11 @@ namespace PigeonEngine
 			EAnimNotifyRegistry::Register(EString("Log"), []() -> EAnimNotify*
 				{
 					return new EAnimNotify_Log();
-				});
+				}, FALSE);
 			EAnimNotifyRegistry::Register(EString("LogState"), []() -> EAnimNotify*
 				{
 					return new EAnimNotifyState_Log();
-				});
+				}, TRUE);
 			return TRUE;
 		}
 
@@ -99,48 +114,64 @@ namespace PigeonEngine
 		CachedNotify.reset();
 	}
 
-	BOOL32 EAnimNotifyRegistry::Register(const EString& InClassName, EAnimNotifyFactory InFactory)
+	BOOL32 EAnimNotifyRegistry::Register(const EString& InClassName, EAnimNotifyFactory InFactory
+		, BOOL32 bInIsState)
 	{
 		if ((InClassName.Length() <= 0u) || (!InFactory))
 		{
 			return FALSE;
 		}
-		TMap<EString, EAnimNotifyFactory>& Registry = GetNotifyRegistry();
+		EScopedLock Lock(GetNotifyRegistryMutex());
+		TMap<EString, FNotifyRegistryEntry>& Registry = GetNotifyRegistry();
 		if (Registry.ContainsKey(InClassName))
 		{
 			return FALSE;
 		}
-		Registry.Add(InClassName, InFactory);
+		FNotifyRegistryEntry Entry;
+		Entry.Factory = InFactory;
+		Entry.bIsState = bInIsState;
+		Registry.Add(InClassName, Entry);
 		return TRUE;
 	}
 
 	TSharedPtr<EAnimNotify> EAnimNotifyRegistry::Create(const EString& InClassName)
 	{
-		TMap<EString, EAnimNotifyFactory>& Registry = GetNotifyRegistry();
-		EAnimNotifyFactory* Factory = Registry.FindValueAsPtr(InClassName);
-		if ((!Factory) || (!(*Factory)))
+		EAnimNotifyFactory Factory;
 		{
-			return nullptr;
+			EScopedLock Lock(GetNotifyRegistryMutex());
+			TMap<EString, FNotifyRegistryEntry>& Registry = GetNotifyRegistry();
+			FNotifyRegistryEntry* Entry = Registry.FindValueAsPtr(InClassName);
+			if ((!Entry) || (!Entry->Factory))
+			{
+				return nullptr;
+			}
+			Factory = Entry->Factory;
 		}
-		return TSharedPtr<EAnimNotify>((*Factory)());
+		// Construct outside the lock: a factory may register another class.
+		return TSharedPtr<EAnimNotify>(Factory());
 	}
 
 	BOOL32 EAnimNotifyRegistry::IsStateClass(const EString& InClassName, BOOL32& bOutIsState)
 	{
-		TSharedPtr<EAnimNotify> Instance = Create(InClassName);
-		if (!Instance)
+		EScopedLock Lock(GetNotifyRegistryMutex());
+		TMap<EString, FNotifyRegistryEntry>& Registry = GetNotifyRegistry();
+		const FNotifyRegistryEntry* Entry = Registry.FindValueAsPtr(InClassName);
+		if ((!Entry) || (!Entry->Factory))
 		{
 			return FALSE;
 		}
-		bOutIsState = Instance->IsStateNotify();
+		// The class flag is stored at registration, so a state-kind query no longer allocates
+		// and destroys a notify object.
+		bOutIsState = Entry->bIsState;
 		return TRUE;
 	}
 
 	TArray<EString> EAnimNotifyRegistry::GetRegisteredClassNames()
 	{
+		EScopedLock Lock(GetNotifyRegistryMutex());
 		TArray<EString> Result;
-		TMap<EString, EAnimNotifyFactory>& Registry = GetNotifyRegistry();
-		for (TMap<EString, EAnimNotifyFactory>::TIterator It = Registry.Begin(); It != Registry.End(); It++)
+		TMap<EString, FNotifyRegistryEntry>& Registry = GetNotifyRegistry();
+		for (TMap<EString, FNotifyRegistryEntry>::TIterator It = Registry.Begin(); It != Registry.End(); It++)
 		{
 			Result.Add(It->first);
 		}

@@ -5569,6 +5569,7 @@ namespace PigeonEngine
 			Settings.EndBoneIndex = EndIndex;
 			Settings.TargetLocation = Vector3(5.0f, 0.0f, 10.0f);
 			Settings.PoleLocation = Vector3(0.0f, 0.0f, 10.0f);
+			Settings.bUsePole = TRUE;
 			if (!ApplyTwoBoneIKToPose(Context, Settings, 1.0f, Pose))
 			{
 				PE_LOG_ERROR(EString(PE_TEXT("FootLock detail solve returned false.")));
@@ -8215,6 +8216,7 @@ namespace PigeonEngine
 			}
 			Reachable.TargetLocation = Vector3(5.0f, 0.0f, 20.0f);
 			Reachable.PoleLocation = Vector3(0.0f, 10.0f, 0.0f);
+			Reachable.bUsePole = TRUE;
 			Reachable.Iterations = 16;
 			Reachable.Tolerance = 0.05f;
 			FFabrikResult ReachableResult;
@@ -8252,6 +8254,7 @@ namespace PigeonEngine
 
 			FFabrikSettings OppositePole = Reachable;
 			OppositePole.PoleLocation = Vector3(0.0f, -10.0f, 0.0f);
+			OppositePole.bUsePole = TRUE;
 			FFabrikResult OppositePoleResult;
 			if (!FFabrikSolver::Solve(Skeleton, BindPose, OppositePole, OppositePoleResult))
 			{
@@ -8284,6 +8287,7 @@ namespace PigeonEngine
 			Settings.EndBoneIndex = 2;
 			Settings.TargetLocation = Vector3(5.0f, 0.0f, 15.0f);
 			Settings.PoleLocation = Vector3(0.0f, 1.0f, 0.0f);
+			Settings.bUsePole = TRUE;
 			FTwoBoneIKResult Result;
 			if (!FTwoBoneIKSolver::Solve(Skeleton, Pose, Settings, Result) || (!Result.bSolved))
 			{
@@ -8341,6 +8345,7 @@ namespace PigeonEngine
 			ParentSettings.EndBoneIndex = 3;
 			ParentSettings.TargetLocation = (RestEnd * 0.85f) + Vector3(2.0f, 0.0f, 0.0f);
 			ParentSettings.PoleLocation = RestLower + Vector3(0.0f, 0.0f, 5.0f);
+			ParentSettings.bUsePole = TRUE;
 			FTwoBoneIKResult ParentResult;
 			if (!FTwoBoneIKSolver::Solve(ParentSkeleton, ParentPose, ParentSettings, ParentResult) || (!ParentResult.bSolved))
 			{
@@ -8512,6 +8517,163 @@ namespace PigeonEngine
 			Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, InChildZ)));
 			Clip.AnimationCurves.Add(Curve);
 			return OutAnimation.AddAnimationClip(Clip);
+		}
+
+		BOOL32 CheckTwoBoneIKPoleSwitch()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityIKPoleSkeleton")));
+			if (!BuildThreeBoneChain(Skeleton))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> Pose;
+			FillPoseWithBindPose(Skeleton, Pose);
+			FTwoBoneIKSettings Settings;
+			Settings.UpperBoneIndex = 0;
+			Settings.LowerBoneIndex = 1;
+			Settings.EndBoneIndex = 2;
+			Settings.TargetLocation = Vector3(5.0f, 0.0f, 15.0f);
+			Settings.PoleLocation = Vector3(0.0f, 10.0f, 0.0f);
+			Settings.bUsePole = FALSE;
+			FTwoBoneIKResult DisabledResult;
+			if ((!FTwoBoneIKSolver::Solve(Skeleton, Pose, Settings, DisabledResult))
+				|| (!DisabledResult.bSolved))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> DisabledPose = Pose;
+			DisabledPose[0].Rotation = DisabledResult.UpperRotation;
+			DisabledPose[1].Rotation = DisabledResult.LowerRotation;
+			ESkeletonBoneMemoryPool DisabledPool(&Skeleton);
+			DisabledPool.GenerateFromSkeleton(&Skeleton);
+			TArray<EBoneTransform>& DisabledPoolPose = DisabledPool.GetBoneRelativeTransforms();
+			for (INT32 BoneIndex = 0; BoneIndex < DisabledPose.Num(); BoneIndex++)
+			{
+				DisabledPoolPose[BoneIndex] = DisabledPose[BoneIndex];
+			}
+			DisabledPool.RecursionToRootTransforms();
+			const FLOAT DisabledBend = GetPoolBonePosition(DisabledPool, 1).y;
+
+			Settings.bUsePole = TRUE;
+			FTwoBoneIKResult EnabledResult;
+			if ((!FTwoBoneIKSolver::Solve(Skeleton, Pose, Settings, EnabledResult))
+				|| (!EnabledResult.bSolved))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> EnabledPose = Pose;
+			EnabledPose[0].Rotation = EnabledResult.UpperRotation;
+			EnabledPose[1].Rotation = EnabledResult.LowerRotation;
+			ESkeletonBoneMemoryPool EnabledPool(&Skeleton);
+			EnabledPool.GenerateFromSkeleton(&Skeleton);
+			TArray<EBoneTransform>& EnabledPoolPose = EnabledPool.GetBoneRelativeTransforms();
+			for (INT32 BoneIndex = 0; BoneIndex < EnabledPose.Num(); BoneIndex++)
+			{
+				EnabledPoolPose[BoneIndex] = EnabledPose[BoneIndex];
+			}
+			EnabledPool.RecursionToRootTransforms();
+			const FLOAT EnabledBend = GetPoolBonePosition(EnabledPool, 1).y;
+			// With the switch off the authored pole is ignored and the chain keeps its natural
+			// bend plane; with it on the midpoint follows the +Y pole.
+			return ((EMath::Abs(DisabledBend) < 1.0f) && (EnabledBend > 1.0f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckFabrikDegenerateCases()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityFabrikDegenerateSkeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			TArray<SHORT> ChildChildren;
+			ChildChildren.Add(2);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("Root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("Child")), Vector3(0.0f, 0.0f, 10.0f), 0, ChildChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("End")), Vector3(0.0f, 0.0f, 10.0f), 1, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> Pose;
+			FillPoseWithBindPose(Skeleton, Pose);
+			FFabrikSettings Settings;
+			Settings.ChainBoneIndices.Add(0);
+			Settings.ChainBoneIndices.Add(1);
+			Settings.ChainBoneIndices.Add(2);
+			// Straight chain with a collinear but reachable target: the seeded bend must let
+			// the solver make progress instead of stalling.
+			Settings.TargetLocation = Vector3(0.0f, 0.0f, 15.0f);
+			FFabrikResult StraightResult;
+			if ((!FFabrikSolver::Solve(Skeleton, Pose, Settings, StraightResult))
+				|| (!StraightResult.bSolved))
+			{
+				return FALSE;
+			}
+			// Unreachable target: the chain extends straight toward it and stops at max reach.
+			Settings.TargetLocation = Vector3(1000.0f, 0.0f, 0.0f);
+			FFabrikResult UnreachableResult;
+			if ((!FFabrikSolver::Solve(Skeleton, Pose, Settings, UnreachableResult))
+				|| (!UnreachableResult.bSolved))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> SolvedPose = Pose;
+			for (INT32 RotationIndex = 0; RotationIndex < UnreachableResult.LocalRotations.Num(); RotationIndex++)
+			{
+				SolvedPose[Settings.ChainBoneIndices[RotationIndex]].Rotation
+					= UnreachableResult.LocalRotations[RotationIndex];
+			}
+			ESkeletonBoneMemoryPool Pool(&Skeleton);
+			Pool.GenerateFromSkeleton(&Skeleton);
+			TArray<EBoneTransform>& PoolPose = Pool.GetBoneRelativeTransforms();
+			for (INT32 BoneIndex = 0; BoneIndex < SolvedPose.Num(); BoneIndex++)
+			{
+				PoolPose[BoneIndex] = SolvedPose[BoneIndex];
+			}
+			Pool.RecursionToRootTransforms();
+			const Vector3 EndPosition = GetPoolBonePosition(Pool, 2);
+			return ((EMath::Abs(EndPosition.x - 20.0f) < 1.0e-2f)
+				&& (EMath::Abs(EndPosition.y) < 1.0e-2f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckAnimationComponentLODQueries()
+		{
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityComponentLODSkeleton")));
+			if ((!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Child")), Vector3(0.0f, 0.0f, 10.0f), 0, TArray<SHORT>())))
+			{
+				delete SkeletonResource;
+				return FALSE;
+			}
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityComponentLODSkeleton"))
+				, EString(PE_TEXT("SanityComponentLODSkeleton")));
+			if (!SkeletonAsset.StorageResourceInternal([SkeletonResource]() -> ESkeleton* { return SkeletonResource; }))
+			{
+				return FALSE;
+			}
+			PSkeletalMeshComponent Component;
+			Component.SetSkeletonAsset(&SkeletonAsset);
+			Component.SetAnimationBoneLODLevel(3);
+			return ((Component.GetAnimationBoneLODLevel() == 3)
+				&& (Component.GetCurrentAnimationBoneLODLevel() == 3)
+				&& (Component.GetActiveAnimationBoneCount() == 2)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckNotifyRegistryUsage()
+		{
+			BOOL32 bState = FALSE;
+			if ((!EAnimNotifyRegistry::IsStateClass(EString(PE_TEXT("LogState")), bState))
+				|| (bState == FALSE))
+			{
+				return FALSE;
+			}
+			BOOL32 bInstant = TRUE;
+			if ((!EAnimNotifyRegistry::IsStateClass(EString(PE_TEXT("Log")), bInstant))
+				|| (bInstant != FALSE))
+			{
+				return FALSE;
+			}
+			BOOL32 bUnknown = FALSE;
+			return (EAnimNotifyRegistry::IsStateClass(EString(PE_TEXT("MissingNotify")), bUnknown) == FALSE) ? TRUE : FALSE;
 		}
 
 		BOOL32 CheckBlendSpace1D()
@@ -10971,6 +11133,7 @@ namespace PigeonEngine
 			Context.TwoBoneIKSettings.EndBoneIndex = 2;
 			Context.TwoBoneIKSettings.TargetLocation = Vector3(5.0f, 0.0f, 15.0f);
 			Context.TwoBoneIKSettings.PoleLocation = Vector3(0.0f, 1.0f, 0.0f);
+			Context.TwoBoneIKSettings.bUsePole = TRUE;
 
 			const EString Json(PE_TEXT(
 				"{\"Name\":\"SanityGraphIKGraph\",\"Animation\":\"SanityGraphIKAnimation\","
@@ -12283,6 +12446,7 @@ namespace PigeonEngine
 			Settings.ChainBoneIndices.Add(2);
 			Settings.TargetLocation = Vector3(0.0f, 0.0f, 14.0f);
 			Settings.PoleLocation = Vector3(0.0f, -10.0f, 7.0f);
+			Settings.bUsePole = TRUE;
 			Settings.Iterations = 16;
 			Settings.Tolerance = 0.05f;
 			FFabrikResult Result;
@@ -13200,6 +13364,34 @@ namespace PigeonEngine
 		const BOOL32 bSectionAnimationAsset = CheckMontageSectionAnimationAsset();
 		ReportSanityResult(EString(PE_TEXT("animation montage section animation asset")), bSectionAnimationAsset);
 		if (!bSectionAnimationAsset)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bIKPoleSwitch = CheckTwoBoneIKPoleSwitch();
+		ReportSanityResult(EString(PE_TEXT("animation two bone ik pole switch")), bIKPoleSwitch);
+		if (!bIKPoleSwitch)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bFabrikDegenerate = CheckFabrikDegenerateCases();
+		ReportSanityResult(EString(PE_TEXT("animation fabrik degenerate cases")), bFabrikDegenerate);
+		if (!bFabrikDegenerate)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bComponentLOD = CheckAnimationComponentLODQueries();
+		ReportSanityResult(EString(PE_TEXT("animation component lod queries")), bComponentLOD);
+		if (!bComponentLOD)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bNotifyRegistry = CheckNotifyRegistryUsage();
+		ReportSanityResult(EString(PE_TEXT("animation notify registry usage")), bNotifyRegistry);
+		if (!bNotifyRegistry)
 		{
 			InOutFailedCount += 1u;
 		}

@@ -449,6 +449,7 @@ namespace PigeonEngine
 				&& (Parameters->GetType(PoleParameterIndex) == EAnimParameterValueType::Vector))
 			{
 				Settings.PoleLocation = Parameters->GetVector(PoleParameterIndex);
+				Settings.bUsePole = TRUE;
 			}
 			Weight = EMath::Clamp(NodeWeightValue, 0.0f, 1.0f);
 			bSettingsValid = TRUE;
@@ -584,6 +585,7 @@ namespace PigeonEngine
 			&& (Parameters->GetType(PoleParameterIndex) == EAnimParameterValueType::Vector))
 		{
 			Settings.PoleLocation = Parameters->GetVector(PoleParameterIndex);
+			Settings.bUsePole = TRUE;
 		}
 		Weight = EMath::Clamp(NodeWeightValue, 0.0f, 1.0f);
 		FabrikNode.SetSettings(Settings, Weight);
@@ -2178,6 +2180,7 @@ namespace PigeonEngine
 			// The current knee is a stable bend-plane hint for a foot that is already near its
 			// animated position; the solver projects it perpendicular to the target direction.
 			Settings.PoleLocation = GetPoseBonePosition(CurrentPose, FootLockLowerBone[FootIndex]);
+			Settings.bUsePole = TRUE;
 			BOOL32 bSolved = ApplyTwoBoneIKToPose(Context, Settings, Lock.Weight, CurrentPose);
 			// Align the ankle before the ball-offset solve: the second pass then sees the rolled
 			// foot and can keep the contact point planted.
@@ -2228,6 +2231,8 @@ namespace PigeonEngine
 				const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
 				Settings.TargetLocation = Lock.TargetBall - (Ball - Foot);
 				Settings.PoleLocation = GetPoseBonePosition(CurrentPose, FootLockLowerBone[FootIndex]);
+				Settings.bUsePole = TRUE;
+			Settings.bUsePole = TRUE;
 				bSolved = ApplyTwoBoneIKToPose(Context, Settings, Lock.Weight, CurrentPose);
 			}
 			if (bSolved != FALSE)

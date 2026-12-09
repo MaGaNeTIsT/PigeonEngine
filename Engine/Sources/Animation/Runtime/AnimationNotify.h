@@ -120,7 +120,8 @@ namespace PigeonEngine
 	public:
 		typedef TFunction<EAnimNotify*()> EAnimNotifyFactory;
 	public:
-		static BOOL32 Register(const EString& InClassName, EAnimNotifyFactory InFactory);
+		static BOOL32 Register(const EString& InClassName, EAnimNotifyFactory InFactory
+			, BOOL32 bInIsState = FALSE);
 		static TSharedPtr<EAnimNotify> Create(const EString& InClassName);
 		// Returns FALSE when the class is not registered; bOutIsState is then untouched.
 		static BOOL32 IsStateClass(const EString& InClassName, BOOL32& bOutIsState);

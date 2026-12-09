@@ -21,6 +21,9 @@ namespace PigeonEngine
 		INT32	EndBoneIndex = -1;
 		Vector3	TargetLocation = Vector3::Zero();
 		Vector3	PoleLocation = Vector3::Zero();
+		// Explicit switch: a zero pole vector is a legal authored value, so presence cannot be
+		// inferred from the vector itself.
+		BOOL32	bUsePole = FALSE;
 	};
 
 	struct FTwoBoneIKResult

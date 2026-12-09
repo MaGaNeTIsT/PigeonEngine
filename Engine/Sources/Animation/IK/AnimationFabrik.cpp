@@ -57,12 +57,10 @@ namespace PigeonEngine
 			if (JointIndex > 0)
 			{
 				const FLOAT Length = (Joints[JointIndex] - Joints[JointIndex - 1]).Length();
-				if (Length <= FabrikEpsilon)
-				{
-					return FALSE;
-				}
-				Lengths[JointIndex - 1] = Length;
-				TotalLength += Length;
+				// A coincident segment carries no direction but must not abort the whole chain.
+				// Keep length 0 and let the passes leave that joint attached to its neighbor.
+				Lengths[JointIndex - 1] = ((Length > FabrikEpsilon) ? Length : 0.0f);
+				TotalLength += Lengths[JointIndex - 1];
 			}
 		}
 		if (TotalLength <= FabrikEpsilon)
@@ -91,43 +89,95 @@ namespace PigeonEngine
 			TargetDistance = MaxReach;
 		}
 
-		const INT32 Iterations = EMath::Clamp(InSettings.Iterations, 1, 32);
-		const FLOAT Tolerance = EMath::Max(InSettings.Tolerance, 0.0f);
-		for (INT32 Iteration = 0; Iteration < Iterations; Iteration++)
+		const BOOL32 bUnreachable = ((TargetDistance >= MaxReach) ? TRUE : FALSE);
+		if (bUnreachable != FALSE)
 		{
-			if ((Joints[JointNum - 1] - Target).Length() <= Tolerance)
+			// The target is outside the reach sphere: FABRIK would converge to the same
+			// straight chain, so lay it out directly in O(N).
+			Vector3 Direction;
+			if (NormalizeOrZero(Target - RootPosition, Direction))
 			{
-				break;
+				FLOAT Cumulative = 0.0f;
+				for (INT32 JointIndex = 1; JointIndex < JointNum; JointIndex++)
+				{
+					Cumulative += Lengths[JointIndex - 1];
+					Joints[JointIndex] = RootPosition + (Direction * Cumulative);
+				}
+			}
+		}
+		else
+		{
+			// A perfectly straight chain and a collinear target leave the fold plane undefined,
+			// which makes both passes oscillate. Seed a small perpendicular offset first.
+			Vector3 ToTargetDirection;
+			Vector3 FirstSegment;
+			if ((NormalizeOrZero(Target - RootPosition, ToTargetDirection))
+				&& (NormalizeOrZero(Joints[1] - Joints[0], FirstSegment))
+				&& (EMath::Abs(Vector3::Dot(ToTargetDirection, FirstSegment)) > 0.9999f))
+			{
+				Vector3 BendDirection = Vector3::Cross(ToTargetDirection, Vector3::ZVector());
+				if (BendDirection.Length() <= FabrikEpsilon)
+				{
+					BendDirection = Vector3::Cross(ToTargetDirection, Vector3::YVector());
+				}
+				if (BendDirection.Length() <= FabrikEpsilon)
+				{
+					BendDirection = Vector3::Cross(ToTargetDirection, Vector3::XVector());
+				}
+				if (NormalizeOrZero(BendDirection, BendDirection))
+				{
+					Joints[1] = Joints[1] + (BendDirection * EMath::Max(Lengths[0] * 0.01f, FabrikEpsilon));
+				}
 			}
 
-			// Backward pass: pin the effector to the target.
-			Joints[JointNum - 1] = Target;
-			for (INT32 JointIndex = JointNum - 2; JointIndex >= 0; JointIndex--)
+			const INT32 Iterations = EMath::Clamp(InSettings.Iterations, 1, 32);
+			const FLOAT Tolerance = EMath::Max(InSettings.Tolerance, 0.0f);
+			for (INT32 Iteration = 0; Iteration < Iterations; Iteration++)
 			{
-				Vector3 Direction;
-				if (!NormalizeOrZero(Joints[JointIndex] - Joints[JointIndex + 1], Direction))
+				if ((Joints[JointNum - 1] - Target).Length() <= Tolerance)
 				{
-					return FALSE;
+					break;
 				}
-				Joints[JointIndex] = Joints[JointIndex + 1] + (Direction * Lengths[JointIndex]);
-			}
 
-			// Forward pass: pin the root and rebuild the chain.
-			Joints[0] = RootPosition;
-			for (INT32 JointIndex = 0; JointIndex < (JointNum - 1); JointIndex++)
-			{
-				Vector3 Direction;
-				if (!NormalizeOrZero(Joints[JointIndex + 1] - Joints[JointIndex], Direction))
+				// Backward pass: pin the effector to the target.
+				Joints[JointNum - 1] = Target;
+				for (INT32 JointIndex = JointNum - 2; JointIndex >= 0; JointIndex--)
 				{
-					return FALSE;
+					Vector3 Direction;
+					if (Lengths[JointIndex] <= FabrikEpsilon)
+					{
+						Joints[JointIndex] = Joints[JointIndex + 1];
+						continue;
+					}
+					if (!NormalizeOrZero(Joints[JointIndex] - Joints[JointIndex + 1], Direction))
+					{
+						continue;
+					}
+					Joints[JointIndex] = Joints[JointIndex + 1] + (Direction * Lengths[JointIndex]);
 				}
-				Joints[JointIndex + 1] = Joints[JointIndex] + (Direction * Lengths[JointIndex]);
+
+				// Forward pass: pin the root and rebuild the chain.
+				Joints[0] = RootPosition;
+				for (INT32 JointIndex = 0; JointIndex < (JointNum - 1); JointIndex++)
+				{
+					Vector3 Direction;
+					if (Lengths[JointIndex] <= FabrikEpsilon)
+					{
+						Joints[JointIndex + 1] = Joints[JointIndex];
+						continue;
+					}
+					if (!NormalizeOrZero(Joints[JointIndex + 1] - Joints[JointIndex], Direction))
+					{
+						continue;
+					}
+					Joints[JointIndex + 1] = Joints[JointIndex] + (Direction * Lengths[JointIndex]);
+				}
 			}
 		}
 
 		// Optional pole: rotate the solved chain around the root->target axis so the first
 		// interior joint follows the authored bend plane. The effector stays on the target.
-		if ((JointNum > 2)
+		if ((JointNum > 2) && (InSettings.bUsePole != FALSE)
 			&& (EMath::IsFinite(InSettings.PoleLocation.x)) && (EMath::IsFinite(InSettings.PoleLocation.y))
 			&& (EMath::IsFinite(InSettings.PoleLocation.z))
 			&& (InSettings.PoleLocation.Length() > FabrikEpsilon))

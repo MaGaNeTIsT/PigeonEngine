@@ -381,6 +381,9 @@ namespace PigeonEngine
 		EString                         RequestedAnimGraphAssetName;
 		EString                         BoundAnimGraphAssetName;
 		BOOL32                          bAnimGraphImportAttempted = FALSE;
+		// The graph's clip source is requested once per graph request; the deferred step keeps
+		// retrying every frame, so an unguarded RequestAnimationAsset would enqueue duplicates.
+		BOOL32                          bAnimGraphAnimationAssetRequested = FALSE;
 		FLOAT                           RequestedBlendSpaceX = 0.0f;
 		FLOAT                           RequestedBlendSpaceY = 0.0f;
 		BOOL32                          bRequestedBlendSpaceSync = TRUE;
@@ -397,6 +400,9 @@ namespace PigeonEngine
 		FLOAT                           AnimationBoneLODHysteresis = 0.0f;
 		INT32                           CurrentAnimationBoneLODDistanceLevel = 0;
 		INT32                           LastEffectiveAnimationBoneLODDepth = -1;
+		// Authored LOD level for the distance tier used this frame; GetCurrentAnimationBoneLODLevel
+		// returns this, not the distance tier index.
+		INT32                           LastCurrentAnimationBoneLODLevel = 0;
 		// Cached effective table; rebuilt by the setters so the animation tick does not
 		// allocate while resolving a level.
 		TArray<FLOAT>                   RuntimeBoneLODDistances;

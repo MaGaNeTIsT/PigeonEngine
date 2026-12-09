@@ -1383,6 +1383,7 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		RequestedAnimGraphAssetName = InAnimGraphAssetName;
 		BoundAnimGraphAssetName = EString();
 		bAnimGraphImportAttempted = FALSE;
+		bAnimGraphAnimationAssetRequested = FALSE;
 		if (InAnimGraphAssetName.Length() == 0u)
 		{
 			// An empty AnimGraph property on a component that never had a graph must not touch
@@ -1437,16 +1438,21 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 			if ((Graph->AnimationAssetName.Length() > 0u) && (!Component->GetAnimationAsset()))
 			{
 				// Bind the clip source without auto-playing clip 0; the graph decides what runs.
-				const FAssetImportSource* AnimationImportSourcePtr = nullptr;
-#if ENGINE_EDITOR_ONLY
-				FAssetImportSource AnimationImportSource;
-				if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION
-					, Graph->AnimationAssetName, AnimationImportSource))
+				// The deferred step retries every frame, so request the clip source only once.
+				if (Component->bAnimGraphAnimationAssetRequested == FALSE)
 				{
-					AnimationImportSourcePtr = &AnimationImportSource;
-				}
+					Component->bAnimGraphAnimationAssetRequested = TRUE;
+					const FAssetImportSource* AnimationImportSourcePtr = nullptr;
+#if ENGINE_EDITOR_ONLY
+					FAssetImportSource AnimationImportSource;
+					if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION
+						, Graph->AnimationAssetName, AnimationImportSource))
+					{
+						AnimationImportSourcePtr = &AnimationImportSource;
+					}
 #endif
-				Component->RequestAnimationAsset(Graph->AnimationAssetName, AnimationImportSourcePtr, FALSE);
+					Component->RequestAnimationAsset(Graph->AnimationAssetName, AnimationImportSourcePtr, FALSE);
+				}
 				return FALSE;
 			}
 			if ((Component->GetAnimGraph() == Graph) && (Component->BoundAnimGraphAssetName == InAnimGraphAssetName))
@@ -1660,6 +1666,17 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		}
 		CurrentAnimationBoneLODDistanceLevel = EAnimationBoneLOD::ResolveLevel(RuntimeBoneLODDistances
 			, DistanceSquared, AnimationBoneLODHysteresis, CurrentAnimationBoneLODDistanceLevel);
+		// The distance tier is an index into the authored level list; the public LOD level query
+		// wants the authored level used at that tier.
+		LastCurrentAnimationBoneLODLevel = AnimationBoneLODLevel;
+		if (AnimationBoneLODLevels.Num() > 0)
+		{
+			const INT32 LevelIndex = EMath::Min(CurrentAnimationBoneLODDistanceLevel
+				, AnimationBoneLODLevels.Num() - 1);
+			LastCurrentAnimationBoneLODLevel = AnimationBoneLODLevels[LevelIndex];
+		}
+		LastCurrentAnimationBoneLODLevel = EMath::Clamp(LastCurrentAnimationBoneLODLevel
+			, 0, EAnimationBoneLOD::MaxLevel);
 		const INT32 EffectiveBoneDepth = EAnimationBoneLOD::ResolveDepth(RuntimeBoneLODDepths
 			, CurrentAnimationBoneLODDistanceLevel, 0, RuntimeBoneLODDepths.Num() > 0
 				? RuntimeBoneLODDepths[RuntimeBoneLODDepths.Num() - 1] : 0);
@@ -1939,6 +1956,14 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 				, CurrentAnimationBoneLODDistanceLevel, 0, RuntimeBoneLODDepths.Num() > 0
 					? RuntimeBoneLODDepths[RuntimeBoneLODDepths.Num() - 1] : 0);
 			LastEffectiveAnimationBoneLODDepth = EffectiveDepth;
+			LastCurrentAnimationBoneLODLevel = AnimationBoneLODLevel;
+			if (AnimationBoneLODLevels.Num() > 0)
+			{
+				LastCurrentAnimationBoneLODLevel = AnimationBoneLODLevels[EMath::Min(
+					CurrentAnimationBoneLODDistanceLevel, AnimationBoneLODLevels.Num() - 1)];
+			}
+			LastCurrentAnimationBoneLODLevel = EMath::Clamp(LastCurrentAnimationBoneLODLevel
+				, 0, EAnimationBoneLOD::MaxLevel);
 			AnimInstance->SetAnimationBoneLODDepth(EffectiveDepth);
 		}
 	}
@@ -1962,8 +1987,11 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 			return;
 		}
 		AnimationBoneLODLevel = ClampedLevel;
-		RebuildBoneLODTables();
+		// Reset first so RebuildBoneLODTables consumes the fresh distance tier instead of the
+		// previous frame's, which would push the LOD depth twice.
 		ResetBoneLODRuntimeState();
+		RebuildBoneLODTables();
+		bAnimationUpdatePending = TRUE;
 	}
 
 	INT32 PSkeletalMeshComponent::GetAnimationBoneLODLevel() const
@@ -2120,7 +2148,7 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 
 	INT32 PSkeletalMeshComponent::GetCurrentAnimationBoneLODLevel() const
 	{
-		return GetCurrentAnimationBoneLODDistanceLevel();
+		return LastCurrentAnimationBoneLODLevel;
 	}
 
 	INT32 PSkeletalMeshComponent::GetEffectiveAnimationBoneLODDepth() const
@@ -2156,7 +2184,18 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		{
 			return 0;
 		}
-		if ((!AnimInstance) || (!AnimInstance->GetProxy().Binding.IsValid()))
+		if (!AnimInstance)
+		{
+			return Skeleton->GetBoneCount();
+		}
+		const FBoneContainer& BoneContainer = AnimInstance->GetProxy().BoneContainer;
+		if ((BoneContainer.IsValid()) && (BoneContainer.GetBoneNum() > 0))
+		{
+			// Pure AnimGraph instances have no base binding; the container is the authoritative
+			// active set and reflects the current bone LOD.
+			return BoneContainer.GetBoneNum();
+		}
+		if (!AnimInstance->GetProxy().Binding.IsValid())
 		{
 			return Skeleton->GetBoneCount();
 		}
