@@ -27,11 +27,16 @@ namespace PigeonEngine
 
 		Quaternion MakeShortestAxisAngle(const Vector3& InAxis, FLOAT InAngle)
 		{
-			FLOAT Angle = InAngle;
+			const FLOAT TwoPi = 2.0f * InertializationPi;
+			FLOAT Angle = EMath::FMod(InAngle, TwoPi);
 			Vector3 Axis = InAxis;
+			if (Angle < 0.0f)
+			{
+				Angle += TwoPi;
+			}
 			if (Angle > InertializationPi)
 			{
-				Angle = (2.0f * InertializationPi) - Angle;
+				Angle = TwoPi - Angle;
 				Axis = Vector3(-Axis.x, -Axis.y, -Axis.z);
 			}
 			if ((Angle <= 1.0e-5f) || (Axis.Length() <= 1.0e-5f))

@@ -15,13 +15,18 @@ namespace PigeonEngine
 		Matrix4x4 GetBoneComponentMatrix(const ESkeleton& InSkeleton, const TArray<EBoneTransform>& InPose
 			, INT32 InBoneIndex)
 		{
+			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
+			if ((InBoneIndex < 0) || (InBoneIndex >= InPose.Num()) || (InBoneIndex >= Bones.Num()))
+			{
+				return Matrix4x4::Identity();
+			}
 			Matrix4x4 Result = InPose[InBoneIndex].ToMatrix4x4();
-			SHORT ParentIndex = InSkeleton.GetBonePart()[InBoneIndex].Parent;
+			SHORT ParentIndex = Bones[InBoneIndex].Parent;
 			INT32 Guard = 0;
-			while ((ParentIndex >= 0) && (ParentIndex < InPose.Num()) && (Guard < 1024))
+			while ((ParentIndex >= 0) && (ParentIndex < InPose.Num()) && (ParentIndex < Bones.Num()) && (Guard < 1024))
 			{
 				Result = Result * InPose[ParentIndex].ToMatrix4x4();
-				ParentIndex = InSkeleton.GetBonePart()[ParentIndex].Parent;
+				ParentIndex = Bones[ParentIndex].Parent;
 				Guard += 1;
 			}
 			return Result;
@@ -63,23 +68,20 @@ namespace PigeonEngine
 		Quaternion GetBoneComponentRotation(const ESkeleton& InSkeleton
 			, const TArray<EBoneTransform>& InPose, INT32 InBoneIndex)
 		{
-			if ((InBoneIndex < 0) || (InBoneIndex >= InPose.Num()))
+			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
+			if ((InBoneIndex < 0) || (InBoneIndex >= InPose.Num()) || (InBoneIndex >= Bones.Num()))
 			{
 				return Quaternion::Identity();
 			}
-			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
-			TArray<INT32> Chain;
+			// Row-vector DirectXMath convention: XMQuaternionMultiply(q1, q2) applies q1 then q2,
+			// matching M_bone * M_parent * ... * M_root in GetBoneComponentMatrix.
+			Quaternion Rotation = Quaternion::Identity();
 			INT32 Current = InBoneIndex;
 			INT32 Guard = 0;
 			while ((Current >= 0) && (Current < InPose.Num()) && (Current < Bones.Num()) && (Guard++ < 1024))
 			{
-				Chain.Add(Current);
+				Rotation = Quaternion::MultiplyQuaternion(Rotation, InPose[Current].Rotation);
 				Current = static_cast<INT32>(Bones[Current].Parent);
-			}
-			Quaternion Rotation = Quaternion::Identity();
-			for (INT32 Index = Chain.Num() - 1; Index >= 0; Index--)
-			{
-				Rotation = Quaternion::MultiplyQuaternion(Rotation, InPose[Chain[Index]].Rotation);
 			}
 			return Quaternion::Normalize(Rotation);
 		}
@@ -91,18 +93,13 @@ namespace PigeonEngine
 			{
 				return Quaternion::Identity();
 			}
-			TArray<INT32> Chain;
+			Quaternion Rotation = Quaternion::Identity();
 			INT32 Current = InCompactBoneIndex;
 			INT32 Guard = 0;
 			while ((Current >= 0) && (Current < InPose.Num()) && (Guard++ < 1024))
 			{
-				Chain.Add(Current);
+				Rotation = Quaternion::MultiplyQuaternion(Rotation, InPose[Current].Rotation);
 				Current = InBoneContainer.GetCompactParentIndex(Current);
-			}
-			Quaternion Rotation = Quaternion::Identity();
-			for (INT32 Index = Chain.Num() - 1; Index >= 0; Index--)
-			{
-				Rotation = Quaternion::MultiplyQuaternion(Rotation, InPose[Chain[Index]].Rotation);
 			}
 			return Quaternion::Normalize(Rotation);
 		}
@@ -120,9 +117,14 @@ namespace PigeonEngine
 		Quaternion ApplyComponentDeltaToLocal(const ESkeleton& InSkeleton, const TArray<EBoneTransform>& InPose
 			, INT32 InBoneIndex, const Vector3& InPivot, const Quaternion& InDelta)
 		{
+			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
+			if ((InBoneIndex < 0) || (InBoneIndex >= InPose.Num()) || (InBoneIndex >= Bones.Num()))
+			{
+				return Quaternion::Identity();
+			}
 			const Matrix4x4 BoneComponent = GetBoneComponentMatrix(InSkeleton, InPose, InBoneIndex);
-			const SHORT ParentIndex = InSkeleton.GetBonePart()[InBoneIndex].Parent;
-			const Matrix4x4 ParentComponent = ((ParentIndex >= 0) && (ParentIndex < InPose.Num()))
+			const SHORT ParentIndex = Bones[InBoneIndex].Parent;
+			const Matrix4x4 ParentComponent = ((ParentIndex >= 0) && (ParentIndex < InPose.Num()) && (ParentIndex < Bones.Num()))
 				? GetBoneComponentMatrix(InSkeleton, InPose, ParentIndex)
 				: Matrix4x4::Identity();
 			const Matrix4x4 NewLocal = BoneComponent * MakeRotationAround(InPivot, InDelta) * ParentComponent.Inverse();
