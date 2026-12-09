@@ -10486,6 +10486,419 @@ namespace PigeonEngine
 			InWorld->FlushPendingDestroy();
 			return (bFirstTick && bSecondTick);
 		}
+
+		BOOL32 CheckBoneComponentRotationOrder()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityCompRotSkeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("Root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("Child")), Vector3(0.0f, 10.0f, 0.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> Pose;
+			FillPoseWithBindPose(Skeleton, Pose);
+			Pose[0].Rotation = MakeQuaternion(Vector3::XVector(), EMath::DegreesToRadians(90.0f));
+			Pose[1].Rotation = MakeQuaternion(Vector3::ZVector(), EMath::DegreesToRadians(90.0f));
+
+			const Matrix4x4 Matrix = EAnimPoseMath::GetBoneComponentMatrix(Skeleton, Pose, 1);
+			const Quaternion Expected = Quaternion::Normalize(ETransform::FromMatrix(Matrix).GetRotation_Local());
+			const Quaternion Actual = EAnimPoseMath::GetBoneComponentRotation(Skeleton, Pose, 1);
+
+			FBoneContainer Container;
+			Container.Initialize(&Skeleton);
+			const Quaternion ActualCompact = EAnimPoseMath::GetBoneComponentRotation(Container, Pose, 1);
+
+			const Vector3 Probe(1.0f, 2.0f, 3.0f);
+			const Vector3 ExpectedVec = QuaternionTransformVector(Expected, Probe);
+			const Vector3 ActualVec = QuaternionTransformVector(Actual, Probe);
+			const Vector3 CompactVec = QuaternionTransformVector(ActualCompact, Probe);
+			return (IsVectorNearlyEqual(ExpectedVec, ActualVec, 1.0e-3f)
+				&& IsVectorNearlyEqual(ExpectedVec, CompactVec, 1.0e-3f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckAdditiveRotationAndMontageAlpha()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityAddRotSkeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("Root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("Child")), Vector3(0.0f, 10.0f, 0.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			const Quaternion RefRot = MakeQuaternion(Vector3::XVector(), EMath::DegreesToRadians(90.0f));
+			const Quaternion StepRot = MakeQuaternion(Vector3::ZVector(), EMath::DegreesToRadians(45.0f));
+			const Quaternion SourceRot = Quaternion::Normalize(Quaternion::MultiplyQuaternion(RefRot, StepRot));
+			Skeleton.GetBonePart()[1].DefaultRotation = RefRot;
+
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityAddRotAnim")));
+			auto MakeRotClip = [&Animation](const CHAR* InName, const Quaternion& InRot) -> BOOL32
+			{
+				const EString ClipName(InName);
+				ESkeletonAnimationClip Clip(ClipName);
+				Clip.Duration = 30.0f;
+				Clip.TicksPerSecond = 30.0f;
+				EBoneAnimationCurve Curve(EString(PE_TEXT("Child")));
+				Curve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(0.0f, InRot));
+				Curve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(30.0f, InRot));
+				Clip.AnimationCurves.Add(Curve);
+				return Animation.AddAnimationClip(Clip);
+			};
+			if ((!MakeRotClip("Base", RefRot)) || (!MakeRotClip("Ref", RefRot)) || (!MakeRotClip("Source", SourceRot)))
+			{
+				return FALSE;
+			}
+			ESkeletonBinding Binding;
+			if (!Binding.Bind(&Skeleton, &Animation))
+			{
+				return FALSE;
+			}
+
+			// Verify non-commuting additive delta recovers Source when Base == Reference.
+			EAnimationClipPlayer BasePlayer;
+			BasePlayer.SetClip(Animation.GetAnimationClip(0), 0);
+			EAnimationClipPlayer RefPlayer;
+			RefPlayer.SetClip(Animation.GetAnimationClip(1), 1);
+			EAnimationClipPlayer SourcePlayer;
+			SourcePlayer.SetClip(Animation.GetAnimationClip(2), 2);
+			FAnimGraphInstance Graph;
+			Graph.SetBoneNum(Skeleton.GetBoneCount());
+			const INT32 BasePoseIdx = Graph.AllocatePose();
+			const INT32 AddPoseIdx = Graph.AllocatePose();
+			const INT32 OutPoseIdx = Graph.AllocatePose();
+			FAnimNode_SequencePlayer BaseNode;
+			BaseNode.Initialize(BasePlayer, Binding);
+			BaseNode.SetPoseIndex(BasePoseIdx);
+			FAnimNode_AdditiveSequencePlayer AddNode;
+			AddNode.Initialize(SourcePlayer, RefPlayer, Binding);
+			AddNode.SetPoseIndex(AddPoseIdx);
+			FAnimNode_ApplyAdditive ApplyNode;
+			ApplyNode.SetPoseIndex(OutPoseIdx);
+			ApplyNode.SetInputPoseIndices(BasePoseIdx, AddPoseIdx);
+			TArray<FLOAT> Mask;
+			Mask.Add(0.0f);
+			Mask.Add(1.0f);
+			ApplyNode.SetBoneWeights(Mask);
+			ApplyNode.SetWeight(1.0f);
+			Graph.AddNode(&BaseNode);
+			Graph.AddNode(&AddNode);
+			Graph.AddNode(&ApplyNode);
+			Graph.SetOutputPoseIndex(OutPoseIdx);
+
+			FAnimEvaluateContext Context;
+			Context.Skeleton = &Skeleton;
+			Context.Binding = &Binding;
+			const FAnimPose& AddOut = Graph.Evaluate(Context);
+			const Vector3 Probe(1.0f, 2.0f, 3.0f);
+			if (!IsVectorNearlyEqual(QuaternionTransformVector(AddOut.LocalTransforms[1].Rotation, Probe)
+				, QuaternionTransformVector(SourceRot, Probe), 1.0e-3f))
+			{
+				return FALSE;
+			}
+
+			// Verify additive montage scales rotation by Alpha (LayerWeight * BoneMaskWeight = 0.5).
+			EAnimMontage Montage;
+			Montage.Name = EString(PE_TEXT("SanityAddMontage"));
+			EAnimMontageSection Section;
+			Section.Name = EString(PE_TEXT("AddSec"));
+			Section.ClipName = EString(PE_TEXT("Source"));
+			Section.SlotName = EString(PE_TEXT("Default"));
+			Section.LoopMode = ANIMATION_LOOP_REPEAT;
+			Section.BlendInSeconds = 0.001f;
+			Section.BlendOutSeconds = 0.1f;
+			Section.bAdditive = TRUE;
+			Section.BoneMask.BoneNames.Add(EString(PE_TEXT("Child")));
+			Section.BoneMask.Weight = 0.5f;
+			Montage.Sections.Add(Section);
+			if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
+			{
+				return FALSE;
+			}
+			EAnimMontageInstance MontageInst;
+			if (!MontageInst.SetMontage(&Montage, Section.Name, &Skeleton, &Animation, 1.0f))
+			{
+				return FALSE;
+			}
+			MontageInst.Update(0.05f);
+			FAnimPose MontagePose;
+			MontagePose.ResetToDefault(Skeleton);
+			if (!MontageInst.Evaluate(Binding, MontagePose))
+			{
+				return FALSE;
+			}
+			const Quaternion ExpectedHalf = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+				RefRot, MakeQuaternion(Vector3::ZVector(), EMath::DegreesToRadians(22.5f))));
+			return IsVectorNearlyEqual(QuaternionTransformVector(MontagePose.LocalTransforms[1].Rotation, Probe)
+				, QuaternionTransformVector(ExpectedHalf, Probe), 1.0e-3f);
+		}
+
+		BOOL32 CheckFabrikAntiparallelPole()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityFabrikAntiPoleSkeleton")));
+			TArray<SHORT> C0; C0.Add(1);
+			TArray<SHORT> C1; C1.Add(2);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("Root")), Vector3::Zero(), -1, C0))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("Mid")), Vector3(0.0f, 10.0f, 0.0f), 0, C1))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("End")), Vector3(0.0f, 10.0f, 0.0f), 1, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> Pose;
+			FillPoseWithBindPose(Skeleton, Pose);
+			// Pre-bend strictly toward +Y with root->target along +Z so CurrentDirection is +Y
+			// while PoleLocation is -Y (exact antiparallel, Dot == -1).
+			Pose[0].Rotation = MakeQuaternion(Vector3::XVector(), EMath::DegreesToRadians(45.0f));
+			Pose[1].Rotation = MakeQuaternion(Vector3::XVector(), EMath::DegreesToRadians(90.0f));
+
+			FFabrikSettings Settings;
+			Settings.ChainBoneIndices.Add(0);
+			Settings.ChainBoneIndices.Add(1);
+			Settings.ChainBoneIndices.Add(2);
+			Settings.TargetLocation = Vector3(0.0f, 0.0f, 14.0f);
+			Settings.PoleLocation = Vector3(0.0f, -10.0f, 7.0f);
+			Settings.Iterations = 16;
+			Settings.Tolerance = 0.05f;
+			FFabrikResult Result;
+			if ((!FFabrikSolver::Solve(Skeleton, Pose, Settings, Result)) || (!Result.bSolved))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> SolvedPose = Pose;
+			SolvedPose[0].Rotation = Result.LocalRotations[0];
+			SolvedPose[1].Rotation = Result.LocalRotations[1];
+			const Vector3 MidPos = EAnimPoseMath::GetBoneComponentPosition(Skeleton, SolvedPose, 1);
+			const Vector3 EndPos = EAnimPoseMath::GetBoneComponentPosition(Skeleton, SolvedPose, 2);
+			return (((EndPos - Settings.TargetLocation).Length() <= 0.5f) && (MidPos.y < -1.0f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckPhase1SafetyGuards()
+		{
+			// 1. One-shot ClipPlayer must not finish on a zero-delta advance at t=0.
+			ESkeletonAnimationClip Clip(EString(PE_TEXT("OneShotClip")));
+			Clip.Duration = 30.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve Curve(EString(PE_TEXT("Root")));
+			Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			Clip.AnimationCurves.Add(Curve);
+			EAnimationClipPlayer Player;
+			Player.SetClip(&Clip, 0);
+			Player.SetLoopMode(ANIMATION_LOOP_ONCE);
+			Player.Play();
+			Player.Advance(0.0f);
+			if ((!Player.IsPlaying()) || (Player.HasFinished()))
+			{
+				return FALSE;
+			}
+
+			// 2. Self-assignment must not wipe curve/clip data.
+			EBoneAnimationCurve& CurveRef = Curve;
+			Curve = CurveRef;
+			ESkeletonAnimationClip& ClipRef = Clip;
+			Clip = ClipRef;
+			if ((Curve.PositionKeys.Num() != 2) || (Clip.AnimationCurves.Num() != 1))
+			{
+				return FALSE;
+			}
+
+			// 3. EAnimBlendSpace rejects NaN sample/bounds.
+			const FLOAT NaNValue = std::numeric_limits<FLOAT>::quiet_NaN();
+			EAnimBlendSpace NaNSpace;
+			NaNSpace.Name = EString(PE_TEXT("NaNSpace"));
+			NaNSpace.AnimationAssetName = EString(PE_TEXT("Anim"));
+			NaNSpace.MinX = 0.0f;
+			NaNSpace.MaxX = 1.0f;
+			EAnimBlendSpaceSample Sample;
+			Sample.ClipName = EString(PE_TEXT("C"));
+			Sample.X = NaNValue;
+			NaNSpace.Samples.Add(Sample);
+			if (NaNSpace.IsValid())
+			{
+				return FALSE;
+			}
+
+			// 4. ESkeleton::RemoveBoneElement removes subtree and keeps BoneMapping consistent.
+			ESkeleton Skeleton(EString(PE_TEXT("SanityRemoveBoneSkeleton")));
+			TArray<SHORT> RootC; RootC.Add(1); RootC.Add(3);
+			TArray<SHORT> AC; AC.Add(2);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("Root")), Vector3::Zero(), -1, RootC))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("A")), Vector3(1.0f, 0.0f, 0.0f), 0, AC))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("B")), Vector3(2.0f, 0.0f, 0.0f), 1, TArray<SHORT>()))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("C")), Vector3(3.0f, 0.0f, 0.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			if (!Skeleton.RemoveBoneElement(EString(PE_TEXT("A"))))
+			{
+				return FALSE;
+			}
+			if ((!Skeleton.IsResourceValid()) || (Skeleton.GetBoneCount() != 2)
+				|| (Skeleton.GetBoneIndex(EString(PE_TEXT("Root"))) != 0u)
+				|| (Skeleton.GetBoneIndex(EString(PE_TEXT("C"))) != 1u)
+				|| (Skeleton.GetBonePart()[1].Parent != 0))
+			{
+				return FALSE;
+			}
+			return TRUE;
+		}
+
+		BOOL32 CheckNotifyFilteringReentrancyAndMontageBlendOut()
+		{
+			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityNotifyPhase1Skeleton")));
+			if (!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Root")), Vector3::Zero(), -1, TArray<SHORT>()))
+			{
+				delete SkeletonResource;
+				return FALSE;
+			}
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityNotifyPhase1Skeleton"))
+				, EString(PE_TEXT("SanityNotifyPhase1Skeleton")));
+			if (!SkeletonAsset.StorageResourceInternal([SkeletonResource]() -> ESkeleton* { return SkeletonResource; }))
+			{
+				return FALSE;
+			}
+
+			ESkeletonAnimationClip Clip(EString(PE_TEXT("NotifyClip")));
+			Clip.Duration = 30.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve Curve(EString(PE_TEXT("Root")));
+			Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			Clip.AnimationCurves.Add(Curve);
+
+			// Listener-only state notify (no CachedNotify) + instant notify near end + mid-clip instant notify.
+			FAnimNotifyEvent StateEvent;
+			StateEvent.NotifyName = EString(PE_TEXT("HitWindow"));
+			StateEvent.Time = 0.2f;
+			StateEvent.StateDuration = 0.3f;
+			StateEvent.bIsState = TRUE;
+			Clip.Notifies.Add(StateEvent);
+
+			FAnimNotifyEvent MidInstant;
+			MidInstant.NotifyName = EString(PE_TEXT("MidHit"));
+			MidInstant.Time = 0.5f;
+			MidInstant.bIsState = FALSE;
+			Clip.Notifies.Add(MidInstant);
+
+			FAnimNotifyEvent EndInstant;
+			EndInstant.NotifyName = EString(PE_TEXT("EndHit"));
+			EndInstant.Time = 0.95f;
+			EndInstant.bIsState = FALSE;
+			Clip.Notifies.Add(EndInstant);
+
+			ESkeletonAnimation* AnimationResource = new ESkeletonAnimation(EString(PE_TEXT("SanityNotifyPhase1Anim")));
+			if (!AnimationResource->AddAnimationClip(Clip))
+			{
+				delete AnimationResource;
+				return FALSE;
+			}
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityNotifyPhase1Anim"))
+				, EString(PE_TEXT("SanityNotifyPhase1Anim")));
+			if (!AnimationAsset.StorageResourceInternal([AnimationResource]() -> ESkeletonAnimation* { return AnimationResource; }))
+			{
+				return FALSE;
+			}
+
+			PSkeletalMeshComponent Component;
+			Component.SetSkeletonAsset(&SkeletonAsset);
+			if (!Component.SetAnimationAsset(&AnimationAsset))
+			{
+				return FALSE;
+			}
+			EAnimInstance* Instance = Component.GetAnimInstance();
+			if (!Instance)
+			{
+				return FALSE;
+			}
+
+			INT32 StateInstantCount = 0;
+			INT32 StateBeginCount = 0;
+			INT32 StateEndCount = 0;
+			INT32 MidInstantCount = 0;
+			INT32 EndInstantCount = 0;
+			BOOL32 bTriggerReentrantStop = FALSE;
+			Instance->OnAnimNotify.Add([&](const FAnimNotifyEvent& InEvent, EAnimNotifyPhase InPhase) -> void
+			{
+				if (InEvent.NotifyName == EString(PE_TEXT("HitWindow")))
+				{
+					if (InPhase == EAnimNotifyPhase::Instant) { StateInstantCount += 1; }
+					if (InPhase == EAnimNotifyPhase::StateBegin) { StateBeginCount += 1; }
+					if (InPhase == EAnimNotifyPhase::StateEnd)
+					{
+						StateEndCount += 1;
+						if (bTriggerReentrantStop)
+						{
+							bTriggerReentrantStop = FALSE;
+							Instance->Stop();
+						}
+					}
+				}
+				else if ((InEvent.NotifyName == EString(PE_TEXT("MidHit"))) && (InPhase == EAnimNotifyPhase::Instant))
+				{
+					MidInstantCount += 1;
+				}
+				else if ((InEvent.NotifyName == EString(PE_TEXT("EndHit"))) && (InPhase == EAnimNotifyPhase::Instant))
+				{
+					EndInstantCount += 1;
+				}
+			});
+
+			// A: State notify must NOT fire Instant, must fire Begin/End even without CachedNotify,
+			// and re-entrant Stop() inside StateEnd must not recurse.
+			Instance->Play(0, FALSE, 1.0f, 0.0f);
+			Instance->Update(0.25f);
+			bTriggerReentrantStop = TRUE;
+			Instance->Update(0.35f);
+			if ((StateInstantCount != 0) || (StateBeginCount != 1) || (StateEndCount != 1))
+			{
+				return FALSE;
+			}
+
+			// B: Reverse REPEAT wrap across 0 (0.05 -> 0.90) must fire EndHit (0.95) and NOT MidHit (0.5).
+			MidInstantCount = 0;
+			EndInstantCount = 0;
+			Instance->Play(0, TRUE, -1.0f, 0.0f);
+			Instance->SetPositionSeconds(0.05f);
+			Instance->Update(0.15f);
+			if ((EndInstantCount != 1) || (MidInstantCount != 0))
+			{
+				return FALSE;
+			}
+			Instance->Stop();
+
+			// C: One-shot montage instant notify near end must fire ONCE, not every frame during blend-out.
+			EAnimMontage Montage;
+			Montage.Name = EString(PE_TEXT("SanityBlendOutNotifyMontage"));
+			EAnimMontageSection Section;
+			Section.Name = EString(PE_TEXT("Swing"));
+			Section.ClipName = Clip.ClipName;
+			Section.SlotName = EString(PE_TEXT("Default"));
+			Section.LoopMode = ANIMATION_LOOP_ONCE;
+			Section.PlayRate = 1.0f;
+			Section.BlendInSeconds = 0.01f;
+			Section.BlendOutSeconds = 0.5f;
+			Montage.Sections.Add(Section);
+			if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
+			{
+				return FALSE;
+			}
+			EndInstantCount = 0;
+			if (!Instance->PlayMontage(&Montage, Section.Name, 1.0f))
+			{
+				return FALSE;
+			}
+			Instance->Update(0.8f);
+			Instance->Update(0.25f); // completes at 1.0s -> enters blend-out, fires EndHit once
+			Instance->Update(0.1f);  // blending out -> must NOT re-fire EndHit
+			Instance->Update(0.1f);  // blending out -> must NOT re-fire EndHit
+			if (EndInstantCount != 1)
+			{
+				return FALSE;
+			}
+			Instance->Stop();
+			return TRUE;
+		}
 	}
 
 	void EAnimationSanityCheck::RunAllChecks(PWorld* InWorld, UINT32& InOutFailedCount)
@@ -11337,6 +11750,41 @@ namespace PigeonEngine
 		const BOOL32 bTickDomain = CheckAnimationTickDomain(InWorld);
 		ReportSanityResult(EString(PE_TEXT("animation tick domain independent of actor tickability")), bTickDomain);
 		if (!bTickDomain)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bCompRotOrder = CheckBoneComponentRotationOrder();
+		ReportSanityResult(EString(PE_TEXT("animation bone component rotation order")), bCompRotOrder);
+		if (!bCompRotOrder)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bAddRotMontage = CheckAdditiveRotationAndMontageAlpha();
+		ReportSanityResult(EString(PE_TEXT("animation additive rotation and montage alpha")), bAddRotMontage);
+		if (!bAddRotMontage)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bFabrikAntiPole = CheckFabrikAntiparallelPole();
+		ReportSanityResult(EString(PE_TEXT("animation fabrik antiparallel pole")), bFabrikAntiPole);
+		if (!bFabrikAntiPole)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bPhase1Guards = CheckPhase1SafetyGuards();
+		ReportSanityResult(EString(PE_TEXT("animation phase1 safety guards")), bPhase1Guards);
+		if (!bPhase1Guards)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bPhase1Notify = CheckNotifyFilteringReentrancyAndMontageBlendOut();
+		ReportSanityResult(EString(PE_TEXT("animation notify filtering reentrancy and montage blendout")), bPhase1Notify);
+		if (!bPhase1Notify)
 		{
 			InOutFailedCount += 1u;
 		}
