@@ -78,7 +78,7 @@ namespace PigeonEngine
 		// Playing players whose clip notifies should be dispatched this frame.
 		void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
 		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
-		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const override;
+		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
 		const EAnimGraphNode* GetAuthoredNode() const override { return Node; }
 		const TArray<INT32>* GetInputPoseIndicesPtr() const override { return &InputPoseIndices; }
 
@@ -129,6 +129,7 @@ namespace PigeonEngine
 		// Previous frame's input transforms, used to derive per-branch velocity at the frame a
 		// weight change starts. Parallel to InputPoseIndices.
 		TArray<TArray<EBoneTransform>> LastBlendListInputTransforms;
+		TArray<INT32>			BlendListExcludedBonesScratch;
 		FLOAT					LastBlendListUpdateDelta = 0.0f;
 		TArray<FLOAT>			LastBlendListWeights;
 		// Layer source / additive delta, sampled on the game thread in Update so Evaluate only
@@ -397,7 +398,7 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL32 IsPlaying() const override;
 		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
 		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
-		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const override;
+		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
 		PE_NODISCARD const EString& GetCurrentClipName() const;
 		PE_NODISCARD FLOAT GetLastSearchMilliseconds() const;
 		PE_NODISCARD INT32 GetCurrentFrameIndex() const;
@@ -503,6 +504,7 @@ namespace PigeonEngine
 		// Inertialization v2a: source snapshot + one-pose linear/angular velocity for clip switches.
 		BOOL32							bInertializationEnabled = FALSE;
 		FAnimInertializationBlend		Inertialization;
+		FAnimPose						InertializedPoseScratch;
 		TArray<EBoneTransform>			LastSampledPose;
 		TArray<EBoneTransform>			SampledPoseVelocity;
 		TArray<Vector3>					SampledPoseAngularVelocity;
@@ -577,7 +579,7 @@ namespace PigeonEngine
 		void SetInputPoseIndex(INT32 InPoseIndex);
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual BOOL32 UsesSlotNode() const override;
-		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const override;
+		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
 
 	private:
 		FAnimMontageStack*	Stack = nullptr;
@@ -598,7 +600,7 @@ namespace PigeonEngine
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual BOOL32 UsesIKNode() const override;
-		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const override;
+		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
 
 	private:
 		const FAnimGraphExternalContext*	ExternalContext = nullptr;
@@ -629,7 +631,7 @@ namespace PigeonEngine
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual BOOL32 UsesIKNode() const override;
-		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const override;
+		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
 
 	private:
 		const FAnimParameterBlock*	Parameters = nullptr;
@@ -637,7 +639,6 @@ namespace PigeonEngine
 		INT32						WeightParameterIndex = -1;
 		INT32						TargetParameterIndex = -1;
 		INT32						PoleParameterIndex = -1;
-		FFabrikSettings				AuthoredSettings;
 		BOOL32						bHasAuthoredSettings = FALSE;
 		FLOAT						Weight = 0.0f;
 		INT32						InputPoseIndex = -1;
@@ -650,7 +651,7 @@ namespace PigeonEngine
 		void Configure(const EAnimGraphNode& InNode, const FAnimParameterBlock* InParameters);
 		void SetInputPoseIndex(INT32 InPoseIndex);
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
-		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const override;
+		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
 
 	private:
 		const FAnimParameterBlock*	Parameters = nullptr;
@@ -775,6 +776,10 @@ namespace PigeonEngine
 		// Flattened curve bindings; ParameterIndex is already resolved in the root block.
 		TArray<EAnimGraphCurveBinding> CompiledCurveBindings;
 		TMap<EString, FAnimPose> PoseCache;
+		// Notify queries run on the game thread and reuse these buffers instead of allocating
+		// a map/list per call.
+		mutable TArray<FLOAT> NotifyPoseWeightsScratch;
+		mutable TArray<FAnimNotifyPlayerRef> NotifyPlayerRefsScratch;
 	};
 
 }

@@ -652,23 +652,40 @@ namespace PigeonEngine
 
 		// Keep the binding list in target hierarchy order so a child is solved after its
 		// parent. The target reference pose supplies every parent that is not mapped.
+		TArray<INT32> BindingByTarget;
+		BindingByTarget.SetNum(TargetBoneCount);
+		for (INT32 TargetIndex = 0; TargetIndex < TargetBoneCount; TargetIndex++)
+		{
+			BindingByTarget[TargetIndex] = -1;
+		}
+		for (INT32 BindingIndex = 0; BindingIndex < m_Bindings.Num(); BindingIndex++)
+		{
+			BindingByTarget[m_Bindings[BindingIndex].TargetBoneIndex] = BindingIndex;
+		}
 		TArray<FBinding> SortedBindings;
 		SortedBindings.Reserve(m_Bindings.Num());
 		for (INT32 OrderIndex = 0; OrderIndex < m_TargetOrder.Num(); OrderIndex++)
 		{
 			const INT32 TargetIndex = m_TargetOrder[OrderIndex];
-			for (INT32 BindingIndex = 0; BindingIndex < m_Bindings.Num(); BindingIndex++)
+			const INT32 BindingIndex = BindingByTarget[TargetIndex];
+			if (BindingIndex < 0)
 			{
-				FBinding Binding = m_Bindings[BindingIndex];
-				if (Binding.TargetBoneIndex == TargetIndex)
-				{
-					Binding.bRoot = ((TargetIndex == m_TargetRootIndex) ? TRUE : FALSE);
-					SortedBindings.Add(Binding);
-					break;
-				}
+				continue;
 			}
+			FBinding Binding = m_Bindings[BindingIndex];
+			Binding.bRoot = ((TargetIndex == m_TargetRootIndex) ? TRUE : FALSE);
+			SortedBindings.Add(Binding);
 		}
 		m_Bindings = SortedBindings;
+		m_BindingByTarget.SetNum(TargetBoneCount);
+		for (INT32 TargetIndex = 0; TargetIndex < TargetBoneCount; TargetIndex++)
+		{
+			m_BindingByTarget[TargetIndex] = -1;
+		}
+		for (INT32 BindingIndex = 0; BindingIndex < m_Bindings.Num(); BindingIndex++)
+		{
+			m_BindingByTarget[m_Bindings[BindingIndex].TargetBoneIndex] = BindingIndex;
+		}
 
 		BOOL32 bTargetRootMapped = FALSE;
 		for (INT32 BindingIndex = 0; BindingIndex < m_Bindings.Num(); BindingIndex++)
@@ -752,6 +769,12 @@ namespace PigeonEngine
 		m_SourceOrder.Empty();
 		m_TargetOrder.Empty();
 		m_Bindings.Empty();
+		m_BindingByTarget.Empty();
+		m_SourceComponentsScratch.Empty();
+		m_SourceComponentRotationsScratch.Empty();
+		m_TargetComponentsScratch.Empty();
+		m_TargetComponentRotationsScratch.Empty();
+		m_TargetComponentScalesScratch.Empty();
 		m_BoneMap.Empty();
 		m_SourceRootIndex = -1;
 		m_TargetRootIndex = -1;
@@ -848,43 +871,59 @@ namespace PigeonEngine
 			|| (InSourceReferenceComponents.Num() != SourceBoneCount)
 			|| (InTargetReferenceComponents.Num() != TargetBoneCount)
 			|| (InSourceReferenceRotations.Num() != SourceBoneCount)
-			|| (InTargetReferenceRotations.Num() != TargetBoneCount))
+			|| (InTargetReferenceRotations.Num() != TargetBoneCount)
+			|| (m_BindingByTarget.Num() != TargetBoneCount))
 		{
 			return FALSE;
 		}
 
-		OutTargetPose = InTargetReferencePose;
-		TArray<INT32> BindingByTarget;
-		BindingByTarget.SetNum(TargetBoneCount);
+		// Copy instead of assigning the array: the caller reuses its output pose every frame.
+		OutTargetPose.SetNum(TargetBoneCount);
 		for (INT32 TargetIndex = 0; TargetIndex < TargetBoneCount; TargetIndex++)
 		{
-			BindingByTarget[TargetIndex] = -1;
-		}
-		for (INT32 BindingIndex = 0; BindingIndex < m_Bindings.Num(); BindingIndex++)
-		{
-			BindingByTarget[m_Bindings[BindingIndex].TargetBoneIndex] = BindingIndex;
+			OutTargetPose[TargetIndex] = InTargetReferencePose[TargetIndex];
 		}
 
-		TArray<Matrix4x4> TargetComponents;
-		TargetComponents.SetNum(TargetBoneCount);
+		// Source component rotations are built incrementally so a mapped bone does not have to
+		// decompose its component matrix just to read the rotation.
+		m_SourceComponentRotationsScratch.SetNum(SourceBoneCount);
+		const ESkeleton::EBonePart& SourceBones = m_SourceSkeleton->GetBonePart();
+		for (INT32 OrderIndex = 0; OrderIndex < m_SourceOrder.Num(); OrderIndex++)
+		{
+			const INT32 SourceIndex = m_SourceOrder[OrderIndex];
+			const INT32 SourceParent = SourceBones[SourceIndex].Parent;
+			const Quaternion SourceParentRotation = ((SourceParent >= 0) && (SourceParent < SourceBoneCount))
+				? m_SourceComponentRotationsScratch[SourceParent] : Quaternion::Identity();
+			m_SourceComponentRotationsScratch[SourceIndex] = Quaternion::Normalize(
+				Quaternion::MultiplyQuaternion(InSourcePose[SourceIndex].Rotation, SourceParentRotation));
+		}
+
+		m_TargetComponentsScratch.SetNum(TargetBoneCount);
+		m_TargetComponentRotationsScratch.SetNum(TargetBoneCount);
+		m_TargetComponentScalesScratch.SetNum(TargetBoneCount);
 		const Quaternion Basis = m_SourceToTargetBasis;
 		const Quaternion BasisInverse = Quaternion::Inverse(Basis);
+		const ESkeleton::EBonePart& TargetBones = m_TargetSkeleton->GetBonePart();
 		for (INT32 OrderIndex = 0; OrderIndex < m_TargetOrder.Num(); OrderIndex++)
 		{
 			const INT32 TargetIndex = m_TargetOrder[OrderIndex];
-			const INT32 TargetParent = m_TargetSkeleton->GetBonePart()[TargetIndex].Parent;
-			const Matrix4x4 ParentComponent = (IsBoneParentValid(*m_TargetSkeleton, TargetParent)
-				? TargetComponents[TargetParent] : Matrix4x4::Identity());
-			const Quaternion ParentRotation = Quaternion::Normalize(
-				ETransform::FromMatrix(ParentComponent).GetRotation_Local());
+			const INT32 TargetParent = TargetBones[TargetIndex].Parent;
+			const BOOL32 bHasParent = IsBoneParentValid(*m_TargetSkeleton, TargetParent);
+			const Matrix4x4 ParentComponent = (bHasParent != FALSE)
+				? m_TargetComponentsScratch[TargetParent] : Matrix4x4::Identity();
+			const Vector3 ParentPosition = (bHasParent != FALSE)
+				? GetMatrixPosition(ParentComponent) : Vector3::Zero();
+			const Quaternion ParentRotation = (bHasParent != FALSE)
+				? m_TargetComponentRotationsScratch[TargetParent] : Quaternion::Identity();
+			const Vector3 ParentScaling = (bHasParent != FALSE)
+				? m_TargetComponentScalesScratch[TargetParent] : Vector3::One();
 
-			const INT32 BindingIndex = BindingByTarget[TargetIndex];
+			const INT32 BindingIndex = m_BindingByTarget[TargetIndex];
 			EBoneTransform TargetLocal = InTargetReferencePose[TargetIndex];
 			if (BindingIndex >= 0)
 			{
 				const FBinding& Binding = m_Bindings[BindingIndex];
-				const Quaternion SourceRotation = Quaternion::Normalize(
-					ETransform::FromMatrix(InSourceComponents[Binding.SourceBoneIndex]).GetRotation_Local());
+				const Quaternion SourceRotation = m_SourceComponentRotationsScratch[Binding.SourceBoneIndex];
 				// Row-vector convention: component = local * parent, so a component rotation
 				// composes left-to-right. Local delta = Inverse(SourceRef) * Source; convert it
 				// into the target component frame with Inverse(Basis) * delta * Basis, then
@@ -936,16 +975,24 @@ namespace PigeonEngine
 						? m_EffectiveRootMotionScale : m_AutoRootMotionScale);
 					const Vector3 TargetPosition = TargetReferencePosition
 						+ (SourceDelta * PositionScale);
-					// TargetLocal.Rotation is already parent-local. Only the component
-					// position is transformed back into local space; rebuilding a component
-					// matrix from the local rotation and multiplying by Parent^-1 applied the
-					// parent inverse twice and corrupted every position-applied bone.
-					TargetLocal.Position = Matrix4x4TransformPosition(ParentComponent.Inverse()
-						, TargetPosition);
+					// Convert the component position back through the parent's rotation/scale
+					// instead of inverting the full 4x4 matrix.
+					Vector3 LocalPosition = QuaternionTransformVector(Quaternion::Inverse(ParentRotation)
+						, TargetPosition - ParentPosition);
+					LocalPosition.x /= ((EMath::Abs(ParentScaling.x) > 1.0e-5f) ? ParentScaling.x : 1.0f);
+					LocalPosition.y /= ((EMath::Abs(ParentScaling.y) > 1.0e-5f) ? ParentScaling.y : 1.0f);
+					LocalPosition.z /= ((EMath::Abs(ParentScaling.z) > 1.0e-5f) ? ParentScaling.z : 1.0f);
+					TargetLocal.Position = LocalPosition;
 				}
 			}
 			OutTargetPose[TargetIndex] = TargetLocal;
-			TargetComponents[TargetIndex] = TargetLocal.ToMatrix4x4() * ParentComponent;
+			m_TargetComponentRotationsScratch[TargetIndex] = Quaternion::Normalize(
+				Quaternion::MultiplyQuaternion(TargetLocal.Rotation, ParentRotation));
+			m_TargetComponentScalesScratch[TargetIndex] = Vector3(
+				TargetLocal.Scaling.x * ParentScaling.x
+				, TargetLocal.Scaling.y * ParentScaling.y
+				, TargetLocal.Scaling.z * ParentScaling.z);
+			m_TargetComponentsScratch[TargetIndex] = TargetLocal.ToMatrix4x4() * ParentComponent;
 		}
 		return TRUE;
 	}
@@ -958,10 +1005,9 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		TArray<Matrix4x4> SourceComponents;
-		ComputePoseComponents(*m_SourceSkeleton, m_SourceOrder, InSourcePose, SourceComponents);
+		ComputePoseComponents(*m_SourceSkeleton, m_SourceOrder, InSourcePose, m_SourceComponentsScratch);
 		return RetargetPoseInternal(InSourcePose, m_SourceReferencePose, m_TargetReferencePose
-			, SourceComponents, m_SourceReferenceComponents, m_TargetReferenceComponents
+			, m_SourceComponentsScratch, m_SourceReferenceComponents, m_TargetReferenceComponents
 			, m_SourceReferenceRotations, m_TargetReferenceRotations, FALSE, OutTargetPose);
 	}
 

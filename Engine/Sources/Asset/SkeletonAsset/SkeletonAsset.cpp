@@ -676,7 +676,7 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			CompactBuildChain.Empty();
+			CompactBuildChain.SetNum(0);
 			INT32 Current = Index;
 			while ((Current >= 0) && (CompactBuildState[Current] == 0u))
 			{
@@ -713,7 +713,7 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			CompactBuildChain.Empty();
+			CompactBuildChain.SetNum(0);
 			INT32 Current = Index;
 			while ((Current >= 0) && (CompactBuildState[Current] == 0u))
 			{
@@ -739,15 +739,32 @@ namespace PigeonEngine
 	{
 		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_BONE_TO_ROOT_COMPACT);
 		const INT32 BoneNum = InCompactLocalPose.Num();
-		if (!ValidateCompactMapping(InCompactParents, InCompactToSkeleton, BoneNum, InContainerVersion))
+		// The container version identifies the mapping, so parents/indices only need copying
+		// when it changes; the local pose itself is copied every evaluated frame.
+		const BOOL32 bMappingCurrent = ((CompactBoneContainerVersion == InContainerVersion)
+			&& (CompactParentIndices.Num() == BoneNum)
+			&& (CompactToSkeletonIndices.Num() == BoneNum)) ? TRUE : FALSE;
+		if (bMappingCurrent == FALSE)
 		{
-			InvalidateCompactPose();
-			return FALSE;
+			if (!ValidateCompactMapping(InCompactParents, InCompactToSkeleton, BoneNum, InContainerVersion))
+			{
+				InvalidateCompactPose();
+				return FALSE;
+			}
+			CompactParentIndices.SetNum(BoneNum);
+			CompactToSkeletonIndices.SetNum(BoneNum);
+			for (INT32 Index = 0; Index < BoneNum; Index++)
+			{
+				CompactParentIndices[Index] = InCompactParents[Index];
+				CompactToSkeletonIndices[Index] = InCompactToSkeleton[Index];
+			}
+			CompactBoneContainerVersion = InContainerVersion;
 		}
-		CompactLocalPose = InCompactLocalPose;
-		CompactParentIndices = InCompactParents;
-		CompactToSkeletonIndices = InCompactToSkeleton;
-		CompactBoneContainerVersion = InContainerVersion;
+		CompactLocalPose.SetNum(BoneNum);
+		for (INT32 Index = 0; Index < BoneNum; Index++)
+		{
+			CompactLocalPose[Index] = InCompactLocalPose[Index];
+		}
 		BuildCompactBoneToRootMatrices(CompactLocalPose, CompactParentIndices);
 		bDensePoseCurrent = FALSE;
 		return TRUE;
@@ -761,7 +778,11 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_BONE_TO_ROOT_COMPACT);
-		CompactLocalPose = InCompactLocalPose;
+		CompactLocalPose.SetNum(InCompactLocalPose.Num());
+		for (INT32 Index = 0; Index < InCompactLocalPose.Num(); Index++)
+		{
+			CompactLocalPose[Index] = InCompactLocalPose[Index];
+		}
 		BuildCompactBoneToRootMatrices(CompactLocalPose, CompactParentIndices);
 		bDensePoseCurrent = FALSE;
 		return TRUE;

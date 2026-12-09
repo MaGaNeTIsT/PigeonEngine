@@ -6,6 +6,8 @@
 namespace PigeonEngine
 {
 
+	class FBoneContainer;
+
 	/*
 	* FABRIK input. ChainBoneIndices is ordered root -> end and must be a direct parent
 	* chain. Target/Pole are component-local, matching the graph IK target convention.
@@ -35,6 +37,10 @@ namespace PigeonEngine
 	public:
 		static BOOL32 Solve(const ESkeleton& InSkeleton, const TArray<EBoneTransform>& InPose
 			, const FFabrikSettings& InSettings, FFabrikResult& OutResult);
+		// Compact-pose overload. Settings indices stay skeleton indices.
+		static BOOL32 Solve(const FBoneContainer& InBoneContainer, const ESkeleton& InSkeleton
+			, const TArray<EBoneTransform>& InPose, const FFabrikSettings& InSettings
+			, FFabrikResult& OutResult);
 	};
 
 }

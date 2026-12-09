@@ -167,8 +167,47 @@ namespace PigeonEngine
 			RuntimeSample.Player.Play();
 		}
 
+		// Cache sync marker times once per binding. The per-frame sync pass then does no
+		// clip-curve scans, string compares or sorting.
+		SyncCurveNames.Empty();
+		for (INT32 GroupIndex = 0; GroupIndex < InBlendSpace->SyncCurveNames.Num(); GroupIndex++)
+		{
+			const EString& CurveName = InBlendSpace->SyncCurveNames[GroupIndex];
+			if ((CurveName.Length() > 0u) && (SyncCurveNames.Find(CurveName) < 0))
+			{
+				SyncCurveNames.Add(CurveName);
+			}
+		}
+		if ((InBlendSpace->SyncCurveName.Length() > 0u)
+			&& (SyncCurveNames.Find(InBlendSpace->SyncCurveName) < 0))
+		{
+			SyncCurveNames.Add(InBlendSpace->SyncCurveName);
+		}
+		const INT32 CurveNum = SyncCurveNames.Num();
+		SampleSyncMarkers.Empty();
+		if (CurveNum > 0)
+		{
+			SampleSyncMarkers.SetNum(SampleNum * CurveNum);
+			for (INT32 SampleIndex = 0; SampleIndex < SampleNum; SampleIndex++)
+			{
+				const FRuntimeSample& RuntimeSample = RuntimeSamples[SampleIndex];
+				const ESkeletonAnimationClip* Clip = (RuntimeSample.Player.GetClip());
+				const FLOAT Duration = RuntimeSample.Player.GetClipDurationSeconds();
+				for (INT32 CurveIndex = 0; CurveIndex < CurveNum; CurveIndex++)
+				{
+					TArray<FLOAT>& Markers = SampleSyncMarkers[SampleIndex * CurveNum + CurveIndex];
+					Markers.Empty();
+					if (Clip)
+					{
+						GetSyncMarkerTimes(Clip, SyncCurveNames[CurveIndex], Duration, Markers);
+					}
+				}
+			}
+		}
+
 		BuildTriangulation();
 		ComputeWeights();
+		bWeightsDirty = FALSE;
 		return HasUsableSamples();
 	}
 
@@ -179,6 +218,10 @@ namespace PigeonEngine
 		RuntimeSamples.Empty();
 		SamplePoses.Empty();
 		Weights.Empty();
+		BoundaryEdges.Empty();
+		SyncCurveNames.Empty();
+		SampleSyncMarkers.Empty();
+		bWeightsDirty = TRUE;
 		SampleX = 0.0f;
 		SampleY = 0.0f;
 		PlayRate = 1.0f;
@@ -212,15 +255,13 @@ namespace PigeonEngine
 
 	void FAnimNode_BlendSpace::SetSamplePosition(FLOAT InX, FLOAT InY)
 	{
-		if (BlendSpace)
+		const FLOAT NewX = (BlendSpace ? BlendSpace->ClampAxisX(InX) : InX);
+		const FLOAT NewY = (BlendSpace ? (BlendSpace->Is2D() ? BlendSpace->ClampAxisY(InY) : 0.0f) : InY);
+		if ((NewX != SampleX) || (NewY != SampleY))
 		{
-			SampleX = BlendSpace->ClampAxisX(InX);
-			SampleY = (BlendSpace->Is2D() ? BlendSpace->ClampAxisY(InY) : 0.0f);
-		}
-		else
-		{
-			SampleX = InX;
-			SampleY = InY;
+			SampleX = NewX;
+			SampleY = NewY;
+			bWeightsDirty = TRUE;
 		}
 	}
 
@@ -454,7 +495,11 @@ namespace PigeonEngine
 		}
 
 		Inertialization.Advance(InContext.DeltaSeconds);
-		ComputeWeights();
+		if (bWeightsDirty != FALSE)
+		{
+			ComputeWeights();
+			bWeightsDirty = FALSE;
+		}
 		for (INT32 SampleIndex = 0; SampleIndex < RuntimeSamples.Num(); SampleIndex++)
 		{
 			if ((IsSampleUsable(SampleIndex)) && (RuntimeSamples[SampleIndex].Player.IsPlaying()))
@@ -486,7 +531,12 @@ namespace PigeonEngine
 				}
 			}
 		}
-		LastWeights = Weights;
+		// TArray copy assignment frees the old buffer; keep the capacity for the next frame.
+		LastWeights.SetNum(Weights.Num());
+		for (INT32 WeightIndex = 0; WeightIndex < Weights.Num(); WeightIndex++)
+		{
+			LastWeights[WeightIndex] = Weights[WeightIndex];
+		}
 		PreviousOutputPose = nullptr;
 	}
 
@@ -498,16 +548,19 @@ namespace PigeonEngine
 		{
 			Container = nullptr;
 		}
-		FAnimPose TargetPose;
-		BlendSamples(Container, TargetPose);
 		if (Inertialization.IsActive())
 		{
+			// Only a transition needs the target pose as a separate buffer.
+			FAnimPose TargetPose;
+			BlendSamples(Container, TargetPose);
 			Inertialization.Apply(TargetPose, OutPose);
 			OutPose.RootMotion = FAnimRootMotionDelta();
 		}
 		else
 		{
-			OutPose.CopyFrom(TargetPose);
+			// Steady state blends straight into the caller's pose, avoiding a full-pose
+			// temporary and the CopyFrom that used to follow it.
+			BlendSamples(Container, OutPose);
 		}
 	}
 
@@ -611,6 +664,7 @@ namespace PigeonEngine
 	void FAnimNode_BlendSpace::ResetTriangulation()
 	{
 		Triangles.Empty();
+		BoundaryEdges.Empty();
 	}
 
 	void FAnimNode_BlendSpace::BuildTriangulation()
@@ -759,6 +813,41 @@ namespace PigeonEngine
 			if ((SampleTriangle.A >= 0) && (SampleTriangle.B >= 0) && (SampleTriangle.C >= 0))
 			{
 				Triangles.Add(SampleTriangle);
+			}
+		}
+
+		// Cache the convex-hull boundary edges. An edge shared by two triangles is interior;
+		// exactly one occurrence marks the hull. Outside queries then only project onto this
+		// short list instead of rebuilding/counting every edge per frame.
+		BoundaryEdges.Empty();
+		TArray<FBoundaryEdge> AllEdges;
+		AllEdges.Reserve(Triangles.Num() * 3);
+		for (INT32 TriangleIndex = 0; TriangleIndex < Triangles.Num(); TriangleIndex++)
+		{
+			const FBlendSpaceTriangle& Triangle = Triangles[TriangleIndex];
+			const INT32 Pairs[3][2] = { { Triangle.A, Triangle.B }, { Triangle.B, Triangle.C }, { Triangle.C, Triangle.A } };
+			for (INT32 EdgeIndex = 0; EdgeIndex < 3; EdgeIndex++)
+			{
+				FBoundaryEdge Edge;
+				Edge.A = EMath::Min(Pairs[EdgeIndex][0], Pairs[EdgeIndex][1]);
+				Edge.B = EMath::Max(Pairs[EdgeIndex][0], Pairs[EdgeIndex][1]);
+				AllEdges.Add(Edge);
+			}
+		}
+		for (INT32 EdgeIndex = 0; EdgeIndex < AllEdges.Num(); EdgeIndex++)
+		{
+			INT32 MatchCount = 0;
+			for (INT32 OtherIndex = 0; OtherIndex < AllEdges.Num(); OtherIndex++)
+			{
+				if ((AllEdges[EdgeIndex].A == AllEdges[OtherIndex].A)
+					&& (AllEdges[EdgeIndex].B == AllEdges[OtherIndex].B))
+				{
+					MatchCount++;
+				}
+			}
+			if (MatchCount == 1)
+			{
+				BoundaryEdges.Add(AllEdges[EdgeIndex]);
 			}
 		}
 	}
@@ -958,46 +1047,14 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		struct FEdgeRef
-		{
-			INT32 A = -1;
-			INT32 B = -1;
-		};
-		TArray<FEdgeRef> Edges;
-		Edges.Reserve(Triangles.Num() * 3);
-		for (INT32 TriangleIndex = 0; TriangleIndex < Triangles.Num(); TriangleIndex++)
-		{
-			const FBlendSpaceTriangle& Triangle = Triangles[TriangleIndex];
-			const INT32 Pairs[3][2] = { { Triangle.A, Triangle.B }, { Triangle.B, Triangle.C }, { Triangle.C, Triangle.A } };
-			for (INT32 EdgeIndex = 0; EdgeIndex < 3; EdgeIndex++)
-			{
-				FEdgeRef Edge;
-				Edge.A = EMath::Min(Pairs[EdgeIndex][0], Pairs[EdgeIndex][1]);
-				Edge.B = EMath::Max(Pairs[EdgeIndex][0], Pairs[EdgeIndex][1]);
-				Edges.Add(Edge);
-			}
-		}
 		FLOAT BestDistanceSq = FLT_MAX;
 		FLOAT BestAlpha = 0.0f;
 		INT32 BestA = -1;
 		INT32 BestB = -1;
-		for (INT32 EdgeIndex = 0; EdgeIndex < Edges.Num(); EdgeIndex++)
+		for (INT32 EdgeIndex = 0; EdgeIndex < BoundaryEdges.Num(); EdgeIndex++)
 		{
-			INT32 MatchCount = 0;
-			for (INT32 OtherIndex = 0; OtherIndex < Edges.Num(); OtherIndex++)
-			{
-				if ((Edges[EdgeIndex].A == Edges[OtherIndex].A)
-					&& (Edges[EdgeIndex].B == Edges[OtherIndex].B))
-				{
-					MatchCount++;
-				}
-			}
-			if (MatchCount != 1)
-			{
-				continue;
-			}
-			const INT32 SampleA = Edges[EdgeIndex].A;
-			const INT32 SampleB = Edges[EdgeIndex].B;
+			const INT32 SampleA = BoundaryEdges[EdgeIndex].A;
+			const INT32 SampleB = BoundaryEdges[EdgeIndex].B;
 			if ((SampleA < 0) || (SampleA >= BlendSpace->Samples.Num())
 				|| (SampleB < 0) || (SampleB >= BlendSpace->Samples.Num()))
 			{
@@ -1091,61 +1148,62 @@ namespace PigeonEngine
 			LeaderPosition = EMath::Clamp(LeaderPosition, 0.0f, LeaderDuration);
 		}
 
-		// Prefer authored sync markers (a named clip curve's key times). Normalized phase is
-		// the fallback when the leader/follower do not provide a usable marker curve.
-		TArray<FLOAT> LeaderMarkers;
-		EString ActiveSyncCurve = BlendSpace->SyncCurveName;
-		BOOL32 bMarkerSync = FALSE;
-		if (BlendSpace->SyncCurveNames.Num() > 0)
+		// Use the precomputed marker lists. The first sync-curve group that has markers on the
+		// leader wins; the single SyncCurveName is the final group in the cache.
+		const INT32 CurveNum = SyncCurveNames.Num();
+		INT32 ActiveCurveIndex = -1;
+		if (CurveNum > 0)
 		{
-			for (INT32 GroupIndex = 0; GroupIndex < BlendSpace->SyncCurveNames.Num(); GroupIndex++)
+			const INT32 LeaderBase = LeaderIndex * CurveNum;
+			for (INT32 CurveIndex = 0; CurveIndex < CurveNum; CurveIndex++)
 			{
-				if (GetSyncMarkerTimes(LeaderPlayer.GetClip(), BlendSpace->SyncCurveNames[GroupIndex]
-					, LeaderDuration, LeaderMarkers))
+				const INT32 MarkerIndex = LeaderBase + CurveIndex;
+				if ((MarkerIndex >= 0) && (MarkerIndex < SampleSyncMarkers.Num())
+					&& (SampleSyncMarkers[MarkerIndex].Num() >= 2))
 				{
-					ActiveSyncCurve = BlendSpace->SyncCurveNames[GroupIndex];
-					bMarkerSync = TRUE;
+					ActiveCurveIndex = CurveIndex;
 					break;
 				}
 			}
 		}
-		else
+		const TArray<FLOAT>* LeaderMarkers = nullptr;
+		if ((ActiveCurveIndex >= 0) && ((LeaderIndex * CurveNum + ActiveCurveIndex) < SampleSyncMarkers.Num()))
 		{
-			bMarkerSync = GetSyncMarkerTimes(LeaderPlayer.GetClip()
-				, ActiveSyncCurve, LeaderDuration, LeaderMarkers);
+			LeaderMarkers = &SampleSyncMarkers[LeaderIndex * CurveNum + ActiveCurveIndex];
 		}
+		const BOOL32 bMarkerSync = ((LeaderMarkers) && (LeaderMarkers->Num() >= 2)) ? TRUE : FALSE;
 		FLOAT MarkerAlpha = 0.0f;
 		INT32 LeaderMarkerIndex = -1;
-		if (bMarkerSync)
+		if (bMarkerSync != FALSE)
 		{
-			const INT32 MarkerNum = LeaderMarkers.Num();
-			FLOAT PrevTime = LeaderMarkers[0];
-			FLOAT NextTime = LeaderMarkers[0];
+			const INT32 MarkerNum = LeaderMarkers->Num();
+			FLOAT PrevTime = (*LeaderMarkers)[0];
+			FLOAT NextTime = (*LeaderMarkers)[0];
 			LeaderMarkerIndex = 0;
-			if (LeaderPosition < LeaderMarkers[0])
+			if (LeaderPosition < (*LeaderMarkers)[0])
 			{
 				LeaderMarkerIndex = MarkerNum - 1;
-				PrevTime = LeaderMarkers[LeaderMarkerIndex] - LeaderDuration;
-				NextTime = LeaderMarkers[0];
+				PrevTime = (*LeaderMarkers)[LeaderMarkerIndex] - LeaderDuration;
+				NextTime = (*LeaderMarkers)[0];
 			}
 			else
 			{
 				for (INT32 MarkerIndex = 1; MarkerIndex < MarkerNum; MarkerIndex++)
 				{
-					if (LeaderMarkers[MarkerIndex] > LeaderPosition)
+					if ((*LeaderMarkers)[MarkerIndex] > LeaderPosition)
 					{
 						break;
 					}
 					LeaderMarkerIndex = MarkerIndex;
-					PrevTime = LeaderMarkers[MarkerIndex];
+					PrevTime = (*LeaderMarkers)[MarkerIndex];
 				}
 				if (LeaderMarkerIndex == (MarkerNum - 1))
 				{
-					NextTime = LeaderMarkers[0] + LeaderDuration;
+					NextTime = (*LeaderMarkers)[0] + LeaderDuration;
 				}
 				else
 				{
-					NextTime = LeaderMarkers[LeaderMarkerIndex + 1];
+					NextTime = (*LeaderMarkers)[LeaderMarkerIndex + 1];
 				}
 			}
 			if (NextTime - PrevTime > 1.0e-5f)
@@ -1182,15 +1240,23 @@ namespace PigeonEngine
 				continue;
 			}
 
-			TArray<FLOAT> FollowerMarkers;
-			if ((bMarkerSync != FALSE) && (GetSyncMarkerTimes(Follower.GetClip()
-				, ActiveSyncCurve, Duration, FollowerMarkers)))
+			const TArray<FLOAT>* FollowerMarkers = nullptr;
+			if ((ActiveCurveIndex >= 0) && (CurveNum > 0))
 			{
-				const INT32 FollowerNum = FollowerMarkers.Num();
+				const INT32 FollowerIndex = SampleIndex * CurveNum + ActiveCurveIndex;
+				if ((FollowerIndex >= 0) && (FollowerIndex < SampleSyncMarkers.Num())
+					&& (SampleSyncMarkers[FollowerIndex].Num() >= 2))
+				{
+					FollowerMarkers = &SampleSyncMarkers[FollowerIndex];
+				}
+			}
+			if ((bMarkerSync != FALSE) && (FollowerMarkers))
+			{
+				const INT32 FollowerNum = FollowerMarkers->Num();
 				const INT32 FollowerPrev = ((LeaderMarkerIndex >= 0) ? (LeaderMarkerIndex % FollowerNum) : 0);
 				const INT32 FollowerNext = ((FollowerPrev + 1) % FollowerNum);
-				FLOAT PrevTime = FollowerMarkers[FollowerPrev];
-				FLOAT NextTime = FollowerMarkers[FollowerNext];
+				FLOAT PrevTime = (*FollowerMarkers)[FollowerPrev];
+				FLOAT NextTime = (*FollowerMarkers)[FollowerNext];
 				if (NextTime <= PrevTime)
 				{
 					NextTime += Duration;

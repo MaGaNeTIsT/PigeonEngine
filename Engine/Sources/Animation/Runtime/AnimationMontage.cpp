@@ -421,41 +421,69 @@ namespace PigeonEngine
 
 	BOOL32 EAnimMontageInstance::Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose)
 	{
+		return EvaluateInternal(InBinding, nullptr, InOutPose);
+	}
+
+	BOOL32 EAnimMontageInstance::Evaluate(const ESkeletonBinding& InBinding
+		, const FBoneContainer& InBoneContainer, FAnimPose& InOutPose)
+	{
+		if ((!InBoneContainer.IsValid())
+			|| (InOutPose.LocalTransforms.Num() != InBoneContainer.GetBoneNum()))
+		{
+			return FALSE;
+		}
+		return EvaluateInternal(InBinding, &InBoneContainer, InOutPose);
+	}
+
+	BOOL32 EAnimMontageInstance::EvaluateInternal(const ESkeletonBinding& InBinding
+		, const FBoneContainer* InBoneContainer, FAnimPose& InOutPose)
+	{
 		if ((!Montage) || (LayerWeight <= 0.0f) || (!InBinding.IsValid()) || (InOutPose.LocalTransforms.Num() <= 0))
 		{
 			return FALSE;
 		}
 
+		const INT32 PoseBoneNum = InOutPose.LocalTransforms.Num();
 		const ESkeleton::EBonePart* BindBones = ((bAdditive && BoundSkeleton) ? &BoundSkeleton->GetBonePart() : nullptr);
-		if (LayerPose.LocalTransforms.Num() != InOutPose.LocalTransforms.Num())
+		// Dense poses use the skeleton index directly; compact poses resolve through the container.
+		auto ResolveSkeletonBone = [InBoneContainer](INT32 InPoseIndex) -> INT32
 		{
-			LayerPose.Reset(InOutPose.LocalTransforms.Num());
-		}
+			return ((InBoneContainer) ? InBoneContainer->GetSkeletonBoneIndex(InPoseIndex) : InPoseIndex);
+		};
+		auto SampleClip = [InBoneContainer](const EAnimationClipPlayer& InPlayer
+			, const ESkeletonBinding& InSampleBinding, FAnimPose& InOutSamplePose) -> BOOL32
+		{
+			return ((InBoneContainer)
+				? InPlayer.Evaluate(InSampleBinding, *InBoneContainer, InOutSamplePose)
+				: InPlayer.Evaluate(InSampleBinding, InOutSamplePose));
+		};
+
+		LayerPose.LocalTransforms.SetNum(PoseBoneNum);
 		if (BindBones)
 		{
 			// The bind pose is the additive reference. Sampling starts from it so bones without
 			// curves contribute a zero delta.
-			for (INT32 BoneIndex = 0; BoneIndex < LayerPose.LocalTransforms.Num(); BoneIndex++)
+			for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)
 			{
-				if (BoneIndex < BindBones->Num())
+				const INT32 SkeletonIndex = ResolveSkeletonBone(PoseIndex);
+				if ((SkeletonIndex >= 0) && (SkeletonIndex < BindBones->Num()))
 				{
-					const EBoneData& BindData = (*BindBones)[BoneIndex];
-					LayerPose.LocalTransforms[BoneIndex] = EBoneTransform(BindData.DefaultPosition, BindData.DefaultRotation, BindData.DefaultScaling);
+					const EBoneData& BindData = (*BindBones)[SkeletonIndex];
+					LayerPose.LocalTransforms[PoseIndex] = EBoneTransform(BindData.DefaultPosition
+						, BindData.DefaultRotation, BindData.DefaultScaling);
 				}
 				else
 				{
-					LayerPose.LocalTransforms[BoneIndex] = EBoneTransform::Identity();
+					LayerPose.LocalTransforms[PoseIndex] = EBoneTransform::Identity();
 				}
 			}
 		}
 		else
 		{
-			// Copy in place rather than assigning the array: TArray::operator= frees the old
-			// buffer and allocates an exact sized one, which is a free/alloc pair for every
-			// active layer every frame. SetNum above already guarantees the size.
-			for (INT32 BoneIndex = 0; BoneIndex < InOutPose.LocalTransforms.Num(); BoneIndex++)
+			// The buffer is reused at its existing capacity; no per-frame free/alloc pair.
+			for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)
 			{
-				LayerPose.LocalTransforms[BoneIndex] = InOutPose.LocalTransforms[BoneIndex];
+				LayerPose.LocalTransforms[PoseIndex] = InOutPose.LocalTransforms[PoseIndex];
 			}
 		}
 		const ESkeletonBinding& CurrentBinding = ((bSectionBindingActive != FALSE)
@@ -464,14 +492,13 @@ namespace PigeonEngine
 		{
 			SectionBinding.SetBoneLODDepth(InBinding.GetBoneLODDepth());
 		}
-		if (!ClipPlayer.Evaluate(CurrentBinding, LayerPose))
+		if (!SampleClip(ClipPlayer, CurrentBinding, LayerPose))
 		{
 			return FALSE;
 		}
 		LayerPose.bValid = TRUE;
 
 		FLOAT SectionAlpha = 1.0f;
-		BOOL32 bInertiaApplied = FALSE;
 		// Inertia owns the outgoing pose after it starts, but it still needs this block to
 		// apply; it no longer needs a live sample of the outgoing player.
 		const BOOL32 bInertiaActive = SectionInertia.IsActive();
@@ -479,32 +506,30 @@ namespace PigeonEngine
 			&& (SectionCrossFadeDuration > 0.0f) && (OutgoingClipPlayer.GetClip() != nullptr)) ? TRUE : FALSE;
 		if (bCrossFading)
 		{
-			if (OutgoingLayerPose.LocalTransforms.Num() != InOutPose.LocalTransforms.Num())
-			{
-				OutgoingLayerPose.Reset(InOutPose.LocalTransforms.Num());
-			}
+			OutgoingLayerPose.LocalTransforms.SetNum(PoseBoneNum);
 			if (bOutgoingAdditive != FALSE)
 			{
 				const ESkeleton::EBonePart* OutgoingBindBones = (BoundSkeleton ? &BoundSkeleton->GetBonePart() : nullptr);
-				for (INT32 BoneIndex = 0; BoneIndex < OutgoingLayerPose.LocalTransforms.Num(); BoneIndex++)
+				for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)
 				{
-					if ((OutgoingBindBones) && (BoneIndex < OutgoingBindBones->Num()))
+					const INT32 SkeletonIndex = ResolveSkeletonBone(PoseIndex);
+					if ((OutgoingBindBones) && (SkeletonIndex >= 0) && (SkeletonIndex < OutgoingBindBones->Num()))
 					{
-						const EBoneData& BindData = (*OutgoingBindBones)[BoneIndex];
-						OutgoingLayerPose.LocalTransforms[BoneIndex] = EBoneTransform(BindData.DefaultPosition
+						const EBoneData& BindData = (*OutgoingBindBones)[SkeletonIndex];
+						OutgoingLayerPose.LocalTransforms[PoseIndex] = EBoneTransform(BindData.DefaultPosition
 							, BindData.DefaultRotation, BindData.DefaultScaling);
 					}
 					else
 					{
-						OutgoingLayerPose.LocalTransforms[BoneIndex] = EBoneTransform::Identity();
+						OutgoingLayerPose.LocalTransforms[PoseIndex] = EBoneTransform::Identity();
 					}
 				}
 			}
 			else
 			{
-				for (INT32 BoneIndex = 0; BoneIndex < InOutPose.LocalTransforms.Num(); BoneIndex++)
+				for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)
 				{
-					OutgoingLayerPose.LocalTransforms[BoneIndex] = InOutPose.LocalTransforms[BoneIndex];
+					OutgoingLayerPose.LocalTransforms[PoseIndex] = InOutPose.LocalTransforms[PoseIndex];
 				}
 			}
 			const ESkeletonBinding& OutgoingBinding = ((bOutgoingSectionBindingActive != FALSE)
@@ -514,7 +539,7 @@ namespace PigeonEngine
 				OutgoingSectionBinding.SetBoneLODDepth(InBinding.GetBoneLODDepth());
 			}
 			const BOOL32 bSampleOutgoing = (bInertiaActive == FALSE) ? TRUE : FALSE;
-			if ((bSampleOutgoing == FALSE) || (OutgoingClipPlayer.Evaluate(OutgoingBinding, OutgoingLayerPose)))
+			if ((bSampleOutgoing == FALSE) || (SampleClip(OutgoingClipPlayer, OutgoingBinding, OutgoingLayerPose)))
 			{
 				if (bSampleOutgoing != FALSE)
 				{
@@ -523,49 +548,55 @@ namespace PigeonEngine
 				if (bSectionInertiaPending)
 				{
 					bSectionInertiaPending = FALSE;
-					TArray<EBoneTransform> InertiaVelocity;
-					TArray<Vector3> InertiaAngularVelocity;
+					InertiaVelocityScratch.SetNum(0);
+					InertiaAngularVelocityScratch.SetNum(0);
 					if (LastUpdateDeltaSeconds > 1.0e-5f)
 					{
 						EAnimationClipPlayer PreviousOutgoingPlayer = OutgoingClipPlayer;
 						PreviousOutgoingPlayer.SetPositionSeconds(OutgoingClipPlayer.GetPreviousPositionSeconds());
-						FAnimPose PreviousOutgoingPose;
-						PreviousOutgoingPose.CopyFrom(InOutPose);
-						PreviousOutgoingPose.bValid = TRUE;
-						if (PreviousOutgoingPlayer.Evaluate(OutgoingBinding, PreviousOutgoingPose))
+						PreviousOutgoingPoseScratch.CopyFrom(InOutPose);
+						PreviousOutgoingPoseScratch.bValid = TRUE;
+						if (SampleClip(PreviousOutgoingPlayer, OutgoingBinding, PreviousOutgoingPoseScratch))
 						{
-							EAnimPoseMath::ComputePoseVelocity(PreviousOutgoingPose.LocalTransforms
+							EAnimPoseMath::ComputePoseVelocity(PreviousOutgoingPoseScratch.LocalTransforms
 								, OutgoingLayerPose.LocalTransforms, LastUpdateDeltaSeconds
-								, InertiaVelocity, InertiaAngularVelocity);
+								, InertiaVelocityScratch, InertiaAngularVelocityScratch);
 						}
 					}
-					TArray<INT32> ExcludedBones;
-					if ((BoundSkeleton) && (OutgoingLayerPose.LocalTransforms.Num() == BoundSkeleton->GetBoneCount()))
+					InertiaExcludedBonesScratch.SetNum(0);
+					if (InBoneContainer)
+					{
+						for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)
+						{
+							if (InBoneContainer->GetCompactParentIndex(PoseIndex) < 0)
+							{
+								InertiaExcludedBonesScratch.Add(PoseIndex);
+							}
+						}
+					}
+					else if ((BoundSkeleton) && (PoseBoneNum == BoundSkeleton->GetBoneCount()))
 					{
 						const ESkeleton::EBonePart& Bones = BoundSkeleton->GetBonePart();
 						for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
 						{
 							if (Bones[BoneIndex].Parent < 0)
 							{
-								ExcludedBones.Add(BoneIndex);
+								InertiaExcludedBonesScratch.Add(BoneIndex);
 							}
 						}
 					}
 					// Start the inertia clock at the remaining linear time; Update may already
 					// have advanced the crossfade before this first Evaluate.
-
-					SectionInertia.Begin(OutgoingLayerPose, LayerPose, InertiaVelocity
+					SectionInertia.Begin(OutgoingLayerPose, LayerPose, InertiaVelocityScratch
 						, EMath::Max(SectionCrossFadeRemaining, 0.001f)
-						, ((ExcludedBones.Num() > 0) ? &ExcludedBones : nullptr)
-						, ((InertiaAngularVelocity.Num() > 0) ? &InertiaAngularVelocity : nullptr));
+						, ((InertiaExcludedBonesScratch.Num() > 0) ? &InertiaExcludedBonesScratch : nullptr)
+						, ((InertiaAngularVelocityScratch.Num() > 0) ? &InertiaAngularVelocityScratch : nullptr));
 				}
 				if (SectionInertia.IsActive())
 				{
-					FAnimPose InertialPose;
-					SectionInertia.Apply(LayerPose, InertialPose);
-					LayerPose.CopyFrom(InertialPose);
+					SectionInertia.Apply(LayerPose, InertialPoseScratch);
+					LayerPose.CopyFrom(InertialPoseScratch);
 					SectionAlpha = 1.0f;
-					bInertiaApplied = TRUE;
 				}
 				else
 				{
@@ -584,22 +615,26 @@ namespace PigeonEngine
 			}
 		}
 
-		const INT32 BoneNum = EMath::Min(InOutPose.LocalTransforms.Num()
-			, EMath::Min(LayerPose.LocalTransforms.Num(), BoneMaskWeights.Num()));
-		for (INT32 BoneIndex = 0; BoneIndex < BoneNum; BoneIndex++)
+		for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)
 		{
-			const FLOAT Alpha = EMath::Clamp(BoneMaskWeights[BoneIndex] * LayerWeight, 0.0f, 1.0f);
+			const INT32 SkeletonIndex = ResolveSkeletonBone(PoseIndex);
+			if ((SkeletonIndex < 0) || (SkeletonIndex >= BoneMaskWeights.Num())
+				|| (PoseIndex >= LayerPose.LocalTransforms.Num()))
+			{
+				continue;
+			}
+			const FLOAT Alpha = EMath::Clamp(BoneMaskWeights[SkeletonIndex] * LayerWeight, 0.0f, 1.0f);
 			if (Alpha <= 0.0f)
 			{
 				continue;
 			}
-			EBoneTransform& CurrentTransform = InOutPose.LocalTransforms[BoneIndex];
-			const EBoneTransform& LayerTransform = LayerPose.LocalTransforms[BoneIndex];
-			if ((BindBones) && (BoneIndex < BindBones->Num()))
+			EBoneTransform& CurrentTransform = InOutPose.LocalTransforms[PoseIndex];
+			const EBoneTransform& LayerTransform = LayerPose.LocalTransforms[PoseIndex];
+			if ((BindBones) && (SkeletonIndex < BindBones->Num()))
 			{
 				// Additive: layer - bind for translation/scale, and a local-space
 				// rotation delta. The reference is the bind pose, not a reference clip.
-				const EBoneData& BindData = (*BindBones)[BoneIndex];
+				const EBoneData& BindData = (*BindBones)[SkeletonIndex];
 				CurrentTransform.Position.x += (LayerTransform.Position.x - BindData.DefaultPosition.x) * Alpha;
 				CurrentTransform.Position.y += (LayerTransform.Position.y - BindData.DefaultPosition.y) * Alpha;
 				CurrentTransform.Position.z += (LayerTransform.Position.z - BindData.DefaultPosition.z) * Alpha;
@@ -636,59 +671,15 @@ namespace PigeonEngine
 		{
 			if ((bCrossFading != FALSE) && (SectionAlpha < 1.0f) && (OutgoingLayerPose.Curves.Num() > 0))
 			{
-				TArray<FAnimCurveValue> CrossFadedCurves;
 				EAnimCurveMath::Blend(OutgoingLayerPose.Curves, LayerPose.Curves
-					, SectionAlpha, CrossFadedCurves);
-				EAnimCurveMath::Blend(InOutPose.Curves, CrossFadedCurves, LayerWeight, InOutPose.Curves);
+					, SectionAlpha, CrossFadedCurvesScratch);
+				EAnimCurveMath::Blend(InOutPose.Curves, CrossFadedCurvesScratch, LayerWeight, InOutPose.Curves);
 			}
 			else if (LayerPose.Curves.Num() > 0)
 			{
 				EAnimCurveMath::Blend(InOutPose.Curves, LayerPose.Curves, LayerWeight, InOutPose.Curves);
 			}
 		}
-		return TRUE;
-	}
-
-	BOOL32 EAnimMontageInstance::Evaluate(const ESkeletonBinding& InBinding
-		, const FBoneContainer& InBoneContainer, FAnimPose& InOutPose)
-	{
-		const ESkeleton* Skeleton = InBinding.GetSkeleton();
-		if ((!Skeleton) || (!InBoneContainer.IsValid())
-			|| (InOutPose.LocalTransforms.Num() != InBoneContainer.GetBoneNum()))
-		{
-			return FALSE;
-		}
-
-		FAnimPose DensePose;
-		DensePose.ResetToDefault(*Skeleton);
-		for (INT32 CompactIndex = 0; CompactIndex < InOutPose.LocalTransforms.Num(); CompactIndex++)
-		{
-			const INT32 SkeletonIndex = InBoneContainer.GetSkeletonBoneIndex(CompactIndex);
-			if ((SkeletonIndex >= 0) && (SkeletonIndex < DensePose.LocalTransforms.Num()))
-			{
-				DensePose.LocalTransforms[SkeletonIndex] = InOutPose.LocalTransforms[CompactIndex];
-			}
-		}
-		DensePose.Curves = InOutPose.Curves;
-		DensePose.RootMotion = InOutPose.RootMotion;
-		DensePose.bValid = InOutPose.bValid;
-
-		if (!Evaluate(InBinding, DensePose))
-		{
-			return FALSE;
-		}
-
-		for (INT32 CompactIndex = 0; CompactIndex < InOutPose.LocalTransforms.Num(); CompactIndex++)
-		{
-			const INT32 SkeletonIndex = InBoneContainer.GetSkeletonBoneIndex(CompactIndex);
-			if ((SkeletonIndex >= 0) && (SkeletonIndex < DensePose.LocalTransforms.Num()))
-			{
-				InOutPose.LocalTransforms[CompactIndex] = DensePose.LocalTransforms[SkeletonIndex];
-			}
-		}
-		InOutPose.Curves = DensePose.Curves;
-		InOutPose.RootMotion = DensePose.RootMotion;
-		InOutPose.bValid = DensePose.bValid;
 		return TRUE;
 	}
 

@@ -147,6 +147,7 @@ namespace PigeonEngine
 
 		FAnimPose				CurrentPose;
 		FAnimPose				PreviousPose;
+		FAnimPose				InertializedPoseScratch;
 		BOOL32					bCurrentPoseValid = FALSE;
 		BOOL32					bPreviousPoseValid = FALSE;
 		// Inertialization v2a for per-state graph transitions.

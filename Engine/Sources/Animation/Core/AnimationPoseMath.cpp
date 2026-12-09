@@ -154,8 +154,9 @@ namespace PigeonEngine
 			, const TArray<EBoneTransform>& InCurrent, FLOAT InDeltaSeconds
 			, TArray<EBoneTransform>& OutVelocity, TArray<Vector3>& OutAngularVelocity)
 		{
-			OutVelocity.Empty();
-			OutAngularVelocity.Empty();
+			// SetNum(0) keeps the output buffers; these are steady-state scratch arrays.
+			OutVelocity.SetNum(0);
+			OutAngularVelocity.SetNum(0);
 			if ((InDeltaSeconds <= 1.0e-5f) || (InPrevious.Num() <= 0)
 				|| (InPrevious.Num() != InCurrent.Num()))
 			{

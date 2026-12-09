@@ -91,6 +91,23 @@ namespace PigeonEngine
 			return ((EMath::Abs(Dot) >= (1.0f - InTolerance)) ? TRUE : FALSE);
 		}
 
+		// Notify weights are a flat pose-slot array; an absent slot reads as zero.
+		BOOL32 TryGetNotifyWeight(const TArray<FLOAT>& InWeights, INT32 InPoseIndex, FLOAT& OutWeight)
+		{
+			if ((InPoseIndex < 0) || (InPoseIndex >= InWeights.Num()))
+			{
+				return FALSE;
+			}
+			OutWeight = InWeights[InPoseIndex];
+			return TRUE;
+		}
+
+		BOOL32 HasNotifyWeight(const TArray<FLOAT>& InWeights, INT32 InPoseIndex)
+		{
+			return (((InPoseIndex >= 0) && (InPoseIndex < InWeights.Num())
+				&& (InWeights[InPoseIndex] > 0.0f)) ? TRUE : FALSE);
+		}
+
 		BOOL32 IsMatrixNearlyEqual(const Matrix4x4& InA, const Matrix4x4& InB, FLOAT InTolerance)
 		{
 			const FLOAT ValuesA[16] = { InA._11, InA._12, InA._13, InA._14, InA._21, InA._22, InA._23, InA._24
@@ -6057,15 +6074,15 @@ namespace PigeonEngine
 				Graph.Update(UpdateContext);
 				const FAnimPose& StartPose = Graph.Evaluate(EvaluateContext);
 				OutStartZ = ((StartPose.LocalTransforms.Num() > 1) ? StartPose.LocalTransforms[1].Position.z : -1.0f);
-				TMap<INT32, FLOAT> NotifyWeights;
+				TArray<FLOAT> NotifyWeights;
 				BlendNode.DistributeNotifyWeight(1.0f, NotifyWeights);
 				FLOAT AWeight = 0.0f;
 				FLOAT BWeight = 0.0f;
-				bOutNotifyBoth = ((NotifyWeights.FindValue(PoseA, AWeight) != FALSE)
-					&& (NotifyWeights.FindValue(PoseB, BWeight) != FALSE)
+				bOutNotifyBoth = ((TryGetNotifyWeight(NotifyWeights, PoseA, AWeight) != FALSE)
+					&& (TryGetNotifyWeight(NotifyWeights, PoseB, BWeight) != FALSE)
 					&& (AWeight >= 0.999f) && (BWeight >= 0.999f)) ? TRUE : FALSE;
-				bOutNotifyTargetOnly = ((NotifyWeights.FindValue(PoseB, BWeight) != FALSE)
-					&& (BWeight >= 0.999f) && (!NotifyWeights.ContainsKey(PoseA))) ? TRUE : FALSE;
+				bOutNotifyTargetOnly = ((TryGetNotifyWeight(NotifyWeights, PoseB, BWeight) != FALSE)
+					&& (BWeight >= 0.999f) && (!HasNotifyWeight(NotifyWeights, PoseA))) ? TRUE : FALSE;
 
 				Graph.Update(UpdateContext);
 				const FAnimPose& MidPose = Graph.Evaluate(EvaluateContext);
@@ -6233,14 +6250,14 @@ namespace PigeonEngine
 			const FAnimPose& InertiaStartPose = Graph.Evaluate(EvaluateContext);
 			const FLOAT InertiaStartZ = GetLowerZ(InertiaStartPose);
 			const FLOAT InertiaStartUpperZ = GetUpperZ(InertiaStartPose);
-			TMap<INT32, FLOAT> NotifyWeights;
+			TArray<FLOAT> NotifyWeights;
 			BlendNode.DistributeNotifyWeight(1.0f, NotifyWeights);
 			FLOAT NotifyA = 0.0f;
 			FLOAT NotifyB = 0.0f;
 			FLOAT NotifyC = 0.0f;
-			const BOOL32 bNotifyNInput = ((NotifyWeights.FindValue(PoseA, NotifyA) != FALSE)
-				&& (NotifyWeights.FindValue(PoseB, NotifyB) != FALSE)
-				&& (NotifyWeights.FindValue(PoseC, NotifyC) != FALSE)
+			const BOOL32 bNotifyNInput = ((TryGetNotifyWeight(NotifyWeights, PoseA, NotifyA) != FALSE)
+				&& (TryGetNotifyWeight(NotifyWeights, PoseB, NotifyB) != FALSE)
+				&& (TryGetNotifyWeight(NotifyWeights, PoseC, NotifyC) != FALSE)
 				&& (EMath::Abs(NotifyA - 1.0f) < 1.0e-3f)
 				&& (EMath::Abs(NotifyB - 0.5f) < 1.0e-3f)
 				&& (EMath::Abs(NotifyC - 0.5f) < 1.0e-3f)) ? TRUE : FALSE;
@@ -6472,16 +6489,16 @@ namespace PigeonEngine
 				? Blended.LocalTransforms[1].Position.z : -1.0f);
 			const FLOAT BlendedCurve = EAnimCurveMath::FindValue(Blended.Curves
 				, EString(PE_TEXT("BlendCurve")), -1.0f);
-			TMap<INT32, FLOAT> NotifyWeights;
+			TArray<FLOAT> NotifyWeights;
 			BlendNode.DistributeNotifyWeight(1.0f, NotifyWeights);
 			FLOAT WeightA = 0.0f;
 			FLOAT WeightB = 0.0f;
 			FLOAT WeightC = 0.0f;
 			if ((EMath::Abs(BlendedZ - 23.0f) > 0.05f)
 				|| (EMath::Abs(BlendedCurve - 2.3f) > 1.0e-3f)
-				|| (!NotifyWeights.FindValue(PoseA, WeightA))
-				|| (!NotifyWeights.FindValue(PoseB, WeightB))
-				|| (!NotifyWeights.FindValue(PoseC, WeightC))
+				|| (!TryGetNotifyWeight(NotifyWeights, PoseA, WeightA))
+				|| (!TryGetNotifyWeight(NotifyWeights, PoseB, WeightB))
+				|| (!TryGetNotifyWeight(NotifyWeights, PoseC, WeightC))
 				|| (EMath::Abs(WeightA - 0.2f) > 1.0e-3f)
 				|| (EMath::Abs(WeightB - 0.3f) > 1.0e-3f)
 				|| (EMath::Abs(WeightC - 0.5f) > 1.0e-3f))
@@ -6494,10 +6511,10 @@ namespace PigeonEngine
 			Authored.InputWeights[1] = 0.4f;
 			Authored.InputWeights[2] = 0.6f;
 			const FAnimPose& ZeroBranch = Graph.Evaluate(EvaluateContext);
-			NotifyWeights.Empty();
+			NotifyWeights.SetNum(0);
 			BlendNode.DistributeNotifyWeight(1.0f, NotifyWeights);
 			if ((EMath::Abs(ZeroBranch.LocalTransforms[1].Position.z - 26.0f) > 0.05f)
-				|| (NotifyWeights.ContainsKey(PoseA)))
+				|| (HasNotifyWeight(NotifyWeights, PoseA)))
 			{
 				return FALSE;
 			}
@@ -12688,6 +12705,229 @@ namespace PigeonEngine
 			Instance->Stop();
 			return TRUE;
 		}
+
+		/*
+		* Steady-state hot paths must not allocate. Every helper below is warmed up once so its
+		* buffers are sized, then the thread allocation counter is reset and the same call is
+		* repeated. MSVC debug-iterator container proxies are excluded (see EMemoryStats).
+		*/
+		BOOL32 CheckAnimationHotPathAllocations()
+		{
+			const INT32 Iterations = 8;
+
+			// Retarget: source/target component matrices, bindings and output buffer are cached.
+			ESkeleton RetargetSource(EString(PE_TEXT("SanityHotPathRetargetSource")));
+			ESkeleton RetargetTarget(EString(PE_TEXT("SanityHotPathRetargetTarget")));
+			TArray<SHORT> ChainChildren;
+			ChainChildren.Add(1);
+			TArray<SHORT> TipChildren;
+			TipChildren.Add(2);
+			if ((!AddSkeletonBone(RetargetSource, EString(PE_TEXT("Root")), Vector3::Zero(), -1, ChainChildren))
+				|| (!AddSkeletonBone(RetargetSource, EString(PE_TEXT("Child")), Vector3(0.0f, 0.0f, 10.0f), 0, TipChildren))
+				|| (!AddSkeletonBone(RetargetSource, EString(PE_TEXT("Tip")), Vector3(0.0f, 0.0f, 10.0f), 1, TArray<SHORT>()))
+				|| (!AddSkeletonBone(RetargetTarget, EString(PE_TEXT("Root")), Vector3::Zero(), -1, ChainChildren))
+				|| (!AddSkeletonBone(RetargetTarget, EString(PE_TEXT("Child")), Vector3(0.0f, 0.0f, 20.0f), 0, TipChildren))
+				|| (!AddSkeletonBone(RetargetTarget, EString(PE_TEXT("Tip")), Vector3(0.0f, 0.0f, 20.0f), 1, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			EAnimRetarget RetargetDefinition;
+			AddRetargetMap(RetargetDefinition, EString(PE_TEXT("Root")), EString(PE_TEXT("Root")));
+			AddRetargetMap(RetargetDefinition, EString(PE_TEXT("Child")), EString(PE_TEXT("Child")));
+			AddRetargetMap(RetargetDefinition, EString(PE_TEXT("Tip")), EString(PE_TEXT("Tip")));
+			FAnimRetargeter Retargeter;
+			EString RetargetError;
+			if (!Retargeter.Build(RetargetSource, RetargetTarget, RetargetDefinition, RetargetError))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> RetargetSourcePose;
+			TArray<EBoneTransform> RetargetTargetPose;
+			FillPoseWithBindPose(RetargetSource, RetargetSourcePose);
+			if ((!Retargeter.RetargetPose(RetargetSourcePose, RetargetTargetPose))
+				|| (!Retargeter.RetargetPose(RetargetSourcePose, RetargetTargetPose)))
+			{
+				return FALSE;
+			}
+			EMemoryStats::ResetThreadAllocationCount();
+			for (INT32 Iteration = 0; Iteration < Iterations; Iteration++)
+			{
+				RetargetSourcePose[1].Rotation = Quaternion::Normalize(
+					MakeQuaternion(Vector3::YVector(), 0.1f * static_cast<FLOAT>(Iteration)));
+				if (!Retargeter.RetargetPose(RetargetSourcePose, RetargetTargetPose))
+				{
+					return FALSE;
+				}
+			}
+			if (EMemoryStats::GetThreadNonProxyAllocationCount() != 0u)
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("HotPath retarget allocations: "))
+					+ ToString(EMemoryStats::GetThreadNonProxyAllocationCount()));
+				return FALSE;
+			}
+
+			// IK: compact TwoBone and FABRIK reuse their stack/scratch state.
+			ESkeleton IKSkeleton(EString(PE_TEXT("SanityHotPathIKSkeleton")));
+			if (!BuildFourBoneChain(IKSkeleton))
+			{
+				return FALSE;
+			}
+			TArray<EBoneTransform> IKPose;
+			FillPoseWithBindPose(IKSkeleton, IKPose);
+			FBoneContainer IKContainer;
+			IKContainer.Initialize(&IKSkeleton);
+			FTwoBoneIKSettings TwoBoneSettings;
+			TwoBoneSettings.UpperBoneIndex = 0;
+			TwoBoneSettings.LowerBoneIndex = 1;
+			TwoBoneSettings.EndBoneIndex = 2;
+			TwoBoneSettings.TargetLocation = Vector3(2.0f, 0.0f, 12.0f);
+			TwoBoneSettings.PoleLocation = Vector3(0.0f, 10.0f, 0.0f);
+			FTwoBoneIKResult TwoBoneResult;
+			if (!FTwoBoneIKSolver::Solve(IKContainer, IKSkeleton, IKPose, TwoBoneSettings, TwoBoneResult))
+			{
+				return FALSE;
+			}
+			FFabrikSettings FabrikSettings;
+			FabrikSettings.ChainBoneIndices.Add(0);
+			FabrikSettings.ChainBoneIndices.Add(1);
+			FabrikSettings.ChainBoneIndices.Add(2);
+			FabrikSettings.ChainBoneIndices.Add(3);
+			FabrikSettings.TargetLocation = Vector3(5.0f, 0.0f, 20.0f);
+			FabrikSettings.Iterations = 8;
+			FFabrikResult FabrikResult;
+			if (!FFabrikSolver::Solve(IKContainer, IKSkeleton, IKPose, FabrikSettings, FabrikResult))
+			{
+				return FALSE;
+			}
+			EMemoryStats::ResetThreadAllocationCount();
+			for (INT32 Iteration = 0; Iteration < Iterations; Iteration++)
+			{
+				TwoBoneSettings.TargetLocation = Vector3(1.0f + Iteration, 0.0f, 12.0f);
+				FabrikSettings.TargetLocation = Vector3(4.0f + Iteration, 0.0f, 20.0f);
+				if ((!FTwoBoneIKSolver::Solve(IKContainer, IKSkeleton, IKPose, TwoBoneSettings, TwoBoneResult))
+					|| (!FFabrikSolver::Solve(IKContainer, IKSkeleton, IKPose, FabrikSettings, FabrikResult)))
+				{
+					return FALSE;
+				}
+			}
+			if (EMemoryStats::GetThreadNonProxyAllocationCount() != 0u)
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("HotPath IK allocations: "))
+					+ ToString(EMemoryStats::GetThreadNonProxyAllocationCount()));
+				return FALSE;
+			}
+
+			// Inertialization: Begin precomputes the offsets; Apply only evaluates the basis.
+			FAnimPose InertiaSource;
+			FAnimPose InertiaTarget;
+			InertiaSource.Reset(3);
+			InertiaTarget.Reset(3);
+			InertiaSource.bValid = TRUE;
+			InertiaTarget.bValid = TRUE;
+			for (INT32 BoneIndex = 0; BoneIndex < 3; BoneIndex++)
+			{
+				InertiaSource.LocalTransforms[BoneIndex].Position = Vector3(0.0f, 0.0f, 5.0f);
+				InertiaSource.LocalTransforms[BoneIndex].Rotation = Quaternion::Normalize(
+					MakeQuaternion(Vector3::XVector(), 0.1f));
+				InertiaTarget.LocalTransforms[BoneIndex].Position = Vector3(0.0f, 0.0f, 10.0f);
+			}
+			TArray<EBoneTransform> InertiaVelocity;
+			InertiaVelocity.SetNum(3);
+			FAnimInertializationBlend InertiaBlend;
+			InertiaBlend.Begin(InertiaSource, InertiaTarget, InertiaVelocity, 0.2f);
+			FAnimPose InertiaOut;
+			InertiaBlend.Apply(InertiaTarget, InertiaOut);
+			EMemoryStats::ResetThreadAllocationCount();
+			for (INT32 Iteration = 0; Iteration < Iterations; Iteration++)
+			{
+				InertiaBlend.Advance(0.01f);
+				InertiaBlend.Apply(InertiaTarget, InertiaOut);
+			}
+			if (EMemoryStats::GetThreadNonProxyAllocationCount() != 0u)
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("HotPath inertialization allocations: "))
+					+ ToString(EMemoryStats::GetThreadNonProxyAllocationCount()));
+				return FALSE;
+			}
+
+			// Montage: compact evaluation reuses the layer/curve/scratch buffers.
+			ESkeleton MontageSkeleton(EString(PE_TEXT("SanityHotPathMontageSkeleton")));
+			ESkeletonAnimation MontageAnimation(EString(PE_TEXT("SanityHotPathMontageAnimation")));
+			if (!BuildThreeBoneChain(MontageSkeleton))
+			{
+				return FALSE;
+			}
+			ESkeletonSlotGroup DefaultSlotGroup;
+			DefaultSlotGroup.Name = EString(PE_TEXT("Default"));
+			DefaultSlotGroup.SlotNames.Add(EString(PE_TEXT("Default")));
+			MontageSkeleton.GetSlotGroups().Add(DefaultSlotGroup);
+			ESkeletonAnimationClip MontageClip(EString(PE_TEXT("Move")));
+			MontageClip.Duration = 30.0f;
+			MontageClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve MontageBoneCurve(EString(PE_TEXT("Lower")));
+			MontageBoneCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			MontageBoneCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			MontageClip.AnimationCurves.Add(MontageBoneCurve);
+			EFloatAnimationCurve MontageFloatCurve(EString(PE_TEXT("Weight")));
+			MontageFloatCurve.Keys.Add(EFloatAnimationCurve::TKey(0.0f, 0.5f));
+			MontageFloatCurve.Keys.Add(EFloatAnimationCurve::TKey(30.0f, 0.5f));
+			MontageClip.FloatCurves.Add(MontageFloatCurve);
+			if (!MontageAnimation.AddAnimationClip(MontageClip))
+			{
+				return FALSE;
+			}
+			ESkeletonBinding MontageBinding;
+			if (!MontageBinding.Bind(&MontageSkeleton, &MontageAnimation))
+			{
+				return FALSE;
+			}
+			EAnimMontage Montage;
+			Montage.Name = EString(PE_TEXT("SanityHotPathMontage"));
+			Montage.SkeletonName = MontageSkeleton.GetSkeletonName();
+			EAnimMontageSection MontageSection;
+			MontageSection.Name = EString(PE_TEXT("Default"));
+			MontageSection.ClipName = MontageClip.ClipName;
+			MontageSection.SlotName = EString(PE_TEXT("Default"));
+			MontageSection.LoopMode = ANIMATION_LOOP_REPEAT;
+			MontageSection.BlendInSeconds = 0.001f;
+			MontageSection.BlendOutSeconds = 0.2f;
+			Montage.Sections.Add(MontageSection);
+			if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
+			{
+				return FALSE;
+			}
+			EAnimMontageInstance MontageInstance;
+			if (!MontageInstance.SetMontage(&Montage, MontageSection.Name, &MontageSkeleton, &MontageAnimation))
+			{
+				return FALSE;
+			}
+			FBoneContainer MontageContainer;
+			MontageContainer.Initialize(&MontageSkeleton);
+			FAnimPose MontagePose;
+			MontagePose.ResetToDefault(MontageSkeleton, MontageContainer);
+			MontageInstance.Update(0.1f);
+			if (!MontageInstance.Evaluate(MontageBinding, MontageContainer, MontagePose))
+			{
+				return FALSE;
+			}
+			EMemoryStats::ResetThreadAllocationCount();
+			for (INT32 Iteration = 0; Iteration < Iterations; Iteration++)
+			{
+				MontagePose.ResetToDefault(MontageSkeleton, MontageContainer);
+				MontageInstance.Update(0.1f);
+				if (!MontageInstance.Evaluate(MontageBinding, MontageContainer, MontagePose))
+				{
+					return FALSE;
+				}
+			}
+			if (EMemoryStats::GetThreadNonProxyAllocationCount() != 0u)
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("HotPath montage allocations: "))
+					+ ToString(EMemoryStats::GetThreadNonProxyAllocationCount()));
+				return FALSE;
+			}
+			return TRUE;
+		}
 	}
 
 	void EAnimationSanityCheck::RunAllChecks(PWorld* InWorld, UINT32& InOutFailedCount)
@@ -13756,6 +13996,13 @@ namespace PigeonEngine
 		const BOOL32 bPhase1Notify = CheckNotifyFilteringReentrancyAndMontageBlendOut();
 		ReportSanityResult(EString(PE_TEXT("animation notify filtering reentrancy and montage blendout")), bPhase1Notify);
 		if (!bPhase1Notify)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bHotPathAllocations = CheckAnimationHotPathAllocations();
+		ReportSanityResult(EString(PE_TEXT("animation hot path allocations")), bHotPathAllocations);
+		if (!bHotPathAllocations)
 		{
 			InOutFailedCount += 1u;
 		}

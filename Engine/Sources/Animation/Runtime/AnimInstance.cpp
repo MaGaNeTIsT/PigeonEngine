@@ -2311,14 +2311,8 @@ namespace PigeonEngine
 		}
 
 		// IK targets are game-world inputs; convert them once per frame before evaluation.
-		UpdateTwoBoneIKSettings();
-		UpdateFootGroundSamples();
-		UpdateAimOffsetSettings();
-		if (bAnimGraphActive)
-		{
-			AnimGraphRuntime.Update(InDeltaSeconds);
-		}
-
+		// The activity gate below uses the request flags, so the expensive world-to-local
+		// conversion and foot raycasts only run on frames that actually evaluate.
 		const BOOL32 bCrossFading = ((CrossFadeRemaining > 0.0f) && (PreviousClipPlayer.GetClip() != nullptr)) ? TRUE : FALSE;
 		// Snapshot both clips before either player advances: the outgoing pose is the last
 		// evaluated one and the incoming pose is still at its start time.
@@ -2338,7 +2332,12 @@ namespace PigeonEngine
 		const BOOL32 bAdditiveAdvancing = ((bAdditiveActive) && (AdditiveClipPlayer.IsPlaying())) ? TRUE : FALSE;
 		const BOOL32 bAimActive = IsAimOffsetActive();
 		const BOOL32 bMontageActive = MontageSlotNode.HasMontages();
-		const BOOL32 bIKActive = (TwoBoneIKNode.IsEnabled() && TwoBoneIKNode.HasValidSettings());
+		// Cheap request predicate: the target conversion runs after the gate, so this must not
+		// depend on the settings the update produces.
+		const BOOL32 bIKActive = ((bTwoBoneIKEnabled != FALSE) && (TwoBoneIKWeight > 1.0e-4f)
+			&& (TwoBoneIKUpperBoneIndex >= 0) && (TwoBoneIKLowerBoneIndex >= 0)
+			&& (TwoBoneIKEndBoneIndex >= 0)) ? TRUE : FALSE;
+		const BOOL32 bMontageTransitionPending = MontageSlotNode.HasPendingSectionTransition();
 		if ((!bAdvancing) && (!bPreviousAdvancing) && (!bBaseClipInertializing)
 			&& (!bBlendSpaceAdvancing) && (!bAnimGraphActive)
 			&& (!bLayerAdvancing) && (!bAdditiveAdvancing) && (!bAimActive)
@@ -2350,10 +2349,17 @@ namespace PigeonEngine
 		// already asked for a new pose (the first frame after Play, a seek, an asset swap).
 		// A queued montage section transition or an active IK target also has to run even on
 		// a zero-delta frame.
-		const BOOL32 bMontageTransitionPending = MontageSlotNode.HasPendingSectionTransition();
 		if ((!bPoseDirty) && (InDeltaSeconds == 0.0f) && (!bMontageTransitionPending) && (!bIKActive))
 		{
 			return FALSE;
+		}
+
+		UpdateTwoBoneIKSettings();
+		UpdateFootGroundSamples();
+		UpdateAimOffsetSettings();
+		if (bAnimGraphActive)
+		{
+			AnimGraphRuntime.Update(InDeltaSeconds);
 		}
 
 			if (bAdvancing)

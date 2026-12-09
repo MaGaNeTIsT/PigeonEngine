@@ -280,9 +280,8 @@ namespace PigeonEngine
 			}
 			if (Inertialization.IsActive() != FALSE)
 			{
-				FAnimPose InertializedPose;
-				Inertialization.Apply(CurrentPose, InertializedPose);
-				CurrentPose.CopyFrom(InertializedPose);
+				Inertialization.Apply(CurrentPose, InertializedPoseScratch);
+				CurrentPose.CopyFrom(InertializedPoseScratch);
 			}
 			if ((PreviousStateIndex >= 0) && (CrossFadeRemaining > 0.0f))
 			{
@@ -303,10 +302,14 @@ namespace PigeonEngine
 				}
 				else
 				{
-					CurrentPoseVelocity.Empty();
-					CurrentPoseAngularVelocity.Empty();
+					CurrentPoseVelocity.SetNum(0);
+					CurrentPoseAngularVelocity.SetNum(0);
 				}
-				LastCurrentPose = CurrentPose.LocalTransforms;
+				LastCurrentPose.SetNum(CurrentPose.LocalTransforms.Num());
+				for (INT32 BoneIndex = 0; BoneIndex < CurrentPose.LocalTransforms.Num(); BoneIndex++)
+				{
+					LastCurrentPose[BoneIndex] = CurrentPose.LocalTransforms[BoneIndex];
+				}
 				bHasLastCurrentPose = TRUE;
 				Inertialization.Advance(InDeltaSeconds);
 			}
@@ -1189,9 +1192,9 @@ namespace PigeonEngine
 	void FAnimNode_StateMachine::ResetInertialization()
 	{
 		Inertialization.Reset();
-		LastCurrentPose.Empty();
-		CurrentPoseVelocity.Empty();
-		CurrentPoseAngularVelocity.Empty();
+		LastCurrentPose.SetNum(0);
+		CurrentPoseVelocity.SetNum(0);
+		CurrentPoseAngularVelocity.SetNum(0);
 		bHasLastCurrentPose = FALSE;
 	}
 

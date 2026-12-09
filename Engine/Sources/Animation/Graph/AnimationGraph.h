@@ -139,7 +139,7 @@ namespace PigeonEngine
 		// Only FAnimNode_Graph overrides these.
 		virtual const EAnimGraphNode* GetAuthoredNode() const { return nullptr; }
 		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const { return nullptr; }
-		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const
+		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const
 		{
 			(void)InWeight;
 			(void)InOutPoseWeights;

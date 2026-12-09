@@ -66,14 +66,18 @@ namespace PigeonEngine
 		BOOL32					bActive = FALSE;
 		FLOAT					Duration = 0.0f;
 		FLOAT					Elapsed = 0.0f;
-		TArray<EBoneTransform>	SourcePose;
-		TArray<EBoneTransform>	SourceVelocity;
-		// Axis-angle radians per second. The transform velocity above cannot carry angular
-		// velocity unambiguously, so rotation uses this parallel array.
-		TArray<Vector3>			SourceAngularVelocity;
-		TArray<EBoneTransform>	TargetPoseAtStart;
-		// Parallel to SourcePose; root bones are excluded from offsets so root motion stays
-		// authoritative.
+		// Per-bone constants prepared by Begin so Apply only evaluates the Hermite basis.
+		// Offsets are source - target-at-start; RotationDelta is the shortest axis-angle
+		// (axis * radians) from target-at-start to source.
+		TArray<Vector3>			PositionOffset;
+		TArray<Vector3>			ScalingOffset;
+		TArray<Vector3>			RotationDelta;
+		TArray<Vector3>			PositionVelocity;
+		TArray<Vector3>			ScalingVelocity;
+		// Axis-angle radians per second; a quaternion velocity cannot represent this
+		// unambiguously.
+		TArray<Vector3>			AngularVelocity;
+		// Parallel to the offsets; root bones are excluded so root motion stays authoritative.
 		TArray<BOOL32>			ExcludedBones;
 
 	public:
@@ -119,6 +123,12 @@ namespace PigeonEngine
 		FLOAT							Elapsed = 0.0f;
 		TArray<FAnimInertializationSource> Sources;
 		TArray<BOOL32>					ExcludedBones;
+		// Per-input lookup prepared by Begin: source index, or -1. Avoids rebuilding the
+		// mapping inside the per-frame Apply.
+		TArray<INT32>					SourceByInput;
+		// Accumulation buffer reused by Apply; a blend instance is only evaluated by its
+		// owning node, so the scratch is not shared across threads.
+		mutable TArray<EBoneTransform>	AccumulatedScratch;
 
 	public:
 		void Reset();

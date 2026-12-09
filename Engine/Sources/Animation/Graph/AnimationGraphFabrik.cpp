@@ -21,6 +21,15 @@ namespace PigeonEngine
 		Weight = EMath::Clamp(InWeight, 0.0f, 1.0f);
 	}
 
+	void FAnimNode_Fabrik::SetRuntimeTarget(const Vector3& InTargetLocation, const Vector3& InPoleLocation
+		, BOOL32 bInUsePole, FLOAT InWeight)
+	{
+		Settings.TargetLocation = InTargetLocation;
+		Settings.PoleLocation = InPoleLocation;
+		Settings.bUsePole = bInUsePole;
+		Weight = EMath::Clamp(InWeight, 0.0f, 1.0f);
+	}
+
 	BOOL32 FAnimNode_Fabrik::HasValidSettings() const
 	{
 		if ((Weight <= 1.0e-4f) || (Settings.ChainBoneIndices.Num() < 2))
@@ -68,27 +77,11 @@ namespace PigeonEngine
 		const FBoneContainer* Container = ((InContext.BoneContainer) && (InContext.BoneContainer->IsValid()))
 			? InContext.BoneContainer : nullptr;
 		FFabrikResult Result;
-		if (Container)
+		if ((Container) && (InOutPose.LocalTransforms.Num() == Container->GetBoneNum()))
 		{
-			// IK is a late correction; expand the compact pose, solve in skeleton space, then
-			// write only the chain rotations back.
-			const ESkeleton::EBonePart& Bones = InContext.Skeleton->GetBonePart();
-			TArray<EBoneTransform> DensePose;
-			DensePose.SetNum(Bones.Num());
-			for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
-			{
-				const EBoneData& Bone = Bones[BoneIndex];
-				DensePose[BoneIndex] = EBoneTransform(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
-			}
-			for (INT32 CompactIndex = 0; CompactIndex < InOutPose.LocalTransforms.Num(); CompactIndex++)
-			{
-				const INT32 SkeletonIndex = Container->GetSkeletonBoneIndex(CompactIndex);
-				if ((SkeletonIndex >= 0) && (SkeletonIndex < DensePose.Num()))
-				{
-					DensePose[SkeletonIndex] = InOutPose.LocalTransforms[CompactIndex];
-				}
-			}
-			if (!FFabrikSolver::Solve(*InContext.Skeleton, DensePose, InSettings, Result))
+			// IK is a late correction; solve directly in compact space and write only the
+			// chain rotations back, so no dense pose expansion is needed.
+			if (!FFabrikSolver::Solve(*Container, *InContext.Skeleton, InOutPose.LocalTransforms, InSettings, Result))
 			{
 				return FALSE;
 			}

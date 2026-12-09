@@ -2,12 +2,38 @@
 #include <cstdlib>
 #include <new>
 
+namespace
+{
+	/*
+	* Thread-local allocation accounting used by the animation hot-path checks. It counts
+	* calls into the global operator new on the current thread only; a background loader's
+	* allocations do not pollute the measurement. The increment is a single TLS add.
+	*/
+	thread_local PigeonEngine::UINT64 GThreadAllocationCount = 0u;
+	thread_local PigeonEngine::UINT64 GThreadAllocatedBytes = 0u;
+	thread_local PigeonEngine::UINT64 GThreadNonProxyAllocationCount = 0u;
+	// MSVC debug iterators allocate a 16-byte proxy object for every std::string/container
+	// construction. It is fixed per object, not a buffer the hot paths can avoid.
+	constexpr PigeonEngine::UINT64 GDebugContainerProxySize = 16u;
+
+	void RecordThreadAllocation(std::size_t InSize)
+	{
+		GThreadAllocationCount += 1u;
+		GThreadAllocatedBytes += static_cast<PigeonEngine::UINT64>(InSize);
+		if (InSize > GDebugContainerProxySize)
+		{
+			GThreadNonProxyAllocationCount += 1u;
+		}
+	}
+}
+
 void* operator new(std::size_t InSize)
 {
 	if (InSize == 0)
 	{
 		InSize = 1;
 	}
+	RecordThreadAllocation(InSize);
 	void* Ptr = std::malloc(InSize);
 	if (!Ptr)
 	{
@@ -18,6 +44,7 @@ void* operator new(std::size_t InSize)
 
 void* operator new[](std::size_t InSize)
 {
+	// Forwards to operator new(std::size_t), which already accounts the allocation.
 	return operator new(InSize);
 }
 
@@ -37,6 +64,7 @@ void* operator new(std::size_t InSize, std::align_val_t InAlign)
 	{
 		InSize = 1;
 	}
+	RecordThreadAllocation(InSize);
 	void* Ptr = nullptr;
 	std::size_t Alignment = static_cast<std::size_t>(InAlign);
 
@@ -84,6 +112,7 @@ void* operator new(std::size_t InSize, const std::nothrow_t&) noexcept
 	{
 		InSize = 1;
 	}
+	RecordThreadAllocation(InSize);
 	return std::malloc(InSize);
 }
 
@@ -108,6 +137,7 @@ void* operator new(std::size_t InSize, std::align_val_t InAlign, const std::noth
 	{
 		InSize = 1;
 	}
+	RecordThreadAllocation(InSize);
 	void* Ptr = nullptr;
 	std::size_t Alignment = static_cast<std::size_t>(InAlign);
 
@@ -148,4 +178,29 @@ void operator delete[](void* InPtr, std::align_val_t InAlign, const std::nothrow
 namespace PigeonEngine
 {
 
-};
+	namespace EMemoryStats
+	{
+		UINT64 GetThreadAllocationCount()
+		{
+			return GThreadAllocationCount;
+		}
+
+		UINT64 GetThreadAllocatedBytes()
+		{
+			return GThreadAllocatedBytes;
+		}
+
+		void ResetThreadAllocationCount()
+		{
+			GThreadAllocationCount = 0u;
+			GThreadAllocatedBytes = 0u;
+			GThreadNonProxyAllocationCount = 0u;
+		}
+
+		UINT64 GetThreadNonProxyAllocationCount()
+		{
+			return GThreadNonProxyAllocationCount;
+		}
+	}
+
+}

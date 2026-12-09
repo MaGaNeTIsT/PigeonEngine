@@ -108,22 +108,24 @@ namespace PigeonEngine
 			return (((NameA.Length() > 0u) && (NameA == NameB)) ? TRUE : FALSE);
 		}
 
-		void AddPoseWeight(TMap<INT32, FLOAT>& InOutPoseWeights, INT32 InPoseIndex, FLOAT InWeight)
-	{
-		if ((InPoseIndex < 0) || (InWeight <= 0.0f))
+		void AddPoseWeight(TArray<FLOAT>& InOutPoseWeights, INT32 InPoseIndex, FLOAT InWeight)
 		{
-			return;
+			if ((InPoseIndex < 0) || (InWeight <= 0.0f))
+			{
+				return;
+			}
+			// The array is indexed by pose slot; the notify walk pre-sizes it to the pool.
+			if (InPoseIndex >= InOutPoseWeights.Num())
+			{
+				const INT32 OldNum = InOutPoseWeights.Num();
+				InOutPoseWeights.SetNum(InPoseIndex + 1);
+				for (INT32 Index = OldNum; Index < InOutPoseWeights.Num(); Index++)
+				{
+					InOutPoseWeights[Index] = 0.0f;
+				}
+			}
+			InOutPoseWeights[InPoseIndex] = EMath::Max(InOutPoseWeights[InPoseIndex], InWeight);
 		}
-		FLOAT* Existing = InOutPoseWeights.FindValueAsPtr(InPoseIndex);
-		if (Existing)
-		{
-			*Existing = EMath::Max(*Existing, InWeight);
-		}
-		else
-		{
-			InOutPoseWeights.Add(InPoseIndex, InWeight);
-		}
-	}
 
 	BOOL32 GetInputPose(const TArray<FAnimPose>* InPoses, const TArray<INT32>& InInputIndices
 			, INT32 InInputIndex, const FAnimPose*& OutPose)
@@ -371,7 +373,7 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	void FAnimNode_GraphSlot::DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const
+	void FAnimNode_GraphSlot::DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const
 	{
 		AddPoseWeight(InOutPoseWeights, InputPoseIndex, InWeight);
 	}
@@ -480,7 +482,7 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	void FAnimNode_GraphTwoBoneIK::DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const
+	void FAnimNode_GraphTwoBoneIK::DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const
 	{
 		AddPoseWeight(InOutPoseWeights, InputPoseIndex, InWeight);
 	}
@@ -494,9 +496,10 @@ namespace PigeonEngine
 		TargetParameterIndex = -1;
 		PoleParameterIndex = -1;
 		bHasAuthoredSettings = FALSE;
-		AuthoredSettings = FFabrikSettings();
-		AuthoredSettings.Iterations = EMath::Clamp(InNode.FabrikIterations, 1, 32);
-		AuthoredSettings.Tolerance = EMath::Max(InNode.FabrikTolerance, 0.0f);
+		FabrikNode.SetSettings(FFabrikSettings(), 0.0f);
+		FFabrikSettings Settings;
+		Settings.Iterations = EMath::Clamp(InNode.FabrikIterations, 1, 32);
+		Settings.Tolerance = EMath::Max(InNode.FabrikTolerance, 0.0f);
 		if (Parameters)
 		{
 			if (InNode.WeightParameter.Length() > 0u)
@@ -546,8 +549,9 @@ namespace PigeonEngine
 				}
 			}
 		}
-		AuthoredSettings.ChainBoneIndices = Chain;
 		bHasAuthoredSettings = TRUE;
+		Settings.ChainBoneIndices = Chain;
+		FabrikNode.SetSettings(Settings, 0.0f);
 	}
 
 	void FAnimNode_GraphFabrik::SetInputPoseIndex(INT32 InPoseIndex)
@@ -562,7 +566,7 @@ namespace PigeonEngine
 		FabrikNode.SetInputPoseIndex(InputPoseIndex);
 		if (bHasAuthoredSettings == FALSE)
 		{
-			FabrikNode.SetSettings(AuthoredSettings, 0.0f);
+			FabrikNode.SetRuntimeTarget(Vector3::Zero(), Vector3::Zero(), FALSE, 0.0f);
 			return;
 		}
 		FLOAT NodeWeightValue = NodeWeight;
@@ -571,24 +575,26 @@ namespace PigeonEngine
 		{
 			NodeWeightValue = Parameters->GetFloat(WeightParameterIndex);
 		}
-		FFabrikSettings Settings = AuthoredSettings;
+		Vector3 TargetLocation = Vector3::Zero();
 		if ((TargetParameterIndex >= 0) && (Parameters)
 			&& (Parameters->GetType(TargetParameterIndex) == EAnimParameterValueType::Vector))
 		{
-			Settings.TargetLocation = Parameters->GetVector(TargetParameterIndex);
+			TargetLocation = Parameters->GetVector(TargetParameterIndex);
 		}
 		else
 		{
 			NodeWeightValue = 0.0f;
 		}
+		Vector3 PoleLocation = Vector3::Zero();
+		BOOL32 bUsePole = FALSE;
 		if ((PoleParameterIndex >= 0) && (Parameters)
 			&& (Parameters->GetType(PoleParameterIndex) == EAnimParameterValueType::Vector))
 		{
-			Settings.PoleLocation = Parameters->GetVector(PoleParameterIndex);
-			Settings.bUsePole = TRUE;
+			PoleLocation = Parameters->GetVector(PoleParameterIndex);
+			bUsePole = TRUE;
 		}
 		Weight = EMath::Clamp(NodeWeightValue, 0.0f, 1.0f);
-		FabrikNode.SetSettings(Settings, Weight);
+		FabrikNode.SetRuntimeTarget(TargetLocation, PoleLocation, bUsePole, Weight);
 		FabrikNode.SetEnabled(TRUE);
 	}
 
@@ -602,7 +608,7 @@ namespace PigeonEngine
 		return bHasAuthoredSettings;
 	}
 
-	void FAnimNode_GraphFabrik::DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const
+	void FAnimNode_GraphFabrik::DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const
 	{
 		AddPoseWeight(InOutPoseWeights, InputPoseIndex, InWeight);
 	}
@@ -627,7 +633,7 @@ namespace PigeonEngine
 		InputPoseIndex = InPoseIndex;
 	}
 
-	void FAnimNode_GraphCurve::DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const
+	void FAnimNode_GraphCurve::DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const
 	{
 		AddPoseWeight(InOutPoseWeights, InputPoseIndex, InWeight);
 	}
@@ -796,14 +802,18 @@ namespace PigeonEngine
 			RetargetedPose.bValid = FALSE;
 			return;
 		}
-		TArray<EBoneTransform> TargetLocalTransforms;
-		if (!Retargeter.RetargetPose(SourceScratch.LocalTransforms, TargetLocalTransforms))
+		// Write the retarget output straight into the cached pose; RetargetPose preserves the
+		// destination capacity instead of returning a fresh array.
+		if (!Retargeter.RetargetPose(SourceScratch.LocalTransforms, RetargetedPose.LocalTransforms))
 		{
 			RetargetedPose.bValid = FALSE;
 			return;
 		}
-		RetargetedPose.LocalTransforms = TargetLocalTransforms;
-		RetargetedPose.Curves = SourceScratch.Curves;
+		RetargetedPose.Curves.SetNum(SourceScratch.Curves.Num());
+		for (INT32 CurveIndex = 0; CurveIndex < SourceScratch.Curves.Num(); CurveIndex++)
+		{
+			RetargetedPose.Curves[CurveIndex] = SourceScratch.Curves[CurveIndex];
+		}
 		RetargetedPose.RootMotion = FAnimRootMotionDelta();
 		RetargetedPose.bValid = TRUE;
 	}
@@ -846,8 +856,19 @@ namespace PigeonEngine
 			return;
 		}
 		bWarnedSourcePoseMismatch = FALSE;
-		SourceScratch.LocalTransforms = *SourceInput.LocalTransforms;
-		SourceScratch.Curves = (SourceInput.Curves ? *SourceInput.Curves : TArray<FAnimCurveValue>());
+		SourceScratch.LocalTransforms.SetNum(SourceInput.LocalTransforms->Num());
+		for (INT32 BoneIndex = 0; BoneIndex < SourceInput.LocalTransforms->Num(); BoneIndex++)
+		{
+			SourceScratch.LocalTransforms[BoneIndex] = (*SourceInput.LocalTransforms)[BoneIndex];
+		}
+		SourceScratch.Curves.SetNum(SourceInput.Curves ? SourceInput.Curves->Num() : 0);
+		if (SourceInput.Curves)
+		{
+			for (INT32 CurveIndex = 0; CurveIndex < SourceInput.Curves->Num(); CurveIndex++)
+			{
+				SourceScratch.Curves[CurveIndex] = (*SourceInput.Curves)[CurveIndex];
+			}
+		}
 		SourceScratch.RootMotion = FAnimRootMotionDelta();
 		SourceScratch.bValid = TRUE;
 		RetargetScratchPose();
@@ -885,7 +906,11 @@ namespace PigeonEngine
 						OutPose.LocalTransforms[CompactIndex] = RetargetedPose.LocalTransforms[SkeletonIndex];
 					}
 				}
-				OutPose.Curves = RetargetedPose.Curves;
+				OutPose.Curves.SetNum(RetargetedPose.Curves.Num());
+				for (INT32 CurveIndex = 0; CurveIndex < RetargetedPose.Curves.Num(); CurveIndex++)
+				{
+					OutPose.Curves[CurveIndex] = RetargetedPose.Curves[CurveIndex];
+				}
 				OutPose.bValid = TRUE;
 				return;
 			}
@@ -1003,9 +1028,9 @@ namespace PigeonEngine
 		PelvisBoneIndex = -1;
 		PelvisOffsetSmoothed = 0.0f;
 		bHasLastSampledPose = FALSE;
-		LastSampledPose.Empty();
-		SampledPoseVelocity.Empty();
-		SampledPoseAngularVelocity.Empty();
+		LastSampledPose.SetNum(0);
+		SampledPoseVelocity.SetNum(0);
+		SampledPoseAngularVelocity.SetNum(0);
 		InertializationExcludedBones.Empty();
 		bLastSearchSeeked = FALSE;
 		LastSeekAheadSeconds = 0.0f;
@@ -1201,9 +1226,9 @@ namespace PigeonEngine
 		ResetFootLockState();
 		Inertialization.Reset();
 		bHasLastSampledPose = FALSE;
-		LastSampledPose.Empty();
-		SampledPoseVelocity.Empty();
-		SampledPoseAngularVelocity.Empty();
+		LastSampledPose.SetNum(0);
+		SampledPoseVelocity.SetNum(0);
+		SampledPoseAngularVelocity.SetNum(0);
 		InertializationExcludedBones.Empty();
 		const INT32 RootCompactIndex = ResolveCompactBoneIndex(RootBoneIndex);
 		if (RootCompactIndex >= 0)
@@ -2419,9 +2444,8 @@ namespace PigeonEngine
 		{
 			// Bake before foot lock so IK sees the final transition pose; the root bone is
 			// excluded, so root motion stays authoritative.
-			FAnimPose InertializedPose;
-			Inertialization.Apply(CurrentPose, InertializedPose);
-			CurrentPose.CopyFrom(InertializedPose);
+			Inertialization.Apply(CurrentPose, InertializedPoseScratch);
+			CurrentPose.CopyFrom(InertializedPoseScratch);
 		}
 		UpdateRootMotion();
 		ConsumePendingSeekRootMotion();
@@ -2462,10 +2486,14 @@ namespace PigeonEngine
 			}
 			else
 			{
-				SampledPoseVelocity.Empty();
-				SampledPoseAngularVelocity.Empty();
+				SampledPoseVelocity.SetNum(0);
+				SampledPoseAngularVelocity.SetNum(0);
 			}
-			LastSampledPose = CurrentPose.LocalTransforms;
+			LastSampledPose.SetNum(CurrentPose.LocalTransforms.Num());
+			for (INT32 BoneIndex = 0; BoneIndex < CurrentPose.LocalTransforms.Num(); BoneIndex++)
+			{
+				LastSampledPose[BoneIndex] = CurrentPose.LocalTransforms[BoneIndex];
+			}
 			bHasLastSampledPose = TRUE;
 			Inertialization.Advance(InContext.DeltaSeconds);
 		}
@@ -2542,9 +2570,9 @@ namespace PigeonEngine
 		ResetFootTracking();
 		Inertialization.Reset();
 		bHasLastSampledPose = FALSE;
-		LastSampledPose.Empty();
-		SampledPoseVelocity.Empty();
-		SampledPoseAngularVelocity.Empty();
+		LastSampledPose.SetNum(0);
+		SampledPoseVelocity.SetNum(0);
+		SampledPoseAngularVelocity.SetNum(0);
 		bLastSearchSeeked = FALSE;
 		LastSeekAheadSeconds = 0.0f;
 		bLastSwitchSuppressed = FALSE;
@@ -2575,9 +2603,9 @@ namespace PigeonEngine
 		ResetFootTracking();
 		Inertialization.Reset();
 		bHasLastSampledPose = FALSE;
-		LastSampledPose.Empty();
-		SampledPoseVelocity.Empty();
-		SampledPoseAngularVelocity.Empty();
+		LastSampledPose.SetNum(0);
+		SampledPoseVelocity.SetNum(0);
+		SampledPoseAngularVelocity.SetNum(0);
 		bHasPendingSeekRootMotion = FALSE;
 		PendingSeekRootMotion = FAnimRootMotionDelta();
 	}
@@ -2635,7 +2663,7 @@ namespace PigeonEngine
 	}
 
 	void FAnimNode_GraphMotionMatching::DistributeNotifyWeight(FLOAT InWeight
-		, TMap<INT32, FLOAT>& InOutPoseWeights) const
+		, TArray<FLOAT>& InOutPoseWeights) const
 	{
 		(void)InWeight;
 		(void)InOutPoseWeights;
@@ -3173,7 +3201,7 @@ namespace PigeonEngine
 	{
 		BlendListMultiInertia.Reset();
 		PendingBlendListSources.Empty();
-		LastBlendListInputTransforms.Empty();
+		LastBlendListInputTransforms.SetNum(0);
 		LastBlendListUpdateDelta = 0.0f;
 		LastBlendListWeights.Empty();
 	}
@@ -3307,7 +3335,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_Graph::DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const
+	void FAnimNode_Graph::DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const
 	{
 		if ((!Node) || (InWeight <= 0.0f))
 		{
@@ -3648,7 +3676,7 @@ namespace PigeonEngine
 						}
 						PendingBlendListSources.Add(Source);
 					}
-					TArray<INT32> ExcludedBones;
+					BlendListExcludedBonesScratch.SetNum(0);
 					if (Skeleton)
 					{
 						const ESkeleton::EBonePart& Bones = Skeleton->GetBonePart();
@@ -3660,16 +3688,16 @@ namespace PigeonEngine
 							}
 							// Skeleton roots are pure motion; keep them out of the inertial offsets
 							// exactly like the state machine and blend-space paths do.
-							const INT32 CompactIndex = ((BoneContainer) && (BoneContainer->IsValid())
-								? BoneContainer->GetCompactBoneIndex(BoneIndex) : BoneIndex);
+							const INT32 CompactIndex = ((BoneContainer) && (BoneContainer->IsValid()))
+								? BoneContainer->GetCompactBoneIndex(BoneIndex) : BoneIndex;
 							if (CompactIndex >= 0)
 							{
-								ExcludedBones.Add(CompactIndex);
+								BlendListExcludedBonesScratch.Add(CompactIndex);
 							}
 						}
 					}
 					BlendListMultiInertia.Begin(PendingBlendListSources, Node->BlendTime
-						, ((ExcludedBones.Num() > 0) ? &ExcludedBones : nullptr));
+						, ((BlendListExcludedBonesScratch.Num() > 0) ? &BlendListExcludedBonesScratch : nullptr));
 					PendingBlendListSources.Empty();
 				}
 			}
@@ -3685,12 +3713,16 @@ namespace PigeonEngine
 					for (INT32 InputIndex = 0; InputIndex < InputPoseIndices.Num(); InputIndex++)
 					{
 						TArray<EBoneTransform>& StoredTransforms = LastBlendListInputTransforms[InputIndex];
-						StoredTransforms.Empty();
+						StoredTransforms.SetNum(0);
 						const FAnimPose* InputPose = nullptr;
 						if (GetInputPose(&PreviousPoses, InputPoseIndices, InputIndex, InputPose)
 							&& InputPose && (InputPose->bValid != FALSE))
 						{
-							StoredTransforms = InputPose->LocalTransforms;
+							StoredTransforms.SetNum(InputPose->LocalTransforms.Num());
+							for (INT32 BoneIndex = 0; BoneIndex < InputPose->LocalTransforms.Num(); BoneIndex++)
+							{
+								StoredTransforms[BoneIndex] = InputPose->LocalTransforms[BoneIndex];
+							}
 						}
 					}
 				}
@@ -5499,7 +5531,14 @@ namespace PigeonEngine
 
 	void FAnimGraphRuntime::GetNotifyPlayerRefs(TArray<FAnimNotifyPlayerRef>& OutPlayers, FLOAT InBaseWeight) const
 	{
-		TMap<INT32, FLOAT> PoseWeights;
+		// Flat pose-slot weights: no per-query map allocation or hashing.
+		const INT32 PoseNum = Graph.GetPoses().Num();
+		TArray<FLOAT>& PoseWeights = NotifyPoseWeightsScratch;
+		PoseWeights.SetNum(PoseNum);
+		for (INT32 PoseIndex = 0; PoseIndex < PoseNum; PoseIndex++)
+		{
+			PoseWeights[PoseIndex] = 0.0f;
+		}
 		AddPoseWeight(PoseWeights, Graph.GetOutputPoseIndex(), InBaseWeight);
 		for (INT32 NodeIndex = Nodes.Num() - 1; NodeIndex >= 0; NodeIndex--)
 		{
@@ -5508,13 +5547,18 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			FLOAT* Weight = PoseWeights.FindValueAsPtr(Node->GetPoseIndex());
-			if ((!Weight) || (*Weight <= 1.0e-4f))
+			const INT32 NodePoseIndex = Node->GetPoseIndex();
+			if ((NodePoseIndex < 0) || (NodePoseIndex >= PoseWeights.Num()))
 			{
 				continue;
 			}
-			Node->CollectNotifyPlayers(*Weight, OutPlayers);
-			Node->DistributeNotifyWeight(*Weight, PoseWeights);
+			const FLOAT Weight = PoseWeights[NodePoseIndex];
+			if (Weight <= 1.0e-4f)
+			{
+				continue;
+			}
+			Node->CollectNotifyPlayers(Weight, OutPlayers);
+			Node->DistributeNotifyWeight(Weight, PoseWeights);
 			const EAnimGraphNode* Authored = Node->GetAuthoredNode();
 			if ((Authored) && (Authored->Type == EAnimGraphNodeType::CachedPoseRestore)
 				&& (Authored->CacheName.Length() > 0u))
@@ -5541,7 +5585,7 @@ namespace PigeonEngine
 					{
 						for (INT32 InputIndex = 0; InputIndex < SaveInputs->Num(); InputIndex++)
 						{
-							AddPoseWeight(PoseWeights, (*SaveInputs)[InputIndex], *Weight);
+							AddPoseWeight(PoseWeights, (*SaveInputs)[InputIndex], Weight);
 						}
 					}
 				}
@@ -5552,7 +5596,8 @@ namespace PigeonEngine
 	void FAnimGraphRuntime::GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const
 	{
 		// Appends: a state machine collects several runtimes (current and outgoing) into one list.
-		TArray<FAnimNotifyPlayerRef> Refs;
+		TArray<FAnimNotifyPlayerRef>& Refs = NotifyPlayerRefsScratch;
+		Refs.SetNum(0);
 		GetNotifyPlayerRefs(Refs, 1.0f);
 		for (INT32 RefIndex = 0; RefIndex < Refs.Num(); RefIndex++)
 		{

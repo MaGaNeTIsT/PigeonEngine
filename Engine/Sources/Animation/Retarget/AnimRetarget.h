@@ -251,6 +251,15 @@ namespace PigeonEngine
 		TArray<INT32>			m_SourceOrder;
 		TArray<INT32>			m_TargetOrder;
 		TArray<FBinding>		m_Bindings;
+		// Target bone index -> binding index, or -1. Built once with the bindings.
+		TArray<INT32>			m_BindingByTarget;
+		// Per-frame solve scratch, reused across evaluations. A retargeter is owned by one
+		// node/component and is not evaluated concurrently with itself.
+		mutable TArray<Matrix4x4>	m_SourceComponentsScratch;
+		mutable TArray<Quaternion>	m_SourceComponentRotationsScratch;
+		mutable TArray<Matrix4x4>	m_TargetComponentsScratch;
+		mutable TArray<Quaternion>	m_TargetComponentRotationsScratch;
+		mutable TArray<Vector3>		m_TargetComponentScalesScratch;
 		TArray<FAnimRetargetBoneMapEntry>	m_BoneMap;
 		INT32					m_SourceRootIndex = -1;
 		INT32					m_TargetRootIndex = -1;

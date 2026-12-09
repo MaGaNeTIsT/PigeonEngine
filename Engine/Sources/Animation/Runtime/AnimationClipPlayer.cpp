@@ -322,7 +322,8 @@ namespace PigeonEngine
 	BOOL32 EAnimationClipPlayer::Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose) const
 	{
 		const BOOL32 bBonesEvaluated = Evaluate(InBinding, InOutPose.LocalTransforms);
-		InOutPose.Curves.Empty();
+		// SetNum(0) keeps the buffer capacity; Empty() would free it every sampled frame.
+		InOutPose.Curves.SetNum(0);
 		if (!Clip)
 		{
 			return bBonesEvaluated;
@@ -387,7 +388,7 @@ namespace PigeonEngine
 				, InOutPose.LocalTransforms[CompactBoneIndex]);
 		}
 
-		InOutPose.Curves.Empty();
+		InOutPose.Curves.SetNum(0);
 		for (INT32 CurveIndex = 0; CurveIndex < Clip->FloatCurves.Num(); CurveIndex++)
 		{
 			const EFloatAnimationCurve& Curve = Clip->FloatCurves[CurveIndex];

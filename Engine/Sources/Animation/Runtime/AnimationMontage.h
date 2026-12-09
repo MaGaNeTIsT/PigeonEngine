@@ -179,6 +179,9 @@ namespace PigeonEngine
 			, FLOAT InCrossFadeSeconds = -1.0f);
 		BOOL32 CompileBoneMask(const ESkeleton* InSkeleton);
 		void ClearOutgoingSection();
+		// Dense and compact evaluation share this body; InBoneContainer is null for dense poses.
+		BOOL32 EvaluateInternal(const ESkeletonBinding& InBinding, const FBoneContainer* InBoneContainer
+			, FAnimPose& InOutPose);
 
 	private:
 		const EAnimMontage*			Montage = nullptr;
@@ -212,6 +215,13 @@ namespace PigeonEngine
 		BOOL32					bSectionInertiaPending = FALSE;
 		TArray<FLOAT>			BoneMaskWeights;
 		FAnimPose				LayerPose;
+		// Evaluation scratch. These are members so a steady-state frame does not allocate.
+		FAnimPose				PreviousOutgoingPoseScratch;
+		FAnimPose				InertialPoseScratch;
+		TArray<EBoneTransform>	InertiaVelocityScratch;
+		TArray<Vector3>			InertiaAngularVelocityScratch;
+		TArray<INT32>			InertiaExcludedBonesScratch;
+		TArray<FAnimCurveValue>	CrossFadedCurvesScratch;
 		FLOAT					LayerWeight = 0.0f;
 		INT32					LayerPriority = 0;
 		BOOL32					bAdditive = FALSE;

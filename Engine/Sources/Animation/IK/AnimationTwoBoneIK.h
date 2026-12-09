@@ -6,6 +6,8 @@
 namespace PigeonEngine
 {
 
+	class FBoneContainer;
+
 	/*
 	* Two-bone IK input/output.
 	*
@@ -45,6 +47,11 @@ namespace PigeonEngine
 		*/
 		static BOOL32 Solve(const ESkeleton& InSkeleton, const TArray<EBoneTransform>& InPose
 			, const FTwoBoneIKSettings& InSettings, FTwoBoneIKResult& OutResult);
+		// Compact-pose overload. Settings bone indices stay skeleton indices; the container
+		// resolves them to compact slots without expanding the pose.
+		static BOOL32 Solve(const FBoneContainer& InBoneContainer, const ESkeleton& InSkeleton
+			, const TArray<EBoneTransform>& InPose, const FTwoBoneIKSettings& InSettings
+			, FTwoBoneIKResult& OutResult);
 	};
 
 }

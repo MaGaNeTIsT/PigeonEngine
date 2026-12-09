@@ -125,11 +125,15 @@ namespace PigeonEngine
 		bActive = FALSE;
 		Duration = 0.0f;
 		Elapsed = 0.0f;
-		SourcePose.Empty();
-		SourceVelocity.Empty();
-		SourceAngularVelocity.Empty();
-		TargetPoseAtStart.Empty();
-		ExcludedBones.Empty();
+		// SetNum(0) keeps capacity; Reset runs on every transition, not every frame, but the
+		// buffers are sized to the full skeleton and reallocating them is still avoidable.
+		PositionOffset.SetNum(0);
+		ScalingOffset.SetNum(0);
+		RotationDelta.SetNum(0);
+		PositionVelocity.SetNum(0);
+		ScalingVelocity.SetNum(0);
+		AngularVelocity.SetNum(0);
+		ExcludedBones.SetNum(0);
 	}
 
 	void FAnimInertializationBlend::Begin(const FAnimPose& InSource, const FAnimPose& InTarget
@@ -155,16 +159,36 @@ namespace PigeonEngine
 		}
 		Duration = InDuration;
 		Elapsed = 0.0f;
-		SourcePose = InSource.LocalTransforms;
-		SourceVelocity = InSourceVelocity;
-		if (InSourceAngularVelocity)
+		const INT32 BoneNum = InSource.LocalTransforms.Num();
+		PositionOffset.SetNum(BoneNum);
+		ScalingOffset.SetNum(BoneNum);
+		RotationDelta.SetNum(BoneNum);
+		PositionVelocity.SetNum(BoneNum);
+		ScalingVelocity.SetNum(BoneNum);
+		AngularVelocity.SetNum(BoneNum);
+		ExcludedBones.SetNum(BoneNum);
+		for (INT32 BoneIndex = 0; BoneIndex < BoneNum; BoneIndex++)
 		{
-			SourceAngularVelocity = *InSourceAngularVelocity;
-		}
-		TargetPoseAtStart = InTarget.LocalTransforms;
-		ExcludedBones.SetNum(SourcePose.Num());
-		for (INT32 BoneIndex = 0; BoneIndex < ExcludedBones.Num(); BoneIndex++)
-		{
+			const EBoneTransform& Source = InSource.LocalTransforms[BoneIndex];
+			const EBoneTransform& Target = InTarget.LocalTransforms[BoneIndex];
+			PositionOffset[BoneIndex] = Source.Position - Target.Position;
+			ScalingOffset[BoneIndex] = Source.Scaling - Target.Scaling;
+			Vector3 RotationAxis = Vector3::Zero();
+			FLOAT RotationAngle = 0.0f;
+			QuaternionToShortestAxisAngle(Quaternion::MultiplyQuaternion(
+				Quaternion::Inverse(Target.Rotation), Source.Rotation), RotationAxis, RotationAngle);
+			RotationDelta[BoneIndex] = RotationAxis * RotationAngle;
+
+			PositionVelocity[BoneIndex] = Vector3::Zero();
+			ScalingVelocity[BoneIndex] = Vector3::Zero();
+			if (BoneIndex < InSourceVelocity.Num())
+			{
+				PositionVelocity[BoneIndex] = InSourceVelocity[BoneIndex].Position;
+				ScalingVelocity[BoneIndex] = InSourceVelocity[BoneIndex].Scaling;
+			}
+			AngularVelocity[BoneIndex] = ((InSourceAngularVelocity)
+				&& (BoneIndex < InSourceAngularVelocity->Num()))
+				? (*InSourceAngularVelocity)[BoneIndex] : Vector3::Zero();
 			ExcludedBones[BoneIndex] = FALSE;
 		}
 		if (InExcludedBoneIndices)
@@ -197,8 +221,8 @@ namespace PigeonEngine
 
 	void FAnimInertializationBlend::Apply(const FAnimPose& InTargetCurrent, FAnimPose& OutPose) const
 	{
-		if ((bActive == FALSE) || (SourcePose.Num() != InTargetCurrent.LocalTransforms.Num())
-			|| (TargetPoseAtStart.Num() != SourcePose.Num()))
+		if ((bActive == FALSE) || (PositionOffset.Num() != InTargetCurrent.LocalTransforms.Num())
+			|| (RotationDelta.Num() != PositionOffset.Num()))
 		{
 			OutPose.CopyFrom(InTargetCurrent);
 			return;
@@ -217,33 +241,15 @@ namespace PigeonEngine
 				Out = Target;
 				continue;
 			}
-			const EBoneTransform& Source = SourcePose[BoneIndex];
-			const EBoneTransform& Start = TargetPoseAtStart[BoneIndex];
-			Vector3 PositionVelocity = Vector3::Zero();
-			Vector3 ScalingVelocity = Vector3::Zero();
-			Vector3 AngularVelocity = Vector3::Zero();
-			if (BoneIndex < SourceVelocity.Num())
-			{
-				PositionVelocity = SourceVelocity[BoneIndex].Position;
-				ScalingVelocity = SourceVelocity[BoneIndex].Scaling;
-			}
-			if (BoneIndex < SourceAngularVelocity.Num())
-			{
-				AngularVelocity = SourceAngularVelocity[BoneIndex];
-			}
-			const Vector3 PositionOffset = (Source.Position - Start.Position) * PositionBasis
-				+ PositionVelocity * VelocityScale;
-			const Vector3 ScalingOffset = (Source.Scaling - Start.Scaling) * PositionBasis
-				+ ScalingVelocity * VelocityScale;
-			Out.Position = Target.Position + PositionOffset;
-			Out.Scaling = Target.Scaling + ScalingOffset;
+			Out.Position = Target.Position
+				+ (PositionOffset[BoneIndex] * PositionBasis)
+				+ (PositionVelocity[BoneIndex] * VelocityScale);
+			Out.Scaling = Target.Scaling
+				+ (ScalingOffset[BoneIndex] * PositionBasis)
+				+ (ScalingVelocity[BoneIndex] * VelocityScale);
 
-			Vector3 RotationAxis = Vector3::Zero();
-			FLOAT RotationAngle = 0.0f;
-			QuaternionToShortestAxisAngle(Quaternion::MultiplyQuaternion(
-				Quaternion::Inverse(Start.Rotation), Source.Rotation), RotationAxis, RotationAngle);
-			const Vector3 Theta = RotationAxis * (RotationAngle * PositionBasis)
-				+ AngularVelocity * VelocityScale;
+			const Vector3 Theta = (RotationDelta[BoneIndex] * PositionBasis)
+				+ (AngularVelocity[BoneIndex] * VelocityScale);
 			const FLOAT ThetaLength = Theta.Length();
 			if (ThetaLength > 1.0e-5f)
 			{
@@ -286,8 +292,10 @@ namespace PigeonEngine
 		bActive = FALSE;
 		Duration = 0.0f;
 		Elapsed = 0.0f;
-		Sources.Empty();
-		ExcludedBones.Empty();
+		Sources.SetNum(0);
+		ExcludedBones.SetNum(0);
+		SourceByInput.SetNum(0);
+		AccumulatedScratch.SetNum(0);
 	}
 
 	void FAnimMultiPoseInertializationBlend::Begin(const TArray<FAnimInertializationSource>& InSources
@@ -299,6 +307,7 @@ namespace PigeonEngine
 			return;
 		}
 		INT32 BoneNum = -1;
+		INT32 MaxInputIndex = -1;
 		for (INT32 SourceIndex = 0; SourceIndex < InSources.Num(); SourceIndex++)
 		{
 			const FAnimInertializationSource& Source = InSources[SourceIndex];
@@ -319,6 +328,7 @@ namespace PigeonEngine
 				continue;
 			}
 			BoneNum = Source.Pose.Num();
+			MaxInputIndex = EMath::Max(MaxInputIndex, Source.InputIndex);
 			Sources.Add(Source);
 		}
 		if (Sources.Num() <= 0)
@@ -341,6 +351,20 @@ namespace PigeonEngine
 				{
 					ExcludedBones[BoneIndex] = TRUE;
 				}
+			}
+		}
+		// Resolve input -> source once; Apply runs every frame until the blend expires.
+		SourceByInput.SetNum(MaxInputIndex + 1);
+		for (INT32 InputIndex = 0; InputIndex < SourceByInput.Num(); InputIndex++)
+		{
+			SourceByInput[InputIndex] = -1;
+		}
+		for (INT32 SourceIndex = 0; SourceIndex < Sources.Num(); SourceIndex++)
+		{
+			const INT32 InputIndex = Sources[SourceIndex].InputIndex;
+			if ((InputIndex >= 0) && (InputIndex < SourceByInput.Num()))
+			{
+				SourceByInput[InputIndex] = SourceIndex;
 			}
 		}
 		bActive = TRUE;
@@ -398,23 +422,9 @@ namespace PigeonEngine
 		const FLOAT VelocityBasis = ((Alpha - 2.0f) * Alpha + 1.0f) * Alpha;
 		const FLOAT VelocityScale = Duration * VelocityBasis;
 		// Index source snapshots by input so current inputs that were inactive before the
-		// transition still blend from their own pose with a zero source weight.
-		TArray<const FAnimInertializationSource*> SourceByInput;
-		SourceByInput.SetNum(InCurrentPoses.Num());
-		for (INT32 InputIndex = 0; InputIndex < SourceByInput.Num(); InputIndex++)
-		{
-			SourceByInput[InputIndex] = nullptr;
-		}
-		for (INT32 SourceIndex = 0; SourceIndex < Sources.Num(); SourceIndex++)
-		{
-			const FAnimInertializationSource& Source = Sources[SourceIndex];
-			if ((Source.InputIndex >= 0) && (Source.InputIndex < SourceByInput.Num()))
-			{
-				SourceByInput[Source.InputIndex] = &Source;
-			}
-		}
-		TArray<EBoneTransform> Accumulated;
-		Accumulated.SetNum(BoneNum);
+		// transition still blend from their own pose with a zero source weight. The mapping was
+		// prepared by Begin.
+		AccumulatedScratch.SetNum(BoneNum);
 		FLOAT TotalWeight = 0.0f;
 		BOOL32 bHasInput = FALSE;
 		for (INT32 InputIndex = 0; InputIndex < InCurrentPoses.Num(); InputIndex++)
@@ -427,7 +437,12 @@ namespace PigeonEngine
 			}
 			const FLOAT CurrentWeight = ((InputIndex < InCurrentWeights.Num())
 				? InCurrentWeights[InputIndex] : 0.0f);
-			const FAnimInertializationSource* Source = SourceByInput[InputIndex];
+			const FAnimInertializationSource* Source = nullptr;
+			if ((InputIndex < SourceByInput.Num()) && (SourceByInput[InputIndex] >= 0)
+				&& (SourceByInput[InputIndex] < Sources.Num()))
+			{
+				Source = &Sources[SourceByInput[InputIndex]];
+			}
 			const FLOAT SourceWeight = ((Source) ? Source->Weight : 0.0f);
 			const BOOL32 bSourcePoseValid = ((Source) && (Source->Pose.Num() == BoneNum)) ? TRUE : FALSE;
 			const FLOAT SourcePoseWeight = SourceWeight * PositionBasis;
@@ -481,11 +496,11 @@ namespace PigeonEngine
 				}
 				if (bHasInput == FALSE)
 				{
-					Accumulated[BoneIndex] = Inertial;
+					AccumulatedScratch[BoneIndex] = Inertial;
 				}
 				else
 				{
-					EBoneTransform& Out = Accumulated[BoneIndex];
+					EBoneTransform& Out = AccumulatedScratch[BoneIndex];
 					Out.Position = Vector3::Lerp(Out.Position, Inertial.Position, BlendAlpha);
 					Out.Rotation = Quaternion::SLerp(Out.Rotation, Inertial.Rotation, BlendAlpha);
 					Out.Scaling = Vector3::Lerp(Out.Scaling, Inertial.Scaling, BlendAlpha);
@@ -506,7 +521,7 @@ namespace PigeonEngine
 			}
 			else
 			{
-				OutPose.LocalTransforms[BoneIndex] = Accumulated[BoneIndex];
+				OutPose.LocalTransforms[BoneIndex] = AccumulatedScratch[BoneIndex];
 			}
 		}
 	}
@@ -529,6 +544,41 @@ namespace PigeonEngine
 			}
 			return -1;
 		}
+
+		// TArray::operator= frees and reallocates; curves are blended every frame, so copy into
+		// the existing buffer instead.
+		void CopyCurvesPreservingCapacity(const TArray<FAnimCurveValue>& In
+			, TArray<FAnimCurveValue>& Out)
+		{
+			if (&In == &Out)
+			{
+				return;
+			}
+			Out.SetNum(In.Num());
+			for (INT32 CurveIndex = 0; CurveIndex < In.Num(); CurveIndex++)
+			{
+				Out[CurveIndex] = In[CurveIndex];
+			}
+		}
+
+		void AddScaledCurves(const TArray<FAnimCurveValue>& In, FLOAT InScale
+			, TArray<FAnimCurveValue>& InOut)
+		{
+			for (INT32 CurveIndex = 0; CurveIndex < In.Num(); CurveIndex++)
+			{
+				const FAnimCurveValue& Curve = In[CurveIndex];
+				const INT32 ExistingIndex = FindCurveIndex(InOut, Curve.Name);
+				if (ExistingIndex >= 0)
+				{
+					InOut[ExistingIndex].Value += Curve.Value * InScale;
+					continue;
+				}
+				FAnimCurveValue Added;
+				Added.Name = Curve.Name;
+				Added.Value = Curve.Value * InScale;
+				InOut.Add(Added);
+			}
+		}
 	}
 
 	namespace EAnimCurveMath
@@ -543,14 +593,56 @@ namespace PigeonEngine
 			, FLOAT InWeight, TArray<FAnimCurveValue>& Out)
 		{
 			const FLOAT Weight = EMath::Clamp(InWeight, 0.0f, 1.0f);
+			if (&Out == &InA)
+			{
+				// Out aliasing A is the common montage case: scale A in place, then merge B.
+				if (&Out == &InB)
+				{
+					return;
+				}
+				if (Weight <= 0.0f)
+				{
+					return;
+				}
+				if (Weight >= 1.0f)
+				{
+					CopyCurvesPreservingCapacity(InB, Out);
+					return;
+				}
+				for (INT32 CurveIndex = 0; CurveIndex < Out.Num(); CurveIndex++)
+				{
+					Out[CurveIndex].Value *= (1.0f - Weight);
+				}
+				AddScaledCurves(InB, Weight, Out);
+				return;
+			}
+			if (&Out == &InB)
+			{
+				// Out aliasing B must be scaled before A is merged into it.
+				if (Weight >= 1.0f)
+				{
+					return;
+				}
+				if (Weight <= 0.0f)
+				{
+					CopyCurvesPreservingCapacity(InA, Out);
+					return;
+				}
+				for (INT32 CurveIndex = 0; CurveIndex < Out.Num(); CurveIndex++)
+				{
+					Out[CurveIndex].Value *= Weight;
+				}
+				AddScaledCurves(InA, 1.0f - Weight, Out);
+				return;
+			}
 			if (Weight <= 0.0f)
 			{
-				Out = InA;
+				CopyCurvesPreservingCapacity(InA, Out);
 				return;
 			}
 			if (Weight >= 1.0f)
 			{
-				Out = InB;
+				CopyCurvesPreservingCapacity(InB, Out);
 				return;
 			}
 
@@ -560,20 +652,7 @@ namespace PigeonEngine
 				Out[CurveIndex].Name = InA[CurveIndex].Name;
 				Out[CurveIndex].Value = InA[CurveIndex].Value * (1.0f - Weight);
 			}
-			for (INT32 CurveIndex = 0; CurveIndex < InB.Num(); CurveIndex++)
-			{
-				const FAnimCurveValue& Curve = InB[CurveIndex];
-				const INT32 ExistingIndex = FindCurveIndex(Out, Curve.Name);
-				if (ExistingIndex >= 0)
-				{
-					Out[ExistingIndex].Value += Curve.Value * Weight;
-					continue;
-				}
-				FAnimCurveValue Added;
-				Added.Name = Curve.Name;
-				Added.Value = Curve.Value * Weight;
-				Out.Add(Added);
-			}
+			AddScaledCurves(InB, Weight, Out);
 		}
 
 		void Accumulate(TArray<FAnimCurveValue>& InOut, const TArray<FAnimCurveValue>& In

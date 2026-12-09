@@ -87,6 +87,25 @@ namespace PigeonEngine
 		_Ty* Ptr;
 	};
 
+	/*
+	* Thread-local allocation accounting used by the animation hot-path checks. It counts
+	* calls into the global operator new on the current thread only; a background loader's
+	* allocations do not pollute the measurement. The counter is always compiled because the
+	* increment is a single TLS add, and editor sanity checks depend on it.
+	*/
+	namespace EMemoryStats
+	{
+		PE_NODISCARD UINT64 GetThreadAllocationCount();
+		PE_NODISCARD UINT64 GetThreadAllocatedBytes();
+		void ResetThreadAllocationCount();
+		/*
+		* Counts allocations larger than the MSVC debug-iterator container proxy (16 bytes).
+		* Debug builds allocate one proxy per std::string/container construction; the hot-path
+		* checks measure real buffers, not that fixed per-object debug overhead.
+		*/
+		UINT64 GetThreadNonProxyAllocationCount();
+	}
+
 	class EMemory final
 	{
 	public:

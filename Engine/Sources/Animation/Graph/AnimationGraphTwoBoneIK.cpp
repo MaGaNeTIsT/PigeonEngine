@@ -63,27 +63,9 @@ namespace PigeonEngine
 			? InContext.BoneContainer : nullptr;
 		if (Container)
 		{
-			// The analytic solver walks skeleton parent chains and dense pose indices. Expand
-			// the compact pose for this node, solve, then write the two rotations back into
-			// the compact output. IK is a targeted late correction, so this is cheaper than
-			// making every compact pose consumer skeleton-aware.
-			const ESkeleton::EBonePart& Bones = InContext.Skeleton->GetBonePart();
-			TArray<EBoneTransform> DensePose;
-			DensePose.SetNum(Bones.Num());
-			for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
-			{
-				const EBoneData& Bone = Bones[BoneIndex];
-				DensePose[BoneIndex] = EBoneTransform(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
-			}
-			for (INT32 CompactIndex = 0; CompactIndex < InOutPose.LocalTransforms.Num(); CompactIndex++)
-			{
-				const INT32 SkeletonIndex = Container->GetSkeletonBoneIndex(CompactIndex);
-				if ((SkeletonIndex >= 0) && (SkeletonIndex < DensePose.Num()))
-				{
-					DensePose[SkeletonIndex] = InOutPose.LocalTransforms[CompactIndex];
-				}
-			}
-			if (!FTwoBoneIKSolver::Solve(*InContext.Skeleton, DensePose, InSettings, Result))
+			// Solve directly in the compact pose; no full-skeleton expansion or dense scratch.
+			if (!FTwoBoneIKSolver::Solve(*Container, *InContext.Skeleton, InOutPose.LocalTransforms
+				, InSettings, Result))
 			{
 				return FALSE;
 			}

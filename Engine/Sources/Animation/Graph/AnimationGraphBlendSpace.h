@@ -102,6 +102,12 @@ namespace PigeonEngine
 			INT32	C = -1;
 		};
 
+		struct FBoundaryEdge
+		{
+			INT32	A = -1;
+			INT32	B = -1;
+		};
+
 	private:
 		PE_NODISCARD BOOL32 IsSampleUsable(INT32 InSampleIndex) const;
 		void ComputeWeights();
@@ -125,6 +131,14 @@ namespace PigeonEngine
 		TArray<FAnimPose>				SamplePoses;
 		TArray<FLOAT>					Weights;
 		TArray<FBlendSpaceTriangle>		Triangles;
+		// Convex-hull boundary edges, cached with the triangulation instead of rebuilt every
+		// outside query.
+		TArray<FBoundaryEdge>			BoundaryEdges;
+		// Sorted marker times per sample and per sync-curve index (sample * CurveNum + curve).
+		// Built once at SetBlendSpace; the per-frame sync path only reads them.
+		TArray<EString>					SyncCurveNames;
+		TArray<TArray<FLOAT>>			SampleSyncMarkers;
+		BOOL32							bWeightsDirty = TRUE;
 		FLOAT							SampleX = 0.0f;
 		FLOAT							SampleY = 0.0f;
 		FLOAT							PlayRate = 1.0f;
