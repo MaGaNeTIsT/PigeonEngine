@@ -15,6 +15,16 @@ namespace PigeonEngine
 	class EAnimStateMachineInstance;
 	struct EAnimGraphNode;
 
+	// Component-local ground probe result shared by the graph external context and the
+	// Motion Matching diagnostics.
+	struct FAnimFootGroundSample
+	{
+	public:
+		BOOL32	bValid = FALSE;
+		Vector3	Position = Vector3::Zero();
+		Vector3	Normal = Vector3::YVector();
+	};
+
 	/*
 	* The per-frame state the game-thread update hands to the pose stage. Keeping it separate
 	* from the evaluate context makes it obvious which values Advance owns (time, blend weight)
