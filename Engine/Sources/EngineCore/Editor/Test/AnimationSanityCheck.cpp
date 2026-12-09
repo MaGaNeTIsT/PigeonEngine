@@ -6618,7 +6618,7 @@ namespace PigeonEngine
 				{
 					return EString();
 				}
-				return BakedData.Frames[Result.FrameIndex].ClipName;
+				return GetMotionDatabaseFrameClipName(BakedData, Result.FrameIndex);
 			};
 			const EString SearchForward = SearchName(100.0f, 0.0f);
 			const EString SearchBackward = SearchName(-100.0f, 0.0f);
@@ -6652,11 +6652,11 @@ namespace PigeonEngine
 			{
 				const FMotionDatabaseFrame& Frame = BakedData.Frames[FrameIndex];
 				const FLOAT* Feature = BakedData.Features.GetData() + Frame.FeatureOffset;
-				FFeatureRange* Range = Ranges.FindValueAsPtr(Frame.ClipName);
+				FFeatureRange* Range = Ranges.FindValueAsPtr(GetMotionDatabaseFrameClipName(BakedData, FrameIndex));
 				if (!Range)
 				{
-					Ranges.Add(Frame.ClipName, FFeatureRange());
-					Range = Ranges.FindValueAsPtr(Frame.ClipName);
+					Ranges.Add(GetMotionDatabaseFrameClipName(BakedData, FrameIndex), FFeatureRange());
+					Range = Ranges.FindValueAsPtr(GetMotionDatabaseFrameClipName(BakedData, FrameIndex));
 				}
 				if (!Range)
 				{
@@ -7011,14 +7011,14 @@ namespace PigeonEngine
 			{
 				const FMotionDatabaseFrame& Frame = BakedData.Frames[FrameIndex];
 				const FLOAT Value = BakedData.Features[static_cast<INT32>(Frame.FeatureOffset) + 20];
-				FLOAT* Existing = TurnByClip.FindValueAsPtr(Frame.ClipName);
+				FLOAT* Existing = TurnByClip.FindValueAsPtr(GetMotionDatabaseFrameClipName(BakedData, FrameIndex));
 				if (Existing)
 				{
 					*Existing += Value;
 				}
 				else
 				{
-					TurnByClip.Add(Frame.ClipName, Value);
+					TurnByClip.Add(GetMotionDatabaseFrameClipName(BakedData, FrameIndex), Value);
 				}
 			}
 			const FLOAT IdleTurn = ((TurnByClip.FindValueAsPtr(EString(PE_TEXT("Idle"))) != nullptr) ? *TurnByClip.FindValueAsPtr(EString(PE_TEXT("Idle"))) : 0.0f);
@@ -7092,7 +7092,7 @@ namespace PigeonEngine
 			for (INT32 FrameIndex = 0; FrameIndex < BakedData.Frames.Num(); FrameIndex++)
 			{
 				const FMotionDatabaseFrame& Frame = BakedData.Frames[FrameIndex];
-				if (Frame.ClipName != EString(PE_TEXT("WalkF")))
+				if (GetMotionDatabaseFrameClipName(BakedData, FrameIndex) != EString(PE_TEXT("WalkF")))
 				{
 					continue;
 				}
@@ -7247,6 +7247,165 @@ namespace PigeonEngine
 			// is now more expensive than a small time step within the current clip.
 			return ((SwitchContact == 2.0f) && (SwitchContinuity == 0.25f)
 				&& (StayContinuity >= 0.0f) && (SwitchContinuity > StayContinuity)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMotionMatchingPrunedSearchParity()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMMPruneSkeleton")));
+			if (!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, TArray<SHORT>()))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMMPruneAnim")));
+			auto AddConstantClip = [&Animation](const CHAR* InName, FLOAT InSpeed) -> BOOL32
+			{
+				ESkeletonAnimationClip Clip = ESkeletonAnimationClip(EString(InName));
+				Clip.Duration = 30.0f;
+				Clip.TicksPerSecond = 30.0f;
+				EBoneAnimationCurve RootCurve(EString(PE_TEXT("root")));
+				RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+				RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(InSpeed, 0.0f, 0.0f)));
+				Clip.AnimationCurves.Add(RootCurve);
+				return Animation.AddAnimationClip(Clip);
+			};
+			if ((!AddConstantClip("Idle", 0.0f))
+				|| (!AddConstantClip("WalkF", 100.0f))
+				|| (!AddConstantClip("CrouchF", 50.0f))
+				|| (!AddTurnClip(Animation, "Turn90", 90.0f, FALSE)))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMMPruneDB\",\"Skeleton\":\"SanityMMPruneSkeleton\",\"SampleRate\":30.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[],\"FootContactUpAxis\":[0.0,0.0,1.0],"
+				"\"GroundAxisX\":[1.0,0.0,0.0],\"GroundAxisY\":[0.0,1.0,0.0],"
+				"\"TurnUpAxis\":[0.0,0.0,1.0],\"TurnBone\":\"root\","
+				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"Clips\":["
+				"{\"Animation\":\"SanityMMPruneAnim\",\"Clip\":\"Idle\",\"Role\":\"Locomotion\",\"Stance\":\"Standing\"},"
+				"{\"Animation\":\"SanityMMPruneAnim\",\"Clip\":\"WalkF\",\"Role\":\"Locomotion\",\"Stance\":\"Standing\"},"
+				"{\"Animation\":\"SanityMMPruneAnim\",\"Clip\":\"CrouchF\",\"Role\":\"Crouch\",\"Stance\":\"Crouching\"},"
+				"{\"Animation\":\"SanityMMPruneAnim\",\"Clip\":\"Turn90\",\"Role\":\"Turn\",\"Stance\":\"Standing\",\"Loop\":false}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if (!Database)
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(Database->Clips.Num());
+			for (INT32 ClipIndex = 0; ClipIndex < Animations.Num(); ClipIndex++)
+			{
+				Animations[ClipIndex] = &Animation;
+			}
+			FMotionDatabaseBakedData BakedData;
+			if ((!FAnimMotionDatabaseBaker::Bake(*Database, Skeleton, Animations, BakedData, Error))
+				|| (sizeof(FMotionDatabaseFrame) > 32u)
+				|| (BakedData.ClipInfos.Num() != Database->Clips.Num())
+				|| (BakedData.Buckets.Num() <= 0))
+			{
+				delete Database;
+				return FALSE;
+			}
+			// Emptying the buckets forces the flat scan; both paths must select the same frame.
+			FMotionDatabaseBakedData FlatData = BakedData;
+			FlatData.Buckets.SetNum(0);
+
+			FAnimTrajectory Trajectory;
+			BuildDesiredTrajectory(Vector3(80.0f, 20.0f, 0.0f), Trajectory);
+			FMotionSearchQuery Query;
+			FAnimMotionDatabaseSearch::BuildQuery(Trajectory, TArray<Vector3>(), TArray<Vector3>()
+				, Query, Database->GroundAxisX, Database->GroundAxisY, &BakedData);
+			const UINT32 Masks[4] = { MotionDatabaseAllRoleMask
+				, MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Locomotion)
+				, MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Turn)
+				, MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Crouch) };
+			for (INT32 MaskIndex = 0; MaskIndex < 4; MaskIndex++)
+			{
+				for (INT32 CurrentClip = -1; CurrentClip < Database->Clips.Num(); CurrentClip++)
+				{
+					for (INT32 StanceIndex = 0; StanceIndex < 2; StanceIndex++)
+					{
+						Query.CurrentClipIndex = CurrentClip;
+						Query.CurrentTime = 0.2f;
+						Query.RoleMask = Masks[MaskIndex];
+						Query.bFilterStance = (StanceIndex != 0) ? TRUE : FALSE;
+						Query.DesiredStance = EMotionDatabaseStance::Crouching;
+						const FMotionSearchResult Pruned = FAnimMotionDatabaseSearch::FindBest(BakedData
+							, *Database, Query);
+						const FMotionSearchResult Flat = FAnimMotionDatabaseSearch::FindBest(FlatData
+							, *Database, Query);
+						if ((Pruned.bFound != Flat.bFound) || (Pruned.FrameIndex != Flat.FrameIndex)
+							|| (EMath::Abs(Pruned.Cost - Flat.Cost) > 1.0e-3f)
+							|| (Pruned.bHasCurrentClipCandidate != Flat.bHasCurrentClipCandidate)
+							|| (Pruned.CurrentClipFrameIndex != Flat.CurrentClipFrameIndex))
+						{
+							delete Database;
+							return FALSE;
+						}
+					}
+				}
+			}
+			delete Database;
+			return TRUE;
+		}
+
+		BOOL32 CheckMotionMatchingHotPathAllocations()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMMAllocSkeleton")));
+			if (!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, TArray<SHORT>()))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMMAllocAnim")));
+			ESkeletonAnimationClip Walk = ESkeletonAnimationClip(EString(PE_TEXT("WalkF")));
+			Walk.Duration = 30.0f;
+			Walk.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve RootCurve(EString(PE_TEXT("root")));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(100.0f, 0.0f, 0.0f)));
+			Walk.AnimationCurves.Add(RootCurve);
+			if (!Animation.AddAnimationClip(Walk))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMMAllocDB\",\"Skeleton\":\"SanityMMAllocSkeleton\",\"SampleRate\":10.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[],\"FootContactUpAxis\":[0.0,0.0,1.0],"
+				"\"GroundAxisX\":[1.0,0.0,0.0],\"GroundAxisY\":[0.0,1.0,0.0],"
+				"\"Clips\":[{\"Animation\":\"SanityMMAllocAnim\",\"Clip\":\"WalkF\"}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if (!Database)
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(1);
+			Animations[0] = &Animation;
+			FMotionDatabaseBakedData BakedData;
+			if (!FAnimMotionDatabaseBaker::Bake(*Database, Skeleton, Animations, BakedData, Error))
+			{
+				delete Database;
+				return FALSE;
+			}
+			FAnimTrajectory Trajectory;
+			FMotionSearchQuery Query;
+			BuildDesiredTrajectory(Vector3(100.0f, 0.0f, 0.0f), Trajectory);
+			FAnimMotionDatabaseSearch::BuildQuery(Trajectory, TArray<Vector3>(), TArray<Vector3>()
+				, Query, Database->GroundAxisX, Database->GroundAxisY, &BakedData);
+			Query.CurrentClipIndex = 0;
+			FAnimMotionDatabaseSearch::FindBest(BakedData, *Database, Query);
+			EMemoryStats::ResetThreadAllocationCount();
+			for (INT32 Iteration = 0; Iteration < 16; Iteration++)
+			{
+				Query.CurrentTime = 0.05f * static_cast<FLOAT>(Iteration);
+				Query.Features[0] = static_cast<FLOAT>(Iteration);
+				FAnimMotionDatabaseSearch::FindBest(BakedData, *Database, Query);
+			}
+			const BOOL32 bResult = ((EMemoryStats::GetThreadNonProxyAllocationCount() == 0u) ? TRUE : FALSE);
+			delete Database;
+			return bResult;
 		}
 
 		BOOL32 CheckMotionMatchingMissingFootBones()
@@ -7805,7 +7964,7 @@ namespace PigeonEngine
 			const FMotionSearchResult Result = FAnimMotionDatabaseSearch::FindBest(BakedData
 				, *Database, Query);
 			const BOOL32 bOk = ((Result.bFound != FALSE) && (Result.FrameIndex >= 0)
-				&& (BakedData.Frames[Result.FrameIndex].ClipName == EString(PE_TEXT("WalkF")))) ? TRUE : FALSE;
+				&& (GetMotionDatabaseFrameClipName(BakedData, Result.FrameIndex) == EString(PE_TEXT("WalkF")))) ? TRUE : FALSE;
 			delete Database;
 			return bOk;
 		}
@@ -14003,6 +14162,20 @@ namespace PigeonEngine
 		const BOOL32 bHotPathAllocations = CheckAnimationHotPathAllocations();
 		ReportSanityResult(EString(PE_TEXT("animation hot path allocations")), bHotPathAllocations);
 		if (!bHotPathAllocations)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMmPrunedParity = CheckMotionMatchingPrunedSearchParity();
+		ReportSanityResult(EString(PE_TEXT("motion matching pruned search parity")), bMmPrunedParity);
+		if (!bMmPrunedParity)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMmHotPath = CheckMotionMatchingHotPathAllocations();
+		ReportSanityResult(EString(PE_TEXT("motion matching hot path allocations")), bMmHotPath);
+		if (!bMmHotPath)
 		{
 			InOutFailedCount += 1u;
 		}

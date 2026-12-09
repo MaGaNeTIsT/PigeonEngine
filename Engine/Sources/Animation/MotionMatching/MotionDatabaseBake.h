@@ -13,6 +13,11 @@ namespace PigeonEngine
 	class EAnimMotionDatabase;
 	struct FMotionDatabaseFeatureWeights;
 
+	constexpr INT32 MotionDatabaseFeatureNum = 21;
+	// Frames per feature block for the search AABB lower bound. 64 keeps the block table small
+	// while still skipping useful amounts of work on large databases.
+	constexpr INT32 MotionDatabaseFeatureBlockSize = 64;
+
 	/*
 	* Detected stance data for one baked frame. Mask bit 0 is the left foot, bit 1 the right;
 	* Phase is 0 at contact start and 1 at lift, or -1 while the foot is swinging.
@@ -26,18 +31,53 @@ namespace PigeonEngine
 
 	/*
 	* One baked sample of the motion database. FeatureOffset points into the flat feature
-	* array; the node resolves the animation asset/clip again on selection.
+	* array. Clip metadata lives once in FMotionDatabaseClipInfo and is resolved by ClipIndex,
+	* which keeps a frame small enough to stay cache friendly during the linear search.
 	*/
 	struct FMotionDatabaseFrame
+	{
+	public:
+		INT32	ClipIndex = -1;
+		FLOAT	Time = 0.0f;
+		UINT32	FeatureOffset = 0u;
+		FMotionDatabaseFootContact Contact;
+	};
+	static_assert(sizeof(FMotionDatabaseFrame) <= 32, "Motion database frames must stay compact.");
+
+	// Per-clip metadata shared by every frame of that clip.
+	struct FMotionDatabaseClipInfo
 	{
 	public:
 		EString	AnimationAssetName;
 		EString	ClipName;
 		UINT64	ClipId = 0u;
-		INT32	ClipIndex = -1;
-		FLOAT	Time = 0.0f;
-		UINT32	FeatureOffset = 0u;
-		FMotionDatabaseFootContact Contact;
+	};
+
+	/*
+	* Per-channel feature bounds over a contiguous slice of one bucket. A query computes a
+	* weighted lower bound from these; when the bound cannot beat the current candidates the
+	* whole block is skipped.
+	*/
+	struct FMotionDatabaseFeatureBlock
+	{
+	public:
+		FLOAT	Min[MotionDatabaseFeatureNum];
+		FLOAT	Max[MotionDatabaseFeatureNum];
+		INT32	FirstFrame = 0;
+		INT32	FrameCount = 0;
+	};
+
+	/*
+	* Search bucket: every frame of one (role, stance) pair with its block bounds. The search
+	* only visits buckets selected by the query's role mask and stance filter.
+	*/
+	struct FMotionDatabaseBucket
+	{
+	public:
+		EMotionDatabaseClipRole		Role = EMotionDatabaseClipRole::Auto;
+		EMotionDatabaseStance		Stance = EMotionDatabaseStance::Any;
+		TArray<INT32>				FrameIndices;
+		TArray<FMotionDatabaseFeatureBlock>	Blocks;
 	};
 
 	struct FMotionDatabaseBakedData
@@ -46,6 +86,10 @@ namespace PigeonEngine
 		TArray<FMotionDatabaseFrame>	Frames;
 		TArray<FLOAT>					Features;
 		INT32							FeatureNum = 0;
+		TArray<FMotionDatabaseClipInfo>	ClipInfos;
+		// Search acceleration built after normalization; empty for hand-built test payloads,
+		// which fall back to the flat scan.
+		TArray<FMotionDatabaseBucket>	Buckets;
 		TArray<FLOAT>					ClipDurations;
 		// Root speed magnitude at the first/last sampled frame, parallel to the clip list.
 		TArray<FLOAT>					ClipStartSpeeds;
@@ -60,6 +104,55 @@ namespace PigeonEngine
 		// can show what the shared payload cost.
 		FLOAT							BakeMilliseconds = 0.0f;
 	};
+
+	// Frame clip metadata now lives once per clip; these keep consumers from open-coding the
+	// ClipIndex hop and its bounds checks.
+	PE_NODISCARD inline const EString& GetMotionDatabaseFrameClipName(const FMotionDatabaseBakedData& InData
+		, INT32 InFrameIndex)
+	{
+		static const EString Empty;
+		if ((InFrameIndex < 0) || (InFrameIndex >= InData.Frames.Num()))
+		{
+			return Empty;
+		}
+		const INT32 ClipIndex = InData.Frames[InFrameIndex].ClipIndex;
+		if ((ClipIndex < 0) || (ClipIndex >= InData.ClipInfos.Num()))
+		{
+			return Empty;
+		}
+		return InData.ClipInfos[ClipIndex].ClipName;
+	}
+
+	PE_NODISCARD inline const EString& GetMotionDatabaseFrameAnimationAssetName(
+		const FMotionDatabaseBakedData& InData, INT32 InFrameIndex)
+	{
+		static const EString Empty;
+		if ((InFrameIndex < 0) || (InFrameIndex >= InData.Frames.Num()))
+		{
+			return Empty;
+		}
+		const INT32 ClipIndex = InData.Frames[InFrameIndex].ClipIndex;
+		if ((ClipIndex < 0) || (ClipIndex >= InData.ClipInfos.Num()))
+		{
+			return Empty;
+		}
+		return InData.ClipInfos[ClipIndex].AnimationAssetName;
+	}
+
+	PE_NODISCARD inline UINT64 GetMotionDatabaseFrameClipId(const FMotionDatabaseBakedData& InData
+		, INT32 InFrameIndex)
+	{
+		if ((InFrameIndex < 0) || (InFrameIndex >= InData.Frames.Num()))
+		{
+			return 0u;
+		}
+		const INT32 ClipIndex = InData.Frames[InFrameIndex].ClipIndex;
+		if ((ClipIndex < 0) || (ClipIndex >= InData.ClipInfos.Num()))
+		{
+			return 0u;
+		}
+		return InData.ClipInfos[ClipIndex].ClipId;
+	}
 
 	/*
 	* Fingerprint of the recipe, skeleton and animation resources that produced a baked
@@ -148,11 +241,6 @@ namespace PigeonEngine
 		FMotionSearchCandidate Candidates[MaxCandidateNum];
 		INT32	CandidateNum = 0;
 	};
-
-	// Feature dimensions: root velocity XY (2), future root offsets XY (3x2), foot L/R
-	// positions relative to root XYZ (2x3), foot L/R velocities XYZ (2x3), signed body yaw
-	// rate in degrees/second (1).
-	constexpr INT32 MotionDatabaseFeatureNum = 21;
 
 	/*
 	* Detects contact runs from sampled component-space foot positions. A foot is in contact

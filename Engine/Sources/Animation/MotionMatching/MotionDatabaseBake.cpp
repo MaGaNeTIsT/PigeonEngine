@@ -304,6 +304,34 @@ namespace PigeonEngine
 		const INT32 FeatureNum = MotionDatabaseFeatureNum;
 		OutData.FeatureNum = FeatureNum;
 
+		// The frame/feature/block tables are rebuilt from scratch; sizing them once avoids the
+		// per-8-element reallocations of Add during the bake.
+		INT32 ExpectedFrameNum = 0;
+		for (INT32 DatabaseClipIndex = 0; DatabaseClipIndex < InDatabase.Clips.Num(); DatabaseClipIndex++)
+		{
+			const FMotionDatabaseClip& DatabaseClip = InDatabase.Clips[DatabaseClipIndex];
+			const ESkeletonAnimation* Animation = InAnimations[DatabaseClipIndex];
+			if (!Animation)
+			{
+				continue;
+			}
+			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(DatabaseClip.ClipName);
+			if (!Clip)
+			{
+				continue;
+			}
+			const FLOAT DurationSeconds = ((Clip->TicksPerSecond > 0.0f)
+				? (Clip->Duration / Clip->TicksPerSecond) : Clip->Duration);
+			const FLOAT Duration = EMath::Max(DurationSeconds, 1.0f / SampleRate);
+			ExpectedFrameNum += EMath::Max(1, static_cast<INT32>(Duration * SampleRate));
+		}
+		OutData.Frames.Reserve(ExpectedFrameNum);
+		OutData.Features.Reserve(ExpectedFrameNum * FeatureNum);
+		OutData.ClipInfos.Reserve(InDatabase.Clips.Num());
+		OutData.ClipDurations.Reserve(InDatabase.Clips.Num());
+		OutData.ClipStartSpeeds.Reserve(InDatabase.Clips.Num());
+		OutData.ClipEndSpeeds.Reserve(InDatabase.Clips.Num());
+
 		for (INT32 DatabaseClipIndex = 0; DatabaseClipIndex < InDatabase.Clips.Num(); DatabaseClipIndex++)
 		{
 			const FMotionDatabaseClip& DatabaseClip = InDatabase.Clips[DatabaseClipIndex];
@@ -331,6 +359,11 @@ namespace PigeonEngine
 				OutError = EString("Motion database clip index is missing: ") + DatabaseClip.ClipName;
 				return FALSE;
 			}
+			FMotionDatabaseClipInfo ClipInfo;
+			ClipInfo.AnimationAssetName = DatabaseClip.AnimationAssetName;
+			ClipInfo.ClipName = DatabaseClip.ClipName;
+			ClipInfo.ClipId = Clip->ClipId;
+			OutData.ClipInfos.Add(ClipInfo);
 			EAnimationClipPlayer Player;
 			Player.SetClip(Clip, ClipIndex);
 			Player.SetLoopMode(ANIMATION_LOOP_REPEAT);
@@ -411,9 +444,6 @@ namespace PigeonEngine
 			for (INT32 FrameIndex = 0; FrameIndex < FrameNum; FrameIndex++)
 			{
 				FMotionDatabaseFrame Frame;
-				Frame.AnimationAssetName = DatabaseClip.AnimationAssetName;
-				Frame.ClipName = DatabaseClip.ClipName;
-				Frame.ClipId = Clip->ClipId;
 				Frame.ClipIndex = DatabaseClipIndex;
 				Frame.Time = static_cast<FLOAT>(FrameIndex) / SampleRate;
 				Frame.FeatureOffset = ClipFeatureBase + static_cast<UINT32>(FrameIndex * FeatureNum);
@@ -553,6 +583,61 @@ namespace PigeonEngine
 			}
 		}
 		OutData.bFeaturesNormalized = TRUE;
+
+		// Build role/stance buckets and per-block feature bounds after normalization so the
+		// lower bound compares the same values the query carries.
+		const INT32 RoleCount = static_cast<INT32>(EMotionDatabaseClipRole::Count);
+		const INT32 StanceCount = static_cast<INT32>(EMotionDatabaseStance::Count);
+		OutData.Buckets.SetNum(RoleCount * StanceCount);
+		for (INT32 RoleIndex = 0; RoleIndex < RoleCount; RoleIndex++)
+		{
+			for (INT32 StanceIndex = 0; StanceIndex < StanceCount; StanceIndex++)
+			{
+				FMotionDatabaseBucket& Bucket = OutData.Buckets[RoleIndex * StanceCount + StanceIndex];
+				Bucket.Role = static_cast<EMotionDatabaseClipRole>(RoleIndex);
+				Bucket.Stance = static_cast<EMotionDatabaseStance>(StanceIndex);
+			}
+		}
+		for (INT32 FrameIndex = 0; FrameIndex < OutData.Frames.Num(); FrameIndex++)
+		{
+			const INT32 FrameClipIndex = OutData.Frames[FrameIndex].ClipIndex;
+			if ((FrameClipIndex < 0) || (FrameClipIndex >= InDatabase.Clips.Num()))
+			{
+				continue;
+			}
+			const EMotionDatabaseClipRole Role = InDatabase.Clips[FrameClipIndex].Role;
+			const EMotionDatabaseStance Stance = InDatabase.Clips[FrameClipIndex].Stance;
+			const INT32 RoleIndex = EMath::Clamp(static_cast<INT32>(Role), 0, RoleCount - 1);
+			const INT32 StanceIndex = EMath::Clamp(static_cast<INT32>(Stance), 0, StanceCount - 1);
+			OutData.Buckets[RoleIndex * StanceCount + StanceIndex].FrameIndices.Add(FrameIndex);
+		}
+		for (INT32 BucketIndex = 0; BucketIndex < OutData.Buckets.Num(); BucketIndex++)
+		{
+			FMotionDatabaseBucket& Bucket = OutData.Buckets[BucketIndex];
+			for (INT32 Base = 0; Base < Bucket.FrameIndices.Num(); Base += MotionDatabaseFeatureBlockSize)
+			{
+				FMotionDatabaseFeatureBlock Block;
+				Block.FirstFrame = Base;
+				Block.FrameCount = EMath::Min(MotionDatabaseFeatureBlockSize
+					, Bucket.FrameIndices.Num() - Base);
+				for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+				{
+					Block.Min[FeatureIndex] = FLT_MAX;
+					Block.Max[FeatureIndex] = -FLT_MAX;
+				}
+				for (INT32 BlockFrame = 0; BlockFrame < Block.FrameCount; BlockFrame++)
+				{
+					const FMotionDatabaseFrame& Frame = OutData.Frames[Bucket.FrameIndices[Base + BlockFrame]];
+					const FLOAT* Feature = OutData.Features.GetData() + Frame.FeatureOffset;
+					for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+					{
+						Block.Min[FeatureIndex] = EMath::Min(Block.Min[FeatureIndex], Feature[FeatureIndex]);
+						Block.Max[FeatureIndex] = EMath::Max(Block.Max[FeatureIndex], Feature[FeatureIndex]);
+					}
+				}
+				Bucket.Blocks.Add(Block);
+			}
+		}
 		OutData.BakeMilliseconds = std::chrono::duration<FLOAT, std::milli>(
 			std::chrono::steady_clock::now() - BakeStart).count();
 		return (OutData.Frames.Num() > 0) ? TRUE : FALSE;
@@ -719,7 +804,9 @@ namespace PigeonEngine
 		, const EAnimMotionDatabase& InDatabase, const FMotionSearchQuery& InQuery
 		, const FMotionDatabaseFeatureWeights* InWeightsOverride)
 	{
+#if ENGINE_EDITOR_ONLY || ENGINE_DEBUG_MODE
 		const auto StartTime = std::chrono::steady_clock::now();
+#endif
 		FMotionSearchResult Result;
 		if ((InData.FeatureNum != MotionDatabaseFeatureNum) || (InQuery.Features.Num() != InData.FeatureNum)
 			|| (InData.Frames.Num() <= 0))
@@ -766,12 +853,12 @@ namespace PigeonEngine
 		};
 
 		FLOAT BestCurrentClipCost = FLT_MAX;
-		for (INT32 FrameIndex = 0; FrameIndex < InData.Frames.Num(); FrameIndex++)
+		auto EvaluateFrame = [&](INT32 FrameIndex) -> void
 		{
 			const FMotionDatabaseFrame& Frame = InData.Frames[FrameIndex];
 			if ((Frame.FeatureOffset + InData.FeatureNum) > static_cast<UINT32>(InData.Features.Num()))
 			{
-				continue;
+				return;
 			}
 			EMotionDatabaseClipRole FrameRole = EMotionDatabaseClipRole::Auto;
 			EMotionDatabaseStance FrameStance = EMotionDatabaseStance::Any;
@@ -783,11 +870,11 @@ namespace PigeonEngine
 			if ((InQuery.bFilterStance != FALSE) && (FrameStance != EMotionDatabaseStance::Any)
 				&& (FrameStance != InQuery.DesiredStance))
 			{
-				continue;
+				return;
 			}
 			if ((InQuery.RoleMask & MotionDatabaseClipRoleBit(FrameRole)) == 0u)
 			{
-				continue;
+				return;
 			}
 			const BOOL32 bOneShotRole = IsMotionDatabaseOneShotRole(FrameRole);
 			if (bOneShotRole != FALSE)
@@ -798,7 +885,7 @@ namespace PigeonEngine
 				const FLOAT EntryWindow = 1.25f / EMath::Max(InDatabase.SampleRate, 1.0f);
 				if (Frame.Time > EntryWindow)
 				{
-					continue;
+					return;
 				}
 			}
 			if (((FrameRole == EMotionDatabaseClipRole::Start)
@@ -814,13 +901,13 @@ namespace PigeonEngine
 					&& (InQuery.DesiredSpeed > 0.0f)
 					&& (EMath::Abs(ClipEndSpeed - InQuery.DesiredSpeed) > MaxSpeedDistance))
 				{
-					continue;
+					return;
 				}
 				if ((FrameRole == EMotionDatabaseClipRole::Stop)
 					&& (InQuery.CurrentClipSpeed > 0.0f)
 					&& (EMath::Abs(ClipStartSpeed - InQuery.CurrentClipSpeed) > MaxSpeedDistance))
 				{
-					continue;
+					return;
 				}
 			}
 			if ((FrameRole == EMotionDatabaseClipRole::Transition)
@@ -839,7 +926,7 @@ namespace PigeonEngine
 					|| (EMath::Abs(ClipStartSpeed - InQuery.CurrentClipSpeed) > MaxStartDistance)
 					|| (EMath::Abs(ClipEndSpeed - InQuery.DesiredSpeed) > MaxEndDistance))
 				{
-					continue;
+					return;
 				}
 			}
 			const FLOAT* Feature = InData.Features.GetData() + Frame.FeatureOffset;
@@ -924,6 +1011,118 @@ namespace PigeonEngine
 			Candidate.ContactCost = ContactCost;
 			Candidate.ContinuityCost = ContinuityCost;
 			InsertCandidate(Candidate);
+			InsertCandidate(Candidate);
+		};
+		// Current-clip frames are evaluated first so the block lower bound can be compared with
+		// the exact best stay-in-clip cost. The main pass skips them to avoid duplicates.
+		if (InQuery.CurrentClipIndex >= 0)
+		{
+			for (INT32 FrameIndex = 0; FrameIndex < InData.Frames.Num(); FrameIndex++)
+			{
+				if ((InQuery.CurrentClipIndex >= 0)
+					&& (InData.Frames[FrameIndex].ClipIndex == InQuery.CurrentClipIndex))
+				{
+					EvaluateFrame(FrameIndex);
+				}
+			}
+		}
+		auto GetFeatureWeight = [&Weights](INT32 FeatureIndex) -> FLOAT
+		{
+			if (FeatureIndex < 2)
+			{
+				return Weights.RootVelocity;
+			}
+			if (FeatureIndex < 8)
+			{
+				return Weights.Trajectory;
+			}
+			if (FeatureIndex < 14)
+			{
+				return Weights.FootPosition;
+			}
+			if (FeatureIndex < 20)
+			{
+				return Weights.FootVelocity;
+			}
+			return Weights.TurnRate;
+		};
+		if (InData.Buckets.Num() > 0)
+		{
+			for (INT32 BucketIndex = 0; BucketIndex < InData.Buckets.Num(); BucketIndex++)
+			{
+				const FMotionDatabaseBucket& Bucket = InData.Buckets[BucketIndex];
+				if ((InQuery.RoleMask & MotionDatabaseClipRoleBit(Bucket.Role)) == 0u)
+				{
+					continue;
+				}
+				if ((InQuery.bFilterStance != FALSE) && (Bucket.Stance != EMotionDatabaseStance::Any)
+					&& (Bucket.Stance != InQuery.DesiredStance))
+				{
+					continue;
+				}
+				FLOAT PruneThreshold = ((Result.CandidateNum >= FMotionSearchResult::MaxCandidateNum)
+					? Result.Candidates[FMotionSearchResult::MaxCandidateNum - 1].Cost : FLT_MAX);
+				if (InQuery.CurrentClipIndex >= 0)
+				{
+					// A block may improve either the top-N list or the stay-in-clip candidate;
+					// skip it only when it cannot do both.
+					PruneThreshold = EMath::Max(PruneThreshold, BestCurrentClipCost);
+				}
+				for (INT32 BlockIndex = 0; BlockIndex < Bucket.Blocks.Num(); BlockIndex++)
+				{
+					const FMotionDatabaseFeatureBlock& Block = Bucket.Blocks[BlockIndex];
+					FLOAT LowerBound = 0.0f;
+					for (INT32 FeatureIndex = 0; FeatureIndex < InData.FeatureNum; FeatureIndex++)
+					{
+						const FLOAT ChannelWeight = GetFeatureWeight(FeatureIndex);
+						if (ChannelWeight <= 0.0f)
+						{
+							continue;
+						}
+						const FLOAT QueryValue = InQuery.Features[FeatureIndex];
+						FLOAT Delta = 0.0f;
+						if (QueryValue < Block.Min[FeatureIndex])
+						{
+							Delta = Block.Min[FeatureIndex] - QueryValue;
+						}
+						else if (QueryValue > Block.Max[FeatureIndex])
+						{
+							Delta = QueryValue - Block.Max[FeatureIndex];
+						}
+						LowerBound += ChannelWeight * Delta * Delta;
+						if (LowerBound >= PruneThreshold)
+						{
+							break;
+						}
+					}
+					if (LowerBound >= PruneThreshold)
+					{
+						continue;
+					}
+					for (INT32 BlockFrame = 0; BlockFrame < Block.FrameCount; BlockFrame++)
+					{
+						const INT32 FrameIndex = Bucket.FrameIndices[Block.FirstFrame + BlockFrame];
+						if ((InQuery.CurrentClipIndex >= 0)
+							&& (InData.Frames[FrameIndex].ClipIndex == InQuery.CurrentClipIndex))
+						{
+							continue;
+						}
+						EvaluateFrame(FrameIndex);
+					}
+				}
+			}
+		}
+		else
+		{
+			for (INT32 FrameIndex = 0; FrameIndex < InData.Frames.Num(); FrameIndex++)
+			{
+				if ((InQuery.CurrentClipIndex >= 0)
+					&& (InData.Frames[FrameIndex].ClipIndex == InQuery.CurrentClipIndex))
+				{
+					continue;
+				}
+				EvaluateFrame(FrameIndex);
+			}
 		}
 		if (Result.CandidateNum > 0)
 		{
@@ -941,8 +1140,13 @@ namespace PigeonEngine
 			Result.ContinuityCost = Best.ContinuityCost;
 			Result.FootCost = Best.FootPositionCost + Best.FootVelocityCost + Best.ContactCost;
 		}
+#if ENGINE_EDITOR_ONLY || ENGINE_DEBUG_MODE
 		const auto EndTime = std::chrono::steady_clock::now();
 		Result.SearchMilliseconds = std::chrono::duration<FLOAT, std::milli>(EndTime - StartTime).count();
+#else
+		// Shipping builds do not consume the diagnostic timing; avoid two clock reads per search.
+		Result.SearchMilliseconds = 0.0f;
+#endif
 		return Result;
 	}
 

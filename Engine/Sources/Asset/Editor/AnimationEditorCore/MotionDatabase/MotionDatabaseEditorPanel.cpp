@@ -1242,7 +1242,7 @@ namespace PigeonEngine
 					ImGui::TableSetColumnIndex(0);
 					ImGui::Text("%d", CandidateIndex + 1);
 					ImGui::TableSetColumnIndex(1);
-					ImGui::Text("%s", Frame ? *Frame->ClipName : "-");
+					ImGui::Text("%s", Frame ? *GetMotionDatabaseFrameClipName(m_BakedData, Candidate.FrameIndex) : "-");
 					ImGui::TableSetColumnIndex(2);
 					ImGui::Text("%d", Candidate.FrameIndex);
 					ImGui::TableSetColumnIndex(3);
@@ -1345,10 +1345,11 @@ namespace PigeonEngine
 		const ESkeletonAnimationAsset* AnimationAsset = m_BakedAnimationAssets[Frame.ClipIndex];
 		const ESkeletonAnimation* Animation = m_BakedAnimations[Frame.ClipIndex];
 		INT32 AssetClipIndex = -1;
+		const EString& FrameClipName = GetMotionDatabaseFrameClipName(m_BakedData, m_SelectedFrameIndex);
 		if ((!AnimationAsset) || (!Animation)
-			|| (!Animation->GetAnimationClipMapping().FindValue(Frame.ClipName, AssetClipIndex)))
+			|| (!Animation->GetAnimationClipMapping().FindValue(FrameClipName, AssetClipIndex)))
 		{
-			m_PreviewError = EString("The selected frame clip could not be resolved: ") + Frame.ClipName;
+			m_PreviewError = EString("The selected frame clip could not be resolved: ") + FrameClipName;
 			return;
 		}
 		if ((m_BoundAnimationAsset != AnimationAsset) || (m_BoundClipIndex != AssetClipIndex))
@@ -1635,7 +1636,7 @@ namespace PigeonEngine
 		SyncPreviewTransport(InDocument);
 		const FMotionDatabaseFrame& Frame = m_BakedData.Frames[m_SelectedFrameIndex];
 		ImGui::Text("Clip: %s  |  time %.3fs  |  contact %u/%u"
-			, *Frame.ClipName, Frame.Time
+			, *GetMotionDatabaseFrameClipName(m_BakedData, m_SelectedFrameIndex), Frame.Time
 			, static_cast<UINT32>(Frame.Contact.Mask & 1u)
 			, static_cast<UINT32>((Frame.Contact.Mask >> 1) & 1u));
 		ImGui::TextDisabled("Preview: %s, %d bones"

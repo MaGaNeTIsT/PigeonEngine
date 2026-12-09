@@ -1270,8 +1270,8 @@ namespace PigeonEngine
 			return;
 		}
 		SearchSerial++;
-		TArray<Vector3> FootPositions;
-		TArray<Vector3> FootVelocities;
+		TArray<Vector3>& FootPositions = SearchFootPositions;
+		TArray<Vector3>& FootVelocities = SearchFootVelocities;
 		FootPositions.SetNum(2);
 		FootVelocities.SetNum(2);
 		// The baked foot features are expressed in the frame's facing space. Rotate the current
@@ -1328,12 +1328,12 @@ namespace PigeonEngine
 			TrajectoryUpAxis = Vector3::YVector();
 		}
 		const FAnimTrajectory& InputTrajectory = *ExternalContext->MotionMatchingTrajectory;
-		FAnimTrajectory SearchTrajectory;
-		BuildDesiredTrajectory(InputTrajectory.DesiredVelocity, SearchTrajectory
+		FAnimTrajectory& TrajectoryScratch = this->SearchTrajectory;
+		BuildDesiredTrajectory(InputTrajectory.DesiredVelocity, TrajectoryScratch
 			, InputTrajectory.DesiredYawRate, &Database->TrajectoryOffsets
 			, Database->GroundAxisX, Database->GroundAxisY, TrajectoryUpAxis);
-		FMotionSearchQuery Query;
-		FAnimMotionDatabaseSearch::BuildQuery(SearchTrajectory
+		FMotionSearchQuery& Query = SearchQuery;
+		FAnimMotionDatabaseSearch::BuildQuery(TrajectoryScratch
 			, FootPositions, FootVelocities, Query, Database->GroundAxisX, Database->GroundAxisY
 			, BakedData.get());
 		const FMotionMatchingIntent* Intent = ((ExternalContext->bMotionMatchingIntentValid != FALSE)
@@ -1437,7 +1437,7 @@ namespace PigeonEngine
 				const FMotionSearchCandidate& Candidate = Result.Candidates[CandidateIndex];
 				if ((Candidate.FrameIndex >= 0) && (Candidate.FrameIndex < BakedData->Frames.Num()))
 				{
-					TopText += EString(" | ") + BakedData->Frames[Candidate.FrameIndex].ClipName
+					TopText += EString(" | ") + GetMotionDatabaseFrameClipName(*BakedData, Candidate.FrameIndex)
 						+ EString(":") + EString::FromFloat(Candidate.Cost);
 				}
 			}
@@ -1445,7 +1445,7 @@ namespace PigeonEngine
 				? Vector3::Dot(ExternalContext->FootGround[0].Position, Database->FootContactUpAxis) : -999.0f;
 			const FLOAT GroundRight = ((ExternalContext) && (ExternalContext->FootGround[1].bValid != FALSE))
 				? Vector3::Dot(ExternalContext->FootGround[1].Position, Database->FootContactUpAxis) : -999.0f;
-			PE_LOG_LOG(EString("[MotionMatching] diag clip=") + BestFrame.ClipName
+			PE_LOG_LOG(EString("[MotionMatching] diag clip=") + GetMotionDatabaseFrameClipName(*BakedData, Result.FrameIndex)
 				+ EString(" contact=") + EString::FromInt(static_cast<UINT32>(BestFrame.Contact.Mask))
 				+ EString("/") + EString::FromInt(static_cast<UINT32>(LastFootContactMask))
 				+ EString(" h=") + EString::FromFloat(LeftFootHeight)
@@ -1532,7 +1532,7 @@ namespace PigeonEngine
 			SameClipSeekCount++;
 			if (bDebugLog != FALSE)
 			{
-				PE_LOG_LOG(EString("[MotionMatching] same-clip seek clip=") + Frame.ClipName
+				PE_LOG_LOG(EString("[MotionMatching] same-clip seek clip=") + GetMotionDatabaseFrameClipName(*BakedData, CandidateFrameIndex)
 					+ EString(" ahead=") + EString::FromFloat(Decision.AheadSeconds)
 					+ EString(" time=") + EString::FromFloat(Frame.Time)
 					+ EString(" cost=") + EString::FromFloat(Result.Cost)
@@ -1544,7 +1544,7 @@ namespace PigeonEngine
 		ClipSwitchCooldownRemaining = 0.35f;
 		if (bDebugLog != FALSE)
 		{
-			PE_LOG_LOG(EString("[MotionMatching] clip=") + Frame.ClipName
+			PE_LOG_LOG(EString("[MotionMatching] clip=") + GetMotionDatabaseFrameClipName(*BakedData, CandidateFrameIndex)
 				+ EString(" time=") + EString::FromFloat(Frame.Time)
 				+ EString(" duration=") + EString::FromFloat(
 					((Frame.ClipIndex < BakedData->ClipDurations.Num())
@@ -2793,7 +2793,7 @@ namespace PigeonEngine
 			const FMotionDatabaseFrame& CandidateFrame = BakedData->Frames[Candidate.FrameIndex];
 			FMotionMatchingCandidateSnapshot CandidateSnapshot;
 			CandidateSnapshot.FrameIndex = Candidate.FrameIndex;
-			CandidateSnapshot.ClipName = CandidateFrame.ClipName;
+			CandidateSnapshot.ClipName = GetMotionDatabaseFrameClipName(*BakedData, Candidate.FrameIndex);
 			CandidateSnapshot.Time = CandidateFrame.Time;
 			CandidateSnapshot.Cost = Candidate.Cost;
 			CandidateSnapshot.RootCost = Candidate.RootCost;
@@ -2834,7 +2834,7 @@ namespace PigeonEngine
 		{
 			const FMotionDatabaseFrame& ResultFrame = BakedData->Frames[LastSearchResult.FrameIndex];
 			OutSnapshot.ResultFrameIndex = LastSearchResult.FrameIndex;
-			OutSnapshot.ResultClipName = ResultFrame.ClipName;
+			OutSnapshot.ResultClipName = GetMotionDatabaseFrameClipName(*BakedData, LastSearchResult.FrameIndex);
 			OutSnapshot.ResultFrameTime = ResultFrame.Time;
 		}
 

@@ -480,6 +480,12 @@ namespace PigeonEngine
 		TArray<Vector3>					LastFootPositions;
 		TArray<Vector3>					LastFootVelocities;
 		BOOL32							bHasLastFootPositions = FALSE;
+		// RunSearch scratch: the foot query arrays, trajectory and feature query are reused so a
+		// search does not allocate.
+		TArray<Vector3>					SearchFootPositions;
+		TArray<Vector3>					SearchFootVelocities;
+		FAnimTrajectory					SearchTrajectory;
+		FMotionSearchQuery				SearchQuery;
 		// Root-relative foot state used for contact detection and slide metrics. Kept separate
 		// from the search features so existing foot placement behavior does not change.
 		TArray<Vector3>					LastPoseFootPositions;
