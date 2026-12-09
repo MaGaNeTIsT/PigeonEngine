@@ -16,7 +16,6 @@ namespace PigeonEngine
 
 	class EAnimInstance;
 	class ESkeleton;
-	class ESkeletonAnimation;
 	class ESkeletonBinding;
 	class FBoneContainer;
 
@@ -126,6 +125,9 @@ namespace PigeonEngine
 		void SetLoopMode(EAnimationLoopMode InLoopMode);
 		PE_NODISCARD BOOL32 IsPlaying() const;
 		PE_NODISCARD BOOL32 IsStopping() const;
+		// TRUE only on frames where Update() actually advanced ClipPlayer; used by notify
+		// dispatch to avoid re-firing frozen windows during pause or blend-out.
+		PE_NODISCARD BOOL32 HasClipAdvancedThisFrame() const;
 		PE_NODISCARD INT32 GetSectionIndex() const;
 		PE_NODISCARD FLOAT GetLayerWeight() const;
 		PE_NODISCARD const EAnimationClipPlayer& GetClipPlayer() const;
@@ -146,6 +148,12 @@ namespace PigeonEngine
 		{
 			return ((CurrentSectionAnimation) ? CurrentSectionAnimation : BoundAnimation);
 		}
+		PE_NODISCARD const ESkeletonAnimation* GetOutgoingBoundAnimation() const
+		{
+			return ((OutgoingClipPlayer.GetClip() != nullptr)
+				? ((OutgoingSectionAnimation) ? OutgoingSectionAnimation : BoundAnimation)
+				: nullptr);
+		}
 
 		// Section chaining: a finished one-shot section leaves a pending target. The caller
 		// dispatches notifies first, then applies the transition for the next advance.
@@ -156,6 +164,7 @@ namespace PigeonEngine
 		BOOL32 StartSection(INT32 InSectionIndex, BOOL32 bInKeepLayerWeight, BOOL32 bInCrossFade
 			, FLOAT InCrossFadeSeconds = -1.0f);
 		BOOL32 CompileBoneMask(const ESkeleton* InSkeleton);
+		void ClearOutgoingSection();
 
 	private:
 		const EAnimMontage*			Montage = nullptr;
@@ -164,6 +173,7 @@ namespace PigeonEngine
 		// Section-level override; null means the montage-level animation is current.
 		const ESkeletonAnimationAsset* CurrentSectionAnimationAsset = nullptr;
 		const ESkeletonAnimation*	CurrentSectionAnimation = nullptr;
+		const ESkeletonAnimation*	OutgoingSectionAnimation = nullptr;
 		ESkeletonBinding			SectionBinding;
 		BOOL32						bSectionBindingActive = FALSE;
 		ESkeletonBinding			OutgoingSectionBinding;
@@ -198,6 +208,7 @@ namespace PigeonEngine
 		BOOL32					bStopping = FALSE;
 		BOOL32					bPaused = FALSE;
 		BOOL32					bFinished = FALSE;
+		BOOL32					bClipAdvancedThisFrame = FALSE;
 	};
 
 }

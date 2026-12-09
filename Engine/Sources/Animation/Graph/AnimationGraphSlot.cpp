@@ -64,6 +64,10 @@ namespace PigeonEngine
 		if ((InIndex >= 0) && (InIndex < Montages.Num()))
 		{
 			Montages.RemoveAt(InIndex);
+			if (InIndex < AliveScratch.Num())
+			{
+				AliveScratch.RemoveAt(InIndex);
+			}
 		}
 	}
 
@@ -75,19 +79,54 @@ namespace PigeonEngine
 
 	void FAnimMontageStack::SortByLayerPriority()
 	{
-		// Stable so two montages in the same slot group keep their insertion order.
-		Montages.StableSort([](const TUniquePtr<EAnimMontageInstance>& InA, const TUniquePtr<EAnimMontageInstance>& InB) -> bool
+		const INT32 MontageNum = Montages.Num();
+		if (MontageNum <= 1)
+		{
+			return;
+		}
+		// Keep AliveScratch aligned with Montages if a sort runs between Update and Evaluate.
+		TArray<INT32> Order;
+		Order.SetNum(MontageNum);
+		for (INT32 Index = 0; Index < MontageNum; Index++)
+		{
+			Order[Index] = Index;
+		}
+		Order.StableSort([this](INT32 InA, INT32 InB) -> bool
 			{
-				if (!InA)
+				const TUniquePtr<EAnimMontageInstance>& A = Montages[InA];
+				const TUniquePtr<EAnimMontageInstance>& B = Montages[InB];
+				if (!A)
 				{
 					return FALSE;
 				}
-				if (!InB)
+				if (!B)
 				{
 					return TRUE;
 				}
-				return (InA->GetLayerPriority() < InB->GetLayerPriority());
+				return (A->GetLayerPriority() < B->GetLayerPriority());
 			});
+		TArray<TUniquePtr<EAnimMontageInstance>> SortedMontages;
+		SortedMontages.Reserve(MontageNum);
+		const BOOL32 bSyncAlive = (AliveScratch.Num() == MontageNum) ? TRUE : FALSE;
+		TArray<BOOL32> SortedAlive;
+		if (bSyncAlive)
+		{
+			SortedAlive.Reserve(MontageNum);
+		}
+		for (INT32 Index = 0; Index < MontageNum; Index++)
+		{
+			const INT32 SourceIndex = Order[Index];
+			SortedMontages.Add(static_cast<TUniquePtr<EAnimMontageInstance>&&>(Montages[SourceIndex]));
+			if (bSyncAlive)
+			{
+				SortedAlive.Add(AliveScratch[SourceIndex]);
+			}
+		}
+		Montages = static_cast<TArray<TUniquePtr<EAnimMontageInstance>>&&>(SortedMontages);
+		if (bSyncAlive)
+		{
+			AliveScratch = static_cast<TArray<BOOL32>&&>(SortedAlive);
+		}
 	}
 
 	BOOL32 FAnimMontageStack::HasMontages() const

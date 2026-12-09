@@ -20,26 +20,59 @@ namespace PigeonEngine
 
 	namespace
 	{
+		struct FQueuedNotifyDispatch
+		{
+			FAnimNotifyEvent	Event;
+			EAnimNotifyPhase	Phase = EAnimNotifyPhase::Instant;
+		};
+
+		INT32 FindMontageIndex(const FAnimNode_Slot& InSlotNode, const EAnimMontageInstance* InMontage)
+		{
+			for (INT32 Index = 0; Index < InSlotNode.GetMontageNum(); Index++)
+			{
+				if (InSlotNode.GetMontageAt(Index) == InMontage)
+				{
+					return Index;
+				}
+			}
+			return -1;
+		}
+
 		/*
-		* Fires every event in InNotifies whose authored time lies in the interval the player
-		* just crossed. Clip notifies and montage section notifies share this path, so the
-		* timing policy (including a REPEAT wrap) is identical for both.
+		* Fires every instant event in InNotifies whose authored time lies in the interval the
+		* player just crossed. Clip notifies and montage section notifies share this path, so the
+		* timing policy (including forward and reverse REPEAT wraps) is identical for both.
 		*/
 		void DispatchNotifyEventList(EAnimInstance& InInstance, const TArray<FAnimNotifyEvent>& InNotifies
-			, FLOAT InPreviousTime, FLOAT InCurrentTime, FLOAT InDurationSeconds, BOOL32 bInLooped)
+			, FLOAT InPreviousTime, FLOAT InCurrentTime, FLOAT InDurationSeconds, BOOL32 bInLooped
+			, BOOL32 bInReverse)
 		{
+			TArray<FAnimNotifyEvent> EventsToFire;
 			for (INT32 NotifyIndex = 0; NotifyIndex < InNotifies.Num(); NotifyIndex++)
 			{
 				const FAnimNotifyEvent& Notify = InNotifies[NotifyIndex];
+				if (Notify.bIsState)
+				{
+					continue;
+				}
 				const FLOAT NotifyTime = EMath::Clamp(Notify.Time, 0.0f, InDurationSeconds);
 				BOOL32 bFire = FALSE;
 				if (bInLooped)
 				{
-					// REPEAT crossed the end this frame: the first half runs from PreviousTime
-					// to the clip end, the second from the start to CurrentTime. The wrap
-					// segment includes 0 so an event authored there fires once per loop.
-					bFire = (((NotifyTime > InPreviousTime) && (NotifyTime <= InDurationSeconds))
-						|| ((NotifyTime >= 0.0f) && (NotifyTime <= InCurrentTime))) ? TRUE : FALSE;
+					if (bInReverse)
+					{
+						// Reverse REPEAT crossed 0: first segment is [0, PreviousTime), second is
+						// [CurrentTime, Duration].
+						bFire = (((NotifyTime < InPreviousTime) && (NotifyTime >= 0.0f))
+							|| ((NotifyTime <= InDurationSeconds) && (NotifyTime >= InCurrentTime))) ? TRUE : FALSE;
+					}
+					else
+					{
+						// Forward REPEAT crossed the end: first segment is (PreviousTime, Duration],
+						// second is [0, CurrentTime]. Including 0 fires an event at 0 once per loop.
+						bFire = (((NotifyTime > InPreviousTime) && (NotifyTime <= InDurationSeconds))
+							|| ((NotifyTime >= 0.0f) && (NotifyTime <= InCurrentTime))) ? TRUE : FALSE;
+					}
 				}
 				else if (InCurrentTime >= InPreviousTime)
 				{
@@ -52,12 +85,18 @@ namespace PigeonEngine
 
 				if (bFire)
 				{
-					if (Notify.CachedNotify)
-					{
-						Notify.CachedNotify->Notify(InInstance, Notify);
-					}
-					InInstance.OnAnimNotify.Broadcast(Notify, EAnimNotifyPhase::Instant);
+					EventsToFire.Add(Notify);
 				}
+			}
+
+			for (INT32 FireIndex = 0; FireIndex < EventsToFire.Num(); FireIndex++)
+			{
+				const FAnimNotifyEvent& Notify = EventsToFire[FireIndex];
+				if (Notify.CachedNotify)
+				{
+					Notify.CachedNotify->Notify(InInstance, Notify);
+				}
+				InInstance.OnAnimNotify.Broadcast(Notify, EAnimNotifyPhase::Instant);
 			}
 		}
 	}
@@ -518,6 +557,7 @@ namespace PigeonEngine
 	{
 		EndNotifyStates(ActiveBaseNotifyStates);
 		EndNotifyStates(PreviousBaseNotifyStates);
+		ClearGraphNotifyStates();
 		ClearAllMontages();
 		ResetRootMotionState();
 		if (BlendSpace)
@@ -588,6 +628,7 @@ namespace PigeonEngine
 		// the new position is inside them.
 		CancelCrossFade();
 		EndNotifyStates(ActiveBaseNotifyStates);
+		ClearGraphNotifyStates();
 		ResetRootMotionState();
 		BlendSpaceNode.SetPositionSeconds(InPositionSeconds);
 		ClipPlayer.SetPositionSeconds(InPositionSeconds);
@@ -1250,6 +1291,7 @@ namespace PigeonEngine
 
 	void EAnimInstance::ClearAnimGraph()
 	{
+		AnimGraphGeneration += 1u;
 		ClearGraphNotifyStates();
 		AnimGraphRuntime.Clear();
 		ExternalPoseNode.SetExternalPose(nullptr);
@@ -1404,6 +1446,7 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::BindAnimGraph()
 	{
+		AnimGraphGeneration += 1u;
 		ClearGraphNotifyStates();
 		AnimGraphRuntime.Clear();
 		ExternalPoseNode.SetExternalPose(nullptr);
@@ -2191,6 +2234,7 @@ namespace PigeonEngine
 			}
 			bPoseDirty = TRUE;
 		}
+		RefreshAnimationAssetHolders();
 	}
 
 	BOOL32 EAnimInstance::Update(FLOAT InDeltaSeconds)
@@ -2594,10 +2638,11 @@ namespace PigeonEngine
 		{
 			if (const ESkeletonAnimationClip* PreviousClip = PreviousClipPlayer.GetClip())
 			{
-				// Frozen timeline: only the already-open state windows tick; no instant event
-				// is replayed for a span the outgoing clip did not advance through.
+				// Frozen timeline: only the already-open state windows tick; no new window is
+				// opened and no instant event is replayed for a span the outgoing clip did not
+				// advance through.
 				UpdateNotifyStates(PreviousBaseNotifyStates, PreviousClip->Notifies
-					, PreviousClipPlayer, TRUE, InAdvance.DeltaSeconds);
+					, PreviousClipPlayer, TRUE, InAdvance.DeltaSeconds, FALSE);
 			}
 		}
 		else if (PreviousBaseNotifyStates.Num() > 0)
@@ -2609,53 +2654,102 @@ namespace PigeonEngine
 			DispatchGraphNotifies(InAdvance.DeltaSeconds);
 		}
 		BOOL32 bMontageOrderDirty = FALSE;
-		const TArray<BOOL32>& MontageAliveFlags = MontageSlotNode.GetAliveFlags();
-		const INT32 NotifyPassCount = MontageAliveFlags.Num();
-		for (INT32 Index = 0; (Index < NotifyPassCount) && (Index < MontageSlotNode.GetMontageNum()); Index++)
+		BOOL32 bMontagesRemoved = FALSE;
+		TArray<EAnimMontageInstance*> PassMontages;
+		TArray<BOOL32> PassAliveFlags;
 		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			if (!Montage)
+			const TArray<BOOL32>& MontageAliveFlags = MontageSlotNode.GetAliveFlags();
+			const INT32 PassCount = EMath::Min(MontageAliveFlags.Num(), MontageSlotNode.GetMontageNum());
+			PassMontages.Reserve(PassCount);
+			PassAliveFlags.Reserve(PassCount);
+			for (INT32 Index = 0; Index < PassCount; Index++)
+			{
+				PassMontages.Add(MontageSlotNode.GetMontageAt(Index));
+				PassAliveFlags.Add(MontageAliveFlags[Index]);
+			}
+		}
+		for (INT32 Index = 0; Index < PassMontages.Num(); Index++)
+		{
+			EAnimMontageInstance* Montage = PassMontages[Index];
+			if ((!Montage) || (FindMontageIndex(MontageSlotNode, Montage) < 0))
 			{
 				continue;
 			}
-			const EAnimMontageSection* MontageSection = Montage->GetCurrentSection();
-			if ((!MontageAliveFlags[Index]) || (Montage->IsStopping()))
+			const BOOL32 bAlive = PassAliveFlags[Index];
+			const BOOL32 bAdvanced = Montage->HasClipAdvancedThisFrame();
+			if (bAdvanced)
+			{
+				const EAnimMontageSection* MontageSection = Montage->GetCurrentSection();
+				if (MontageSection)
+				{
+					UpdateNotifyStates(Montage->GetActiveNotifyStates(), MontageSection->Notifies
+						, Montage->GetClipPlayer(), TRUE, InAdvance.DeltaSeconds);
+				}
+				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
+				{
+					continue;
+				}
+				DispatchNotifies(Montage->GetClipPlayer());
+				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
+				{
+					continue;
+				}
+				DispatchMontageSectionNotifies(*Montage);
+				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
+				{
+					continue;
+				}
+			}
+			if ((!bAlive) || (Montage->IsStopping()))
 			{
 				EndNotifyStates(Montage->GetActiveNotifyStates());
+				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
+				{
+					continue;
+				}
 			}
-			else if ((MontageSection) && (Montage->IsPlaying()))
-			{
-				UpdateNotifyStates(Montage->GetActiveNotifyStates(), MontageSection->Notifies
-					, Montage->GetClipPlayer(), TRUE, InAdvance.DeltaSeconds);
-			}
-			DispatchNotifies(Montage->GetClipPlayer());
-			DispatchMontageSectionNotifies(*Montage);
 			// The section's final notify window is consumed above; only now is it safe to
 			// reset the clip time for the chained section.
 			if (Montage->HasPendingSectionTransition())
 			{
 				// The chained section has its own timeline; close the old windows first.
 				EndNotifyStates(Montage->GetActiveNotifyStates());
+				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
+				{
+					continue;
+				}
 				Montage->ApplyPendingSectionTransition();
 				RefreshAnimationAssetHolders();
 				bMontageOrderDirty = TRUE;
 			}
 		}
-		// Remove finished layers after every callback has seen this frame. A notify that
-		// starts or stops a montage can change the list; bounds checks keep the pass safe,
-		// and newly added layers are picked up next frame.
-		for (INT32 Index = NotifyPassCount - 1; Index >= 0; Index--)
+		// Remove finished layers after every callback has seen this frame. Resolve by pointer
+		// because a notify callback may have inserted, reordered or removed montages.
+		for (INT32 Index = PassMontages.Num() - 1; Index >= 0; Index--)
 		{
-			if ((Index >= MontageSlotNode.GetMontageNum())
-				|| ((Index < MontageAliveFlags.Num()) && (MontageAliveFlags[Index])))
+			if (PassAliveFlags[Index])
 			{
 				continue;
 			}
-			if (EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index))
+			const INT32 CurrentIndex = FindMontageIndex(MontageSlotNode, PassMontages[Index]);
+			if (CurrentIndex < 0)
+			{
+				continue;
+			}
+			if (EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(CurrentIndex))
 			{
 				EndNotifyStates(Montage->GetActiveNotifyStates());
 			}
-			MontageSlotNode.RemoveAt(Index);
+			const INT32 RemoveIndex = FindMontageIndex(MontageSlotNode, PassMontages[Index]);
+			if (RemoveIndex >= 0)
+			{
+				MontageSlotNode.RemoveAt(RemoveIndex);
+				bMontagesRemoved = TRUE;
+			}
+		}
+		if (bMontagesRemoved)
+		{
+			RefreshAnimationAssetHolders();
 		}
 		if (bMontageOrderDirty)
 		{
@@ -2671,9 +2765,10 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		const BOOL32 bReverse = ((InPlayer.GetPlayRate() < 0.0f) ? TRUE : FALSE);
 		DispatchNotifyEventList(*this, Clip->Notifies
 			, InPlayer.GetPreviousPositionSeconds(), InPlayer.GetPositionSeconds()
-			, InPlayer.GetClipDurationSeconds(), InPlayer.HasLoopedLastAdvance());
+			, InPlayer.GetClipDurationSeconds(), InPlayer.HasLoopedLastAdvance(), bReverse);
 	}
 
 	void EAnimInstance::DispatchMontageSectionNotifies(EAnimMontageInstance& InInstance)
@@ -2684,13 +2779,15 @@ namespace PigeonEngine
 			return;
 		}
 		const EAnimationClipPlayer& Player = InInstance.GetClipPlayer();
+		const BOOL32 bReverse = ((Player.GetPlayRate() < 0.0f) ? TRUE : FALSE);
 		DispatchNotifyEventList(*this, Section->Notifies
 			, Player.GetPreviousPositionSeconds(), Player.GetPositionSeconds()
-			, Player.GetClipDurationSeconds(), Player.HasLoopedLastAdvance());
+			, Player.GetClipDurationSeconds(), Player.HasLoopedLastAdvance(), bReverse);
 	}
 
 	void EAnimInstance::DispatchGraphNotifies(FLOAT InDeltaSeconds)
 	{
+		const UINT32 InitialGeneration = AnimGraphGeneration;
 		TArray<FAnimNotifyPlayerRef> Refs;
 		AnimGraphRuntime.GetNotifyPlayerRefs(Refs, 1.0f);
 		TArray<const EAnimationClipPlayer*> Players;
@@ -2714,15 +2811,28 @@ namespace PigeonEngine
 			{
 				continue;
 			}
+			TArray<FActiveAnimNotifyState> RemovedStates;
 			if (TArray<FActiveAnimNotifyState>* States = GraphNotifyStates.FindValueAsPtr(Player))
 			{
-				EndNotifyStates(*States);
+				RemovedStates = static_cast<TArray<FActiveAnimNotifyState>&&>(*States);
 			}
 			GraphNotifyStates.Remove(Player);
+			if (RemovedStates.Num() > 0)
+			{
+				EndNotifyStates(RemovedStates);
+				if (AnimGraphGeneration != InitialGeneration)
+				{
+					return;
+				}
+			}
 		}
 
 		for (INT32 PlayerIndex = 0; PlayerIndex < Players.Num(); PlayerIndex++)
 		{
+			if (AnimGraphGeneration != InitialGeneration)
+			{
+				return;
+			}
 			const EAnimationClipPlayer* Player = Players[PlayerIndex];
 			const ESkeletonAnimationClip* Clip = (Player ? Player->GetClip() : nullptr);
 			if (!Clip)
@@ -2741,6 +2851,10 @@ namespace PigeonEngine
 				continue;
 			}
 			UpdateNotifyStates(*States, Clip->Notifies, *Player, TRUE, InDeltaSeconds);
+			if (AnimGraphGeneration != InitialGeneration)
+			{
+				return;
+			}
 			DispatchNotifies(*Player);
 		}
 	}
@@ -2749,14 +2863,19 @@ namespace PigeonEngine
 	{
 		TArray<const EAnimationClipPlayer*> Players;
 		GraphNotifyStates.GenerateKeyArray(Players);
+		TArray<FActiveAnimNotifyState> EndingStates;
 		for (INT32 PlayerIndex = 0; PlayerIndex < Players.Num(); PlayerIndex++)
 		{
 			if (TArray<FActiveAnimNotifyState>* States = GraphNotifyStates.FindValueAsPtr(Players[PlayerIndex]))
 			{
-				EndNotifyStates(*States);
+				for (INT32 StateIndex = 0; StateIndex < States->Num(); StateIndex++)
+				{
+					EndingStates.Add((*States)[StateIndex]);
+				}
 			}
 		}
 		GraphNotifyStates.Empty();
+		EndNotifyStates(EndingStates);
 	}
 
 	void EAnimInstance::ClearAllMontages()
@@ -2798,6 +2917,7 @@ namespace PigeonEngine
 			if (const EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(MontageIndex))
 			{
 				AddResource(Montage->GetBoundAnimation());
+				AddResource(Montage->GetOutgoingBoundAnimation());
 			}
 		}
 		EAnimationManager* Manager = EAnimationManager::GetManagerSingleton();
@@ -2826,7 +2946,7 @@ namespace PigeonEngine
 
 	void EAnimInstance::UpdateNotifyStates(TArray<FActiveAnimNotifyState>& InOutActive
 		, const TArray<FAnimNotifyEvent>& InNotifies, const EAnimationClipPlayer& InPlayer
-		, BOOL32 bInAdvanced, FLOAT InDeltaSeconds)
+		, BOOL32 bInAdvanced, FLOAT InDeltaSeconds, BOOL32 bInAllowOpenNew)
 	{
 		if (!bInAdvanced)
 		{
@@ -2837,81 +2957,92 @@ namespace PigeonEngine
 		const FLOAT CurrentTime = InPlayer.GetPositionSeconds();
 		const FLOAT DurationSeconds = InPlayer.GetClipDurationSeconds();
 		const BOOL32 bLooped = InPlayer.HasLoopedLastAdvance();
+		const BOOL32 bReverse = ((InPlayer.GetPlayRate() < 0.0f) ? TRUE : FALSE);
+
+		// Mutate InOutActive completely before invoking any gameplay callback so re-entrant
+		// Play/Stop/Montage changes cannot recurse, double-end or invalidate InOutActive.
+		TArray<FQueuedNotifyDispatch> QueuedDispatches;
 
 		// Open windows the playhead entered this frame. Checking the swept interval, not
 		// only the current position, keeps a short window from disappearing when a long
 		// frame (or the first frame after an import stall) jumps over it. A window that was
 		// both entered and left in this frame still receives Begin, Tick and End.
-		for (INT32 NotifyIndex = 0; NotifyIndex < InNotifies.Num(); NotifyIndex++)
+		if (bInAllowOpenNew)
 		{
-			const FAnimNotifyEvent& Event = InNotifies[NotifyIndex];
-			if ((!Event.bIsState) || (!Event.CachedNotify))
+			for (INT32 NotifyIndex = 0; NotifyIndex < InNotifies.Num(); NotifyIndex++)
 			{
-				continue;
-			}
-			BOOL32 bAlreadyActive = FALSE;
-			for (INT32 ActiveIndex = 0; ActiveIndex < InOutActive.Num(); ActiveIndex++)
-			{
-				// Identity only: the source pointer may already be dangling after an asset edit.
-				if (InOutActive[ActiveIndex].SourceEvent == &Event)
+				const FAnimNotifyEvent& Event = InNotifies[NotifyIndex];
+				if (!Event.bIsState)
 				{
-					bAlreadyActive = TRUE;
-					break;
+					continue;
 				}
-			}
-			if (bAlreadyActive)
-			{
-				continue;
-			}
-
-			const FLOAT StateEndTime = Event.Time + EMath::Max(Event.StateDuration, 0.001f);
-			const BOOL32 bInside = ((CurrentTime >= Event.Time) && (CurrentTime < StateEndTime)) ? TRUE : FALSE;
-			BOOL32 bEntered = FALSE;
-			if (bLooped)
-			{
-				// REPEAT crossed the end: the frame covered [PreviousTime, Duration] and
-				// [0, CurrentTime]. Check both segments instead of the complement between
-				// the two positions.
-				const BOOL32 bOverlapsTail = (((StateEndTime > PreviousTime) && (Event.Time <= DurationSeconds)) ? TRUE : FALSE);
-				const BOOL32 bOverlapsHead = (((StateEndTime > 0.0f) && (Event.Time <= CurrentTime)) ? TRUE : FALSE);
-				bEntered = ((bOverlapsTail || bOverlapsHead) ? TRUE : FALSE);
-			}
-			else
-			{
-				const FLOAT SweptMin = EMath::Min(PreviousTime, CurrentTime);
-				const FLOAT SweptMax = EMath::Max(PreviousTime, CurrentTime);
-				bEntered = (((SweptMax >= Event.Time) && (SweptMin < StateEndTime)) ? TRUE : FALSE);
-			}
-			if ((!bInside) && (!bEntered))
-			{
-				continue;
-			}
-
-			if (Event.CachedNotify)
-			{
-				Event.CachedNotify->NotifyBegin(*this, Event);
-			}
-			OnAnimNotify.Broadcast(Event, EAnimNotifyPhase::StateBegin);
-			if (bInside)
-			{
-				// The active loop below performs the first Tick, so Begin and Tick still
-				// happen on the same frame without ticking twice.
-				// Snapshot the authored event. If the notify array is rebuilt while this state
-				// is active, NotifyTick/NotifyEnd still have valid data and a live CachedNotify.
-				FActiveAnimNotifyState& ActiveState = InOutActive.AddDefaultGetRef();
-				ActiveState.SourceEvent = &Event;
-				ActiveState.Event = Event;
-			}
-			else
-			{
-				// The playhead crossed the whole window in one frame.
-				if (Event.CachedNotify)
+				BOOL32 bAlreadyActive = FALSE;
+				for (INT32 ActiveIndex = 0; ActiveIndex < InOutActive.Num(); ActiveIndex++)
 				{
-					Event.CachedNotify->NotifyTick(*this, Event, InDeltaSeconds);
-					Event.CachedNotify->NotifyEnd(*this, Event);
+					// Identity only: the source pointer may already be dangling after an asset edit.
+					if (InOutActive[ActiveIndex].SourceEvent == &Event)
+					{
+						bAlreadyActive = TRUE;
+						break;
+					}
 				}
-				OnAnimNotify.Broadcast(Event, EAnimNotifyPhase::StateTick);
-				OnAnimNotify.Broadcast(Event, EAnimNotifyPhase::StateEnd);
+				if (bAlreadyActive)
+				{
+					continue;
+				}
+
+				const FLOAT StateEndTime = Event.Time + EMath::Max(Event.StateDuration, 0.001f);
+				const BOOL32 bInside = ((CurrentTime >= Event.Time) && (CurrentTime < StateEndTime)) ? TRUE : FALSE;
+				BOOL32 bEntered = FALSE;
+				if (bLooped)
+				{
+					if (bReverse)
+					{
+						// Reverse REPEAT crossed 0: covered [0, PreviousTime] and [CurrentTime, Duration].
+						const BOOL32 bOverlapsHead = (((StateEndTime > CurrentTime) && (Event.Time <= DurationSeconds)) ? TRUE : FALSE);
+						const BOOL32 bOverlapsTail = (((StateEndTime > 0.0f) && (Event.Time <= PreviousTime)) ? TRUE : FALSE);
+						bEntered = ((bOverlapsHead || bOverlapsTail) ? TRUE : FALSE);
+					}
+					else
+					{
+						// Forward REPEAT crossed the end: covered [PreviousTime, Duration] and [0, CurrentTime].
+						const BOOL32 bOverlapsTail = (((StateEndTime > PreviousTime) && (Event.Time <= DurationSeconds)) ? TRUE : FALSE);
+						const BOOL32 bOverlapsHead = (((StateEndTime > 0.0f) && (Event.Time <= CurrentTime)) ? TRUE : FALSE);
+						bEntered = ((bOverlapsTail || bOverlapsHead) ? TRUE : FALSE);
+					}
+				}
+				else
+				{
+					const FLOAT SweptMin = EMath::Min(PreviousTime, CurrentTime);
+					const FLOAT SweptMax = EMath::Max(PreviousTime, CurrentTime);
+					bEntered = (((SweptMax >= Event.Time) && (SweptMin < StateEndTime)) ? TRUE : FALSE);
+				}
+				if ((!bInside) && (!bEntered))
+				{
+					continue;
+				}
+
+				FQueuedNotifyDispatch& BeginDispatch = QueuedDispatches.AddDefaultGetRef();
+				BeginDispatch.Event = Event;
+				BeginDispatch.Phase = EAnimNotifyPhase::StateBegin;
+				if (bInside)
+				{
+					// The active loop below queues the first Tick, so Begin and Tick still
+					// happen on the same frame without ticking twice.
+					FActiveAnimNotifyState& ActiveState = InOutActive.AddDefaultGetRef();
+					ActiveState.SourceEvent = &Event;
+					ActiveState.Event = Event;
+				}
+				else
+				{
+					// The playhead crossed the whole window in one frame.
+					FQueuedNotifyDispatch& TickDispatch = QueuedDispatches.AddDefaultGetRef();
+					TickDispatch.Event = Event;
+					TickDispatch.Phase = EAnimNotifyPhase::StateTick;
+					FQueuedNotifyDispatch& EndDispatch = QueuedDispatches.AddDefaultGetRef();
+					EndDispatch.Event = Event;
+					EndDispatch.Phase = EAnimNotifyPhase::StateEnd;
+				}
 			}
 		}
 
@@ -2919,49 +3050,81 @@ namespace PigeonEngine
 		// backwards makes removal safe.
 		for (INT32 ActiveIndex = InOutActive.Num() - 1; ActiveIndex >= 0; ActiveIndex--)
 		{
-			// Use the snapshot rather than the authored array: it may have been rebuilt since
-			// NotifyBegin, which used to leave this loop dereferencing freed memory.
-			FAnimNotifyEvent& Event = InOutActive[ActiveIndex].Event;
+			const FAnimNotifyEvent Event = InOutActive[ActiveIndex].Event;
 			const FLOAT StateEndTime = Event.Time + EMath::Max(Event.StateDuration, 0.001f);
 			const BOOL32 bInside = ((CurrentTime >= Event.Time) && (CurrentTime < StateEndTime)) ? TRUE : FALSE;
 			if (!bInside)
 			{
-				if (Event.CachedNotify)
-				{
-					Event.CachedNotify->NotifyEnd(*this, Event);
-				}
-				OnAnimNotify.Broadcast(Event, EAnimNotifyPhase::StateEnd);
 				InOutActive.RemoveAt(ActiveIndex);
+				FQueuedNotifyDispatch& EndDispatch = QueuedDispatches.AddDefaultGetRef();
+				EndDispatch.Event = Event;
+				EndDispatch.Phase = EAnimNotifyPhase::StateEnd;
 			}
 			else
 			{
-				if (Event.CachedNotify)
-				{
-					Event.CachedNotify->NotifyTick(*this, Event, InDeltaSeconds);
-				}
-				OnAnimNotify.Broadcast(Event, EAnimNotifyPhase::StateTick);
+				FQueuedNotifyDispatch& TickDispatch = QueuedDispatches.AddDefaultGetRef();
+				TickDispatch.Event = Event;
+				TickDispatch.Phase = EAnimNotifyPhase::StateTick;
 			}
 		}
 
 		// A one-shot clip that reached its end must not leave a hit window open forever.
 		if (InPlayer.HasFinished())
 		{
-			EndNotifyStates(InOutActive);
+			for (INT32 ActiveIndex = 0; ActiveIndex < InOutActive.Num(); ActiveIndex++)
+			{
+				FQueuedNotifyDispatch& EndDispatch = QueuedDispatches.AddDefaultGetRef();
+				EndDispatch.Event = InOutActive[ActiveIndex].Event;
+				EndDispatch.Phase = EAnimNotifyPhase::StateEnd;
+			}
+			InOutActive.Empty();
+		}
+
+		for (INT32 DispatchIndex = 0; DispatchIndex < QueuedDispatches.Num(); DispatchIndex++)
+		{
+			const FQueuedNotifyDispatch& Dispatch = QueuedDispatches[DispatchIndex];
+			if (Dispatch.Event.CachedNotify)
+			{
+				switch (Dispatch.Phase)
+				{
+				case EAnimNotifyPhase::StateBegin:
+					Dispatch.Event.CachedNotify->NotifyBegin(*this, Dispatch.Event);
+					break;
+				case EAnimNotifyPhase::StateTick:
+					Dispatch.Event.CachedNotify->NotifyTick(*this, Dispatch.Event, InDeltaSeconds);
+					break;
+				case EAnimNotifyPhase::StateEnd:
+					Dispatch.Event.CachedNotify->NotifyEnd(*this, Dispatch.Event);
+					break;
+				case EAnimNotifyPhase::Instant:
+				default:
+					Dispatch.Event.CachedNotify->Notify(*this, Dispatch.Event);
+					break;
+				}
+			}
+			OnAnimNotify.Broadcast(Dispatch.Event, Dispatch.Phase);
 		}
 	}
 
 	void EAnimInstance::EndNotifyStates(TArray<FActiveAnimNotifyState>& InOutActive)
 	{
-		for (INT32 ActiveIndex = 0; ActiveIndex < InOutActive.Num(); ActiveIndex++)
+		if (InOutActive.Num() <= 0)
 		{
-			FAnimNotifyEvent& Event = InOutActive[ActiveIndex].Event;
+			return;
+		}
+		// Move out and empty before firing callbacks so a re-entrant Stop/Play cannot recurse
+		// on the same active list.
+		TArray<FActiveAnimNotifyState> EndingStates = static_cast<TArray<FActiveAnimNotifyState>&&>(InOutActive);
+		InOutActive.Empty();
+		for (INT32 ActiveIndex = 0; ActiveIndex < EndingStates.Num(); ActiveIndex++)
+		{
+			FAnimNotifyEvent& Event = EndingStates[ActiveIndex].Event;
 			if (Event.CachedNotify)
 			{
 				Event.CachedNotify->NotifyEnd(*this, Event);
 			}
 			OnAnimNotify.Broadcast(Event, EAnimNotifyPhase::StateEnd);
 		}
-		InOutActive.Empty();
 	}
 
 	void EAnimInstance::ResetRootMotionState()

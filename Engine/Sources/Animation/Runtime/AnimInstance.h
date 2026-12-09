@@ -436,7 +436,7 @@ namespace PigeonEngine
 		*/
 		void UpdateNotifyStates(TArray<FActiveAnimNotifyState>& InOutActive
 			, const TArray<FAnimNotifyEvent>& InNotifies, const EAnimationClipPlayer& InPlayer
-			, BOOL32 bInAdvanced, FLOAT InDeltaSeconds);
+			, BOOL32 bInAdvanced, FLOAT InDeltaSeconds, BOOL32 bInAllowOpenNew = TRUE);
 		void EndNotifyStates(TArray<FActiveAnimNotifyState>& InOutActive);
 		// Ends active windows and drops every montage layer. Used by stop/asset/skeleton
 		// transitions, not by a normal blend-out.
@@ -531,6 +531,9 @@ namespace PigeonEngine
 		TArray<const ESkeletonAnimation*> HeldAnimationResources;
 		// Data-driven graph owns the base/layer/additive/aim stages while bound.
 		const EAnimGraph*				AnimGraph = nullptr;
+		// Monotonic generation bumped on bind/clear so re-entrant notify callbacks cannot
+		// leave DispatchGraphNotifies iterating stale player pointers.
+		UINT32							AnimGraphGeneration = 0u;
 		// Runtime layer configuration. The clips resolve against the component's animation asset;
 		// bone weights are compiled on bind and stay parallel to the skeleton's bone list.
 		EString							LayerClipName;

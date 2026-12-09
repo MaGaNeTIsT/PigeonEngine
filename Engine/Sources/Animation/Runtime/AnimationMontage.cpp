@@ -114,10 +114,12 @@ namespace PigeonEngine
 		BoundAnimation = InAnimation;
 		CurrentSectionAnimationAsset = nullptr;
 		CurrentSectionAnimation = nullptr;
+		OutgoingSectionAnimation = nullptr;
 		bSectionBindingActive = FALSE;
 		bOutgoingSectionBindingActive = FALSE;
 		SectionBinding.Unbind();
 		OutgoingSectionBinding.Unbind();
+		bClipAdvancedThisFrame = FALSE;
 		InstancePlayRate = InPlayRate;
 		if (!StartSection(FoundSectionIndex, FALSE, FALSE))
 		{
@@ -137,6 +139,7 @@ namespace PigeonEngine
 		BoundAnimation = nullptr;
 		CurrentSectionAnimationAsset = nullptr;
 		CurrentSectionAnimation = nullptr;
+		OutgoingSectionAnimation = nullptr;
 		bSectionBindingActive = FALSE;
 		bOutgoingSectionBindingActive = FALSE;
 		SectionBinding.Unbind();
@@ -158,6 +161,7 @@ namespace PigeonEngine
 		LayerPriority = 0;
 		bAdditive = FALSE;
 		ActiveNotifyStates.Empty();
+		bClipAdvancedThisFrame = FALSE;
 		InstancePlayRate = 1.0f;
 		BlendInSeconds = 0.1f;
 		BlendOutSeconds = 0.2f;
@@ -226,11 +230,16 @@ namespace PigeonEngine
 		{
 			OutgoingClipPlayer = ClipPlayer;
 			OutgoingSectionIndex = SectionIndex;
+			OutgoingSectionAnimation = CurrentSectionAnimation;
 			bOutgoingAdditive = bAdditive;
 			bOutgoingSectionBindingActive = bSectionBindingActive;
 			if (bOutgoingSectionBindingActive != FALSE)
 			{
 				OutgoingSectionBinding = SectionBinding;
+			}
+			else
+			{
+				OutgoingSectionBinding.Unbind();
 			}
 			SectionCrossFadeDuration = EMath::Max(RequestedCrossFade, 0.001f);
 			SectionCrossFadeRemaining = SectionCrossFadeDuration;
@@ -241,12 +250,7 @@ namespace PigeonEngine
 		}
 		else
 		{
-			OutgoingClipPlayer.Reset();
-			OutgoingSectionIndex = -1;
-			bOutgoingAdditive = FALSE;
-			bOutgoingSectionBindingActive = FALSE;
-			SectionCrossFadeDuration = 0.0f;
-			SectionCrossFadeRemaining = 0.0f;
+			ClearOutgoingSection();
 		}
 
 		SectionIndex = InSectionIndex;
@@ -285,6 +289,7 @@ namespace PigeonEngine
 		bStopping = FALSE;
 		bPaused = FALSE;
 		bFinished = FALSE;
+		bClipAdvancedThisFrame = FALSE;
 
 		ClipPlayer.SetClip(Clip, ClipIndex);
 		ClipPlayer.SetLoopMode(Section.LoopMode);
@@ -293,9 +298,25 @@ namespace PigeonEngine
 		return CompileBoneMask(BoundSkeleton);
 	}
 
+	void EAnimMontageInstance::ClearOutgoingSection()
+	{
+		OutgoingClipPlayer.Reset();
+		OutgoingLayerPose.Reset(0);
+		OutgoingSectionIndex = -1;
+		OutgoingSectionAnimation = nullptr;
+		bOutgoingAdditive = FALSE;
+		bOutgoingSectionBindingActive = FALSE;
+		OutgoingSectionBinding.Unbind();
+		SectionCrossFadeRemaining = 0.0f;
+		SectionCrossFadeDuration = 0.0f;
+		SectionInertia.Reset();
+		bSectionInertiaPending = FALSE;
+	}
+
 	BOOL32 EAnimMontageInstance::Update(FLOAT InDeltaSeconds)
 	{
 		LastUpdateDeltaSeconds = InDeltaSeconds;
+		bClipAdvancedThisFrame = FALSE;
 		if ((!Montage) || (SectionIndex < 0) || (SectionIndex >= Montage->Sections.Num()) || (bFinished))
 		{
 			return FALSE;
@@ -315,7 +336,11 @@ namespace PigeonEngine
 
 		if (!bStopping)
 		{
-			ClipPlayer.Advance(InDeltaSeconds);
+			if (ClipPlayer.IsPlaying())
+			{
+				ClipPlayer.Advance(InDeltaSeconds);
+				bClipAdvancedThisFrame = TRUE;
+			}
 			LayerWeight = EMath::Min(1.0f, LayerWeight + (InDeltaSeconds / BlendInSeconds));
 			if (SectionInertia.IsActive())
 			{
@@ -324,12 +349,7 @@ namespace PigeonEngine
 				SectionInertia.Advance(InDeltaSeconds);
 				if (SectionInertia.IsActive() == FALSE)
 				{
-					OutgoingClipPlayer.Reset();
-					OutgoingLayerPose.Reset(0);
-					OutgoingSectionIndex = -1;
-					bOutgoingAdditive = FALSE;
-					SectionCrossFadeRemaining = 0.0f;
-					SectionCrossFadeDuration = 0.0f;
+					ClearOutgoingSection();
 				}
 			}
 			else if (SectionCrossFadeRemaining > 0.0f)
@@ -338,11 +358,7 @@ namespace PigeonEngine
 				SectionCrossFadeRemaining = EMath::Max(0.0f, SectionCrossFadeRemaining - InDeltaSeconds);
 				if (SectionCrossFadeRemaining <= 0.0f)
 				{
-					OutgoingClipPlayer.Reset();
-					OutgoingLayerPose.Reset(0);
-					OutgoingSectionIndex = -1;
-					bOutgoingAdditive = FALSE;
-					SectionCrossFadeDuration = 0.0f;
+					ClearOutgoingSection();
 				}
 			}
 		}
@@ -560,9 +576,10 @@ namespace PigeonEngine
 				CurrentTransform.Scaling.x += (LayerTransform.Scaling.x - BindData.DefaultScaling.x) * Alpha;
 				CurrentTransform.Scaling.y += (LayerTransform.Scaling.y - BindData.DefaultScaling.y) * Alpha;
 				CurrentTransform.Scaling.z += (LayerTransform.Scaling.z - BindData.DefaultScaling.z) * Alpha;
-				const Quaternion DeltaRotation = Quaternion::MultiplyQuaternion(LayerTransform.Rotation
-					, Quaternion::Inverse(BindData.DefaultRotation));
-				CurrentTransform.Rotation = Quaternion::MultiplyQuaternion(CurrentTransform.Rotation, DeltaRotation);
+				const Quaternion DeltaRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+					Quaternion::Inverse(BindData.DefaultRotation), LayerTransform.Rotation));
+				CurrentTransform.Rotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+					CurrentTransform.Rotation, Quaternion::SLerp(Quaternion::Identity(), DeltaRotation, Alpha)));
 			}
 			else
 			{
@@ -636,13 +653,7 @@ namespace PigeonEngine
 		}
 		// A stop request overrides a section transition queued for the next frame.
 		PendingSectionIndex = -1;
-		OutgoingClipPlayer.Reset();
-		OutgoingLayerPose.Reset(0);
-		OutgoingSectionIndex = -1;
-		SectionCrossFadeRemaining = 0.0f;
-		SectionCrossFadeDuration = 0.0f;
-		SectionInertia.Reset();
-		bSectionInertiaPending = FALSE;
+		ClearOutgoingSection();
 		bPaused = FALSE;
 		if (InBlendOutSeconds >= 0.0f)
 		{
@@ -692,11 +703,8 @@ namespace PigeonEngine
 		bFinished = FALSE;
 		ClipPlayer.SetPositionSeconds(InPositionSeconds);
 		// A seek is a clean restart; an in-flight outgoing section would fight the new time.
-		OutgoingClipPlayer.Reset();
-		OutgoingLayerPose.Reset(0);
-		OutgoingSectionIndex = -1;
-		SectionCrossFadeRemaining = 0.0f;
-		SectionCrossFadeDuration = 0.0f;
+		ClearOutgoingSection();
+		bClipAdvancedThisFrame = FALSE;
 	}
 
 	void EAnimMontageInstance::SetPlayRate(FLOAT InPlayRate)
@@ -725,6 +733,11 @@ namespace PigeonEngine
 	BOOL32 EAnimMontageInstance::IsStopping() const
 	{
 		return bStopping;
+	}
+
+	BOOL32 EAnimMontageInstance::HasClipAdvancedThisFrame() const
+	{
+		return bClipAdvancedThisFrame;
 	}
 
 	INT32 EAnimMontageInstance::GetSectionIndex() const

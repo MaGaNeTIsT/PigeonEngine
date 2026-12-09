@@ -193,6 +193,10 @@ namespace PigeonEngine
 			return;
 		}
 
+		if ((!EMath::IsFinite(InDeltaSeconds)) || (!EMath::IsFinite(PlayRate)))
+		{
+			return;
+		}
 		if (bFirstAdvance)
 		{
 			// Start just before zero so a notify authored at exactly 0 fires on the first
@@ -217,27 +221,42 @@ namespace PigeonEngine
 			if (PositionSeconds < 0.0f)
 			{
 				PositionSeconds += DurationSeconds;
+				if (PositionSeconds >= DurationSeconds)
+				{
+					PositionSeconds = 0.0f;
+				}
 			}
 			break;
 		}
 		case ANIMATION_LOOP_PINGPONG:
-			PositionSeconds += Travel * static_cast<FLOAT>(PlayDirection);
-			// Reflect at both ends. A normal frame crosses at most one end; the loop also
-			// handles a long delta after a stall without leaving the [0, Duration] range.
-			while ((PositionSeconds > DurationSeconds) || (PositionSeconds < 0.0f))
+		{
+			// Reflect at both ends in O(1) using the 2*Duration triangle period so large
+			// deltas or stalls cannot spin.
+			const FLOAT UnwrappedPosition = PositionSeconds + (Travel * static_cast<FLOAT>(PlayDirection));
+			if ((UnwrappedPosition > DurationSeconds) || (UnwrappedPosition < 0.0f))
 			{
-				if (PositionSeconds > DurationSeconds)
+				const FLOAT Period = 2.0f * DurationSeconds;
+				FLOAT Wrapped = EMath::FMod(UnwrappedPosition, Period);
+				if (Wrapped < 0.0f)
 				{
-					PositionSeconds = DurationSeconds - (PositionSeconds - DurationSeconds);
+					Wrapped += Period;
+				}
+				if ((Wrapped > DurationSeconds) || ((UnwrappedPosition < 0.0f) && (Wrapped >= DurationSeconds)))
+				{
+					PositionSeconds = EMath::Clamp(Period - Wrapped, 0.0f, DurationSeconds);
 					PlayDirection = -PlayDirection;
 				}
 				else
 				{
-					PositionSeconds = -PositionSeconds;
-					PlayDirection = -PlayDirection;
+					PositionSeconds = EMath::Clamp(Wrapped, 0.0f, DurationSeconds);
 				}
 			}
+			else
+			{
+				PositionSeconds = UnwrappedPosition;
+			}
 			break;
+		}
 		case ANIMATION_LOOP_CLAMP:
 			// Hold the first/last frame but stay in the playing state, so a caller can seek
 			// away from the end without treating the clip as finished.
@@ -246,17 +265,21 @@ namespace PigeonEngine
 		case ANIMATION_LOOP_ONCE:
 		default:
 			PositionSeconds += Travel;
-			if (PositionSeconds >= DurationSeconds)
+			if ((Travel > 0.0f) && (PositionSeconds >= DurationSeconds))
 			{
 				PositionSeconds = DurationSeconds;
 				bPlaying = FALSE;
 				bFinished = TRUE;
 			}
-			else if (PositionSeconds <= 0.0f)
+			else if ((Travel < 0.0f) && (PositionSeconds <= 0.0f))
 			{
 				PositionSeconds = 0.0f;
 				bPlaying = FALSE;
 				bFinished = TRUE;
+			}
+			else
+			{
+				PositionSeconds = EMath::Clamp(PositionSeconds, 0.0f, DurationSeconds);
 			}
 			break;
 		}
