@@ -125,6 +125,15 @@ namespace PigeonEngine
 		void SetLoopMode(EAnimationLoopMode InLoopMode);
 		PE_NODISCARD BOOL32 IsPlaying() const;
 		PE_NODISCARD BOOL32 IsStopping() const;
+		// TRUE when the compiled bone mask covers every skeleton bone at full weight. A
+		// full-body non-additive montage owns the pose and therefore root motion.
+		PE_NODISCARD BOOL32 IsFullBody() const { return bFullBody; }
+		PE_NODISCARD BOOL32 IsAdditive() const { return bAdditive; }
+		// Section-override binding, or null when the caller's binding drives the player.
+		PE_NODISCARD const ESkeletonBinding* GetActiveBindingOverride() const
+		{
+			return ((bSectionBindingActive != FALSE) ? &SectionBinding : nullptr);
+		}
 		// TRUE only on frames where Update() actually advanced ClipPlayer; used by notify
 		// dispatch to avoid re-firing frozen windows during pause or blend-out.
 		PE_NODISCARD BOOL32 HasClipAdvancedThisFrame() const;
@@ -209,6 +218,7 @@ namespace PigeonEngine
 		BOOL32					bPaused = FALSE;
 		BOOL32					bFinished = FALSE;
 		BOOL32					bClipAdvancedThisFrame = FALSE;
+		BOOL32					bFullBody = FALSE;
 	};
 
 }

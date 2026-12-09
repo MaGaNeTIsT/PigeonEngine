@@ -1855,6 +1855,11 @@ namespace PigeonEngine
 				EndNotifyStates(Existing->GetActiveNotifyStates());
 				const BOOL32 bTransitioned = Existing->TransitionToSection(TargetSection.Name
 					, TargetSection.BlendInSeconds);
+				if (bTransitioned != FALSE)
+				{
+					// The new section's first pose must not be differenced against the old one.
+					ResetRootMotionState();
+				}
 				RefreshAnimationAssetHolders();
 				return bTransitioned;
 			}
@@ -1891,6 +1896,8 @@ namespace PigeonEngine
 		MontageSlotNode.AddMontage(static_cast<TUniquePtr<EAnimMontageInstance>&&>(NewInstance));
 		SortMontagesByLayerPriority();
 		bPoseDirty = TRUE;
+		// Start extraction from the first montage pose instead of the previous base pose.
+		ResetRootMotionState();
 		RefreshAnimationAssetHolders();
 		return TRUE;
 	}
@@ -1905,6 +1912,7 @@ namespace PigeonEngine
 				// A stop closes the windows immediately; the pose can still blend out.
 				EndNotifyStates(Montage->GetActiveNotifyStates());
 				Montage->Stop(InBlendOutSeconds);
+				ResetRootMotionState();
 			}
 		}
 	}
@@ -1919,6 +1927,7 @@ namespace PigeonEngine
 			{
 				EndNotifyStates(Montage->GetActiveNotifyStates());
 				Montage->Stop(InBlendOutSeconds);
+				ResetRootMotionState();
 			}
 		}
 	}
@@ -1980,6 +1989,7 @@ namespace PigeonEngine
 			{
 				EndNotifyStates(Montage->GetActiveNotifyStates());
 				Montage->SetPositionSeconds(InPositionSeconds);
+				ResetRootMotionState();
 			}
 		}
 		bPoseDirty = TRUE;
@@ -2718,6 +2728,8 @@ namespace PigeonEngine
 					continue;
 				}
 				Montage->ApplyPendingSectionTransition();
+				// The chained section restarts its timeline; do not difference across the cut.
+				ResetRootMotionState();
 				RefreshAnimationAssetHolders();
 				bMontageOrderDirty = TRUE;
 			}
@@ -2887,6 +2899,7 @@ namespace PigeonEngine
 			}
 		}
 		MontageSlotNode.Clear();
+		ResetRootMotionState();
 		RefreshAnimationAssetHolders();
 	}
 
@@ -3128,10 +3141,28 @@ namespace PigeonEngine
 
 	void EAnimInstance::ResetRootMotionState()
 	{
-		bHasPreviousRootTransform = FALSE;
-		PreviousRootTransform = EBoneTransform::Identity();
+		RootMotionExtractor.Reset();
 		LastAppliedRootMotionWorld = FAnimRootMotionDelta();
 		AppliedRootMotionVersion += 1u;
+	}
+
+	BOOL32 EAnimInstance::HasFullBodyMontage() const
+	{
+		return ((FindFullBodyMontage() != nullptr) ? TRUE : FALSE);
+	}
+
+	EAnimMontageInstance* EAnimInstance::FindFullBodyMontage() const
+	{
+		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
+		{
+			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
+			if ((Montage) && (Montage->IsFullBody() != FALSE) && (Montage->IsAdditive() == FALSE)
+				&& (Montage->GetLayerWeight() > 1.0e-4f))
+			{
+				return Montage;
+			}
+		}
+		return nullptr;
 	}
 
 	BOOL32 EAnimInstance::ConsumeAppliedRootMotionWorld(FAnimRootMotionDelta& OutDelta
@@ -3158,95 +3189,130 @@ namespace PigeonEngine
 			return;
 		}
 
-		// A graph node that owns a clip timeline reports the delta explicitly and has already
-		// reset its rendered root. Consume it before the legacy binding guard: graph-only
-		// instances have no base animation, so Proxy.Binding is invalid even though the graph
-		// produced a complete pose.
+		// A full-body montage owns the rendered pose, so it also owns root motion. The graph
+		// delta must not pre-empt it; the final pose is differenced below instead.
+		const BOOL32 bFullBodyMontage = HasFullBodyMontage();
 		if (InOutPose.RootMotion.bHasDelta)
 		{
-			OutDelta = InOutPose.RootMotion;
+			if (bFullBodyMontage == FALSE)
+			{
+				OutDelta = InOutPose.RootMotion;
+				InOutPose.RootMotion = FAnimRootMotionDelta();
+				RootMotionExtractor.Reset();
+				return;
+			}
 			InOutPose.RootMotion = FAnimRootMotionDelta();
-			bHasPreviousRootTransform = FALSE;
+		}
+		// The graph owns root motion through its nodes unless a full-body montage replaced the
+		// pose. Legacy clip/blend-space instances have no AnimGraph and use pose differencing.
+		if ((bFullBodyMontage == FALSE) && (AnimGraph != nullptr))
+		{
+			RootMotionExtractor.Reset();
 			return;
 		}
 
-		// Pose-space differencing is only defined for the legacy single-animation path; it
-		// needs the binding's skeleton and the base player's loop flag.
-		if (!Proxy.Binding.IsValid())
+		const ESkeleton* Skeleton = (Proxy.Binding.IsValid()
+			? Proxy.Binding.GetSkeleton() : nullptr);
+		if ((!Skeleton) && (Component) && (Component->GetSkeletonAsset()))
+		{
+			Skeleton = Component->GetSkeletonAsset()->GetStoragedResource();
+		}
+		if ((!Skeleton) || (RootMotionBoneIndex < 0) || (RootMotionBoneIndex >= Skeleton->GetBoneCount()))
 		{
 			return;
 		}
-		const INT32 PoseRootIndex = (Proxy.BoneContainer.IsValid()
+		const BOOL32 bCompact = ((Proxy.BoneContainer.IsValid()) ? TRUE : FALSE);
+		const INT32 PoseRootIndex = (bCompact
 			? Proxy.BoneContainer.GetCompactBoneIndex(RootMotionBoneIndex) : RootMotionBoneIndex);
 		if ((PoseRootIndex < 0) || (PoseRootIndex >= InOutPose.LocalTransforms.Num()))
 		{
 			return;
 		}
-
-		const EBoneTransform CurrentRoot = InOutPose.LocalTransforms[PoseRootIndex];
-		const Vector3 LocalDeltaPosition = Vector3(CurrentRoot.Position.x - PreviousRootTransform.Position.x
-			, CurrentRoot.Position.y - PreviousRootTransform.Position.y
-			, CurrentRoot.Position.z - PreviousRootTransform.Position.z);
-		const Quaternion LocalDeltaRotation = Quaternion::MultiplyQuaternion(CurrentRoot.Rotation
-			, Quaternion::Inverse(PreviousRootTransform.Rotation));
-		if ((bHasPreviousRootTransform) && (!ClipPlayer.HasLoopedLastAdvance()))
+		const EBoneTransform CurrentLocal = InOutPose.LocalTransforms[PoseRootIndex];
+		Vector3 CurrentComponentPosition;
+		Quaternion CurrentComponentRotation;
+		if (bCompact != FALSE)
 		{
-			OutDelta.DeltaPosition = LocalDeltaPosition;
-			OutDelta.DeltaRotation = LocalDeltaRotation;
-			OutDelta.bHasDelta = TRUE;
+			CurrentComponentPosition = EAnimPoseMath::GetBoneComponentPosition(
+				Proxy.BoneContainer, InOutPose.LocalTransforms, PoseRootIndex);
+			CurrentComponentRotation = EAnimPoseMath::GetBoneComponentRotation(
+				Proxy.BoneContainer, InOutPose.LocalTransforms, PoseRootIndex);
 		}
-		PreviousRootTransform = CurrentRoot;
-		bHasPreviousRootTransform = TRUE;
-
-		// The motion can live on a child of the skeleton root (glTF/CC0 packs commonly
-		// animate the pelvis). A root-bone pose is pure motion, so resetting it is correct;
-		// for a child motion bone the pose also contains body motion, so remove only the
-		// extracted delta and let the actor carry it.
-		const ESkeleton* Skeleton = Proxy.Binding.GetSkeleton();
-		if ((!Skeleton) || (RootMotionBoneIndex < 0) || (RootMotionBoneIndex >= Skeleton->GetBoneCount()))
+		else
 		{
-			return;
+			CurrentComponentPosition = EAnimPoseMath::GetBoneComponentPosition(
+				*Skeleton, InOutPose.LocalTransforms, PoseRootIndex);
+			CurrentComponentRotation = EAnimPoseMath::GetBoneComponentRotation(
+				*Skeleton, InOutPose.LocalTransforms, PoseRootIndex);
 		}
-		const INT32 MotionParentIndex = Skeleton->GetBonePart()[RootMotionBoneIndex].Parent;
-		if ((MotionParentIndex < 0) || (OutDelta.bHasDelta == FALSE))
+
+		const EAnimMontageInstance* FullBodyMontage = (bFullBodyMontage != FALSE
+			? FindFullBodyMontage() : nullptr);
+		const EAnimationClipPlayer* LoopPlayer = ((FullBodyMontage)
+			? &FullBodyMontage->GetClipPlayer() : &ClipPlayer);
+		const ESkeletonBinding* LoopBinding = ((FullBodyMontage)
+			? ((FullBodyMontage->GetActiveBindingOverride())
+				? FullBodyMontage->GetActiveBindingOverride() : &Proxy.Binding) : &Proxy.Binding);
+		const BOOL32 bLooped = ((LoopPlayer->HasLoopedLastAdvance() != FALSE)
+			&& (LoopBinding) && (LoopBinding->IsValid())) ? TRUE : FALSE;
+		Vector3 LoopEndComponentPosition = CurrentComponentPosition;
+		Quaternion LoopEndComponentRotation = CurrentComponentRotation;
+		Vector3 LoopStartComponentPosition = CurrentComponentPosition;
+		Quaternion LoopStartComponentRotation = CurrentComponentRotation;
+		if (bLooped != FALSE)
 		{
-			// A skeleton root has no body-relative motion to preserve; keep the existing
-			// bind-pose reset. A non-root motion bone with no delta needs no adjustment.
-			if (MotionParentIndex < 0)
+			// REPEAT wrapped this frame. Sample the clip's final and time-0 transforms so the
+			// seam delta is (previous -> end) + (clip start -> current), with no lost frame.
+			auto SampleMotionBone = [&](EAnimationClipPlayer& InPlayer, Vector3& OutPosition
+				, Quaternion& OutRotation) -> void
 			{
-				const EBoneData& Bone = Skeleton->GetBonePart()[RootMotionBoneIndex];
-				InOutPose.LocalTransforms[PoseRootIndex]
-					= EBoneTransform(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
-			}
-			return;
+				FAnimPose SamplePose;
+				BOOL32 bSampled = FALSE;
+				if (bCompact != FALSE)
+				{
+					SamplePose.ResetToDefault(*Skeleton, Proxy.BoneContainer);
+					bSampled = InPlayer.Evaluate(*LoopBinding, Proxy.BoneContainer, SamplePose);
+				}
+				else
+				{
+					SamplePose.ResetToDefault(*Skeleton);
+					bSampled = InPlayer.Evaluate(*LoopBinding, SamplePose);
+				}
+				if ((bSampled == FALSE) || (PoseRootIndex >= SamplePose.LocalTransforms.Num()))
+				{
+					return;
+				}
+				if (bCompact != FALSE)
+				{
+					OutPosition = EAnimPoseMath::GetBoneComponentPosition(
+						Proxy.BoneContainer, SamplePose.LocalTransforms, PoseRootIndex);
+					OutRotation = EAnimPoseMath::GetBoneComponentRotation(
+						Proxy.BoneContainer, SamplePose.LocalTransforms, PoseRootIndex);
+				}
+				else
+				{
+					OutPosition = EAnimPoseMath::GetBoneComponentPosition(
+						*Skeleton, SamplePose.LocalTransforms, PoseRootIndex);
+					OutRotation = EAnimPoseMath::GetBoneComponentRotation(
+						*Skeleton, SamplePose.LocalTransforms, PoseRootIndex);
+				}
+			};
+			EAnimationClipPlayer EndPlayer = *LoopPlayer;
+			const FLOAT Duration = EndPlayer.GetClipDurationSeconds();
+			EndPlayer.SetPositionSeconds(EMath::Max(Duration - 1.0e-4f, 0.0f));
+			SampleMotionBone(EndPlayer, LoopEndComponentPosition, LoopEndComponentRotation);
+			EAnimationClipPlayer StartPlayer = *LoopPlayer;
+			StartPlayer.SetPositionSeconds(0.0f);
+			SampleMotionBone(StartPlayer, LoopStartComponentPosition, LoopStartComponentRotation);
 		}
 
-		Quaternion ParentComponentRotation = Quaternion::Identity();
-		if (Proxy.BoneContainer.IsValid())
-		{
-			const INT32 ParentCompactIndex = Proxy.BoneContainer.GetCompactBoneIndex(MotionParentIndex);
-			if (ParentCompactIndex >= 0)
-			{
-				ParentComponentRotation = EAnimPoseMath::GetBoneComponentRotation(
-					Proxy.BoneContainer, InOutPose.LocalTransforms, ParentCompactIndex);
-			}
-		}
-		else if ((MotionParentIndex >= 0) && (MotionParentIndex < InOutPose.LocalTransforms.Num()))
-		{
-			ParentComponentRotation = EAnimPoseMath::GetBoneComponentRotation(
-				*Skeleton, InOutPose.LocalTransforms, MotionParentIndex);
-		}
-		OutDelta.DeltaPosition = QuaternionTransformVector(ParentComponentRotation, LocalDeltaPosition);
-		OutDelta.DeltaRotation = Quaternion::MultiplyQuaternion(ParentComponentRotation
-			, Quaternion::MultiplyQuaternion(LocalDeltaRotation, Quaternion::Inverse(ParentComponentRotation)));
-
-		EBoneTransform AdjustedMotionBone = CurrentRoot;
-		AdjustedMotionBone.Position = Vector3(CurrentRoot.Position.x - LocalDeltaPosition.x
-			, CurrentRoot.Position.y - LocalDeltaPosition.y
-			, CurrentRoot.Position.z - LocalDeltaPosition.z);
-		AdjustedMotionBone.Rotation = Quaternion::MultiplyQuaternion(
-			Quaternion::Inverse(LocalDeltaRotation), CurrentRoot.Rotation);
-		InOutPose.LocalTransforms[PoseRootIndex] = AdjustedMotionBone;
+		EBoneTransform LockedLocal;
+		FAnimRootMotionDelta Delta;
+		RootMotionExtractor.Advance(CurrentLocal, CurrentComponentPosition, CurrentComponentRotation
+			, bLooped, LoopEndComponentPosition, LoopEndComponentRotation
+			, LoopStartComponentPosition, LoopStartComponentRotation, LockedLocal, Delta);
+		InOutPose.LocalTransforms[PoseRootIndex] = LockedLocal;
+		OutDelta = Delta;
 	}
 
 	void EAnimInstance::ApplyRootMotionDelta(const FAnimRootMotionDelta& InDelta)
@@ -3278,15 +3344,43 @@ namespace PigeonEngine
 			{
 				OwnerActor->SetActorLocation(OwnerActor->GetActorLocation() + WorldDeltaPosition);
 			}
-			OwnerActor->SetActorRotation(Quaternion::MultiplyQuaternion(WorldDeltaRotation, OwnerActor->GetActorRotation()));
+			// The delta is a world-space rotation applied after the actor's current rotation.
+			OwnerActor->SetActorRotation(Quaternion::MultiplyQuaternion(OwnerActor->GetActorRotation()
+				, WorldDeltaRotation));
 		}
 		else
 		{
 			const ETransform& CurrentTransform = Component->GetTransform();
-			ETransform NewTransform(CurrentTransform.GetLocation_Local() + WorldDeltaPosition
-				, Quaternion::MultiplyQuaternion(WorldDeltaRotation, CurrentTransform.GetRotation_Local())
-				, CurrentTransform.GetScaling_Local());
-			Component->SetComponentTransform(NewTransform);
+			if (PSceneComponent* Parent = Component->GetParentComponent())
+			{
+				// The written transform is parent-local, so convert the world delta into the
+				// parent's space first instead of mixing spaces.
+				const Quaternion ParentWorldRotation = Parent->GetComponentWorldRotation();
+				const Vector3 ParentWorldScale = Parent->GetComponentWorldScale();
+				auto SafeScale = [](FLOAT InValue) -> FLOAT
+				{
+					return ((EMath::Abs(InValue) > 1.0e-6f) ? InValue : 1.0f);
+				};
+				const Vector3 ParentLocalDelta = QuaternionTransformVector(
+					Quaternion::Inverse(ParentWorldRotation)
+					, Vector3(WorldDeltaPosition.x / SafeScale(ParentWorldScale.x)
+						, WorldDeltaPosition.y / SafeScale(ParentWorldScale.y)
+						, WorldDeltaPosition.z / SafeScale(ParentWorldScale.z)));
+				const Quaternion ParentLocalRotation = Quaternion::MultiplyQuaternion(
+					Quaternion::Inverse(ParentWorldRotation)
+					, Quaternion::MultiplyQuaternion(WorldDeltaRotation, ParentWorldRotation));
+				ETransform NewTransform(CurrentTransform.GetLocation_Local() + ParentLocalDelta
+					, Quaternion::MultiplyQuaternion(CurrentTransform.GetRotation_Local(), ParentLocalRotation)
+					, CurrentTransform.GetScaling_Local());
+				Component->SetComponentTransform(NewTransform);
+			}
+			else
+			{
+				ETransform NewTransform(CurrentTransform.GetLocation_Local() + WorldDeltaPosition
+					, Quaternion::MultiplyQuaternion(CurrentTransform.GetRotation_Local(), WorldDeltaRotation)
+					, CurrentTransform.GetScaling_Local());
+				Component->SetComponentTransform(NewTransform);
+			}
 		}
 	}
 

@@ -13,6 +13,7 @@
 #include <Animation/Graph/AnimationGraphTwoBoneIK.h>
 #include <Animation/Graph/AnimationGraphFabrik.h>
 #include <Animation/Core/SkeletonBinding.h>
+#include <Animation/Core/AnimationRootMotion.h>
 
 namespace PigeonEngine
 {
@@ -423,6 +424,7 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL32 GetPoseBoneLocalTransform(const FAnimPose& InPose
 			, INT32 InSkeletonIndex, EBoneTransform& OutTransform) const;
 		PE_NODISCARD Vector3 GetPoseBonePosition(const FAnimPose& InPose, INT32 InSkeletonIndex) const;
+		PE_NODISCARD Quaternion GetPoseBoneRotation(const FAnimPose& InPose, INT32 InSkeletonIndex) const;
 
 	private:
 		const ESkeleton*				Skeleton = nullptr;
@@ -467,8 +469,11 @@ namespace PigeonEngine
 		EMotionMatchingGroundState		LastIntentGroundState = EMotionMatchingGroundState::Grounded;
 		BOOL32							bHasPendingSeekRootMotion = FALSE;
 		FAnimRootMotionDelta			PendingSeekRootMotion;
+		// Actual root component transform at the sampled playhead (not the locked pose value),
+		// used by foot history and search features.
 		EBoneTransform					PreviousRootTransform;
 		BOOL32							bHasPreviousRoot = FALSE;
+		FAnimRootMotionExtractor		RootMotionExtractor;
 		TArray<Vector3>					LastFootPositions;
 		TArray<Vector3>					LastFootVelocities;
 		BOOL32							bHasLastFootPositions = FALSE;

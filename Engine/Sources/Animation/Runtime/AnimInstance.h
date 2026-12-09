@@ -6,6 +6,7 @@
 #include <Animation/Runtime/AnimationNotify.h>
 #include <Base/Delegate/Delegate.h>
 #include <Animation/Core/AnimEvaluation.h>
+#include <Animation/Core/AnimationRootMotion.h>
 #include <Animation/Graph/AnimationGraph.h>
 #include <Animation/Graph/AnimationGraphNodes.h>
 #include <Animation/Graph/AnimationGraphAimOffset.h>
@@ -450,6 +451,10 @@ namespace PigeonEngine
 		void ComputeRootMotion(FAnimPose& InOutPose, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta);
 		void ApplyRootMotionDelta(const FAnimRootMotionDelta& InDelta);
 		void ResetRootMotionState();
+		// A full-body (every bone weight 1), non-additive montage owns the rendered pose, so it
+		// also owns root motion; the graph delta must not pre-empt it.
+		PE_NODISCARD BOOL32 HasFullBodyMontage() const;
+		PE_NODISCARD EAnimMontageInstance* FindFullBodyMontage() const;
 		void ApplyDefaultPose(const ESkeleton* InSkeleton, TArray<EBoneTransform>& InOutPose);
 		PE_NODISCARD INT32 GetAnimationClipNum() const;
 		// Resolves the authored bone names against the current binding; missing names stay -1.
@@ -572,8 +577,10 @@ namespace PigeonEngine
 		UINT64							AppliedRootMotionVersion = 0u;
 		BOOL32							bRootMotionEnabled = FALSE;
 		INT32							RootMotionBoneIndex = 0;
-		BOOL32							bHasPreviousRootTransform = FALSE;
-		EBoneTransform					PreviousRootTransform;
+		// Component-space extraction shared with the graph MotionMatching node. It locks the
+		// rendered motion bone to its reference local transform so the actor carries the motion
+		// exactly once and loop seams keep their full delta.
+		FAnimRootMotionExtractor			RootMotionExtractor;
 		FLOAT							CrossFadeDuration = 0.0f;
 		FLOAT							CrossFadeRemaining = 0.0f;
 		// The last delta each player actually advanced by. The inertial velocity of the

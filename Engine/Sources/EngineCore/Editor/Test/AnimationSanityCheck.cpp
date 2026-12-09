@@ -931,6 +931,195 @@ namespace PigeonEngine
 			return TRUE;
 		}
 
+		BOOL32 BuildPelvisRootMotionComponent(PSkeletalMeshComponent& OutComponent
+			, EAnimInstance*& OutInstance, ESkeletonAsset& OutSkeletonAsset
+			, ESkeletonAnimationAsset& OutAnimationAsset, FLOAT InEndPositionX)
+		{
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityRootMotionSkeleton")));
+			if ((!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Root"))
+					, Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Pelvis"))
+					, Vector3::Zero(), 0, TArray<SHORT>())))
+			{
+				delete SkeletonResource;
+				return FALSE;
+			}
+			if (!OutSkeletonAsset.StorageResourceInternal([SkeletonResource]() -> ESkeleton* { return SkeletonResource; }))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimationClip Clip(EString(PE_TEXT("Move")));
+			Clip.Duration = 30.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve PelvisCurve(EString(PE_TEXT("Pelvis")));
+			PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f
+				, Vector3(InEndPositionX, 0.0f, 0.0f)));
+			Clip.AnimationCurves.Add(PelvisCurve);
+			ESkeletonAnimation* AnimationResource = new ESkeletonAnimation(EString(PE_TEXT("SanityRootMotionAnim")));
+			if (!AnimationResource->AddAnimationClip(Clip))
+			{
+				delete AnimationResource;
+				return FALSE;
+			}
+			// A second, shorter clip backs the full-body montage transition test.
+			ESkeletonAnimationClip MontageClip(EString(PE_TEXT("MontageMove")));
+			MontageClip.Duration = 30.0f;
+			MontageClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve MontagePelvisCurve(EString(PE_TEXT("Pelvis")));
+			MontagePelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			MontagePelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(50.0f, 0.0f, 0.0f)));
+			MontageClip.AnimationCurves.Add(MontagePelvisCurve);
+			if (!AnimationResource->AddAnimationClip(MontageClip))
+			{
+				delete AnimationResource;
+				return FALSE;
+			}
+			if (!OutAnimationAsset.StorageResourceInternal([AnimationResource]() -> ESkeletonAnimation* { return AnimationResource; }))
+			{
+				return FALSE;
+			}
+			OutComponent.SetSkeletonAsset(&OutSkeletonAsset);
+			if (!OutComponent.SetAnimationAsset(&OutAnimationAsset))
+			{
+				return FALSE;
+			}
+			OutInstance = OutComponent.GetAnimInstance();
+			if (!OutInstance)
+			{
+				return FALSE;
+			}
+			OutInstance->SetRootMotionBoneIndex(1);
+			OutInstance->SetRootMotionEnabled(TRUE);
+			return TRUE;
+		}
+
+		BOOL32 CheckAnimationInstanceRootMotionNonRootBone()
+		{
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityRootMotionSkeleton")));
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionAnim"))
+				, EString(PE_TEXT("SanityRootMotionAnim")));
+			PSkeletalMeshComponent Component;
+			EAnimInstance* Instance = nullptr;
+			if (!BuildPelvisRootMotionComponent(Component, Instance, SkeletonAsset, AnimationAsset, 100.0f))
+			{
+				return FALSE;
+			}
+			if (!Instance->Play(INT32(0), FALSE))
+			{
+				return FALSE;
+			}
+			for (INT32 Step = 0; Step < 5; Step++)
+			{
+				Instance->Update(0.1f);
+			}
+			const Vector3 ActorLocation = Component.GetTransform().GetLocation_Local();
+			const TArray<EBoneTransform>& Pose = Component.GetBoneMemoryPool().GetBoneRelativeTransforms();
+			if (Pose.Num() < 2)
+			{
+				return FALSE;
+			}
+			// The first evaluated frame becomes the lock reference (0.1s -> 10cm); the actor
+			// carries every later delta. Actor + pose must equal the authored 50cm, not 80cm.
+			const FLOAT Rendered = ActorLocation.x + Pose[1].Position.x;
+
+			return ((EMath::Abs(ActorLocation.x - 40.0f) < 1.0e-2f)
+				&& (EMath::Abs(Pose[1].Position.x - 10.0f) < 1.0e-2f)
+				&& (EMath::Abs(Rendered - 50.0f) < 1.0e-2f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckRootMotionLoopBoundary()
+		{
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityRootMotionSkeleton")));
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionAnim"))
+				, EString(PE_TEXT("SanityRootMotionAnim")));
+			PSkeletalMeshComponent Component;
+			EAnimInstance* Instance = nullptr;
+			if (!BuildPelvisRootMotionComponent(Component, Instance, SkeletonAsset, AnimationAsset, 100.0f))
+			{
+				return FALSE;
+			}
+			if (!Instance->Play(INT32(0), TRUE))
+			{
+				return FALSE;
+			}
+			for (INT32 Step = 0; Step < 10; Step++)
+			{
+				Instance->Update(0.1f);
+			}
+			const Vector3 ActorLocation = Component.GetTransform().GetLocation_Local();
+			const TArray<EBoneTransform>& Pose = Component.GetBoneMemoryPool().GetBoneRelativeTransforms();
+			if (Pose.Num() < 2)
+			{
+				return FALSE;
+			}
+			// Ten 0.1s steps cover one full cycle. The wrap delta is (end - previous) +
+			// (start - current), so the actor reaches 90cm and the lock adds the remaining 10cm.
+			// Dropping the wrap frame would leave the actor at 80cm.
+			const FLOAT Rendered = ActorLocation.x + Pose[1].Position.x;
+
+			return ((EMath::Abs(ActorLocation.x - 90.0f) < 1.0e-2f)
+				&& (EMath::Abs(Pose[1].Position.x - 10.0f) < 1.0e-2f)
+				&& (EMath::Abs(Rendered - 100.0f) < 1.0e-2f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMontageRootMotionTransition()
+		{
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityRootMotionSkeleton")));
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionAnim"))
+				, EString(PE_TEXT("SanityRootMotionAnim")));
+			PSkeletalMeshComponent Component;
+			EAnimInstance* Instance = nullptr;
+			if (!BuildPelvisRootMotionComponent(Component, Instance, SkeletonAsset, AnimationAsset, 100.0f))
+			{
+				return FALSE;
+			}
+			EAnimMontage Montage;
+			Montage.Name = EString(PE_TEXT("SanityRootMotionMontage"));
+			EAnimMontageSection Section;
+			Section.Name = EString(PE_TEXT("FullBody"));
+			Section.ClipName = EString(PE_TEXT("MontageMove"));
+			Section.SlotName = EString(PE_TEXT("FullBody"));
+			Section.LoopMode = ANIMATION_LOOP_ONCE;
+			Section.PlayRate = 1.0f;
+			Section.BlendInSeconds = 0.01f;
+			Section.BlendOutSeconds = 0.01f;
+			Section.BoneMask.Weight = 1.0f;
+			Montage.Sections.Add(Section);
+			if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
+			{
+				return FALSE;
+			}
+
+			if (!Instance->Play(INT32(0), TRUE))
+			{
+				return FALSE;
+			}
+			for (INT32 Step = 0; Step < 3; Step++)
+			{
+				Instance->Update(0.1f);
+			}
+			const FLOAT BeforeMontage = Component.GetTransform().GetLocation_Local().x;
+			if (!Component.PlayMontage(&Montage, EString(PE_TEXT("FullBody"))))
+			{
+				return FALSE;
+			}
+			Instance->Update(0.1f);
+			const FLOAT AfterFirstMontageFrame = Component.GetTransform().GetLocation_Local().x;
+			if (EMath::Abs(AfterFirstMontageFrame - BeforeMontage) > 1.0e-2f)
+			{
+				return FALSE;
+			}
+			Instance->Update(0.1f);
+			const FLOAT AfterSecondMontageFrame = Component.GetTransform().GetLocation_Local().x;
+			return (EMath::Abs(AfterSecondMontageFrame - (BeforeMontage + 5.0f)) < 1.0e-2f) ? TRUE : FALSE;
+		}
+
 		BOOL32 CheckAnimationStateMachineNode()
 		{
 			class FFakePlayback final : public IAnimStateMachinePlayback
@@ -6795,6 +6984,98 @@ namespace PigeonEngine
 			return bResult;
 		}
 
+		BOOL32 CheckMotionMatchingRootMotionNonRootBone()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMMRootSkeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("pelvis")), Vector3::Zero(), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMMRootAnim")));
+			ESkeletonAnimationClip Move = ESkeletonAnimationClip(EString(PE_TEXT("Move")));
+			Move.Duration = 30.0f;
+			Move.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve PelvisCurve(EString(PE_TEXT("pelvis")));
+			PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(100.0f, 0.0f, 0.0f)));
+			Move.AnimationCurves.Add(PelvisCurve);
+			if (!Animation.AddAnimationClip(Move))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMMRootDB\",\"Skeleton\":\"SanityMMRootSkeleton\",\"SampleRate\":10.0,"
+				"\"RootBone\":\"pelvis\",\"FootBones\":[],\"FootContactUpAxis\":[0.0,0.0,1.0],"
+				"\"GroundAxisX\":[1.0,0.0,0.0],\"GroundAxisY\":[0.0,1.0,0.0],\"TurnBone\":\"root\","
+				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"Clips\":[{\"Animation\":\"SanityMMRootAnim\",\"Clip\":\"Move\"}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if (!Database)
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(1);
+			Animations[0] = &Animation;
+			FAnimTrajectory Trajectory;
+			BuildDesiredTrajectory(Vector3::Zero(), Trajectory);
+			FAnimGraphExternalContext Context;
+			Context.MotionMatchingTrajectory = &Trajectory;
+			EAnimGraphNode AuthoredNode;
+			AuthoredNode.Name = EString(PE_TEXT("MMRoot"));
+			AuthoredNode.Type = EAnimGraphNodeType::MotionMatching;
+			AuthoredNode.MotionDatabaseName = Database->Name;
+			AuthoredNode.BlendTime = 0.0f;
+			AuthoredNode.SearchInterval = 0.1f;
+			FAnimNode_GraphMotionMatching Node;
+			TSharedPtr<const FMotionDatabaseBakedData> SharedBakedData;
+			if (!Node.Configure(AuthoredNode, &Skeleton, Database, Animations, nullptr, &Context
+				, SharedBakedData, Error))
+			{
+				delete Database;
+				return FALSE;
+			}
+			FAnimUpdateContext UpdateContext;
+			UpdateContext.DeltaSeconds = 0.1f;
+			FLOAT TotalRootX = 0.0f;
+			BOOL32 bPoseLocked = TRUE;
+			FLOAT FirstPoseRootX = 0.0f;
+			for (INT32 Step = 0; Step < 5; Step++)
+			{
+				Node.Update(UpdateContext);
+				FAnimPose Pose;
+				Node.Evaluate(FAnimEvaluateContext(), Pose);
+				if (Pose.RootMotion.bHasDelta != FALSE)
+				{
+					TotalRootX += Pose.RootMotion.DeltaPosition.x;
+				}
+				if (Pose.LocalTransforms.Num() < 2)
+				{
+					bPoseLocked = FALSE;
+					continue;
+				}
+				if (Step == 0)
+				{
+					FirstPoseRootX = Pose.LocalTransforms[1].Position.x;
+				}
+				else if (EMath::Abs(Pose.LocalTransforms[1].Position.x - FirstPoseRootX) > 1.0e-3f)
+				{
+					// The pose root must stay at the selection reference; only the actor moves.
+					bPoseLocked = FALSE;
+				}
+			}
+			delete Database;
+			// The pelvis root is a child bone; the old code kept it one frame behind and moved the
+			// owner by the same delta, doubling the visible motion. Lock at the clip start and a
+			// single accumulated 50cm for five 0.1s steps.
+
+			return ((bPoseLocked != FALSE) && (EMath::Abs(TotalRootX - 50.0f) < 1.0e-2f)) ? TRUE : FALSE;
+		}
+
 		BOOL32 CheckMotionDatabaseDefaultsAndFinite()
 		{
 			EAnimMotionDatabase Defaults;
@@ -11707,6 +11988,34 @@ namespace PigeonEngine
 		const BOOL32 bMontagePath = CheckAnimationInstanceMontagePath();
 		ReportSanityResult(EString(PE_TEXT("animation instance montage path")), bMontagePath);
 		if (!bMontagePath)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bRootMotionNonRoot = CheckAnimationInstanceRootMotionNonRootBone();
+		ReportSanityResult(EString(PE_TEXT("animation instance root motion non-root bone")), bRootMotionNonRoot);
+		if (!bRootMotionNonRoot)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bRootMotionLoop = CheckRootMotionLoopBoundary();
+		ReportSanityResult(EString(PE_TEXT("animation root motion loop boundary")), bRootMotionLoop);
+		if (!bRootMotionLoop)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMontageRootMotion = CheckMontageRootMotionTransition();
+		ReportSanityResult(EString(PE_TEXT("animation montage root motion transition")), bMontageRootMotion);
+		if (!bMontageRootMotion)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMotionRootMotion = CheckMotionMatchingRootMotionNonRootBone();
+		ReportSanityResult(EString(PE_TEXT("animation motion matching root motion non-root bone")), bMotionRootMotion);
+		if (!bMotionRootMotion)
 		{
 			InOutFailedCount += 1u;
 		}

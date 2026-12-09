@@ -962,6 +962,7 @@ namespace PigeonEngine
 		ActiveBlendTime = 0.0f;
 		SearchRemaining = 0.0f;
 		bHasPreviousRoot = FALSE;
+		RootMotionExtractor.Reset();
 		bHasLastFootPositions = FALSE;
 		bHasLastPoseFootPositions = FALSE;
 		bHasMinPoseFootHeights = FALSE;
@@ -1163,6 +1164,7 @@ namespace PigeonEngine
 		BlendRemaining = 0.0f;
 		ActiveBlendTime = 0.0f;
 		bHasPreviousRoot = FALSE;
+		RootMotionExtractor.Reset();
 		bHasLastFootPositions = FALSE;
 		bHasLastPoseFootPositions = FALSE;
 		bHasMinPoseFootHeights = FALSE;
@@ -1463,17 +1465,14 @@ namespace PigeonEngine
 			{
 				return;
 			}
-			EBoneTransform SeekFromRoot;
-			if ((bHasPreviousRoot == FALSE)
-				|| (GetPoseBoneLocalTransform(CurrentPose, RootBoneIndex, SeekFromRoot) == FALSE))
+			if (bHasPreviousRoot == FALSE)
 			{
-				// A bone-LOD container may omit the root, and the pose root is reset to bind after
-				// every update. Without the previous sampled root there is no honest delta to apply,
-				// so keep the old hold-in-clip behavior rather than jumping without root motion.
+				// A bone-LOD container may omit the root. Without the previous sampled root
+				// there is no honest delta to apply, so keep the old hold-in-clip behavior
+				// rather than jumping without root motion.
 				return;
 			}
-			// PreviousRootTransform is the actual root captured before it was reset to bind.
-			SeekFromRoot = PreviousRootTransform;
+			const EBoneTransform SeekFromRoot = PreviousRootTransform;
 			// Complete the correction before the next search; the author's BlendTime is intended for
 			// clip switches and would otherwise restart on every interval.
 			const FLOAT SeekBlendTime = EMath::Min(BlendTime
@@ -1566,6 +1565,7 @@ namespace PigeonEngine
 		CommittedRole = (bCommittedOneShot != FALSE) ? SelectedRole : EMotionDatabaseClipRole::Auto;
 		bForceSwitchAfterOneShot = FALSE;
 		bHasPreviousRoot = FALSE;
+		RootMotionExtractor.Reset();
 		bHasLastFootPositions = FALSE;
 		bHasLastPoseFootPositions = FALSE;
 		bHasMinPoseFootHeights = FALSE;
@@ -1602,8 +1602,12 @@ namespace PigeonEngine
 			}
 		}
 		EBoneTransform NewRoot;
-		const BOOL32 bHasNewRoot = ((InSeekFromRoot != nullptr)
-			? GetPoseBoneLocalTransform(CurrentPose, RootBoneIndex, NewRoot) : FALSE);
+		const BOOL32 bHasNewRoot = ((InSeekFromRoot != nullptr) ? TRUE : FALSE);
+		if (bHasNewRoot != FALSE)
+		{
+			NewRoot = EBoneTransform(GetPoseBonePosition(CurrentPose, RootBoneIndex)
+				, GetPoseBoneRotation(CurrentPose, RootBoneIndex), Vector3::One());
+		}
 		UpdateRootMotion();
 		if ((InSeekFromRoot != nullptr) && (bHasNewRoot != FALSE))
 		{
@@ -1615,8 +1619,8 @@ namespace PigeonEngine
 			PendingSeekRootMotion.DeltaPosition = Vector3(NewRoot.Position.x - InSeekFromRoot->Position.x
 				, NewRoot.Position.y - InSeekFromRoot->Position.y
 				, NewRoot.Position.z - InSeekFromRoot->Position.z);
-			PendingSeekRootMotion.DeltaRotation = Quaternion::MultiplyQuaternion(NewRoot.Rotation
-				, Quaternion::Inverse(InSeekFromRoot->Rotation));
+			PendingSeekRootMotion.DeltaRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+				Quaternion::Inverse(InSeekFromRoot->Rotation), NewRoot.Rotation));
 			bHasPendingSeekRootMotion = TRUE;
 		}
 	}
@@ -1650,72 +1654,90 @@ namespace PigeonEngine
 		if ((!Skeleton) || (!CurrentPose.bValid) || (RootBoneIndex < 0))
 		{
 			bHasPreviousRoot = FALSE;
+			RootMotionExtractor.Reset();
 			return;
 		}
 		const INT32 RootIndex = ResolveCompactBoneIndex(RootBoneIndex);
 		if ((RootIndex < 0) || (RootIndex >= CurrentPose.LocalTransforms.Num()))
 		{
 			bHasPreviousRoot = FALSE;
+			RootMotionExtractor.Reset();
 			return;
 		}
-		const EBoneTransform CurrentRoot = CurrentPose.LocalTransforms[RootIndex];
-		const Vector3 LocalDeltaPosition = Vector3(CurrentRoot.Position.x - PreviousRootTransform.Position.x
-			, CurrentRoot.Position.y - PreviousRootTransform.Position.y
-			, CurrentRoot.Position.z - PreviousRootTransform.Position.z);
-		const Quaternion LocalDeltaRotation = Quaternion::MultiplyQuaternion(CurrentRoot.Rotation
-			, Quaternion::Inverse(PreviousRootTransform.Rotation));
-		FAnimRootMotionDelta Delta;
-		if ((bHasPreviousRoot != FALSE) && (CurrentPlayer.HasLoopedLastAdvance() == FALSE))
+		auto ReadRootComponent = [this](const FAnimPose& InPose, Vector3& OutPosition
+			, Quaternion& OutRotation) -> BOOL32
 		{
-			Delta.DeltaPosition = LocalDeltaPosition;
-			Delta.DeltaRotation = LocalDeltaRotation;
-			Delta.bHasDelta = TRUE;
-		}
-		PreviousRootTransform = CurrentRoot;
-		bHasPreviousRoot = TRUE;
-		CurrentPose.RootMotion = Delta;
-		if ((Skeleton) && (RootBoneIndex < Skeleton->GetBoneCount()))
-		{
-			const INT32 MotionParentIndex = Skeleton->GetBonePart()[RootBoneIndex].Parent;
-			if ((MotionParentIndex < 0) || (Delta.bHasDelta == FALSE))
+			if ((BoneContainer) && (BoneContainer->IsValid()))
 			{
-				// A skeleton root is pure motion and resets to bind. A child motion bone
-				// without a delta needs no pose adjustment.
-				if (MotionParentIndex < 0)
+				const INT32 CompactIndex = ResolveCompactBoneIndex(RootBoneIndex);
+				if ((CompactIndex < 0) || (CompactIndex >= InPose.LocalTransforms.Num()))
 				{
-					const EBoneData& RootBone = Skeleton->GetBonePart()[RootBoneIndex];
-					CurrentPose.LocalTransforms[RootIndex] = EBoneTransform(RootBone.DefaultPosition
-						, RootBone.DefaultRotation, RootBone.DefaultScaling);
+					return FALSE;
 				}
-				return;
+				OutPosition = EAnimPoseMath::GetBoneComponentPosition(
+					*BoneContainer, InPose.LocalTransforms, CompactIndex);
+				OutRotation = EAnimPoseMath::GetBoneComponentRotation(
+					*BoneContainer, InPose.LocalTransforms, CompactIndex);
+				return TRUE;
 			}
-
-			Quaternion ParentComponentRotation = Quaternion::Identity();
-			const INT32 ParentCompactIndex = ResolveCompactBoneIndex(MotionParentIndex);
-			if ((BoneContainer) && (BoneContainer->IsValid()) && (ParentCompactIndex >= 0))
+			if ((RootBoneIndex < 0) || (RootBoneIndex >= InPose.LocalTransforms.Num()))
 			{
-				ParentComponentRotation = EAnimPoseMath::GetBoneComponentRotation(
-					*BoneContainer, CurrentPose.LocalTransforms, ParentCompactIndex);
+				return FALSE;
 			}
-			else if ((MotionParentIndex >= 0) && (MotionParentIndex < CurrentPose.LocalTransforms.Num()))
-			{
-				ParentComponentRotation = EAnimPoseMath::GetBoneComponentRotation(
-					*Skeleton, CurrentPose.LocalTransforms, MotionParentIndex);
-			}
-			CurrentPose.RootMotion.DeltaPosition = QuaternionTransformVector(
-				ParentComponentRotation, LocalDeltaPosition);
-			CurrentPose.RootMotion.DeltaRotation = Quaternion::MultiplyQuaternion(ParentComponentRotation
-				, Quaternion::MultiplyQuaternion(LocalDeltaRotation
-					, Quaternion::Inverse(ParentComponentRotation)));
+			OutPosition = EAnimPoseMath::GetBoneComponentPosition(
+				*Skeleton, InPose.LocalTransforms, RootBoneIndex);
+			OutRotation = EAnimPoseMath::GetBoneComponentRotation(
+				*Skeleton, InPose.LocalTransforms, RootBoneIndex);
+			return TRUE;
+		};
 
-			EBoneTransform AdjustedMotionBone = CurrentRoot;
-			AdjustedMotionBone.Position = Vector3(CurrentRoot.Position.x - LocalDeltaPosition.x
-				, CurrentRoot.Position.y - LocalDeltaPosition.y
-				, CurrentRoot.Position.z - LocalDeltaPosition.z);
-			AdjustedMotionBone.Rotation = Quaternion::MultiplyQuaternion(
-				Quaternion::Inverse(LocalDeltaRotation), CurrentRoot.Rotation);
-			CurrentPose.LocalTransforms[RootIndex] = AdjustedMotionBone;
+		const EBoneTransform CurrentLocal = CurrentPose.LocalTransforms[RootIndex];
+		Vector3 CurrentComponentPosition = Vector3::Zero();
+		Quaternion CurrentComponentRotation = Quaternion::Identity();
+		if (ReadRootComponent(CurrentPose, CurrentComponentPosition, CurrentComponentRotation) == FALSE)
+		{
+			bHasPreviousRoot = FALSE;
+			RootMotionExtractor.Reset();
+			return;
 		}
+
+		// The pose root is locked below, so keep the actual sampled root separately for foot
+		// history/search. It is component-space; the old local value was wrong for pelvis roots.
+		PreviousRootTransform = EBoneTransform(CurrentComponentPosition, CurrentComponentRotation, Vector3::One());
+		bHasPreviousRoot = TRUE;
+
+		Vector3 LoopEndComponentPosition = CurrentComponentPosition;
+		Quaternion LoopEndComponentRotation = CurrentComponentRotation;
+		Vector3 LoopStartComponentPosition = CurrentComponentPosition;
+		Quaternion LoopStartComponentRotation = CurrentComponentRotation;
+		const BOOL32 bLooped = CurrentPlayer.HasLoopedLastAdvance();
+		if (bLooped != FALSE)
+		{
+			auto SampleMotionBone = [&](EAnimationClipPlayer& InPlayer, Vector3& OutPosition
+				, Quaternion& OutRotation) -> void
+			{
+				FAnimPose LoopPose;
+				SamplePose(InPlayer, CurrentBindingIndex, LoopPose);
+				if (LoopPose.bValid != FALSE)
+				{
+					ReadRootComponent(LoopPose, OutPosition, OutRotation);
+				}
+			};
+			EAnimationClipPlayer EndPlayer = CurrentPlayer;
+			EndPlayer.SetPositionSeconds(EMath::Max(EndPlayer.GetClipDurationSeconds() - 1.0e-4f, 0.0f));
+			SampleMotionBone(EndPlayer, LoopEndComponentPosition, LoopEndComponentRotation);
+			EAnimationClipPlayer StartPlayer = CurrentPlayer;
+			StartPlayer.SetPositionSeconds(0.0f);
+			SampleMotionBone(StartPlayer, LoopStartComponentPosition, LoopStartComponentRotation);
+		}
+
+		EBoneTransform LockedLocal;
+		FAnimRootMotionDelta Delta;
+		RootMotionExtractor.Advance(CurrentLocal, CurrentComponentPosition, CurrentComponentRotation
+			, bLooped, LoopEndComponentPosition, LoopEndComponentRotation
+			, LoopStartComponentPosition, LoopStartComponentRotation, LockedLocal, Delta);
+		CurrentPose.LocalTransforms[RootIndex] = LockedLocal;
+		CurrentPose.RootMotion = Delta;
 	}
 
 	void FAnimNode_GraphMotionMatching::ConsumePendingSeekRootMotion()
@@ -1740,6 +1762,30 @@ namespace PigeonEngine
 		CurrentPose.RootMotion = Combined;
 		bHasPendingSeekRootMotion = FALSE;
 		PendingSeekRootMotion = FAnimRootMotionDelta();
+	}
+
+	Quaternion FAnimNode_GraphMotionMatching::GetPoseBoneRotation(const FAnimPose& InPose
+		, INT32 InSkeletonIndex) const
+	{
+		if ((!Skeleton) || (InSkeletonIndex < 0))
+		{
+			return Quaternion::Identity();
+		}
+		if ((BoneContainer) && (BoneContainer->IsValid()))
+		{
+			const INT32 CompactIndex = BoneContainer->GetCompactBoneIndex(InSkeletonIndex);
+			if ((CompactIndex < 0) || (CompactIndex >= InPose.LocalTransforms.Num()))
+			{
+				return Quaternion::Identity();
+			}
+			return EAnimPoseMath::GetBoneComponentRotation(
+				*BoneContainer, InPose.LocalTransforms, CompactIndex);
+		}
+		if (InSkeletonIndex >= InPose.LocalTransforms.Num())
+		{
+			return Quaternion::Identity();
+		}
+		return EAnimPoseMath::GetBoneComponentRotation(*Skeleton, InPose.LocalTransforms, InSkeletonIndex);
 	}
 
 	void FAnimNode_GraphMotionMatching::UpdateFootHistory(FLOAT InDeltaSeconds)
@@ -2464,6 +2510,7 @@ namespace PigeonEngine
 		ActiveBlendTime = 0.0f;
 		CurrentFrameIndex = -1;
 		bHasPreviousRoot = FALSE;
+		RootMotionExtractor.Reset();
 		bHasLastFootPositions = FALSE;
 		ResetFootTracking();
 		Inertialization.Reset();
@@ -2497,6 +2544,7 @@ namespace PigeonEngine
 		CommittedRole = EMotionDatabaseClipRole::Auto;
 		bForceSwitchAfterOneShot = FALSE;
 		bHasPreviousRoot = FALSE;
+		RootMotionExtractor.Reset();
 		ResetFootTracking();
 		Inertialization.Reset();
 		bHasLastSampledPose = FALSE;

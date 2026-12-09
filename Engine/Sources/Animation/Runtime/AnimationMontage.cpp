@@ -857,6 +857,7 @@ namespace PigeonEngine
 			{
 				BoneMaskWeights[BoneIndex] = EMath::Clamp(Section.BoneMask.Weight, 0.0f, 1.0f);
 			}
+			bFullBody = (BoneMaskWeights[0] >= 0.999f) ? TRUE : FALSE;
 			return TRUE;
 		}
 
@@ -879,6 +880,15 @@ namespace PigeonEngine
 			for (INT32 BoneIndex = 0; BoneIndex < BoneNum; BoneIndex++)
 			{
 				BoneMaskWeights[BoneIndex] = 1.0f;
+			}
+		}
+		bFullBody = TRUE;
+		for (INT32 BoneIndex = 0; BoneIndex < BoneNum; BoneIndex++)
+		{
+			if (BoneMaskWeights[BoneIndex] < 0.999f)
+			{
+				bFullBody = FALSE;
+				break;
 			}
 		}
 		return TRUE;
