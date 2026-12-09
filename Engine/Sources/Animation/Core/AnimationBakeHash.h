@@ -13,7 +13,7 @@ namespace PigeonEngine
 	*/
 	namespace EAnimationBakeHash
 	{
-		constexpr UINT64 OffsetBasis = 1469598103934665603ull;
+		constexpr UINT64 OffsetBasis = 14695981039346656037ull;
 		constexpr UINT64 Prime = 1099511628211ull;
 
 		inline void HashBytes(UINT64& InOutHash, const void* InData, SIZE_T InSize)
@@ -28,7 +28,11 @@ namespace PigeonEngine
 
 		inline void HashString(UINT64& InOutHash, const EString& InText)
 		{
-			HashBytes(InOutHash, *InText, static_cast<SIZE_T>(InText.Length()));
+			// Length-prefix variable-length strings so "ab"+"c" cannot collide with
+			// "a"+"bc" when several fields are hashed back to back.
+			const UINT32 Length = static_cast<UINT32>(InText.Length());
+			HashBytes(InOutHash, &Length, sizeof(Length));
+			HashBytes(InOutHash, *InText, static_cast<SIZE_T>(Length));
 		}
 
 		inline void HashU32(UINT64& InOutHash, UINT32 InValue)

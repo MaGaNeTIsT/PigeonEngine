@@ -85,6 +85,12 @@ namespace PigeonEngine
 				&& (EMath::Abs(InA.z - InB.z) <= InTolerance)) ? TRUE : FALSE);
 		}
 
+		BOOL32 IsQuaternionNearlyEqual(const Quaternion& InA, const Quaternion& InB, FLOAT InTolerance)
+		{
+			const FLOAT Dot = (InA.x * InB.x) + (InA.y * InB.y) + (InA.z * InB.z) + (InA.w * InB.w);
+			return ((EMath::Abs(Dot) >= (1.0f - InTolerance)) ? TRUE : FALSE);
+		}
+
 		BOOL32 IsMatrixNearlyEqual(const Matrix4x4& InA, const Matrix4x4& InB, FLOAT InTolerance)
 		{
 			const FLOAT ValuesA[16] = { InA._11, InA._12, InA._13, InA._14, InA._21, InA._22, InA._23, InA._24
@@ -2041,6 +2047,269 @@ namespace PigeonEngine
 			const Vector3 ExpectedBasisPosition = QuaternionTransformVector(Definition.ComponentBasis
 				, Vector3(0.0f, 0.0f, 5.0f));
 			return (IsVectorNearlyEqual(TargetPose[0].Position, ExpectedBasisPosition, 1.0e-3f)) ? TRUE : FALSE;
+		}
+
+		void AddRetargetPoseBone(FAnimRetargetPose& InOutPose, const EString& InBoneName
+			, const EBoneTransform& InTransform)
+		{
+			FAnimRetargetPoseBone Bone;
+			Bone.BoneName = InBoneName;
+			Bone.Transform = InTransform;
+			InOutPose.Bones.Add(Bone);
+		}
+
+		BOOL32 BuildRetargetRotationRig(ESkeleton& OutSourceSkeleton, ESkeleton& OutTargetSkeleton
+			, EAnimRetarget& OutDefinition)
+		{
+			TArray<SHORT> SourceRootChildren;
+			SourceRootChildren.Add(1);
+			if ((!AddSkeletonBone(OutSourceSkeleton, EString(PE_TEXT("Root"))
+					, Vector3::Zero(), -1, SourceRootChildren))
+				|| (!AddSkeletonBone(OutSourceSkeleton, EString(PE_TEXT("Child"))
+					, Vector3(0.0f, 0.0f, 10.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			TArray<SHORT> TargetRootChildren;
+			TargetRootChildren.Add(1);
+			if ((!AddSkeletonBone(OutTargetSkeleton, EString(PE_TEXT("Root"))
+					, Vector3::Zero(), -1, TargetRootChildren))
+				|| (!AddSkeletonBone(OutTargetSkeleton, EString(PE_TEXT("Child"))
+					, Vector3(0.0f, 0.0f, 20.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			OutDefinition.SourceSkeletonName = OutSourceSkeleton.GetSkeletonName();
+			OutDefinition.TargetSkeletonName = OutTargetSkeleton.GetSkeletonName();
+			AddRetargetMap(OutDefinition, EString(PE_TEXT("Root")), EString(PE_TEXT("Root")));
+			AddRetargetMap(OutDefinition, EString(PE_TEXT("Child")), EString(PE_TEXT("Child")));
+			return TRUE;
+		}
+
+		BOOL32 CheckRetargetRowVectorRotation()
+		{
+			ESkeleton SourceSkeleton(EString(PE_TEXT("SanityRetargetRowSource")));
+			ESkeleton TargetSkeleton(EString(PE_TEXT("SanityRetargetRowTarget")));
+			EAnimRetarget Definition;
+			if (!BuildRetargetRotationRig(SourceSkeleton, TargetSkeleton, Definition))
+			{
+				return FALSE;
+			}
+			const FLOAT HalfPi = 1.57079632679f;
+			const Quaternion ParentRotation = Quaternion::Normalize(MakeQuaternion(Vector3::XVector(), HalfPi));
+			const Quaternion SourceReferenceRotation = Quaternion::Normalize(
+				MakeQuaternion(Vector3::XVector(), HalfPi * 0.5f));
+			const Quaternion DeltaRotation = Quaternion::Normalize(
+				MakeQuaternion(Vector3::YVector(), HalfPi / 3.0f));
+			const Quaternion Basis = Quaternion::Normalize(MakeQuaternion(Vector3::ZVector(), HalfPi * 0.5f));
+			Definition.ComponentBasis = Basis;
+			AddRetargetPoseBone(Definition.TargetRetargetPose, EString(PE_TEXT("Root"))
+				, EBoneTransform(Vector3::Zero(), ParentRotation, Vector3::One()));
+			AddRetargetPoseBone(Definition.SourceRetargetPose, EString(PE_TEXT("Child"))
+				, EBoneTransform(Vector3(0.0f, 0.0f, 10.0f), SourceReferenceRotation, Vector3::One()));
+			Definition.ComponentPositionBones.Add(EString(PE_TEXT("Child")));
+
+			TArray<EBoneTransform> SourcePose;
+			FillPoseWithBindPose(SourceSkeleton, SourcePose);
+			// Row composition: reference followed by the authored delta.
+			SourcePose[1].Rotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+				SourceReferenceRotation, DeltaRotation));
+			SourcePose[1].Position = Vector3(0.0f, 0.0f, 12.0f);
+
+			FAnimRetargeter Retargeter;
+			EString Error;
+			TArray<EBoneTransform> TargetPose;
+			if ((!Retargeter.Build(SourceSkeleton, TargetSkeleton, Definition, Error))
+				|| (!Retargeter.RetargetPose(SourcePose, TargetPose)))
+			{
+				return FALSE;
+			}
+			const Quaternion BasisInverse = Quaternion::Inverse(Basis);
+			const Quaternion ExpectedComponentRotation = Quaternion::MultiplyQuaternion(ParentRotation
+				, Quaternion::MultiplyQuaternion(BasisInverse
+					, Quaternion::MultiplyQuaternion(DeltaRotation, Basis)));
+			const Quaternion ExpectedLocalRotation = Quaternion::MultiplyQuaternion(
+				ExpectedComponentRotation, Quaternion::Inverse(ParentRotation));
+			const FLOAT ExpectedScale = 2.0f;
+			const Vector3 TargetReferenceComponent = QuaternionTransformVector(ParentRotation
+				, Vector3(0.0f, 0.0f, 20.0f));
+			const Vector3 TargetComponentPosition = TargetReferenceComponent
+				+ (QuaternionTransformVector(Basis, Vector3(0.0f, 0.0f, 2.0f)) * ExpectedScale);
+			const Vector3 ExpectedLocalPosition = QuaternionTransformVector(
+				Quaternion::Inverse(ParentRotation), TargetComponentPosition);
+			return ((IsQuaternionNearlyEqual(TargetPose[1].Rotation, ExpectedLocalRotation, 1.0e-5f) != FALSE)
+				&& (IsVectorNearlyEqual(TargetPose[1].Position, ExpectedLocalPosition, 1.0e-3f) != FALSE)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckRetargetComponentPositionRotation()
+		{
+			ESkeleton SourceSkeleton(EString(PE_TEXT("SanityRetargetCompSource")));
+			ESkeleton TargetSkeleton(EString(PE_TEXT("SanityRetargetCompTarget")));
+			EAnimRetarget Definition;
+			if (!BuildRetargetRotationRig(SourceSkeleton, TargetSkeleton, Definition))
+			{
+				return FALSE;
+			}
+			const FLOAT HalfPi = 1.57079632679f;
+			const Quaternion ParentRotation = Quaternion::Normalize(MakeQuaternion(Vector3::XVector(), HalfPi));
+			const Quaternion SourceReferenceRotation = Quaternion::Normalize(
+				MakeQuaternion(Vector3::YVector(), HalfPi * 0.5f));
+			const Quaternion DeltaRotation = Quaternion::Normalize(
+				MakeQuaternion(Vector3::ZVector(), HalfPi / 3.0f));
+			const Quaternion Basis = Quaternion::Normalize(MakeQuaternion(Vector3::XVector(), -HalfPi * 0.5f));
+			Definition.ComponentBasis = Basis;
+			Definition.bAdditive = TRUE;
+			Definition.bRetargetRootMotion = FALSE;
+			// Build rejects an additive definition without complete reference settings; the
+			// additive solve below supplies the poses directly.
+			Definition.SourceReferenceClipName = EString(PE_TEXT("Ref"));
+			Definition.TargetReferenceAnimationAssetName = EString(PE_TEXT("BaseAnim"));
+			Definition.TargetReferenceClipName = EString(PE_TEXT("Base"));
+
+			TArray<EBoneTransform> SourceReferencePose;
+			TArray<EBoneTransform> SourcePose;
+			TArray<EBoneTransform> TargetReferencePose;
+			FillPoseWithBindPose(SourceSkeleton, SourceReferencePose);
+			FillPoseWithBindPose(SourceSkeleton, SourcePose);
+			FillPoseWithBindPose(TargetSkeleton, TargetReferencePose);
+			SourceReferencePose[1].Rotation = SourceReferenceRotation;
+			SourcePose[1].Rotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+				SourceReferenceRotation, DeltaRotation));
+			SourcePose[1].Position = Vector3(0.0f, 0.0f, 13.0f);
+			TargetReferencePose[0].Rotation = ParentRotation;
+
+			FAnimRetargeter Retargeter;
+			EString Error;
+			TArray<EBoneTransform> TargetPose;
+			if ((!Retargeter.Build(SourceSkeleton, TargetSkeleton, Definition, Error))
+				|| (!Retargeter.RetargetPoseAdditive(SourcePose, SourceReferencePose
+					, TargetReferencePose, TargetPose)))
+			{
+				return FALSE;
+			}
+			const Quaternion BasisInverse = Quaternion::Inverse(Basis);
+			const Quaternion ExpectedComponentRotation = Quaternion::MultiplyQuaternion(ParentRotation
+				, Quaternion::MultiplyQuaternion(BasisInverse
+					, Quaternion::MultiplyQuaternion(DeltaRotation, Basis)));
+			const Quaternion ExpectedLocalRotation = Quaternion::MultiplyQuaternion(
+				ExpectedComponentRotation, Quaternion::Inverse(ParentRotation));
+			return (IsQuaternionNearlyEqual(TargetPose[1].Rotation, ExpectedLocalRotation, 1.0e-5f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckRetargetSemanticNormalization()
+		{
+			if (FAnimRetargeter::GetHumanoidSemantic(EString(PE_TEXT("Armature")))
+				!= EString(PE_TEXT("root")))
+			{
+				return FALSE;
+			}
+			ESkeleton SourceSkeleton(EString(PE_TEXT("SanityRetargetSemSource")));
+			TArray<SHORT> SourceRootChildren;
+			SourceRootChildren.Add(1);
+			if ((!AddSkeletonBone(SourceSkeleton, EString(PE_TEXT("Root"))
+					, Vector3::Zero(), -1, SourceRootChildren))
+				|| (!AddSkeletonBone(SourceSkeleton, EString(PE_TEXT("UpperArm_L"))
+					, Vector3(10.0f, 0.0f, 0.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeleton TargetSkeleton(EString(PE_TEXT("SanityRetargetSemTarget")));
+			TArray<SHORT> TargetRootChildren;
+			TargetRootChildren.Add(1);
+			if ((!AddSkeletonBone(TargetSkeleton, EString(PE_TEXT("Root"))
+					, Vector3::Zero(), -1, TargetRootChildren))
+				|| (!AddSkeletonBone(TargetSkeleton, EString(PE_TEXT("LeftArm"))
+					, Vector3(20.0f, 0.0f, 0.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			FAnimRetargetProfile SourceProfile;
+			FAnimRetargetProfileBone ProfileBone;
+			ProfileBone.BoneName = EString(PE_TEXT("UpperArm_L"));
+			ProfileBone.Semantic = EString(PE_TEXT("upperarm_l"));
+			SourceProfile.Bones.Add(ProfileBone);
+			TArray<FAnimRetargetBoneMapEntry> BoneMap;
+			EString Error;
+			if (!FAnimRetargeter::BuildAutoBoneMap(SourceSkeleton, TargetSkeleton
+				, SourceProfile, FAnimRetargetProfile(), BoneMap, Error))
+			{
+				return FALSE;
+			}
+			for (INT32 MapIndex = 0; MapIndex < BoneMap.Num(); MapIndex++)
+			{
+				if ((BoneMap[MapIndex].SourceBoneName == EString(PE_TEXT("UpperArm_L")))
+					&& (BoneMap[MapIndex].TargetBoneName == EString(PE_TEXT("LeftArm"))))
+				{
+					return TRUE;
+				}
+			}
+			return FALSE;
+		}
+
+		BOOL32 CheckRetargetBakeFingerprintContent()
+		{
+			ESkeleton SourceSkeleton(EString(PE_TEXT("SanityRetargetPrintSource")));
+			ESkeleton TargetSkeleton(EString(PE_TEXT("SanityRetargetPrintTarget")));
+			EAnimRetarget Definition;
+			if (!BuildRetargetRotationRig(SourceSkeleton, TargetSkeleton, Definition))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation SourceAnimation(EString(PE_TEXT("SanityRetargetPrintAnim")));
+			ESkeletonAnimationClip SourceClip(EString(PE_TEXT("Walk")));
+			SourceClip.Duration = 30.0f;
+			SourceClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve ChildCurve(EString(PE_TEXT("Child")));
+			ChildCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			SourceClip.AnimationCurves.Add(ChildCurve);
+			if (!SourceAnimation.AddAnimationClip(SourceClip))
+			{
+				return FALSE;
+			}
+			FAnimRetargetBakeOptions Options;
+			Options.OutputAssetName = EString(PE_TEXT("SanityRetargetPrintBake"));
+			const UINT64 BaseFingerprint = ComputeRetargetBakeFingerprint(Definition
+				, SourceSkeleton, TargetSkeleton, SourceAnimation, Options);
+			if (BaseFingerprint == 0u)
+			{
+				return FALSE;
+			}
+			AddRetargetPoseBone(Definition.SourceRetargetPose, EString(PE_TEXT("Child"))
+				, EBoneTransform(Vector3(0.0f, 0.0f, 10.0f)
+					, MakeQuaternion(Vector3::YVector(), 0.5f), Vector3::One()));
+			const UINT64 PoseFingerprint = ComputeRetargetBakeFingerprint(Definition
+				, SourceSkeleton, TargetSkeleton, SourceAnimation, Options);
+			Definition.SourceRetargetPose.Reset();
+			FAnimRetargetProfileBone ProfileBone;
+			ProfileBone.BoneName = EString(PE_TEXT("Child"));
+			ProfileBone.Semantic = EString(PE_TEXT("spine"));
+			Definition.SourceProfile.Bones.Add(ProfileBone);
+			const UINT64 ProfileFingerprint = ComputeRetargetBakeFingerprint(Definition
+				, SourceSkeleton, TargetSkeleton, SourceAnimation, Options);
+			Definition.SourceProfile.Reset();
+
+			ESkeletonAnimation TargetReferenceAnimation(EString(PE_TEXT("SanityRetargetPrintRefAnim")));
+			ESkeletonAnimationClip TargetReferenceClip(EString(PE_TEXT("Base")));
+			TargetReferenceClip.Duration = 30.0f;
+			TargetReferenceClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve RootCurve(EString(PE_TEXT("Root")));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			TargetReferenceClip.AnimationCurves.Add(RootCurve);
+			if (!TargetReferenceAnimation.AddAnimationClip(TargetReferenceClip))
+			{
+				return FALSE;
+			}
+			Definition.TargetReferenceClipName = EString(PE_TEXT("Base"));
+			const UINT64 TargetReferenceFingerprint = ComputeRetargetBakeFingerprint(Definition
+				, SourceSkeleton, TargetSkeleton, SourceAnimation, Options, &TargetReferenceAnimation);
+			TargetReferenceAnimation.GetAnimationClip(TargetReferenceClip.ClipName)->AnimationCurves[0]
+				.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(0.0f, 0.0f, 1.0f)));
+			const UINT64 ChangedTargetReferenceFingerprint = ComputeRetargetBakeFingerprint(Definition
+				, SourceSkeleton, TargetSkeleton, SourceAnimation, Options, &TargetReferenceAnimation);
+			return ((PoseFingerprint != BaseFingerprint)
+				&& (ProfileFingerprint != BaseFingerprint)
+				&& (TargetReferenceFingerprint != BaseFingerprint)
+				&& (ChangedTargetReferenceFingerprint != TargetReferenceFingerprint)) ? TRUE : FALSE;
 		}
 
 		BOOL32 CheckAnimationRetargetAdditiveMath()
@@ -11172,6 +11441,34 @@ namespace PigeonEngine
 		const BOOL32 bRetargetAdditiveMath = CheckAnimationRetargetAdditiveMath();
 		ReportSanityResult(EString(PE_TEXT("animation retarget additive math")), bRetargetAdditiveMath);
 		if (!bRetargetAdditiveMath)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bRetargetRowVector = CheckRetargetRowVectorRotation();
+		ReportSanityResult(EString(PE_TEXT("animation retarget row vector rotation")), bRetargetRowVector);
+		if (!bRetargetRowVector)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bRetargetComponentPosition = CheckRetargetComponentPositionRotation();
+		ReportSanityResult(EString(PE_TEXT("animation retarget component position rotation")), bRetargetComponentPosition);
+		if (!bRetargetComponentPosition)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bRetargetSemantics = CheckRetargetSemanticNormalization();
+		ReportSanityResult(EString(PE_TEXT("animation retarget semantic normalization")), bRetargetSemantics);
+		if (!bRetargetSemantics)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bRetargetFingerprint = CheckRetargetBakeFingerprintContent();
+		ReportSanityResult(EString(PE_TEXT("animation retarget bake fingerprint content")), bRetargetFingerprint);
+		if (!bRetargetFingerprint)
 		{
 			InOutFailedCount += 1u;
 		}

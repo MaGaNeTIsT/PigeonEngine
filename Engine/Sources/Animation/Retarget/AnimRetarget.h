@@ -219,18 +219,22 @@ namespace PigeonEngine
 			, EString& OutError) const;
 		void	ComputePoseComponents(const ESkeleton& InSkeleton, const TArray<INT32>& InOrder
 			, const TArray<EBoneTransform>& InPose, TArray<Matrix4x4>& OutComponents) const;
-		void	ComputeRotationMatrices(const TArray<Matrix4x4>& InComponents
-			, TArray<Matrix4x4>& OutRotations) const;
+		void	ComputeReferenceRotations(const TArray<Matrix4x4>& InComponents
+			, TArray<Quaternion>& OutRotations) const;
 		BOOL32	RetargetPoseInternal(const TArray<EBoneTransform>& InSourcePose
 			, const TArray<EBoneTransform>& InSourceReferencePose
 			, const TArray<EBoneTransform>& InTargetReferencePose
 			, const TArray<Matrix4x4>& InSourceComponents
 			, const TArray<Matrix4x4>& InSourceReferenceComponents
 			, const TArray<Matrix4x4>& InTargetReferenceComponents
-			, const TArray<Matrix4x4>& InSourceReferenceRotations
-			, const TArray<Matrix4x4>& InTargetReferenceRotations
+			, const TArray<Quaternion>& InSourceReferenceRotations
+			, const TArray<Quaternion>& InTargetReferenceRotations
 			, BOOL32 bInAdditive, TArray<EBoneTransform>& OutTargetPose) const;
 		PE_NODISCARD static Vector3 GetMatrixPosition(const Matrix4x4& InMatrix);
+		// Component-space height of the humanoid pelvis above the skeleton root. Falls back
+		// to the full component extent when the skeleton has no recognizable pelvis/root.
+		PE_NODISCARD static FLOAT ComputeReferenceHeight(const ESkeleton& InSkeleton
+			, const TArray<Matrix4x4>& InComponents);
 
 	private:
 		const ESkeleton*	m_SourceSkeleton = nullptr;
@@ -242,8 +246,8 @@ namespace PigeonEngine
 		TArray<EBoneTransform>	m_TargetReferencePose;
 		TArray<Matrix4x4>		m_SourceReferenceComponents;
 		TArray<Matrix4x4>		m_TargetReferenceComponents;
-		TArray<Matrix4x4>		m_SourceReferenceRotations;
-		TArray<Matrix4x4>		m_TargetReferenceRotations;
+		TArray<Quaternion>		m_SourceReferenceRotations;
+		TArray<Quaternion>		m_TargetReferenceRotations;
 		TArray<INT32>			m_SourceOrder;
 		TArray<INT32>			m_TargetOrder;
 		TArray<FBinding>		m_Bindings;
@@ -293,7 +297,8 @@ namespace PigeonEngine
 	UINT64 ComputeRetargetBakeFingerprint(const EAnimRetarget& InDefinition
 		, const ESkeleton& InSourceSkeleton, const ESkeleton& InTargetSkeleton
 		, const ESkeletonAnimation& InSourceAnimation
-		, const FAnimRetargetBakeOptions& InOptions);
+		, const FAnimRetargetBakeOptions& InOptions
+		, const ESkeletonAnimation* InTargetReferenceAnimation = nullptr);
 
 	/*
 	* Offline bake: samples a source animation asset, retargets every frame and writes a
