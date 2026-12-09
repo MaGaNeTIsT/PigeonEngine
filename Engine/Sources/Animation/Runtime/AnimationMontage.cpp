@@ -213,6 +213,18 @@ namespace PigeonEngine
 		INT32 ClipIndex = -1;
 		SectionAnimation->GetAnimationClipMapping().FindValue(Section.ClipName, ClipIndex);
 		const BOOL32 bNewSectionOverride = ((SectionAnimationAsset != nullptr) ? TRUE : FALSE);
+		// Bind the section asset before any state changes. A failed bind used to leave the
+		// instance on the new section index with the old clip and a half-copied outgoing layer.
+		ESkeletonBinding NewSectionBinding;
+		if (bNewSectionOverride != FALSE)
+		{
+			if (!NewSectionBinding.Bind(BoundSkeleton, SectionAnimation))
+			{
+				PE_LOG_WARN(EString("Montage '") + Montage->Name + EString("' section '") + Section.Name
+					+ EString("' could not bind its animation asset."));
+				return FALSE;
+			}
+		}
 
 		// Crossfade only between two non-additive sections of the same slot. The outgoing
 		// player keeps running during the fade; its notifies are intentionally not dispatched
@@ -247,6 +259,7 @@ namespace PigeonEngine
 			// absolute local poses.
 			bSectionInertiaPending = ((Section.bInertialization != FALSE)
 				&& (bOutgoingAdditive == FALSE) && (Section.bAdditive == FALSE)) ? TRUE : FALSE;
+
 		}
 		else
 		{
@@ -260,12 +273,7 @@ namespace PigeonEngine
 		bSectionBindingActive = bNewSectionOverride;
 		if (bSectionBindingActive != FALSE)
 		{
-			if (!SectionBinding.Bind(BoundSkeleton, SectionAnimation))
-			{
-				PE_LOG_WARN(EString("Montage '") + Montage->Name + EString("' section '") + Section.Name
-					+ EString("' could not bind its animation asset."));
-				return FALSE;
-			}
+			SectionBinding = NewSectionBinding;
 		}
 		else
 		{
@@ -290,10 +298,17 @@ namespace PigeonEngine
 		bPaused = FALSE;
 		bFinished = FALSE;
 		bClipAdvancedThisFrame = FALSE;
+		bBlendingOutBroadcast = FALSE;
+		bNaturalFinish = FALSE;
 
 		ClipPlayer.SetClip(Clip, ClipIndex);
 		ClipPlayer.SetLoopMode(Section.LoopMode);
-		ClipPlayer.SetPlayRate(Section.PlayRate * InstancePlayRate);
+		if (Section.PlayRate < 0.0f)
+		{
+			PE_LOG_WARN(EString("Montage '") + Montage->Name + EString("' section '") + Section.Name
+				+ EString("' has a negative PlayRate; montage playback is forward-only and the rate is clamped."));
+		}
+		ClipPlayer.SetPlayRate(EMath::Max(Section.PlayRate, 0.0f) * InstancePlayRate);
 		ClipPlayer.Play();
 		return CompileBoneMask(BoundSkeleton);
 	}
@@ -352,8 +367,11 @@ namespace PigeonEngine
 					ClearOutgoingSection();
 				}
 			}
-			else if (SectionCrossFadeRemaining > 0.0f)
+			else if ((SectionCrossFadeRemaining > 0.0f) && (bSectionInertiaPending == FALSE))
 			{
+				// While inertia is pending (StartSection ran but Evaluate has not begun the
+				// blend yet), keep the linear clock frozen so a short blend cannot expire
+				// before the first evaluated frame.
 				OutgoingClipPlayer.Advance(InDeltaSeconds);
 				SectionCrossFadeRemaining = EMath::Max(0.0f, SectionCrossFadeRemaining - InDeltaSeconds);
 				if (SectionCrossFadeRemaining <= 0.0f)
@@ -373,7 +391,9 @@ namespace PigeonEngine
 		}
 
 		const EAnimMontageSection& Section = Montage->Sections[SectionIndex];
-		if ((!bStopping) && (Section.LoopMode == ANIMATION_LOOP_ONCE) && (!ClipPlayer.IsPlaying()))
+		// Use the live player's loop mode: SetLoopMode is a runtime control and the authored
+		// section value may already be stale.
+		if ((!bStopping) && (ClipPlayer.GetLoopMode() == ANIMATION_LOOP_ONCE) && (!ClipPlayer.IsPlaying()))
 		{
 			if (Section.NextSectionName.Length() > 0u)
 			{
@@ -388,12 +408,12 @@ namespace PigeonEngine
 				}
 				else
 				{
-					Stop(Section.BlendOutSeconds);
+					Stop(Section.BlendOutSeconds, TRUE);
 				}
 			}
 			else
 			{
-				Stop(Section.BlendOutSeconds);
+				Stop(Section.BlendOutSeconds, TRUE);
 			}
 		}
 		return TRUE;
@@ -452,7 +472,10 @@ namespace PigeonEngine
 
 		FLOAT SectionAlpha = 1.0f;
 		BOOL32 bInertiaApplied = FALSE;
-		const BOOL32 bCrossFading = ((SectionCrossFadeRemaining > 0.0f)
+		// Inertia owns the outgoing pose after it starts, but it still needs this block to
+		// apply; it no longer needs a live sample of the outgoing player.
+		const BOOL32 bInertiaActive = SectionInertia.IsActive();
+		const BOOL32 bCrossFading = (((SectionCrossFadeRemaining > 0.0f) || (bInertiaActive != FALSE))
 			&& (SectionCrossFadeDuration > 0.0f) && (OutgoingClipPlayer.GetClip() != nullptr)) ? TRUE : FALSE;
 		if (bCrossFading)
 		{
@@ -490,9 +513,13 @@ namespace PigeonEngine
 			{
 				OutgoingSectionBinding.SetBoneLODDepth(InBinding.GetBoneLODDepth());
 			}
-			if (OutgoingClipPlayer.Evaluate(OutgoingBinding, OutgoingLayerPose))
+			const BOOL32 bSampleOutgoing = (bInertiaActive == FALSE) ? TRUE : FALSE;
+			if ((bSampleOutgoing == FALSE) || (OutgoingClipPlayer.Evaluate(OutgoingBinding, OutgoingLayerPose)))
 			{
-				OutgoingLayerPose.bValid = TRUE;
+				if (bSampleOutgoing != FALSE)
+				{
+					OutgoingLayerPose.bValid = TRUE;
+				}
 				if (bSectionInertiaPending)
 				{
 					bSectionInertiaPending = FALSE;
@@ -524,8 +551,11 @@ namespace PigeonEngine
 							}
 						}
 					}
+					// Start the inertia clock at the remaining linear time; Update may already
+					// have advanced the crossfade before this first Evaluate.
+
 					SectionInertia.Begin(OutgoingLayerPose, LayerPose, InertiaVelocity
-						, SectionCrossFadeDuration
+						, EMath::Max(SectionCrossFadeRemaining, 0.001f)
 						, ((ExcludedBones.Num() > 0) ? &ExcludedBones : nullptr)
 						, ((InertiaAngularVelocity.Num() > 0) ? &InertiaAngularVelocity : nullptr));
 				}
@@ -588,16 +618,33 @@ namespace PigeonEngine
 				CurrentTransform.Scaling = Vector3::Lerp(CurrentTransform.Scaling, LayerTransform.Scaling, Alpha);
 			}
 		}
-		// Curves are not bone-masked; the montage layer scales them by its overall weight and
-		// splits that weight between the outgoing and current sections during a crossfade.
-		if ((bCrossFading != FALSE) && (SectionAlpha < 1.0f) && (OutgoingLayerPose.Curves.Num() > 0))
+		// Curves are not bone-masked. Additive sections add their delta; override sections
+		// must replace the base value by weight, otherwise the same curve is counted twice.
+		if (bAdditive != FALSE)
 		{
-			EAnimCurveMath::Accumulate(InOutPose.Curves, OutgoingLayerPose.Curves
-				, LayerWeight * (1.0f - SectionAlpha));
+			if ((bCrossFading != FALSE) && (SectionAlpha < 1.0f) && (OutgoingLayerPose.Curves.Num() > 0))
+			{
+				EAnimCurveMath::Accumulate(InOutPose.Curves, OutgoingLayerPose.Curves
+					, LayerWeight * (1.0f - SectionAlpha));
+			}
+			if (LayerPose.Curves.Num() > 0)
+			{
+				EAnimCurveMath::Accumulate(InOutPose.Curves, LayerPose.Curves, LayerWeight * SectionAlpha);
+			}
 		}
-		if (LayerPose.Curves.Num() > 0)
+		else
 		{
-			EAnimCurveMath::Accumulate(InOutPose.Curves, LayerPose.Curves, LayerWeight * SectionAlpha);
+			if ((bCrossFading != FALSE) && (SectionAlpha < 1.0f) && (OutgoingLayerPose.Curves.Num() > 0))
+			{
+				TArray<FAnimCurveValue> CrossFadedCurves;
+				EAnimCurveMath::Blend(OutgoingLayerPose.Curves, LayerPose.Curves
+					, SectionAlpha, CrossFadedCurves);
+				EAnimCurveMath::Blend(InOutPose.Curves, CrossFadedCurves, LayerWeight, InOutPose.Curves);
+			}
+			else if (LayerPose.Curves.Num() > 0)
+			{
+				EAnimCurveMath::Blend(InOutPose.Curves, LayerPose.Curves, LayerWeight, InOutPose.Curves);
+			}
 		}
 		return TRUE;
 	}
@@ -645,7 +692,7 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	void EAnimMontageInstance::Stop(FLOAT InBlendOutSeconds)
+	void EAnimMontageInstance::Stop(FLOAT InBlendOutSeconds, BOOL32 bInNaturalFinish)
 	{
 		if (bFinished)
 		{
@@ -662,6 +709,7 @@ namespace PigeonEngine
 		if ((!bStopping) && (LayerWeight > 0.0f))
 		{
 			bStopping = TRUE;
+			bNaturalFinish = bInNaturalFinish;
 			ClipPlayer.Pause();
 		}
 		else if (LayerWeight <= 0.0f)
@@ -712,10 +760,14 @@ namespace PigeonEngine
 		InstancePlayRate = EMath::Max(InPlayRate, 0.0f);
 		if (const EAnimMontageSection* Section = GetCurrentSection())
 		{
-			ClipPlayer.SetPlayRate(Section->PlayRate * InstancePlayRate);
-			if (SectionCrossFadeRemaining > 0.0f)
+			ClipPlayer.SetPlayRate(EMath::Max(Section->PlayRate, 0.0f) * InstancePlayRate);
+			if ((SectionCrossFadeRemaining > 0.0f) && (OutgoingSectionIndex >= 0)
+				&& (OutgoingSectionIndex < Montage->Sections.Num()))
 			{
-				OutgoingClipPlayer.SetPlayRate(Section->PlayRate * InstancePlayRate);
+				// The outgoing player keeps its own section's authored rate, not the target's.
+				const EAnimMontageSection& OutgoingSection = Montage->Sections[OutgoingSectionIndex];
+				OutgoingClipPlayer.SetPlayRate(
+					EMath::Max(OutgoingSection.PlayRate, 0.0f) * InstancePlayRate);
 			}
 		}
 	}
@@ -827,7 +879,7 @@ namespace PigeonEngine
 			// Keep the failed target out of the pending slot so a bad chain stops instead of
 			// retrying on every frame.
 			PendingSectionIndex = -1;
-			Stop(BlendOutSeconds);
+			Stop(BlendOutSeconds, TRUE);
 			return FALSE;
 		}
 

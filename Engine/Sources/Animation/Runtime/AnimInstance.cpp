@@ -1858,6 +1858,8 @@ namespace PigeonEngine
 				if (bTransitioned != FALSE)
 				{
 					// The new section's first pose must not be differenced against the old one.
+					Existing->SetPlayRate(InPlayRate);
+					bPoseDirty = TRUE;
 					ResetRootMotionState();
 				}
 				RefreshAnimationAssetHolders();
@@ -2716,6 +2718,20 @@ namespace PigeonEngine
 				{
 					continue;
 				}
+				if (Montage->HasBroadcastBlendingOut() == FALSE)
+				{
+					Montage->MarkBlendingOutBroadcast();
+					const EAnimMontage* EndedMontage = Montage->GetMontage();
+					const BOOL32 bInterrupted = (Montage->WasNaturalFinish() == FALSE) ? TRUE : FALSE;
+					if (EndedMontage)
+					{
+						OnMontageBlendingOut.Broadcast(EndedMontage, bInterrupted);
+					}
+					if (FindMontageIndex(MontageSlotNode, Montage) < 0)
+					{
+						continue;
+					}
+				}
 			}
 			// The section's final notify window is consumed above; only now is it safe to
 			// reset the clip time for the chained section.
@@ -2730,6 +2746,29 @@ namespace PigeonEngine
 				Montage->ApplyPendingSectionTransition();
 				// The chained section restarts its timeline; do not difference across the cut.
 				ResetRootMotionState();
+				const EAnimMontageSection* AppliedSection = Montage->GetCurrentSection();
+				if (AppliedSection)
+				{
+					// A slot hosts one layer. A chained section that moved to another slot must
+					// clear any layer that already occupied it.
+					for (INT32 OtherIndex = MontageSlotNode.GetMontageNum() - 1; OtherIndex >= 0; OtherIndex--)
+					{
+						EAnimMontageInstance* Other = MontageSlotNode.GetMontageAt(OtherIndex);
+						const EAnimMontageSection* OtherSection = (Other ? Other->GetCurrentSection() : nullptr);
+						if ((Other) && (Other != Montage) && (OtherSection)
+							&& (OtherSection->SlotName == AppliedSection->SlotName))
+						{
+							EndNotifyStates(Other->GetActiveNotifyStates());
+							const EAnimMontage* ReplacedAsset = Other->GetMontage();
+							MontageSlotNode.RemoveAt(OtherIndex);
+							if (ReplacedAsset)
+							{
+								OnMontageBlendingOut.Broadcast(ReplacedAsset, TRUE);
+								OnMontageEnded.Broadcast(ReplacedAsset, TRUE);
+							}
+						}
+					}
+				}
 				RefreshAnimationAssetHolders();
 				bMontageOrderDirty = TRUE;
 			}
@@ -2747,15 +2786,23 @@ namespace PigeonEngine
 			{
 				continue;
 			}
+			const EAnimMontage* EndedAsset = nullptr;
+			BOOL32 bInterrupted = TRUE;
 			if (EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(CurrentIndex))
 			{
 				EndNotifyStates(Montage->GetActiveNotifyStates());
+				EndedAsset = Montage->GetMontage();
+				bInterrupted = (Montage->WasNaturalFinish() == FALSE) ? TRUE : FALSE;
 			}
 			const INT32 RemoveIndex = FindMontageIndex(MontageSlotNode, PassMontages[Index]);
 			if (RemoveIndex >= 0)
 			{
 				MontageSlotNode.RemoveAt(RemoveIndex);
 				bMontagesRemoved = TRUE;
+			}
+			if (EndedAsset)
+			{
+				OnMontageEnded.Broadcast(EndedAsset, bInterrupted);
 			}
 		}
 		if (bMontagesRemoved)

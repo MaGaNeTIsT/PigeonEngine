@@ -752,10 +752,322 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			const FLOAT EndZ = Pose.LocalTransforms[1].Position.z;
+
 			return ((EMath::Abs(StartZ - 10.0f) <= 0.05f)
 				&& (EMath::Abs(StartCurve - 0.75f) <= 1.0e-4f)
 				&& (MidZ > 19.0f) && (MidZ < 21.0f)
 				&& (EMath::Abs(EndZ - 30.0f) <= 0.05f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMontageCurveOverrideNoDouble()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMontageCurveSkeleton")));
+			if (!BuildThreeBoneChain(Skeleton))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMontageCurveAnim")));
+			ESkeletonAnimationClip Clip = ESkeletonAnimationClip(EString(PE_TEXT("CurveClip")));
+			Clip.Duration = 9.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve BoneCurve(EString(PE_TEXT("Lower")));
+			BoneCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			Clip.AnimationCurves.Add(BoneCurve);
+			EFloatAnimationCurve FloatCurve(EString(PE_TEXT("Override")));
+			FloatCurve.Keys.Add(EFloatAnimationCurve::TKey(0.0f, 1.0f));
+			Clip.FloatCurves.Add(FloatCurve);
+			if (!Animation.AddAnimationClip(Clip))
+			{
+				return FALSE;
+			}
+			ESkeletonBinding Binding;
+			if (!Binding.Bind(&Skeleton, &Animation))
+			{
+				return FALSE;
+			}
+			auto EvaluateCurve = [&Skeleton, &Animation, &Binding, &Clip](BOOL32 bInAdditive
+				, FLOAT InBaseValue, FLOAT& OutValue) -> BOOL32
+			{
+				EAnimMontage Montage;
+				Montage.Name = EString(PE_TEXT("SanityMontageCurveMontage"));
+				EAnimMontageSection Section;
+				Section.Name = EString(PE_TEXT("Curve"));
+				Section.ClipName = Clip.ClipName;
+				Section.SlotName = EString(PE_TEXT("UpperBody"));
+				Section.LoopMode = ANIMATION_LOOP_ONCE;
+				Section.BlendInSeconds = 0.0f;
+				Section.BlendOutSeconds = 0.05f;
+				Section.BoneMask.Weight = 1.0f;
+				Section.bAdditive = bInAdditive;
+				Montage.Sections.Add(Section);
+				if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
+				{
+					return FALSE;
+				}
+				EAnimMontageInstance Instance;
+				if ((!Instance.SetMontage(&Montage, Section.Name, &Skeleton, &Animation))
+					|| (!Instance.Update(0.05f)))
+				{
+					return FALSE;
+				}
+				FAnimPose Pose;
+				Pose.ResetToDefault(Skeleton);
+				EAnimCurveMath::SetValue(Pose.Curves, EString(PE_TEXT("Override")), InBaseValue);
+				if (!Instance.Evaluate(Binding, Pose))
+				{
+					return FALSE;
+				}
+				OutValue = EAnimCurveMath::FindValue(Pose.Curves, EString(PE_TEXT("Override")), -1.0f);
+				return TRUE;
+			};
+			FLOAT OverrideValue = -1.0f;
+			if ((!EvaluateCurve(FALSE, 1.0f, OverrideValue))
+				|| (EMath::Abs(OverrideValue - 1.0f) > 1.0e-4f))
+			{
+				return FALSE;
+			}
+			FLOAT AdditiveValue = -1.0f;
+			if ((!EvaluateCurve(TRUE, 1.0f, AdditiveValue))
+				|| (EMath::Abs(AdditiveValue - 2.0f) > 1.0e-4f))
+			{
+				return FALSE;
+			}
+			return TRUE;
+		}
+
+		BOOL32 CheckMontageRuntimeLoopMode()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMontageLoopSkeleton")));
+			if (!BuildThreeBoneChain(Skeleton))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMontageLoopAnim")));
+			ESkeletonAnimationClip Clip = ESkeletonAnimationClip(EString(PE_TEXT("LoopClip")));
+			Clip.Duration = 9.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve BoneCurve(EString(PE_TEXT("Lower")));
+			BoneCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			Clip.AnimationCurves.Add(BoneCurve);
+			if (!Animation.AddAnimationClip(Clip))
+			{
+				return FALSE;
+			}
+			EAnimMontage Montage;
+			Montage.Name = EString(PE_TEXT("SanityMontageLoopMontage"));
+			EAnimMontageSection Section;
+			Section.Name = EString(PE_TEXT("Loop"));
+			Section.ClipName = Clip.ClipName;
+			Section.SlotName = EString(PE_TEXT("UpperBody"));
+			Section.LoopMode = ANIMATION_LOOP_REPEAT;
+			Section.BlendInSeconds = 0.0f;
+			Section.BlendOutSeconds = 0.05f;
+			Section.BoneMask.Weight = 1.0f;
+			Montage.Sections.Add(Section);
+			if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
+			{
+				return FALSE;
+			}
+			EAnimMontageInstance Instance;
+			if (!Instance.SetMontage(&Montage, Section.Name, &Skeleton, &Animation))
+			{
+				return FALSE;
+			}
+			Instance.SetLoopMode(ANIMATION_LOOP_ONCE);
+			for (INT32 Step = 0; Step < 5; Step++)
+			{
+				Instance.Update(0.1f);
+
+			}
+			// The authored section is REPEAT, but the runtime player was switched to ONCE and
+			// the one-shot completion path must stop the montage instead of looping forever.
+
+			return ((Instance.IsStopping() != FALSE) || (Instance.IsPlaying() == FALSE)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMontageCrossSlotSection()
+		{
+			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityMontageSlotSkeleton")));
+			if (!BuildThreeBoneChain(*SkeletonResource))
+			{
+				delete SkeletonResource;
+				return FALSE;
+			}
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityMontageSlotSkeleton"))
+				, EString(PE_TEXT("SanityMontageSlotSkeleton")));
+			if (!SkeletonAsset.StorageResourceInternal([SkeletonResource]() -> ESkeleton* { return SkeletonResource; }))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation* AnimationResource = new ESkeletonAnimation(EString(PE_TEXT("SanityMontageSlotAnim")));
+			auto AddClip = [AnimationResource](const CHAR* InName) -> BOOL32
+			{
+				ESkeletonAnimationClip Clip = ESkeletonAnimationClip(EString(InName));
+				Clip.Duration = 9.0f;
+				Clip.TicksPerSecond = 30.0f;
+				EBoneAnimationCurve Curve(EString(PE_TEXT("Lower")));
+				Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, 10.0f)));
+				Clip.AnimationCurves.Add(Curve);
+				return AnimationResource->AddAnimationClip(Clip);
+			};
+			if ((!AddClip("AOne")) || (!AddClip("ATwo")) || (!AddClip("BOnly")))
+			{
+				delete AnimationResource;
+				return FALSE;
+			}
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityMontageSlotAnim"))
+				, EString(PE_TEXT("SanityMontageSlotAnim")));
+			if (!AnimationAsset.StorageResourceInternal([AnimationResource]() -> ESkeletonAnimation* { return AnimationResource; }))
+			{
+				return FALSE;
+			}
+			EAnimMontage MontageA;
+			MontageA.Name = EString(PE_TEXT("SanityMontageSlotA"));
+			EAnimMontageSection One;
+			One.Name = EString(PE_TEXT("One"));
+			One.ClipName = EString(PE_TEXT("AOne"));
+			One.SlotName = EString(PE_TEXT("SlotA"));
+			One.LoopMode = ANIMATION_LOOP_ONCE;
+			One.BlendInSeconds = 0.0f;
+			One.BlendOutSeconds = 0.05f;
+			One.NextSectionName = EString(PE_TEXT("Two"));
+			One.BoneMask.Weight = 1.0f;
+			MontageA.Sections.Add(One);
+			EAnimMontageSection Two = One;
+			Two.Name = EString(PE_TEXT("Two"));
+			Two.ClipName = EString(PE_TEXT("ATwo"));
+			Two.SlotName = EString(PE_TEXT("SlotB"));
+			Two.NextSectionName = EString();
+			MontageA.Sections.Add(Two);
+			EAnimMontage MontageB;
+			MontageB.Name = EString(PE_TEXT("SanityMontageSlotB"));
+			EAnimMontageSection Only = One;
+			Only.Name = EString(PE_TEXT("Only"));
+			Only.ClipName = EString(PE_TEXT("BOnly"));
+			Only.SlotName = EString(PE_TEXT("SlotB"));
+			Only.LoopMode = ANIMATION_LOOP_REPEAT;
+			Only.NextSectionName = EString();
+			MontageB.Sections.Add(Only);
+			if ((!MontageA.RebuildMappings()) || (!MontageA.IsValid())
+				|| (!MontageB.RebuildMappings()) || (!MontageB.IsValid()))
+			{
+				return FALSE;
+			}
+			PSkeletalMeshComponent Component;
+			Component.SetSkeletonAsset(&SkeletonAsset);
+			if (!Component.SetAnimationAsset(&AnimationAsset))
+			{
+				return FALSE;
+			}
+			EAnimInstance* Instance = Component.GetAnimInstance();
+			if ((!Instance) || (!Component.PlayMontage(&MontageB, Only.Name))
+				|| (!Component.PlayMontage(&MontageA, One.Name)))
+			{
+				return FALSE;
+			}
+			// One finishes and chains into slot B, which is already occupied by MontageB.
+			Instance->Update(0.4f);
+			const EAnimMontageInstance* SlotB = Instance->GetMontageInstanceBySlot(EString(PE_TEXT("SlotB")));
+			return ((SlotB != nullptr) && (SlotB->GetMontage() == &MontageA)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckMontageDelegates()
+		{
+			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityMontageEventSkeleton")));
+			if (!BuildThreeBoneChain(*SkeletonResource))
+			{
+				delete SkeletonResource;
+				return FALSE;
+			}
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityMontageEventSkeleton"))
+				, EString(PE_TEXT("SanityMontageEventSkeleton")));
+			if (!SkeletonAsset.StorageResourceInternal([SkeletonResource]() -> ESkeleton* { return SkeletonResource; }))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation* AnimationResource = new ESkeletonAnimation(EString(PE_TEXT("SanityMontageEventAnim")));
+			ESkeletonAnimationClip Clip = ESkeletonAnimationClip(EString(PE_TEXT("EventClip")));
+			Clip.Duration = 9.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve Curve(EString(PE_TEXT("Lower")));
+			Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			Clip.AnimationCurves.Add(Curve);
+			if (!AnimationResource->AddAnimationClip(Clip))
+			{
+				delete AnimationResource;
+				return FALSE;
+			}
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityMontageEventAnim"))
+				, EString(PE_TEXT("SanityMontageEventAnim")));
+			if (!AnimationAsset.StorageResourceInternal([AnimationResource]() -> ESkeletonAnimation* { return AnimationResource; }))
+			{
+				return FALSE;
+			}
+			EAnimMontage Montage;
+			Montage.Name = EString(PE_TEXT("SanityMontageEvent"));
+			EAnimMontageSection Section;
+			Section.Name = EString(PE_TEXT("Event"));
+			Section.ClipName = Clip.ClipName;
+			Section.SlotName = EString(PE_TEXT("UpperBody"));
+			Section.LoopMode = ANIMATION_LOOP_ONCE;
+			Section.BlendInSeconds = 0.0f;
+			Section.BlendOutSeconds = 0.05f;
+			Section.BoneMask.Weight = 1.0f;
+			Montage.Sections.Add(Section);
+			if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
+			{
+				return FALSE;
+			}
+			PSkeletalMeshComponent Component;
+			Component.SetSkeletonAsset(&SkeletonAsset);
+			if (!Component.SetAnimationAsset(&AnimationAsset))
+			{
+				return FALSE;
+			}
+			EAnimInstance* Instance = Component.GetAnimInstance();
+			if (!Instance)
+			{
+				return FALSE;
+			}
+			INT32 BlendOutCount = 0;
+			INT32 EndedCount = 0;
+			BOOL32 bLastInterrupted = TRUE;
+			Instance->OnMontageBlendingOut.Add([&](const EAnimMontage* InMontage, BOOL32 bInterrupted) -> void
+			{
+				if (InMontage == &Montage)
+				{
+					BlendOutCount += 1;
+					bLastInterrupted = bInterrupted;
+				}
+			});
+			Instance->OnMontageEnded.Add([&](const EAnimMontage* InMontage, BOOL32 bInterrupted) -> void
+			{
+				if (InMontage == &Montage)
+				{
+					EndedCount += 1;
+					bLastInterrupted = bInterrupted;
+				}
+			});
+			if (!Component.PlayMontage(&Montage, Section.Name))
+			{
+				return FALSE;
+			}
+			Instance->Update(0.4f);
+			Instance->Update(0.1f);
+
+			if ((BlendOutCount != 1) || (EndedCount != 1) || (bLastInterrupted != FALSE))
+			{
+				return FALSE;
+			}
+			if (!Component.PlayMontage(&Montage, Section.Name))
+			{
+				return FALSE;
+			}
+			Instance->Update(0.05f);
+			Component.StopMontage(0.05f);
+			Instance->Update(0.1f);
+
+			return ((BlendOutCount == 2) && (EndedCount == 2) && (bLastInterrupted != FALSE)) ? TRUE : FALSE;
 		}
 
 		BOOL32 CheckMontageSectionAnimationAsset()
@@ -12587,6 +12899,34 @@ namespace PigeonEngine
 		const BOOL32 bSectionChain = CheckMontageSectionChain();
 		ReportSanityResult(EString(PE_TEXT("animation montage section chain")), bSectionChain);
 		if (!bSectionChain)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMontageCurveOverride = CheckMontageCurveOverrideNoDouble();
+		ReportSanityResult(EString(PE_TEXT("animation montage curve override")), bMontageCurveOverride);
+		if (!bMontageCurveOverride)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMontageRuntimeLoop = CheckMontageRuntimeLoopMode();
+		ReportSanityResult(EString(PE_TEXT("animation montage runtime loop mode")), bMontageRuntimeLoop);
+		if (!bMontageRuntimeLoop)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMontageCrossSlot = CheckMontageCrossSlotSection();
+		ReportSanityResult(EString(PE_TEXT("animation montage cross slot section")), bMontageCrossSlot);
+		if (!bMontageCrossSlot)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMontageDelegates = CheckMontageDelegates();
+		ReportSanityResult(EString(PE_TEXT("animation montage delegates")), bMontageDelegates);
+		if (!bMontageDelegates)
 		{
 			InOutFailedCount += 1u;
 		}

@@ -53,6 +53,11 @@ namespace PigeonEngine
 		// report Begin/Tick/End while their window is active. The event is a snapshot, so a
 		// listener may store it without touching the live notify array.
 		TDelegateBroadcast<void (const FAnimNotifyEvent&, EAnimNotifyPhase)> OnAnimNotify;
+		// Montage lifecycle. BlendingOut fires once when a layer starts its blend-out;
+		// Ended fires when it leaves the stack. bInterrupted distinguishes Stop/PlayMontage
+		// replacement from a natural one-shot completion.
+		TDelegateBroadcast<void (const EAnimMontage*, BOOL32)> OnMontageBlendingOut;
+		TDelegateBroadcast<void (const EAnimMontage*, BOOL32)> OnMontageEnded;
 
 		EAnimInstance();
 		virtual ~EAnimInstance();

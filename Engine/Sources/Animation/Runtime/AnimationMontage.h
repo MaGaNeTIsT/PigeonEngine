@@ -113,7 +113,12 @@ namespace PigeonEngine
 		BOOL32 Evaluate(const ESkeletonBinding& InBinding, const FBoneContainer& InBoneContainer
 			, FAnimPose& InOutPose);
 
-		void Stop(FLOAT InBlendOutSeconds = -1.0f);
+		void Stop(FLOAT InBlendOutSeconds = -1.0f, BOOL32 bInNaturalFinish = FALSE);
+		// Lifecycle event bookkeeping: EAnimInstance broadcasts BlendingOut once when a layer
+		// starts stopping and Ended when it leaves the stack.
+		PE_NODISCARD BOOL32 HasBroadcastBlendingOut() const { return bBlendingOutBroadcast; }
+		void MarkBlendingOutBroadcast() { bBlendingOutBroadcast = TRUE; }
+		PE_NODISCARD BOOL32 WasNaturalFinish() const { return bNaturalFinish; }
 		void Pause();
 		void Resume();
 		// Preview/seek support. Callers that own dispatch (EAnimInstance) end active notify
@@ -219,6 +224,8 @@ namespace PigeonEngine
 		BOOL32					bFinished = FALSE;
 		BOOL32					bClipAdvancedThisFrame = FALSE;
 		BOOL32					bFullBody = FALSE;
+		BOOL32					bBlendingOutBroadcast = FALSE;
+		BOOL32					bNaturalFinish = FALSE;
 	};
 
 }
