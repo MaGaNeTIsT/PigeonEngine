@@ -29,9 +29,37 @@ namespace PigeonEngine
 	{
 		// Recursive graph builds (Graph -> StateMachine -> Graph) run on the animation thread.
 		// The stack catches direct/indirect asset cycles before they recurse without bound.
-		thread_local TArray<const EAnimGraph*> GGraphBuildStack;
-		thread_local TArray<const EAnimGraph*> GGraphUpdateStack;
+		// Fixed storage avoids thread_local TArray destructors running after the allocator or
+		// graph object it references has already been torn down.
 		constexpr INT32 GGraphBuildMaxDepth = 16;
+		struct FFixedGraphStack
+		{
+		public:
+			PE_NODISCARD INT32 Num() const { return Count; }
+			PE_NODISCARD const EAnimGraph* operator[](INT32 InIndex) const
+			{
+				return ((InIndex >= 0) && (InIndex < Count)) ? Items[InIndex] : nullptr;
+			}
+			void Push(const EAnimGraph* InGraph)
+			{
+				if (Count < GGraphBuildMaxDepth)
+				{
+					Items[Count++] = InGraph;
+				}
+			}
+			void Pop()
+			{
+				if (Count > 0)
+				{
+					Items[--Count] = nullptr;
+				}
+			}
+		private:
+			const EAnimGraph*	Items[GGraphBuildMaxDepth] = {};
+			INT32				Count = 0;
+		};
+		thread_local FFixedGraphStack GGraphBuildStack;
+		thread_local FFixedGraphStack GGraphUpdateStack;
 		// Half the L1 distance between normalized BlendList weight vectors needed to start a
 		// transient. 0.5 is a full binary switch; smaller edits stay on the linear blend path.
 		constexpr FLOAT GBlendListInertiaWeightDelta = 0.5f;
@@ -42,14 +70,11 @@ namespace PigeonEngine
 		public:
 			explicit FGraphBuildStackScope(const EAnimGraph* InGraph) : Graph(InGraph)
 			{
-				GGraphBuildStack.Add(InGraph);
+				GGraphBuildStack.Push(InGraph);
 			}
 			~FGraphBuildStackScope()
 			{
-				if (GGraphBuildStack.Num() > 0)
-				{
-					GGraphBuildStack.SetNum(GGraphBuildStack.Num() - 1);
-				}
+				GGraphBuildStack.Pop();
 			}
 			const EAnimGraph* Graph = nullptr;
 		};
@@ -59,14 +84,11 @@ namespace PigeonEngine
 		public:
 			explicit FGraphUpdateStackScope(const EAnimGraph* InGraph) : Graph(InGraph)
 			{
-				GGraphUpdateStack.Add(InGraph);
+				GGraphUpdateStack.Push(InGraph);
 			}
 			~FGraphUpdateStackScope()
 			{
-				if (GGraphUpdateStack.Num() > 0)
-				{
-					GGraphUpdateStack.SetNum(GGraphUpdateStack.Num() - 1);
-				}
+				GGraphUpdateStack.Pop();
 			}
 			const EAnimGraph* Graph = nullptr;
 		};
@@ -2955,7 +2977,7 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			SourcePlayer.SetClip(Clip, ClipIndex);
-			SourcePlayer.SetLoopMode(ANIMATION_LOOP_REPEAT);
+			SourcePlayer.SetLoopMode(Node->LoopMode);
 			SourcePlayer.SetPlayRate(Node->PlayRate);
 			SourcePlayer.Play();
 			if (Node->ReferenceClipName.Length() > 0u)
@@ -3250,7 +3272,8 @@ namespace PigeonEngine
 			{
 				FAnimNotifyPlayerRef Ref;
 				Ref.Player = &SourcePlayer;
-				Ref.Weight = ((Node->Type == EAnimGraphNodeType::Sequence) ? InWeight : (InWeight * GetWeight()));
+				Ref.Weight = ((Node->Type == EAnimGraphNodeType::Sequence)
+					? InWeight : EMath::Clamp(InWeight * GetWeight(), 0.0f, 1.0f));
 				OutPlayers.Add(Ref);
 			}
 		}
@@ -3456,7 +3479,6 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			EAnimCurveMath::Accumulate(OutPose.Curves, Pose->Curves, InWeights[InputIndex]);
 			if (AccumulatedWeight <= 0.0f)
 			{
 				// The first weighted branch defines the base pose; a zero-weight first input
@@ -3482,6 +3504,26 @@ namespace PigeonEngine
 				OutTransform.Scaling = Vector3::Lerp(OutTransform.Scaling, InputTransform.Scaling, Alpha);
 			}
 			AccumulatedWeight = NewTotalWeight;
+		}
+		// Curves are renormalized by the weight that actually contributed. A skipped invalid
+		// branch must not leave the remaining curve sum short of its authored blend.
+		if (AccumulatedWeight > 1.0e-5f)
+		{
+			for (INT32 InputIndex = 0; InputIndex < InputPoseIndices.Num(); InputIndex++)
+			{
+				if ((InputIndex >= InWeights.Num()) || (InWeights[InputIndex] <= 1.0e-5f))
+				{
+					continue;
+				}
+				const FAnimPose* Pose = nullptr;
+				if ((!GetInputPose(&InPoses, InputPoseIndices, InputIndex, Pose))
+					|| (!Pose) || (Pose->bValid == FALSE) || (Pose->LocalTransforms.Num() <= 0))
+				{
+					continue;
+				}
+				EAnimCurveMath::Accumulate(OutPose.Curves, Pose->Curves
+					, InWeights[InputIndex] / AccumulatedWeight);
+			}
 		}
 		OutPose.bValid = TRUE;
 		return TRUE;
@@ -3602,14 +3644,24 @@ namespace PigeonEngine
 						PendingBlendListSources.Add(Source);
 					}
 					TArray<INT32> ExcludedBones;
-					INT32 RootCompactIndex = 0;
-					if ((BoneContainer) && (BoneContainer->IsValid()))
+					if (Skeleton)
 					{
-						RootCompactIndex = BoneContainer->GetCompactBoneIndex(0);
-					}
-					if (RootCompactIndex >= 0)
-					{
-						ExcludedBones.Add(RootCompactIndex);
+						const ESkeleton::EBonePart& Bones = Skeleton->GetBonePart();
+						for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+						{
+							if (Bones[BoneIndex].Parent >= 0)
+							{
+								continue;
+							}
+							// Skeleton roots are pure motion; keep them out of the inertial offsets
+							// exactly like the state machine and blend-space paths do.
+							const INT32 CompactIndex = ((BoneContainer) && (BoneContainer->IsValid())
+								? BoneContainer->GetCompactBoneIndex(BoneIndex) : BoneIndex);
+							if (CompactIndex >= 0)
+							{
+								ExcludedBones.Add(CompactIndex);
+							}
+						}
 					}
 					BlendListMultiInertia.Begin(PendingBlendListSources, Node->BlendTime
 						, ((ExcludedBones.Num() > 0) ? &ExcludedBones : nullptr));
@@ -3887,9 +3939,36 @@ namespace PigeonEngine
 				return;
 			}
 			OutPose.CopyFrom(*InputPose);
-			if ((InContext.PoseCache) && (OutPose.bValid))
+			if ((InContext.PoseCache) && (OutPose.bValid) && (InContext.Skeleton))
 			{
-				InContext.PoseCache->Add(CacheName, OutPose);
+				// Store a dense skeleton-space snapshot. A compact cache is tied to the bone
+				// container that produced it and would be dropped on every LOD switch.
+				FAnimPose DensePose;
+				DensePose.ResetToDefault(*InContext.Skeleton);
+				const INT32 SkeletonBoneNum = InContext.Skeleton->GetBoneCount();
+				if ((InContext.BoneContainer) && (InContext.BoneContainer->IsValid())
+					&& (OutPose.LocalTransforms.Num() == InContext.BoneContainer->GetBoneNum()))
+				{
+					for (INT32 CompactIndex = 0; CompactIndex < OutPose.LocalTransforms.Num(); CompactIndex++)
+					{
+						const INT32 SkeletonIndex = InContext.BoneContainer->GetSkeletonBoneIndex(CompactIndex);
+						if ((SkeletonIndex >= 0) && (SkeletonIndex < SkeletonBoneNum))
+						{
+							DensePose.LocalTransforms[SkeletonIndex] = OutPose.LocalTransforms[CompactIndex];
+						}
+					}
+				}
+				else if (OutPose.LocalTransforms.Num() == SkeletonBoneNum)
+				{
+					DensePose.LocalTransforms = OutPose.LocalTransforms;
+				}
+				else
+				{
+					break;
+				}
+				DensePose.Curves = OutPose.Curves;
+				DensePose.bValid = TRUE;
+				InContext.PoseCache->Add(CacheName, DensePose);
 			}
 			break;
 		}
@@ -3897,9 +3976,27 @@ namespace PigeonEngine
 		{
 			const FAnimPose* CachedPose = (InContext.PoseCache
 				? InContext.PoseCache->FindValueAsPtr(CacheName) : nullptr);
-			if ((CachedPose) && (CachedPose->bValid))
+			if ((CachedPose) && (CachedPose->bValid) && (InContext.Skeleton)
+				&& (CachedPose->LocalTransforms.Num() == InContext.Skeleton->GetBoneCount()))
 			{
-				OutPose.CopyFrom(*CachedPose);
+				if ((InContext.BoneContainer) && (InContext.BoneContainer->IsValid()))
+				{
+					OutPose.ResetToDefault(*InContext.Skeleton, *InContext.BoneContainer);
+					for (INT32 CompactIndex = 0; CompactIndex < OutPose.LocalTransforms.Num(); CompactIndex++)
+					{
+						const INT32 SkeletonIndex = InContext.BoneContainer->GetSkeletonBoneIndex(CompactIndex);
+						if ((SkeletonIndex >= 0) && (SkeletonIndex < CachedPose->LocalTransforms.Num()))
+						{
+							OutPose.LocalTransforms[CompactIndex] = CachedPose->LocalTransforms[SkeletonIndex];
+						}
+					}
+				}
+				else
+				{
+					OutPose.CopyFrom(*CachedPose);
+				}
+				OutPose.Curves = CachedPose->Curves;
+				OutPose.bValid = CachedPose->bValid;
 				// A cached pose is a branch snapshot, not a playback timeline. Replaying its
 				// root delta would move the actor twice; root motion stays owned by the active
 				// output path. Curves and local transforms still come from the cache.
@@ -4224,6 +4321,9 @@ namespace PigeonEngine
 		}
 		FGraphBuildStackScope BuildScope(InPlan.RootGraph);
 
+		// Flattened inline subgraphs share this runtime, so two Slot nodes may exist as long
+		// as they address different stacks.
+		TArray<EString> CompiledSlotNames;
 		OutNodePoseIndices.SetNum(InPlan.Nodes.Num());
 		for (INT32 NodeIndex = 0; NodeIndex < OutNodePoseIndices.Num(); NodeIndex++)
 		{
@@ -4355,6 +4455,7 @@ namespace PigeonEngine
 			MapParameterName(RuntimeNode.WeightParameter);
 			MapParameterName(RuntimeNode.TargetParameter);
 			MapParameterName(RuntimeNode.PoleParameter);
+			MapParameterName(RuntimeNode.CurveParameter);
 			MapParameterName(RuntimeNode.SampleXParameter);
 			MapParameterName(RuntimeNode.SampleYParameter);
 			MapParameterName(RuntimeNode.YawParameter);
@@ -4380,11 +4481,17 @@ namespace PigeonEngine
 
 			if (PlanNode.Kind == EAnimGraphCompileNodeKind::Slot)
 			{
-				if (bHasSlotNode != FALSE)
+				// Multiple slots are valid as long as they name different stacks; the same slot
+				// twice would apply the shared montage stack twice.
+				for (INT32 SlotIndex = 0; SlotIndex < CompiledSlotNames.Num(); SlotIndex++)
 				{
-					OutError = EString("AnimGraph contains more than one Slot node: ") + RuntimeNode.Name;
-					return FALSE;
+					if (CompiledSlotNames[SlotIndex] == RuntimeNode.SlotName)
+					{
+						OutError = EString("AnimGraph has duplicate Slot node name: ") + RuntimeNode.SlotName;
+						return FALSE;
+					}
 				}
+				CompiledSlotNames.Add(RuntimeNode.SlotName);
 				TUniquePtr<FAnimNode_GraphSlot> NewNode = EMemory::MakeUnique<FAnimNode_GraphSlot>();
 				if ((!NewNode) || (InputPoseIndices.Num() < 1))
 				{
@@ -4846,6 +4953,11 @@ namespace PigeonEngine
 				for (INT32 SampleIndex = 0; SampleIndex < BlendSpace->Samples.Num(); SampleIndex++)
 				{
 					const EString& SampleAssetName = BlendSpace->GetSampleAnimationAssetName(SampleIndex);
+					if (const ESkeletonAnimation* const* Override = AnimationOverrides.FindValueAsPtr(SampleAssetName))
+					{
+						SampleAnimations[SampleIndex] = *Override;
+						continue;
+					}
 					const ESkeletonAnimationAsset* SampleAsset = nullptr;
 					for (INT32 LoadedIndex = 0; LoadedIndex < AnimationAssets.Num(); LoadedIndex++)
 					{
@@ -5208,7 +5320,8 @@ namespace PigeonEngine
 		}
 		BoneContainer = NewContainer;
 		BoneContainerVersion = NewVersion;
-		PoseCache.Empty();
+		// The cache is dense skeleton-space now, so a container swap does not invalidate it.
+		// Clearing here produced a one-frame bind pose whenever the animation LOD changed.
 		Graph.SetBoneNum(NewContainer ? NewContainer->GetBoneNum()
 			: (Skeleton ? Skeleton->GetBoneCount() : 0));
 		for (INT32 NodeIndex = 0; NodeIndex < Nodes.Num(); NodeIndex++)
@@ -5397,6 +5510,37 @@ namespace PigeonEngine
 			}
 			Node->CollectNotifyPlayers(*Weight, OutPlayers);
 			Node->DistributeNotifyWeight(*Weight, PoseWeights);
+			const EAnimGraphNode* Authored = Node->GetAuthoredNode();
+			if ((Authored) && (Authored->Type == EAnimGraphNodeType::CachedPoseRestore)
+				&& (Authored->CacheName.Length() > 0u))
+			{
+				// A Restore has no data input, so the Save branch would never receive notify
+				// weight. Asset order must evaluate Save before Restore (otherwise the cache
+				// misses), and the reverse walk reaches Restore before Save, so seeding the
+				// Save inputs here propagates to the cached branch this same pass.
+				for (INT32 SaveIndex = 0; SaveIndex < Nodes.Num(); SaveIndex++)
+				{
+					FAnimNode* SaveNode = Nodes[SaveIndex].get();
+					if ((!SaveNode) || (SaveNode == Node))
+					{
+						continue;
+					}
+					const EAnimGraphNode* SaveAuthored = SaveNode->GetAuthoredNode();
+					if ((!SaveAuthored) || (SaveAuthored->Type != EAnimGraphNodeType::CachedPoseSave)
+						|| (SaveAuthored->CacheName != Authored->CacheName))
+					{
+						continue;
+					}
+					const TArray<INT32>* SaveInputs = SaveNode->GetInputPoseIndicesPtr();
+					if (SaveInputs)
+					{
+						for (INT32 InputIndex = 0; InputIndex < SaveInputs->Num(); InputIndex++)
+						{
+							AddPoseWeight(PoseWeights, (*SaveInputs)[InputIndex], *Weight);
+						}
+					}
+				}
+			}
 		}
 	}
 

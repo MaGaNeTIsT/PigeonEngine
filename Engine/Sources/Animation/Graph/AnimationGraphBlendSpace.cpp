@@ -912,6 +912,12 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		// Outside the hull: project to the nearest boundary edge for a continuous result.
+		// Global IDW only remains for degenerate sample sets with no triangulation.
+		if ((Triangles.Num() > 0) && (ComputeBoundaryEdgeWeights(PositionX, PositionY) != FALSE))
+		{
+			return;
+		}
 
 		FLOAT TotalWeight = 0.0f;
 		for (INT32 SampleIndex = 0; SampleIndex < RuntimeSamples.Num(); SampleIndex++)
@@ -946,6 +952,96 @@ namespace PigeonEngine
 		}
 	}
 
+	BOOL32 FAnimNode_BlendSpace::ComputeBoundaryEdgeWeights(FLOAT InX, FLOAT InY)
+	{
+		if ((!BlendSpace) || (Triangles.Num() <= 0) || (Weights.Num() <= 0))
+		{
+			return FALSE;
+		}
+		struct FEdgeRef
+		{
+			INT32 A = -1;
+			INT32 B = -1;
+		};
+		TArray<FEdgeRef> Edges;
+		Edges.Reserve(Triangles.Num() * 3);
+		for (INT32 TriangleIndex = 0; TriangleIndex < Triangles.Num(); TriangleIndex++)
+		{
+			const FBlendSpaceTriangle& Triangle = Triangles[TriangleIndex];
+			const INT32 Pairs[3][2] = { { Triangle.A, Triangle.B }, { Triangle.B, Triangle.C }, { Triangle.C, Triangle.A } };
+			for (INT32 EdgeIndex = 0; EdgeIndex < 3; EdgeIndex++)
+			{
+				FEdgeRef Edge;
+				Edge.A = EMath::Min(Pairs[EdgeIndex][0], Pairs[EdgeIndex][1]);
+				Edge.B = EMath::Max(Pairs[EdgeIndex][0], Pairs[EdgeIndex][1]);
+				Edges.Add(Edge);
+			}
+		}
+		FLOAT BestDistanceSq = FLT_MAX;
+		FLOAT BestAlpha = 0.0f;
+		INT32 BestA = -1;
+		INT32 BestB = -1;
+		for (INT32 EdgeIndex = 0; EdgeIndex < Edges.Num(); EdgeIndex++)
+		{
+			INT32 MatchCount = 0;
+			for (INT32 OtherIndex = 0; OtherIndex < Edges.Num(); OtherIndex++)
+			{
+				if ((Edges[EdgeIndex].A == Edges[OtherIndex].A)
+					&& (Edges[EdgeIndex].B == Edges[OtherIndex].B))
+				{
+					MatchCount++;
+				}
+			}
+			if (MatchCount != 1)
+			{
+				continue;
+			}
+			const INT32 SampleA = Edges[EdgeIndex].A;
+			const INT32 SampleB = Edges[EdgeIndex].B;
+			if ((SampleA < 0) || (SampleA >= BlendSpace->Samples.Num())
+				|| (SampleB < 0) || (SampleB >= BlendSpace->Samples.Num()))
+			{
+				continue;
+			}
+			const Vector2 PointA(BlendSpace->Samples[SampleA].X, BlendSpace->Samples[SampleA].Y);
+			const Vector2 PointB(BlendSpace->Samples[SampleB].X, BlendSpace->Samples[SampleB].Y);
+			const Vector2 Edge = PointB - PointA;
+			const FLOAT LengthSq = (Edge.x * Edge.x) + (Edge.y * Edge.y);
+			const FLOAT Alpha = ((LengthSq > 1.0e-8f)
+				? EMath::Clamp((((InX - PointA.x) * Edge.x) + ((InY - PointA.y) * Edge.y)) / LengthSq, 0.0f, 1.0f)
+				: 0.0f);
+			const Vector2 Projected(PointA.x + (Edge.x * Alpha), PointA.y + (Edge.y * Alpha));
+			const FLOAT DeltaX = InX - Projected.x;
+			const FLOAT DeltaY = InY - Projected.y;
+			const FLOAT DistanceSq = (DeltaX * DeltaX) + (DeltaY * DeltaY);
+			if (DistanceSq < BestDistanceSq)
+			{
+				BestDistanceSq = DistanceSq;
+				BestAlpha = Alpha;
+				BestA = SampleA;
+				BestB = SampleB;
+			}
+		}
+		if (BestA < 0)
+		{
+			return FALSE;
+		}
+		for (INT32 ResetIndex = 0; ResetIndex < Weights.Num(); ResetIndex++)
+		{
+			Weights[ResetIndex] = 0.0f;
+		}
+		if (BestA == BestB)
+		{
+			Weights[BestA] = 1.0f;
+		}
+		else
+		{
+			Weights[BestA] = 1.0f - BestAlpha;
+			Weights[BestB] = BestAlpha;
+		}
+		return TRUE;
+	}
+
 	void FAnimNode_BlendSpace::SynchronizePhases()
 	{
 		if ((!bSyncPhases) || (!IsPlaying()) || (!BlendSpace))
@@ -974,6 +1070,7 @@ namespace PigeonEngine
 		}
 
 		const EAnimationClipPlayer& LeaderPlayer = RuntimeSamples[LeaderIndex].Player;
+		const INT32 LeaderDirection = LeaderPlayer.GetPlayDirection();
 		const FLOAT LeaderDuration = LeaderPlayer.GetClipDurationSeconds();
 		if (LeaderDuration <= 0.0f)
 		{
@@ -1112,10 +1209,20 @@ namespace PigeonEngine
 					NewPosition = EMath::Clamp(NewPosition, 0.0f, Duration);
 				}
 				Follower.SetPositionSeconds(NewPosition);
+				if (LoopMode == ANIMATION_LOOP_PINGPONG)
+				{
+					Follower.SetPlayDirection(LeaderDirection);
+				}
 				continue;
 			}
 
 			Follower.SetPositionSeconds(NormalizedPhase * Duration);
+			if (LoopMode == ANIMATION_LOOP_PINGPONG)
+			{
+				// A reflected leader plays backward for half the cycle; followers must reflect
+				// with it or phase sync only matches on the forward pass.
+				Follower.SetPlayDirection(LeaderDirection);
+			}
 		}
 	}
 

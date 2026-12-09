@@ -87,6 +87,13 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
+			if ((!EMath::IsFinite(States[StateIndex].PlayRate))
+				|| (States[StateIndex].PlayRate < 0.0f)
+				|| (!EMath::IsFinite(States[StateIndex].BlendSeconds))
+				|| (States[StateIndex].BlendSeconds < 0.0f))
+			{
+				return FALSE;
+			}
 		}
 		for (INT32 TransitionIndex = 0; TransitionIndex < Transitions.Num(); TransitionIndex++)
 		{
@@ -99,12 +106,41 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
+			if ((!EMath::IsFinite(Transition.BlendSeconds)) || (Transition.BlendSeconds < 0.0f)
+				|| (!EMath::IsFinite(Transition.MinTimeInState)) || (Transition.MinTimeInState < 0.0f))
+			{
+				return FALSE;
+			}
 			for (INT32 ConditionIndex = 0; ConditionIndex < Transition.Conditions.Num(); ConditionIndex++)
 			{
 				const EAnimStateMachineCondition& Condition = Transition.Conditions[ConditionIndex];
-				if ((Condition.ParameterIndex < 0) || (Condition.ParameterIndex >= Parameters.Num()))
+				if ((Condition.ParameterIndex < 0) || (Condition.ParameterIndex >= Parameters.Num())
+					|| (!EMath::IsFinite(Condition.Value))
+					|| (static_cast<UINT8>(Condition.Compare) >= static_cast<UINT8>(ANIM_COMPARE_COUNT)))
 				{
 					return FALSE;
+				}
+				const EAnimStateMachineParameterType ParameterType = Parameters[Condition.ParameterIndex].Type;
+				if (Condition.Compare == ANIM_COMPARE_TRIGGER)
+				{
+					if (ParameterType != ANIM_PARAM_TRIGGER)
+					{
+						return FALSE;
+					}
+				}
+				else
+				{
+					if (ParameterType == ANIM_PARAM_TRIGGER)
+					{
+						return FALSE;
+					}
+					if ((ParameterType == ANIM_PARAM_BOOL)
+						&& (Condition.Compare != ANIM_COMPARE_EQUAL)
+						&& (Condition.Compare != ANIM_COMPARE_NOT_EQUAL))
+					{
+						// bool has no ordering; only equality is meaningful.
+						return FALSE;
+					}
 				}
 			}
 		}

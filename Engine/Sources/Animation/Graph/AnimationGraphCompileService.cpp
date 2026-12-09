@@ -49,6 +49,7 @@ namespace PigeonEngine
 			EScopedLock Lock(Mutex);
 			Queue.Empty();
 			Pending.Empty();
+			Generations.Empty();
 			Results.Empty();
 		}
 		bInitialized = FALSE;
@@ -62,12 +63,25 @@ namespace PigeonEngine
 		}
 		{
 			EScopedLock Lock(Mutex);
-			if ((Results.ContainsKey(InGraph)) || (Pending.Contains(InGraph)))
+			const FCompileResult* Existing = Results.FindValueAsPtr(InGraph);
+			if (Existing && Existing->Plan && Existing->Plan->bValid)
 			{
 				return;
 			}
-			Pending.Add(InGraph);
-			Queue.Add(InGraph);
+			for (INT32 Index = 0; Index < Pending.Num(); Index++)
+			{
+				if (Pending[Index].Graph == InGraph)
+				{
+					return;
+				}
+			}
+			const UINT64 Generation = NextGeneration++;
+			Generations.Add(InGraph, Generation);
+			FCompileJob Job;
+			Job.Graph = InGraph;
+			Job.Generation = Generation;
+			Pending.Add(Job);
+			Queue.Add(Job);
 			IdleEvent.Reset();
 		}
 		WorkEvent.Signal();
@@ -77,12 +91,18 @@ namespace PigeonEngine
 		, TSharedPtr<const FAnimGraphCompilePlan>& OutPlan) const
 	{
 		EScopedLock Lock(Mutex);
-		const TSharedPtr<const FAnimGraphCompilePlan>* Result = Results.FindValueAsPtr(InGraph);
-		if ((!Result) || (!*Result))
+		const FCompileResult* Result = Results.FindValueAsPtr(InGraph);
+		if ((!Result) || (!Result->Plan))
 		{
 			return FALSE;
 		}
-		OutPlan = *Result;
+		// A result published for an older generation must not be served to a reused address.
+		const UINT64* Generation = Generations.FindValueAsPtr(InGraph);
+		if ((!Generation) || (*Generation != Result->Generation))
+		{
+			return FALSE;
+		}
+		OutPlan = Result->Plan;
 		return TRUE;
 	}
 
@@ -92,9 +112,10 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		// IdleEvent is only a wake-up hint; a request can race the worker's idle signal.
-		// Pending is the authoritative count and is cleared after the result is stored.
-		for (INT32 WaitIndex = 0; WaitIndex < 200; WaitIndex++)
+		// Wait for the worker to finish in-flight work. Pending is cleared only after a result
+		// is stored, so an empty list is the authoritative barrier. The old fallback drained
+		// the queue on the calling thread and raced the worker for the same jobs.
+		for (INT32 WaitIndex = 0; (WaitIndex < 2000) && (bRunning.Load() != FALSE); WaitIndex++)
 		{
 			{
 				EScopedLock Lock(Mutex);
@@ -105,18 +126,6 @@ namespace PigeonEngine
 			}
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
-		// Deterministic fallback for tests/editor tools: drain anything the worker has not
-		// picked up on the calling thread. Production requests normally finish long before.
-		TArray<const EAnimGraph*> Jobs;
-		{
-			EScopedLock Lock(Mutex);
-			Jobs = Queue;
-			Queue.Empty();
-		}
-		for (INT32 JobIndex = 0; JobIndex < Jobs.Num(); JobIndex++)
-		{
-			Process(Jobs[JobIndex]);
-		}
 	}
 
 	void EAnimGraphCompileService::Forget(const EAnimGraph* InGraph)
@@ -126,8 +135,24 @@ namespace PigeonEngine
 			return;
 		}
 		EScopedLock Lock(Mutex);
+		// Bump the generation even if no result exists: a job already dequeued by the worker
+		// must fail its publish check when it finishes.
+		Generations.Add(InGraph, NextGeneration++);
 		Results.Remove(InGraph);
-		Pending.Remove(InGraph);
+		for (INT32 Index = Queue.Num() - 1; Index >= 0; Index--)
+		{
+			if (Queue[Index].Graph == InGraph)
+			{
+				Queue.RemoveAt(Index);
+			}
+		}
+		for (INT32 Index = Pending.Num() - 1; Index >= 0; Index--)
+		{
+			if (Pending[Index].Graph == InGraph)
+			{
+				Pending.RemoveAt(Index);
+			}
+		}
 	}
 
 	void EAnimGraphCompileService::WorkerLoop()
@@ -139,7 +164,7 @@ namespace PigeonEngine
 			{
 				break;
 			}
-			TArray<const EAnimGraph*> Jobs;
+			TArray<FCompileJob> Jobs;
 			{
 				EScopedLock Lock(Mutex);
 				Jobs = Queue;
@@ -162,19 +187,31 @@ namespace PigeonEngine
 		IdleEvent.Signal();
 	}
 
-	void EAnimGraphCompileService::Process(const EAnimGraph* InGraph)
+	void EAnimGraphCompileService::Process(const FCompileJob& InJob)
 	{
-		// Build under the lock: a graph can be destroyed while its job is already dequeued,
-		// and Forget() must wait until any in-flight read of that graph finishes. If Forget
-		// won the race, Pending no longer contains the graph and the job is dropped.
-		EScopedLock Lock(Mutex);
-		if (!Pending.Contains(InGraph))
+		// Validate the job under the lock, then compile outside it. The worker used to hold the
+		// mutex for the whole build, blocking TryGetPlan/Request/Forget on the game thread.
 		{
-			return;
+			EScopedLock Lock(Mutex);
+			BOOL32 bStillPending = FALSE;
+			for (INT32 Index = 0; Index < Pending.Num(); Index++)
+			{
+				if ((Pending[Index].Graph == InJob.Graph)
+					&& (Pending[Index].Generation == InJob.Generation))
+				{
+					bStillPending = TRUE;
+					break;
+				}
+			}
+			if (bStillPending == FALSE)
+			{
+				return;
+			}
 		}
+
 		TSharedPtr<FAnimGraphCompilePlan> Plan = EMemory::MakeShared<FAnimGraphCompilePlan>();
 		EString Error;
-		if ((!Plan) || (!FAnimGraphCompilePlanBuilder::Build(InGraph, *Plan, Error)))
+		if ((!Plan) || (!FAnimGraphCompilePlanBuilder::Build(InJob.Graph, *Plan, Error)))
 		{
 			if (!Plan)
 			{
@@ -186,8 +223,25 @@ namespace PigeonEngine
 				Plan->Error = ((Error.Length() > 0u) ? Error : EString("AnimGraph compile plan failed."));
 			}
 		}
-		Results.Add(InGraph, Plan);
-		Pending.Remove(InGraph);
+
+		EScopedLock Lock(Mutex);
+		// A Forget or a newer Request may have replaced the generation while we were building.
+		const UINT64* CurrentGeneration = Generations.FindValueAsPtr(InJob.Graph);
+		if ((!CurrentGeneration) || (*CurrentGeneration != InJob.Generation))
+		{
+			return;
+		}
+		for (INT32 Index = Pending.Num() - 1; Index >= 0; Index--)
+		{
+			if (Pending[Index].Graph == InJob.Graph)
+			{
+				Pending.RemoveAt(Index);
+			}
+		}
+		FCompileResult Result;
+		Result.Generation = InJob.Generation;
+		Result.Plan = Plan;
+		Results.Add(InJob.Graph, Result);
 	}
 
 }

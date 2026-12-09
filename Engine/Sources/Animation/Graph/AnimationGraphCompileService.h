@@ -36,19 +36,35 @@ namespace PigeonEngine
 		void Forget(const EAnimGraph* InGraph);
 
 	private:
+		// A job carries the graph generation that requested it. An address reused by a new
+		// graph gets a new generation, so an in-flight plan can never be published to it (ABA).
+		struct FCompileJob
+		{
+			const EAnimGraph*	Graph = nullptr;
+			UINT64				Generation = 0u;
+		};
+		struct FCompileResult
+		{
+			UINT64							Generation = 0u;
+			TSharedPtr<const FAnimGraphCompilePlan>	Plan;
+		};
+
+	private:
 		EAnimGraphCompileService() = default;
 		~EAnimGraphCompileService();
 		void WorkerLoop();
-		void Process(const EAnimGraph* InGraph);
+		void Process(const FCompileJob& InJob);
 
 	private:
 		EThread			Worker;
 		EEvent			WorkEvent;
 		EEvent			IdleEvent{ TRUE };
 		mutable EMutex	Mutex;
-		TArray<const EAnimGraph*>			Queue;
-		TArray<const EAnimGraph*>			Pending;
-		TMap<const EAnimGraph*, TSharedPtr<const FAnimGraphCompilePlan>> Results;
+		TArray<FCompileJob>	Queue;
+		TArray<FCompileJob>	Pending;
+		TMap<const EAnimGraph*, UINT64>		Generations;
+		TMap<const EAnimGraph*, FCompileResult>	Results;
+		UINT64			NextGeneration = 1u;
 		BOOL32			bInitialized = FALSE;
 		TAtomic<BOOL32>	bRunning{ FALSE };
 	};

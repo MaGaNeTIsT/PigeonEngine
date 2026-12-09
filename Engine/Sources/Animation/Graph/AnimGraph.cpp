@@ -64,6 +64,8 @@ namespace PigeonEngine
 
 	void EAnimGraph::Reset()
 	{
+		// A cached compile plan describes the old node/parameter layout.
+		EAnimGraphCompileService::Get().Forget(this);
 		Name = EString();
 		SkeletonName = EString();
 		AnimationAssetName = EString();
@@ -122,6 +124,8 @@ namespace PigeonEngine
 
 	BOOL32 EAnimGraph::RebuildMappings()
 	{
+		// Node/parameter order and scopes may change; never serve the previous plan.
+		EAnimGraphCompileService::Get().Forget(this);
 		NodeMapping.Empty();
 		ParameterMapping.Empty();
 		NodeOrder.Empty();
@@ -380,18 +384,48 @@ namespace PigeonEngine
 		{
 			return TRUE;
 		}
-		InOutStates[InNodeIndex] = 1u;
-
-		const EAnimGraphNode& Node = Nodes[InNodeIndex];
-		for (INT32 InputIndex = 0; InputIndex < Node.InputNodeIndices.Num(); InputIndex++)
+		// Explicit stack instead of recursion: long node chains must not overflow the call
+		// stack, and the post-order is identical to the previous DFS.
+		struct FFrame
 		{
-			if (!BuildNodeOrder(Node.InputNodeIndices[InputIndex], InOutStates, OutOrder))
+			INT32	NodeIndex = -1;
+			INT32	NextInput = 0;
+		};
+		TArray<FFrame> Stack;
+		InOutStates[InNodeIndex] = 1u;
+		FFrame RootFrame;
+		RootFrame.NodeIndex = InNodeIndex;
+		Stack.Add(RootFrame);
+		while (Stack.Num() > 0)
+		{
+			FFrame& Frame = Stack[Stack.Num() - 1];
+			const EAnimGraphNode& Node = Nodes[Frame.NodeIndex];
+			if (Frame.NextInput < Node.InputNodeIndices.Num())
 			{
-				return FALSE;
+				const INT32 ChildIndex = Node.InputNodeIndices[Frame.NextInput];
+				Frame.NextInput += 1;
+				if ((ChildIndex < 0) || (ChildIndex >= Nodes.Num()) || (ChildIndex >= InOutStates.Num()))
+				{
+					return FALSE;
+				}
+				if (InOutStates[ChildIndex] == 1u)
+				{
+					return FALSE;	// Cycle.
+				}
+				if (InOutStates[ChildIndex] == 2u)
+				{
+					continue;
+				}
+				InOutStates[ChildIndex] = 1u;
+				FFrame ChildFrame;
+				ChildFrame.NodeIndex = ChildIndex;
+				Stack.Add(ChildFrame);
+				continue;
 			}
+			InOutStates[Frame.NodeIndex] = 2u;
+			OutOrder.Add(Frame.NodeIndex);
+			Stack.SetNum(Stack.Num() - 1);
 		}
-		InOutStates[InNodeIndex] = 2u;
-		OutOrder.Add(InNodeIndex);
 		return TRUE;
 	}
 
@@ -583,8 +617,9 @@ namespace PigeonEngine
 			}
 			break;
 		case EAnimGraphNodeType::MotionMatching:
-			if ((InNode.MotionDatabaseName.Length() <= 0u) || (InNode.BlendTime < 0.0f)
-				|| (InNode.SearchInterval <= 0.0f))
+			if ((InNode.MotionDatabaseName.Length() <= 0u)
+				|| (!EMath::IsFinite(InNode.BlendTime)) || (InNode.BlendTime < 0.0f)
+				|| (!EMath::IsFinite(InNode.SearchInterval)) || (InNode.SearchInterval <= 0.0f))
 			{
 				return FALSE;
 			}

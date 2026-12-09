@@ -107,6 +107,9 @@ namespace PigeonEngine
 		void ComputeWeights();
 		void BuildTriangulation();
 		PE_NODISCARD BOOL32 ComputeTriangulationWeights(FLOAT InX, FLOAT InY);
+		// Outside the convex hull, project onto the nearest boundary edge and interpolate
+		// along it so crossing the hull edge does not snap to the global IDW fallback.
+		PE_NODISCARD BOOL32 ComputeBoundaryEdgeWeights(FLOAT InX, FLOAT InY);
 		void ResetTriangulation();
 		void SynchronizePhases();
 		void SamplePlayers();

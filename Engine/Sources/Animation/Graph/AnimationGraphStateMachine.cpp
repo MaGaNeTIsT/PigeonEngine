@@ -350,6 +350,7 @@ namespace PigeonEngine
 		}
 
 		PreviousStateIndex = -1;
+		CrossFadeDuration = 0.0f;
 		CrossFadeRemaining = 0.0f;
 		CrossFadeWeight = 1.0f;
 		bPreviousPoseValid = FALSE;
@@ -483,6 +484,7 @@ namespace PigeonEngine
 	{
 		bStopped = TRUE;
 		PreviousStateIndex = -1;
+		CrossFadeDuration = 0.0f;
 		CrossFadeRemaining = 0.0f;
 		CrossFadeWeight = 1.0f;
 		bPreviousPoseValid = FALSE;
@@ -523,6 +525,7 @@ namespace PigeonEngine
 	void FAnimNode_StateMachine::SetPositionSeconds(FLOAT InPositionSeconds)
 	{
 		PreviousStateIndex = -1;
+		CrossFadeDuration = 0.0f;
 		CrossFadeRemaining = 0.0f;
 		CrossFadeWeight = 1.0f;
 		bPreviousPoseValid = FALSE;
@@ -626,8 +629,12 @@ namespace PigeonEngine
 			{
 				continue;
 			}
+			// Split the layer weight between the two live states; the current side is not
+			// full-weight while fading in, otherwise notify weights sum above one.
+			const FLOAT FadeWeight = ((CrossFadeRemaining > 0.0f)
+				? EMath::Clamp(CrossFadeWeight, 0.0f, 1.0f) : 1.0f);
 			const FLOAT SideWeight = ((SideIndex == 0)
-				? InBaseWeight : (InBaseWeight * (1.0f - EMath::Clamp(CrossFadeWeight, 0.0f, 1.0f))));
+				? (InBaseWeight * FadeWeight) : (InBaseWeight * (1.0f - FadeWeight)));
 			const FStateRuntime* Runtime = GetRuntime(StateIndex);
 			if ((!Runtime) || (SideWeight <= 1.0e-4f))
 			{
@@ -729,6 +736,7 @@ namespace PigeonEngine
 		const INT32 OutgoingStateIndex = CurrentStateIndex;
 		CurrentStateIndex = NewStateIndex;
 		PreviousStateIndex = -1;
+		CrossFadeDuration = 0.0f;
 		CrossFadeRemaining = 0.0f;
 		CrossFadeWeight = 1.0f;
 		bPreviousPoseValid = FALSE;
@@ -745,6 +753,8 @@ namespace PigeonEngine
 			PreviousStateIndex = OutgoingStateIndex;
 			CrossFadeDuration = InBlendSeconds;
 			CrossFadeRemaining = InBlendSeconds;
+			// The first evaluated frame must show the outgoing pose, not jump to the target.
+			CrossFadeWeight = 0.0f;
 		}
 		bStopped = FALSE;
 		return TRUE;
@@ -857,13 +867,8 @@ namespace PigeonEngine
 				{
 					continue;
 				}
-				if ((Parameter.Type == EAnimParameterValueType::Vector)
-					|| (Parameter.Type == EAnimParameterValueType::Enum))
-				{
-					// State-machine conditions only support float/bool/trigger. Vector/enum
-					// graph parameters stay graph-only.
-					continue;
-				}
+				// Conditions only read float/bool/trigger, but the graph's own parameter block
+				// still needs Vector/Enum entries for subgraph IK targets and enums.
 				if (const EAnimParameterValueType* Existing = Seen.FindValueAsPtr(Parameter.Name))
 				{
 					if (*Existing != Parameter.Type)
@@ -1232,9 +1237,14 @@ namespace PigeonEngine
 		StateMachineNode.SetExternalContext(InExternalContext);
 		StateMachineNode.SetForcePerStateSources(TRUE);
 		StateMachineNode.SetContext(InSkeleton, InBinding, InAnimation, InBoneContainer);
-		StateMachineNode.SetBoneLODDepth(InBinding->GetBoneLODDepth());
-		// The root graph schema already exists; the machine only maps/extends it.
-		return StateMachineNode.SetMachine(InMachine, InParameters, FALSE, InParameterNameMap);
+		// The root graph schema already exists; the machine only maps/extends it. LOD depth is
+		// applied after SetMachine, which creates the per-state runtimes it forwards to.
+		const BOOL32 bBuilt = StateMachineNode.SetMachine(InMachine, InParameters, FALSE, InParameterNameMap);
+		if (bBuilt != FALSE)
+		{
+			StateMachineNode.SetBoneLODDepth(InBinding->GetBoneLODDepth());
+		}
+		return bBuilt;
 	}
 
 	void FAnimNode_GraphStateMachine::Update(const FAnimUpdateContext& InContext)

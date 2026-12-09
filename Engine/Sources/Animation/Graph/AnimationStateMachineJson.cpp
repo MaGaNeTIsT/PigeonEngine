@@ -7,45 +7,61 @@ namespace PigeonEngine
 
 	namespace
 	{
-		EAnimationLoopMode ParseLoopMode(const EString& InText)
+		BOOL32 ParseLoopMode(const EString& InText, EAnimationLoopMode& OutMode)
 		{
 			if ((InText == EString("Once")) || (InText == EString("ONCE")) || (InText == EString("once")))
 			{
-				return ANIMATION_LOOP_ONCE;
+				OutMode = ANIMATION_LOOP_ONCE;
+				return TRUE;
+			}
+			if ((InText == EString("Repeat")) || (InText == EString("REPEAT")) || (InText == EString("repeat")))
+			{
+				OutMode = ANIMATION_LOOP_REPEAT;
+				return TRUE;
 			}
 			if ((InText == EString("PingPong")) || (InText == EString("PINGPONG")) || (InText == EString("pingpong")))
 			{
-				return ANIMATION_LOOP_PINGPONG;
+				OutMode = ANIMATION_LOOP_PINGPONG;
+				return TRUE;
 			}
 			if ((InText == EString("Clamp")) || (InText == EString("CLAMP")) || (InText == EString("clamp")))
 			{
-				return ANIMATION_LOOP_CLAMP;
+				OutMode = ANIMATION_LOOP_CLAMP;
+				return TRUE;
 			}
-			return ANIMATION_LOOP_REPEAT;
+			return FALSE;
 		}
 
-		EAnimStateMachineParameterType ParseParameterType(const EString& InText)
+		BOOL32 ParseParameterType(const EString& InText, EAnimStateMachineParameterType& OutType)
 		{
 			if ((InText == EString("bool")) || (InText == EString("Bool")) || (InText == EString("BOOL")))
 			{
-				return ANIM_PARAM_BOOL;
+				OutType = ANIM_PARAM_BOOL;
+				return TRUE;
 			}
 			if ((InText == EString("trigger")) || (InText == EString("Trigger")) || (InText == EString("TRIGGER")))
 			{
-				return ANIM_PARAM_TRIGGER;
+				OutType = ANIM_PARAM_TRIGGER;
+				return TRUE;
 			}
-			return ANIM_PARAM_FLOAT;
+			if ((InText == EString("float")) || (InText == EString("Float")) || (InText == EString("FLOAT")))
+			{
+				OutType = ANIM_PARAM_FLOAT;
+				return TRUE;
+			}
+			return FALSE;
 		}
 
-		EAnimStateMachineCompareType ParseCompareType(const EString& InText)
+		BOOL32 ParseCompareType(const EString& InText, EAnimStateMachineCompareType& OutCompare)
 		{
-			if (InText == EString(">=")) { return ANIM_COMPARE_GREATER_EQUAL; }
-			if (InText == EString("<=")) { return ANIM_COMPARE_LESS_EQUAL; }
-			if (InText == EString("==")) { return ANIM_COMPARE_EQUAL; }
-			if (InText == EString("!=")) { return ANIM_COMPARE_NOT_EQUAL; }
-			if (InText == EString("<")) { return ANIM_COMPARE_LESS; }
-			if ((InText == EString("trigger")) || (InText == EString("Trigger"))) { return ANIM_COMPARE_TRIGGER; }
-			return ANIM_COMPARE_GREATER;
+			if (InText == EString(">=")) { OutCompare = ANIM_COMPARE_GREATER_EQUAL; return TRUE; }
+			if (InText == EString("<=")) { OutCompare = ANIM_COMPARE_LESS_EQUAL; return TRUE; }
+			if (InText == EString("==")) { OutCompare = ANIM_COMPARE_EQUAL; return TRUE; }
+			if (InText == EString("!=")) { OutCompare = ANIM_COMPARE_NOT_EQUAL; return TRUE; }
+			if (InText == EString("<")) { OutCompare = ANIM_COMPARE_LESS; return TRUE; }
+			if (InText == EString(">")) { OutCompare = ANIM_COMPARE_GREATER; return TRUE; }
+			if ((InText == EString("trigger")) || (InText == EString("Trigger"))) { OutCompare = ANIM_COMPARE_TRIGGER; return TRUE; }
+			return FALSE;
 		}
 
 		struct FJsonObjectArrayGuard
@@ -103,7 +119,12 @@ namespace PigeonEngine
 				ParameterObject->GetStringField(PE_TEXT("Name"), Parameter.Name);
 				EString TypeText;
 				ParameterObject->GetStringField(PE_TEXT("Type"), TypeText);
-				Parameter.Type = ParseParameterType(TypeText);
+				if ((TypeText.Length() > 0u) && (ParseParameterType(TypeText, Parameter.Type) == FALSE))
+				{
+					OutError = EString("State parameter '") + Parameter.Name + EString("' has an unknown type '")
+						+ TypeText + EString("'.");
+					return FALSE;
+				}
 				if (Parameter.Type == ANIM_PARAM_FLOAT)
 				{
 					FLOAT DefaultValue = 0.0f;
@@ -150,7 +171,12 @@ namespace PigeonEngine
 				StateObject->GetStringField(PE_TEXT("Graph"), State.AnimGraphName);
 				EString LoopText;
 				StateObject->GetStringField(PE_TEXT("Loop"), LoopText);
-				State.LoopMode = ParseLoopMode(LoopText);
+				if ((LoopText.Length() > 0u) && (ParseLoopMode(LoopText, State.LoopMode) == FALSE))
+				{
+					OutError = EString("State '") + State.Name + EString("' has an unknown loop mode '")
+						+ LoopText + EString("'.");
+					return FALSE;
+				}
 				FLOAT PlayRate = 1.0f;
 				if (StateObject->GetFloatField(PE_TEXT("Rate"), PlayRate))
 				{
@@ -171,7 +197,9 @@ namespace PigeonEngine
 			}
 		}
 
-		if ((!OutMachine.RebuildMappings()) && (bValidate != FALSE))
+		// A machine whose name maps cannot be built is unusable regardless of the caller's
+		// validation flag; continuing would leave transitions indexed against stale maps.
+		if (!OutMachine.RebuildMappings())
 		{
 			OutError = EString("State or parameter names are empty or duplicated.");
 			return FALSE;
@@ -250,7 +278,13 @@ namespace PigeonEngine
 							OutError = EString("Transition condition references unknown parameter '") + ParameterName + EString("'.");
 							return FALSE;
 						}
-						Condition.Compare = ParseCompareType(CompareText);
+						if ((CompareText.Length() > 0u)
+							&& (ParseCompareType(CompareText, Condition.Compare) == FALSE))
+						{
+							OutError = EString("Transition condition has an unknown operator '")
+								+ CompareText + EString("'.");
+							return FALSE;
+						}
 						FLOAT CompareValue = 0.0f;
 						if (ConditionObject->GetFloatField(PE_TEXT("Value"), CompareValue))
 						{

@@ -79,6 +79,8 @@ namespace PigeonEngine
 		void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
 		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
 		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const override;
+		const EAnimGraphNode* GetAuthoredNode() const override { return Node; }
+		const TArray<INT32>* GetInputPoseIndicesPtr() const override { return &InputPoseIndices; }
 
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;

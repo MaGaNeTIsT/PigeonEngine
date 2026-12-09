@@ -11696,9 +11696,275 @@ namespace PigeonEngine
 				bSecondCached = ((EMath::Abs(CachedCurveValue - 0.75f) <= 1.0e-4f)
 					&& (SecondPose->RootMotion.DeltaPosition.LengthSquare() <= 1.0e-8f)) ? TRUE : FALSE;
 			}
+			// LOD/container switch: the dense cache must survive and scatter into the new
+			// container instead of falling back to the bind pose for one frame.
+			TArray<BOOL32> ActiveMask;
+			ActiveMask.SetNum(Skeleton.GetBoneCount());
+			for (INT32 BoneIndex = 0; BoneIndex < ActiveMask.Num(); BoneIndex++)
+			{
+				ActiveMask[BoneIndex] = TRUE;
+			}
+			if (ActiveMask.Num() > 2)
+			{
+				ActiveMask[ActiveMask.Num() - 1] = FALSE;
+			}
+			FBoneContainer LodContainer;
+			LodContainer.Initialize(&Skeleton, ActiveMask);
+			const FAnimPose* LodPose = Runtime.Evaluate(&LodContainer);
+			BOOL32 bLodCached = FALSE;
+			if ((LodPose) && (LodPose->bValid))
+			{
+				const INT32 CompactLower = LodContainer.GetCompactBoneIndex(1);
+				if ((CompactLower >= 0) && (CompactLower < LodPose->LocalTransforms.Num()))
+				{
+					bLodCached = (IsVectorNearlyEqual(LodPose->LocalTransforms[CompactLower].Position
+						, Vector3(0.0f, 0.0f, 20.0f), 1.0e-3f)) ? TRUE : FALSE;
+				}
+			}
 			Runtime.Clear();
 			delete Graph;
-			return ((bFirstDefault) && (bSecondCached)) ? TRUE : FALSE;
+			return ((bFirstDefault) && (bSecondCached) && (bLodCached)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckCompilePlanCurveParameter()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityCompileCurveSkeleton")));
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityCompileCurveAnimation")));
+			if (!BuildBlendSpaceRig(Skeleton, Animation))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimationClip Clip(EString(PE_TEXT("CurveClip")));
+			Clip.Duration = 30.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve RootCurve(EString(PE_TEXT("Root")));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(5.0f, 0.0f, 0.0f)));
+			Clip.AnimationCurves.Add(RootCurve);
+			EFloatAnimationCurve WeightCurve(EString(PE_TEXT("RootX")));
+			WeightCurve.Keys.Add(EFloatAnimationCurve::TKey(0.0f, 0.75f));
+			WeightCurve.Keys.Add(EFloatAnimationCurve::TKey(30.0f, 0.75f));
+			Clip.FloatCurves.Add(WeightCurve);
+			if (!Animation.AddAnimationClip(Clip))
+			{
+				return FALSE;
+			}
+			ESkeletonBinding Binding;
+			if (!Binding.Bind(&Skeleton, &Animation))
+			{
+				return FALSE;
+			}
+			const EString ChildJson(PE_TEXT(
+				"{\"Name\":\"SanityCompileCurveChild\",\"Animation\":\"SanityCompileCurveAnimation\","
+				"\"Parameters\":[{\"Name\":\"Weight\",\"Type\":\"float\",\"Default\":0.0}],"
+				"\"Nodes\":[{\"Name\":\"A\",\"Type\":\"Sequence\",\"Clip\":\"CurveClip\"},"
+				"{\"Name\":\"C\",\"Type\":\"Curve\",\"Inputs\":[\"A\"],\"Curve\":\"RootX\","
+				"\"Parameter\":\"Weight\",\"Mode\":\"Sample\",\"Scale\":1.0,\"Offset\":0.0},"
+				"{\"Name\":\"Output\",\"Type\":\"Output\",\"Inputs\":[\"C\"]}],"
+				"\"Output\":\"Output\"}"));
+			const EString ParentJson(PE_TEXT(
+				"{\"Name\":\"SanityCompileCurveParent\",\"Animation\":\"SanityCompileCurveAnimation\","
+				"\"Parameters\":[{\"Name\":\"Speed\",\"Type\":\"float\",\"Default\":0.0}],"
+				"\"Nodes\":["
+				"{\"Name\":\"Sub\",\"Type\":\"SubGraph\",\"SubGraph\":\"SanityCompileCurveChild\","
+				"\"ParameterMap\":[{\"Child\":\"Weight\",\"Parent\":\"Speed\"}]},"
+				"{\"Name\":\"Output\",\"Type\":\"Output\",\"Inputs\":[\"Sub\"]}],"
+				"\"Output\":\"Output\"}"));
+			EString Error;
+			EAnimGraph* ChildGraph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(ChildJson, Error);
+			EAnimGraph* ParentGraph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(ParentJson, Error);
+			if ((!ChildGraph) || (!ParentGraph))
+			{
+				delete ChildGraph;
+				delete ParentGraph;
+				return FALSE;
+			}
+			FAnimParameterBlock Parameters;
+			TArray<FAnimParameterInit> ParameterInits;
+			FAnimParameterInit Speed;
+			Speed.Name = EString(PE_TEXT("Speed"));
+			Speed.Type = EAnimParameterValueType::Float;
+			ParameterInits.Add(Speed);
+			Parameters.Initialize(ParameterInits);
+			FBoneContainer Container;
+			Container.Initialize(&Skeleton);
+			FAnimGraphRuntime Runtime;
+			Runtime.SetSubGraphOverride(EString(PE_TEXT("SanityCompileCurveChild")), ChildGraph);
+			const BOOL32 bBuilt = Runtime.Build(ParentGraph, &Skeleton, Binding, Parameters, Error, &Container);
+			BOOL32 bCurveApplied = FALSE;
+			if (bBuilt != FALSE)
+			{
+				Runtime.Update(0.1f);
+				(void)Runtime.Evaluate(&Container);
+				const INT32 SpeedIndex = Parameters.FindIndex(EString(PE_TEXT("Speed")));
+				bCurveApplied = ((SpeedIndex >= 0)
+					&& (EMath::Abs(Parameters.GetFloat(SpeedIndex) - 0.75f) <= 1.0e-4f)) ? TRUE : FALSE;
+			}
+			Runtime.Clear();
+			delete ChildGraph;
+			delete ParentGraph;
+			return bCurveApplied;
+		}
+
+		BOOL32 CheckAnimGraphMultiSlot()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMultiSlotSkeleton")));
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMultiSlotAnimation")));
+			if ((!BuildBlendSpaceRig(Skeleton, Animation))
+				|| (!AddTwoBoneClip(Animation, EString(PE_TEXT("ClipA")), 0.0f, 10.0f)))
+			{
+				return FALSE;
+			}
+			ESkeletonBinding Binding;
+			if (!Binding.Bind(&Skeleton, &Animation))
+			{
+				return FALSE;
+			}
+			EString Error;
+			const EString ValidJson(PE_TEXT(
+				"{\"Name\":\"SanityMultiSlotDistinct\",\"Animation\":\"SanityMultiSlotAnimation\","
+				"\"Parameters\":[],\"Nodes\":["
+				"{\"Name\":\"A\",\"Type\":\"Sequence\",\"Clip\":\"ClipA\"},"
+				"{\"Name\":\"S1\",\"Type\":\"Slot\",\"Inputs\":[\"A\"],\"Slot\":\"UpperBody\"},"
+				"{\"Name\":\"S2\",\"Type\":\"Slot\",\"Inputs\":[\"S1\"],\"Slot\":\"LowerBody\"},"
+				"{\"Name\":\"Output\",\"Type\":\"Output\",\"Inputs\":[\"S2\"]}],"
+				"\"Output\":\"Output\"}"));
+			const EString DuplicateJson(PE_TEXT(
+				"{\"Name\":\"SanityMultiSlotDuplicate\",\"Animation\":\"SanityMultiSlotAnimation\","
+				"\"Parameters\":[],\"Nodes\":["
+				"{\"Name\":\"A\",\"Type\":\"Sequence\",\"Clip\":\"ClipA\"},"
+				"{\"Name\":\"S1\",\"Type\":\"Slot\",\"Inputs\":[\"A\"],\"Slot\":\"UpperBody\"},"
+				"{\"Name\":\"S2\",\"Type\":\"Slot\",\"Inputs\":[\"S1\"],\"Slot\":\"UpperBody\"},"
+				"{\"Name\":\"Output\",\"Type\":\"Output\",\"Inputs\":[\"S2\"]}],"
+				"\"Output\":\"Output\"}"));
+			EAnimGraph* ValidGraph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(ValidJson, Error);
+			EAnimGraph* DuplicateGraph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(DuplicateJson, Error);
+			if ((!ValidGraph) || (!DuplicateGraph))
+			{
+				delete ValidGraph;
+				delete DuplicateGraph;
+				return FALSE;
+			}
+			FAnimParameterBlock Parameters;
+			Parameters.Initialize(ValidGraph->Parameters);
+			FAnimGraphRuntime Runtime;
+			const BOOL32 bValidBuilt = Runtime.Build(ValidGraph, &Skeleton, Binding, Parameters, Error);
+			Runtime.Clear();
+			FAnimParameterBlock DuplicateParameters;
+			DuplicateParameters.Initialize(DuplicateGraph->Parameters);
+			FAnimGraphRuntime DuplicateRuntime;
+			const BOOL32 bDuplicateBuilt = DuplicateRuntime.Build(DuplicateGraph, &Skeleton, Binding
+				, DuplicateParameters, Error);
+			DuplicateRuntime.Clear();
+			delete ValidGraph;
+			delete DuplicateGraph;
+			return ((bValidBuilt != FALSE) && (bDuplicateBuilt == FALSE)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckCompileServiceGeneration()
+		{
+			EString Error;
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityCompileService\",\"Parameters\":[],\"Nodes\":["
+				"{\"Name\":\"A\",\"Type\":\"Sequence\",\"Clip\":\"ClipA\"},"
+				"{\"Name\":\"Output\",\"Type\":\"Output\",\"Inputs\":[\"A\"]}],"
+				"\"Output\":\"Output\"}"));
+			EAnimGraph* Graph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(Json, Error);
+			if (!Graph)
+			{
+				return FALSE;
+			}
+			EAnimGraphCompileService& Service = EAnimGraphCompileService::Get();
+			Service.Initialize();
+			Service.Request(Graph);
+			Service.Flush();
+			TSharedPtr<const FAnimGraphCompilePlan> Plan;
+			const BOOL32 bPlanServed = Service.TryGetPlan(Graph, Plan);
+			Service.Forget(Graph);
+			const BOOL32 bForgotten = (Service.TryGetPlan(Graph, Plan) == FALSE) ? TRUE : FALSE;
+
+			// Request followed by Forget before the worker publishes: the generation check must
+			// drop the result even if the job already started.
+			Service.Request(Graph);
+			Service.Forget(Graph);
+			Service.Flush();
+			TSharedPtr<const FAnimGraphCompilePlan> StalePlan;
+			const BOOL32 bStaleDropped = (Service.TryGetPlan(Graph, StalePlan) == FALSE) ? TRUE : FALSE;
+			delete Graph;
+			return ((bPlanServed != FALSE) && (bForgotten != FALSE) && (bStaleDropped != FALSE)) ? TRUE : FALSE;
+		}
+
+		BOOL32 CheckBlendSpaceHullContinuity()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityHullSkeleton")));
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityHullAnimation")));
+			if ((!BuildBlendSpaceRig(Skeleton, Animation))
+				|| (!AddBlendSpaceClip(Animation, EString(PE_TEXT("HitA")), 30.0f, 10.0f))
+				|| (!AddBlendSpaceClip(Animation, EString(PE_TEXT("HitB")), 30.0f, 20.0f))
+				|| (!AddBlendSpaceClip(Animation, EString(PE_TEXT("HitC")), 30.0f, 30.0f))
+				|| (!AddBlendSpaceClip(Animation, EString(PE_TEXT("HitD")), 30.0f, 40.0f)))
+			{
+				return FALSE;
+			}
+			EAnimBlendSpace BlendSpace;
+			BlendSpace.Name = EString(PE_TEXT("SanityHullBlendSpace"));
+			BlendSpace.AnimationAssetName = EString(PE_TEXT("SanityHullAnimation"));
+			BlendSpace.AxisXName = EString(PE_TEXT("Right"));
+			BlendSpace.AxisYName = EString(PE_TEXT("Forward"));
+			BlendSpace.MinX = 0.0f;
+			BlendSpace.MaxX = 10.0f;
+			BlendSpace.MinY = 0.0f;
+			BlendSpace.MaxY = 10.0f;
+			BlendSpace.bSyncPhases = FALSE;
+			EAnimBlendSpaceSample Sample;
+			Sample.ClipName = EString(PE_TEXT("HitA"));
+			Sample.X = 0.0f;
+			Sample.Y = 0.0f;
+			BlendSpace.Samples.Add(Sample);
+			Sample.ClipName = EString(PE_TEXT("HitB"));
+			Sample.X = 10.0f;
+			Sample.Y = 0.0f;
+			BlendSpace.Samples.Add(Sample);
+			Sample.ClipName = EString(PE_TEXT("HitC"));
+			Sample.X = 0.0f;
+			Sample.Y = 10.0f;
+			BlendSpace.Samples.Add(Sample);
+			Sample.ClipName = EString(PE_TEXT("HitD"));
+			Sample.X = 10.0f;
+			Sample.Y = 10.0f;
+			BlendSpace.Samples.Add(Sample);
+			if (!BlendSpace.IsValid())
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> SampleAnimations;
+			for (INT32 SampleIndex = 0; SampleIndex < BlendSpace.Samples.Num(); SampleIndex++)
+			{
+				SampleAnimations.Add(&Animation);
+			}
+			FAnimNode_BlendSpace Node;
+			if (!Node.SetBlendSpace(&BlendSpace, &Skeleton, SampleAnimations))
+			{
+				return FALSE;
+			}
+			FAnimUpdateContext UpdateContext;
+			UpdateContext.DeltaSeconds = 0.0f;
+			FAnimEvaluateContext EvaluateContext;
+			EvaluateContext.Skeleton = &Skeleton;
+			auto EvaluateZ = [&Node, &UpdateContext, &EvaluateContext](FLOAT InX, FLOAT InY) -> FLOAT
+			{
+				Node.SetSamplePosition(InX, InY);
+				Node.Update(UpdateContext);
+				FAnimPose Pose;
+				Node.Evaluate(EvaluateContext, Pose);
+				return ((Pose.LocalTransforms.Num() > 1) ? Pose.LocalTransforms[1].Position.z : -1.0f);
+			};
+			const FLOAT OutsideNear = EvaluateZ(11.0f, 5.0f);
+			const FLOAT OutsideStep1 = EvaluateZ(10.1f, 5.0f);
+			const FLOAT OutsideStep2 = EvaluateZ(10.2f, 5.0f);
+			// Projection onto the right hull edge interpolates HitB(20) and HitD(40) at 0.5.
+			// The old IDW fallback returned ~38 here and jumped as the query moved.
+			return ((EMath::Abs(OutsideNear - 30.0f) < 5.0e-2f)
+				&& (EMath::Abs(OutsideStep1 - OutsideStep2) < 1.0e-3f)) ? TRUE : FALSE;
 		}
 
 		BOOL32 CheckAnimGraphNotifyWeightFilter()
@@ -13221,6 +13487,34 @@ namespace PigeonEngine
 		const BOOL32 bAnimGraphNotify = CheckAnimGraphNotify();
 		ReportSanityResult(EString(PE_TEXT("animation graph notify dispatch")), bAnimGraphNotify);
 		if (!bAnimGraphNotify)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bCompileCurve = CheckCompilePlanCurveParameter();
+		ReportSanityResult(EString(PE_TEXT("animation compile plan curve parameter")), bCompileCurve);
+		if (!bCompileCurve)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMultiSlot = CheckAnimGraphMultiSlot();
+		ReportSanityResult(EString(PE_TEXT("animation graph multi slot")), bMultiSlot);
+		if (!bMultiSlot)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bCompileService = CheckCompileServiceGeneration();
+		ReportSanityResult(EString(PE_TEXT("animation graph compile service generation")), bCompileService);
+		if (!bCompileService)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bHullContinuity = CheckBlendSpaceHullContinuity();
+		ReportSanityResult(EString(PE_TEXT("animation blend space hull continuity")), bHullContinuity);
+		if (!bHullContinuity)
 		{
 			InOutFailedCount += 1u;
 		}

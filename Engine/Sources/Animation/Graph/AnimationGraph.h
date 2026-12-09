@@ -13,6 +13,7 @@ namespace PigeonEngine
 	class FBoneContainer;
 	class EAnimationClipPlayer;
 	class EAnimStateMachineInstance;
+	struct EAnimGraphNode;
 
 	/*
 	* The per-frame state the game-thread update hands to the pose stage. Keeping it separate
@@ -134,6 +135,10 @@ namespace PigeonEngine
 				OutPlayers.Add(Ref);
 			}
 		}
+		// Optional authored-node/input introspection used by cached-pose notify propagation.
+		// Only FAnimNode_Graph overrides these.
+		virtual const EAnimGraphNode* GetAuthoredNode() const { return nullptr; }
+		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const { return nullptr; }
 		virtual void DistributeNotifyWeight(FLOAT InWeight, TMap<INT32, FLOAT>& InOutPoseWeights) const
 		{
 			(void)InWeight;
