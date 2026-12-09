@@ -78,6 +78,10 @@ namespace PigeonEngine
 		EBoneAnimationCurve(const EString& InBoneName) noexcept : BoneName(InBoneName), PreState(EAnimationBehaviourType::ANIMATION_BEHAVIOUR_DEFAULT), PostState(EAnimationBehaviourType::ANIMATION_BEHAVIOUR_DEFAULT) {}
 		EBoneAnimationCurve& operator=(const EBoneAnimationCurve& Other)
 		{
+			if (this == &Other)
+			{
+				return (*this);
+			}
 			if (PositionKeys.Num() > 0)
 			{
 				PositionKeys.Empty();
@@ -215,6 +219,10 @@ namespace PigeonEngine
 		ESkeletonAnimationClip(const EString& InClipName) noexcept : ClipName(InClipName), Duration(0.f), TicksPerSecond(0.f), ClipId(0u), KeyStorage(ANIMATION_KEY_STORAGE_PACKED) {}
 		ESkeletonAnimationClip& operator=(const ESkeletonAnimationClip& Other) noexcept
 		{
+			if (this == &Other)
+			{
+				return (*this);
+			}
 			if (AnimationCurves.Num() > 0)
 			{
 				AnimationCurves.Empty();

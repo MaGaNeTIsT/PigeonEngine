@@ -39,157 +39,80 @@ namespace PigeonEngine
 		return MakeMatrix4x4(InBoneTransform.Position, InBoneTransform.Rotation, InBoneTransform.Scaling);
 	}
 
-	static void BreakBoneRelation(ESkeleton::EBonePart& InOutDatas, USHORT InBoneIndex)
+	static void CompactRemoveBoneSubtree(ESkeleton::EBonePart& InOutDatas, TMap<EString, USHORT>& InOutMapping, USHORT InBoneIndex)
 	{
-		SHORT BoneNum = InOutDatas.Num<SHORT>();
-		EBoneData& BoneData = InOutDatas[InBoneIndex];
-		if (BoneData.Parent >= 0 && BoneData.Parent < BoneNum)
+		const INT32 BoneNum = InOutDatas.Num();
+		if ((BoneNum <= 0) || (static_cast<INT32>(InBoneIndex) >= BoneNum))
 		{
-			InOutDatas[BoneData.Parent].Children.Remove(static_cast<SHORT>(InBoneIndex));
+			return;
 		}
-		BoneData.Parent = -2;
-		for (INT32 ChildIndex = 0, ChildNum = BoneData.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
+
+		TArray<BOOL32> Removed;
+		Removed.SetNum(BoneNum);
+		for (INT32 Index = 0; Index < BoneNum; Index++)
 		{
-			if (BoneData.Children[ChildIndex] >= 0 && BoneData.Children[ChildIndex] < BoneNum)
+			Removed[Index] = FALSE;
+		}
+
+		TArray<INT32> Queue;
+		Queue.Add(static_cast<INT32>(InBoneIndex));
+		Removed[InBoneIndex] = TRUE;
+		for (INT32 QueueIndex = 0; QueueIndex < Queue.Num(); QueueIndex++)
+		{
+			const INT32 Current = Queue[QueueIndex];
+			const TArray<SHORT>& Children = InOutDatas[Current].Children;
+			for (INT32 ChildIndex = 0; ChildIndex < Children.Num(); ChildIndex++)
 			{
-				InOutDatas[BoneData.Children[ChildIndex]].Parent = -2;
-			}
-		}
-		BoneData.Children.Empty();
-	}
-	static void ExchangeBoneData(ESkeleton::EBonePart& InOutDatas, USHORT InBoneIndex0, USHORT InBoneIndex1)
-	{
-		SHORT BoneNum = InOutDatas.Num<SHORT>();
-		EBoneData& BoneData0 = InOutDatas[InBoneIndex0];
-		EBoneData& BoneData1 = InOutDatas[InBoneIndex1];
-		if (BoneData0.Parent >= 0 && BoneData0.Parent < BoneNum)
-		{
-			InOutDatas[BoneData0.Parent].Children.Remove(static_cast<SHORT>(InBoneIndex0));
-			InOutDatas[BoneData0.Parent].Children.Add(static_cast<SHORT>(InBoneIndex1));
-		}
-		if (BoneData1.Parent >= 0 && BoneData1.Parent < BoneNum)
-		{
-			InOutDatas[BoneData1.Parent].Children.Remove(static_cast<SHORT>(InBoneIndex1));
-			InOutDatas[BoneData1.Parent].Children.Add(static_cast<SHORT>(InBoneIndex0));
-		}
-		for (INT32 ChildIndex = 0, ChildNum = BoneData0.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
-		{
-			if (BoneData0.Children[ChildIndex] >= 0 && BoneData0.Children[ChildIndex] < BoneNum)
-			{
-				InOutDatas[BoneData0.Children[ChildIndex]].Parent = static_cast<SHORT>(InBoneIndex1);
-			}
-		}
-		for (INT32 ChildIndex = 0, ChildNum = BoneData1.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
-		{
-			if (BoneData1.Children[ChildIndex] >= 0 && BoneData1.Children[ChildIndex] < BoneNum)
-			{
-				InOutDatas[BoneData1.Children[ChildIndex]].Parent = static_cast<SHORT>(InBoneIndex0);
-			}
-		}
-		EBoneData TempBoneData;
-		TempBoneData.Index = InBoneIndex0;
-		TempBoneData.Name = BoneData0.Name;
-		TempBoneData.DefaultPosition = BoneData0.DefaultPosition;
-		TempBoneData.DefaultRotation = BoneData0.DefaultRotation;
-		TempBoneData.DefaultScaling = BoneData0.DefaultScaling;
-		TempBoneData.Parent = BoneData0.Parent;
-		if (BoneData0.Children.Num() > 0)
-		{
-			TempBoneData.Children.Reserve(BoneData0.Children.Num());
-			for (INT32 ChildIndex = 0, ChildNum = BoneData0.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
-			{
-				if (BoneData0.Children[ChildIndex] >= 0 && BoneData0.Children[ChildIndex] < BoneNum)
+				const INT32 Child = static_cast<INT32>(Children[ChildIndex]);
+				if ((Child >= 0) && (Child < BoneNum) && (!Removed[Child]))
 				{
-					TempBoneData.Children.Add(BoneData0.Children[ChildIndex]);
+					Removed[Child] = TRUE;
+					Queue.Add(Child);
 				}
 			}
 		}
-		BoneData0.Index = InBoneIndex1;
-		BoneData0.Name = BoneData1.Name;
-		BoneData0.DefaultPosition = BoneData1.DefaultPosition;
-		BoneData0.DefaultRotation = BoneData1.DefaultRotation;
-		BoneData0.DefaultScaling = BoneData1.DefaultScaling;
-		BoneData0.Parent = BoneData1.Parent;
-		BoneData0.Children.Empty();
-		if (BoneData1.Children.Num() > 0)
+
+		TArray<SHORT> OldToNew;
+		OldToNew.SetNum(BoneNum);
+		INT32 NextIndex = 0;
+		for (INT32 Index = 0; Index < BoneNum; Index++)
 		{
-			BoneData0.Children.Reserve(BoneData1.Children.Num());
-			for (INT32 ChildIndex = 0, ChildNum = BoneData1.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
+			if (Removed[Index])
 			{
-				if (BoneData1.Children[ChildIndex] >= 0 && BoneData1.Children[ChildIndex] < BoneNum)
-				{
-					BoneData0.Children.Add(BoneData1.Children[ChildIndex]);
-				}
+				OldToNew[Index] = -1;
+			}
+			else
+			{
+				OldToNew[Index] = static_cast<SHORT>(NextIndex++);
 			}
 		}
-		BoneData1.Index = InBoneIndex0;
-		BoneData1.Name = TempBoneData.Name;
-		BoneData1.DefaultPosition = TempBoneData.DefaultPosition;
-		BoneData1.DefaultRotation = TempBoneData.DefaultRotation;
-		BoneData1.DefaultScaling = TempBoneData.DefaultScaling;
-		BoneData1.Parent = TempBoneData.Parent;
-		BoneData1.Children.Empty();
-		if (TempBoneData.Children.Num() > 0)
-		{
-			BoneData1.Children.Reserve(TempBoneData.Children.Num());
-			for (INT32 ChildIndex = 0, ChildNum = TempBoneData.Children.Num(); ChildIndex < ChildNum; ChildIndex++)
-			{
-				BoneData1.Children.Add(TempBoneData.Children[ChildIndex]);
-			}
-		}
-	}
-	static void RecursionRemoveBone(ESkeleton::EBonePart& InOutDatas, USHORT InBoneIndex)
-	{
-		USHORT CurrentBoneNum = InOutDatas.Num<USHORT>();
-		if (CurrentBoneNum > 0u)
-		{
-			if (InBoneIndex >= CurrentBoneNum)
-			{
-				return;
-			}
 
-			USHORT LastBoneIndex = CurrentBoneNum - 1u;
-			if (InBoneIndex != (CurrentBoneNum - 1u))
+		ESkeleton::EBonePart Compacted;
+		Compacted.Reserve(NextIndex);
+		InOutMapping.Empty();
+		for (INT32 OldIndex = 0; OldIndex < BoneNum; OldIndex++)
+		{
+			if (Removed[OldIndex])
 			{
-				ExchangeBoneData(InOutDatas, InBoneIndex, LastBoneIndex);
+				continue;
 			}
-
-			TArray<SHORT> TempChildren;
-			if (InOutDatas[InBoneIndex].Children.Num() > 0)
+			EBoneData Bone = InOutDatas[OldIndex];
+			Bone.Index = OldToNew[OldIndex];
+			Bone.Parent = ((Bone.Parent >= 0) && (Bone.Parent < BoneNum)) ? OldToNew[Bone.Parent] : -1;
+			TArray<SHORT> NewChildren;
+			for (INT32 ChildIndex = 0; ChildIndex < Bone.Children.Num(); ChildIndex++)
 			{
-				SHORT TempBoneNum = static_cast<SHORT>(CurrentBoneNum);
-				TempChildren.SetNum(InOutDatas[InBoneIndex].Children.Num());
-				for (INT32 ChildIndex = 0, ChildNum = InOutDatas[InBoneIndex].Children.Num(); ChildIndex < ChildNum; ChildIndex++)
+				const INT32 OldChild = static_cast<INT32>(Bone.Children[ChildIndex]);
+				if ((OldChild >= 0) && (OldChild < BoneNum) && (OldToNew[OldChild] >= 0))
 				{
-					SHORT TempChildIndex = InOutDatas[InBoneIndex].Children[ChildIndex];
-					if (TempChildIndex >= 0 && TempChildIndex < TempBoneNum)
-					{
-						TempChildren[ChildIndex] = TempChildIndex;
-					}
-					else
-					{
-						TempChildren[ChildIndex] = -2;
-					}
+					NewChildren.Add(OldToNew[OldChild]);
 				}
 			}
-
-			{
-				BreakBoneRelation(InOutDatas, InBoneIndex);
-				InOutDatas.RemoveAt(LastBoneIndex);
-			}
-
-			if (TempChildren.Num() > 0)
-			{
-				for (INT32 ChildIndex = 0, ChildNum = TempChildren.Num(); ChildIndex < ChildNum; ChildIndex++)
-				{
-					if (TempChildren[ChildIndex] < 0)
-					{
-						continue;
-					}
-					RecursionRemoveBone(InOutDatas, static_cast<USHORT>(TempChildren[ChildIndex]));
-				}
-			}
+			Bone.Children = NewChildren;
+			Compacted.Add(Bone);
+			InOutMapping.Add(Bone.Name, static_cast<USHORT>(Bone.Index));
 		}
+		InOutDatas = Compacted;
 	}
 
 	ESkeleton::ESkeleton(const EString& InSkeletonName)
@@ -407,7 +330,7 @@ namespace PigeonEngine
 	}
 	void ESkeleton::RemoveBoneInternal(USHORT InBoneIndex)
 	{
-		RecursionRemoveBone(this->Bones, InBoneIndex);
+		CompactRemoveBoneSubtree(this->Bones, this->BoneMapping, InBoneIndex);
 	}
 
 	ESkeletonRenderResource::ESkeletonRenderResource()
