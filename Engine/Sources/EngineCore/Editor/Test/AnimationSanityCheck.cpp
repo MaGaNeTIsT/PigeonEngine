@@ -4245,6 +4245,10 @@ namespace PigeonEngine
 				|| (Lod1.ActiveEntryNum != 2u)
 				|| (Lod1.FallbackEntryIndices.Num() != 3)
 				|| (Lod1.FallbackEntryIndices[2] != 1)
+				|| (Lod1.FallbackUploadSlots.Num() != 3)
+				|| (Lod1.FallbackUploadSlots[2] != 1u)
+				|| (Lod1.FallbackSlotSources.Num() != 3)
+				|| (Lod1.FallbackSlotSources[2] != 1u)
 				|| (Lod1.ActiveSlots[2] != 1u))
 			{
 				return FALSE;
@@ -4258,6 +4262,49 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			return TRUE;
+		}
+
+		BOOL32 CheckSkinningInverseTranspose()
+		{
+			const Quaternion Rotation = Quaternion::Normalize(
+				MakeQuaternion(Vector3::ZVector(), 1.57079632679f));
+			const Matrix4x4 RotationMatrix = MakeMatrix4x4(Vector3::Zero(), Rotation, Vector3::One());
+			Matrix4x4 RotationNormal;
+			if ((!BuildSkeletalUniformNormalMatrix(RotationMatrix, RotationNormal))
+				|| (!IsVectorNearlyEqual(Matrix4x4TransformDirection(RotationNormal
+					, Vector3(1.0f, 0.0f, 0.0f)), Vector3(0.0f, 1.0f, 0.0f), 1.0e-3f)))
+			{
+				return FALSE;
+			}
+
+			// Uniform scale keeps the rotation but inverts the scale in the normal matrix.
+			const Matrix4x4 UniformScale = MakeMatrix4x4(Vector3::Zero(), Rotation
+				, Vector3(2.0f, 2.0f, 2.0f));
+			Matrix4x4 UniformNormal;
+			if (!BuildSkeletalUniformNormalMatrix(UniformScale, UniformNormal))
+			{
+				return FALSE;
+			}
+			const Vector3 ScaledNormal = Matrix4x4TransformDirection(UniformNormal
+				, Vector3(1.0f, 0.0f, 0.0f));
+			if ((EMath::Abs(ScaledNormal.Length() - 0.5f) > 1.0e-3f)
+				|| (!IsVectorNearlyEqual(ScaledNormal * 2.0f, Vector3(0.0f, 1.0f, 0.0f), 1.0e-3f)))
+			{
+				return FALSE;
+			}
+
+			// A zero or non-uniform scale must use the guarded 4x4 path instead.
+			const Matrix4x4 Singular = MakeMatrix4x4(Vector3::Zero(), Rotation
+				, Vector3(0.0f, 1.0f, 1.0f));
+			Matrix4x4 SingularNormal;
+			if (BuildSkeletalUniformNormalMatrix(Singular, SingularNormal) != FALSE)
+			{
+				return FALSE;
+			}
+			const Matrix4x4 NonUniform = MakeMatrix4x4(Vector3::Zero(), Rotation
+				, Vector3(2.0f, 1.0f, 1.0f));
+			Matrix4x4 NonUniformNormal;
+			return (BuildSkeletalUniformNormalMatrix(NonUniform, NonUniformNormal) == FALSE) ? TRUE : FALSE;
 		}
 
 		BOOL32 CheckAnimationBoneLOD()
@@ -13227,6 +13274,13 @@ namespace PigeonEngine
 		const BOOL32 bSkeletalPaletteFallback = CheckSkeletalPaletteFallback();
 		ReportSanityResult(EString(PE_TEXT("animation skeletal palette fallback")), bSkeletalPaletteFallback);
 		if (!bSkeletalPaletteFallback)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bSkinningInverseTranspose = CheckSkinningInverseTranspose();
+		ReportSanityResult(EString(PE_TEXT("animation skinning inverse transpose")), bSkinningInverseTranspose);
+		if (!bSkinningInverseTranspose)
 		{
 			InOutFailedCount += 1u;
 		}

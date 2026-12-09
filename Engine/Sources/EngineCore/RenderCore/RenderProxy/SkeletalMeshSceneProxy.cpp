@@ -630,7 +630,8 @@ namespace PigeonEngine
 					const BOOL32 bUseActiveMask = ((MappingMode == ESkeletalPaletteMappingMode::Compact)
 						|| (ActiveBoneLODDepth > 0)) ? TRUE : FALSE;
 					SkeletonRenderResource.UpdateRenderResource(BoneValues
-						, (bUseActiveMask ? &PaletteMapping.ActiveSlots : nullptr), bRefreshInactivePalette);
+						, (bUseActiveMask ? &PaletteMapping.ActiveSlots : nullptr), bRefreshInactivePalette
+						, &PaletteMapping.FallbackSlotSources);
 					bRefreshInactivePalette = FALSE;
 				}
 #if ENGINE_EDITOR_ONLY

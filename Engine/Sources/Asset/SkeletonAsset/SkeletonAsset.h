@@ -163,6 +163,13 @@ namespace PigeonEngine
 		CLASS_REMOVE_COPY_BODY(ESkeleton)
 	};
 
+	/*
+	* Normal matrix for a bone whose linear part is rotation plus uniform scale. Returns FALSE
+	* for non-uniform scale/shear or a singular linear part; the caller then uses the full 4x4
+	* inverse or identity. Shared with the skinning sanity checks.
+	*/
+	PE_NODISCARD BOOL32 BuildSkeletalUniformNormalMatrix(const Matrix4x4& InMatrix, Matrix4x4& OutMatrix);
+
 	class ESkeletonRenderResource : public EObjectBase, public RRenderResourceInterface
 	{
 	public:
@@ -181,10 +188,13 @@ namespace PigeonEngine
 		* InActiveSlots selects which palette entries changed this frame. Inactive entries keep
 		* the staging bytes from the previous update unless bInRefreshInactive is TRUE; callers
 		* set that on the first frame of a new bone-LOD depth so inactive slots are rewritten to
-		* their bind matrices once. The full buffer is still uploaded.
+		* their bind matrices once. InFallbackSlotSources maps a slot that follows an active
+		* ancestor to that ancestor's slot (0xFFFF when none); those slots copy the ancestor's
+		* uploaded rows instead of inverting the same matrix again.
 		*/
 		void						UpdateRenderResource(const TArray<Matrix4x4>& InMatrices
-			, const TArray<UINT8>* InActiveSlots, BOOL32 bInRefreshInactive);
+			, const TArray<UINT8>* InActiveSlots, BOOL32 bInRefreshInactive
+			, const TArray<USHORT>* InFallbackSlotSources = nullptr);
 	public:
 		virtual BOOL32	IsRenderResourceValid() const noexcept override;
 		virtual BOOL32	InitRenderResource() noexcept override;

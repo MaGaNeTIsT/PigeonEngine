@@ -43,6 +43,12 @@ namespace PigeonEngine
 		// bind/identity baseline.
 		TArray<INT32>	FallbackEntryIndices;
 		UINT32			FallbackEntryNum = 0u;
+		// Parallel to entries: upload slot of the nearest active ancestor, or 0xFFFF. A fallback
+		// slot can copy that ancestor's uploaded inverse-transpose row instead of inverting.
+		TArray<USHORT>	FallbackUploadSlots;
+		// Parallel to upload slots: ancestor slot to copy, or 0xFFFF. Upload-time form of the
+		// entry mapping above.
+		TArray<USHORT>	FallbackSlotSources;
 	};
 
 	BOOL32 BuildSkeletalPaletteMapping(const TArray<FSkeletalPaletteMappingEntry>& InEntries

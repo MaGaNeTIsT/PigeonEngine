@@ -39,6 +39,73 @@ namespace PigeonEngine
 		return MakeMatrix4x4(InBoneTransform.Position, InBoneTransform.Rotation, InBoneTransform.Scaling);
 	}
 
+	/*
+	* Normal matrix for a rigid/uniformly scaled bone: inverse-transpose of the upper-left 3x3.
+	* Returns FALSE for non-uniform scale/shear or a singular linear part so the caller can use
+	* the full 4x4 path (or fall back to identity).
+	*/
+	BOOL32 BuildSkeletalUniformNormalMatrix(const Matrix4x4& InMatrix, Matrix4x4& OutMatrix)
+	{
+		const Vector3 Row0(InMatrix._11, InMatrix._12, InMatrix._13);
+		const Vector3 Row1(InMatrix._21, InMatrix._22, InMatrix._23);
+		const Vector3 Row2(InMatrix._31, InMatrix._32, InMatrix._33);
+		const FLOAT Len0 = Vector3::Dot(Row0, Row0);
+		const FLOAT Len1 = Vector3::Dot(Row1, Row1);
+		const FLOAT Len2 = Vector3::Dot(Row2, Row2);
+		const FLOAT MaxLen = EMath::Max(Len0, EMath::Max(Len1, Len2));
+		if ((!EMath::IsFinite(MaxLen)) || (MaxLen <= 1.0e-12f))
+		{
+			return FALSE;
+		}
+		const FLOAT Tolerance = MaxLen * 1.0e-4f;
+		if ((EMath::Abs(Len0 - Len1) > Tolerance) || (EMath::Abs(Len1 - Len2) > Tolerance)
+			|| (EMath::Abs(Vector3::Dot(Row0, Row1)) > Tolerance)
+			|| (EMath::Abs(Vector3::Dot(Row0, Row2)) > Tolerance)
+			|| (EMath::Abs(Vector3::Dot(Row1, Row2)) > Tolerance))
+		{
+			return FALSE;
+		}
+
+		const FLOAT M11 = InMatrix._11;
+		const FLOAT M12 = InMatrix._12;
+		const FLOAT M13 = InMatrix._13;
+		const FLOAT M21 = InMatrix._21;
+		const FLOAT M22 = InMatrix._22;
+		const FLOAT M23 = InMatrix._23;
+		const FLOAT M31 = InMatrix._31;
+		const FLOAT M32 = InMatrix._32;
+		const FLOAT M33 = InMatrix._33;
+		const FLOAT Determinant = (M11 * ((M22 * M33) - (M23 * M32)))
+			- (M12 * ((M21 * M33) - (M23 * M31)))
+			+ (M13 * ((M21 * M32) - (M22 * M31)));
+		if ((!EMath::IsFinite(Determinant)) || (EMath::Abs(Determinant) <= 1.0e-8f))
+		{
+			return FALSE;
+		}
+		const FLOAT InvDet = 1.0f / Determinant;
+		// Algebraic inverse, then transposed for the normal matrix (row-vector convention).
+		const FLOAT Inv11 = ((M22 * M33) - (M23 * M32)) * InvDet;
+		const FLOAT Inv12 = ((M13 * M32) - (M12 * M33)) * InvDet;
+		const FLOAT Inv13 = ((M12 * M23) - (M13 * M22)) * InvDet;
+		const FLOAT Inv21 = ((M23 * M31) - (M21 * M33)) * InvDet;
+		const FLOAT Inv22 = ((M11 * M33) - (M13 * M31)) * InvDet;
+		const FLOAT Inv23 = ((M13 * M21) - (M11 * M23)) * InvDet;
+		const FLOAT Inv31 = ((M21 * M32) - (M22 * M31)) * InvDet;
+		const FLOAT Inv32 = ((M12 * M31) - (M11 * M32)) * InvDet;
+		const FLOAT Inv33 = ((M11 * M22) - (M12 * M21)) * InvDet;
+		OutMatrix = Matrix4x4::Identity();
+		OutMatrix._11 = Inv11;
+		OutMatrix._12 = Inv21;
+		OutMatrix._13 = Inv31;
+		OutMatrix._21 = Inv12;
+		OutMatrix._22 = Inv22;
+		OutMatrix._23 = Inv32;
+		OutMatrix._31 = Inv13;
+		OutMatrix._32 = Inv23;
+		OutMatrix._33 = Inv33;
+		return TRUE;
+	}
+
 	static void CompactRemoveBoneSubtree(ESkeleton::EBonePart& InOutDatas, TMap<EString, USHORT>& InOutMapping, USHORT InBoneIndex)
 	{
 		const INT32 BoneNum = InOutDatas.Num();
@@ -400,7 +467,8 @@ namespace PigeonEngine
 	}
 
 	void ESkeletonRenderResource::UpdateRenderResource(const TArray<Matrix4x4>& InMatrices
-		, const TArray<UINT8>* InActiveSlots, BOOL32 bInRefreshInactive)
+		, const TArray<UINT8>* InActiveSlots, BOOL32 bInRefreshInactive
+		, const TArray<USHORT>* InFallbackSlotSources)
 	{
 		const UINT32 InMatrixNum = InMatrices.Num<UINT32>();
 #if ENGINE_EDITOR_ONLY
@@ -417,6 +485,12 @@ namespace PigeonEngine
 			// reuses both staging arrays instead of allocating per frame.
 			UploadMatrices.SetNum(InMatrixNum);
 			UploadInverseTranspose.SetNum(InMatrixNum);
+			const UINT32 FallbackNum = ((InFallbackSlotSources) ? InFallbackSlotSources->Num<UINT32>() : 0u);
+			auto IsFallbackSlot = [InFallbackSlotSources, FallbackNum](UINT32 InSlot) -> BOOL32
+			{
+				return (((InFallbackSlotSources) && (InSlot < FallbackNum)
+					&& ((*InFallbackSlotSources)[InSlot] != 0xFFFFu)) ? TRUE : FALSE);
+			};
 			for (UINT32 i = 0u; i < InMatrixNum; i++)
 			{
 				const BOOL32 bActive = ((!InActiveSlots) || ((*InActiveSlots)[i] != 0u)) ? TRUE : FALSE;
@@ -424,9 +498,40 @@ namespace PigeonEngine
 				{
 					continue;
 				}
+				if (IsFallbackSlot(i) != FALSE)
+				{
+					// Copied from the active ancestor after this pass; avoids inverting an
+					// identical palette row.
+					continue;
+				}
 				UploadMatrices[i] = InMatrices[i];
-				UploadInverseTranspose[i] = TranslateUploadMatrixType(UploadMatrices[i].Inverse());
+				Matrix4x4 InverseTranspose = Matrix4x4::Identity();
+				if (BuildSkeletalUniformNormalMatrix(UploadMatrices[i], InverseTranspose) == FALSE)
+				{
+					Vector4 Determinant;
+					const Matrix4x4 FullInverse = InverseMatrix4x4(UploadMatrices[i], &Determinant);
+					if ((EMath::IsFinite(Determinant.x)) && (EMath::Abs(Determinant.x) > 1.0e-8f))
+					{
+						InverseTranspose = FullInverse;
+					}
+					// A singular bone keeps the identity normal matrix instead of NaNs.
+				}
+				UploadInverseTranspose[i] = TranslateUploadMatrixType(InverseTranspose);
 				UploadMatrices[i] = TranslateUploadTransposeMatrixType(UploadMatrices[i]);
+			}
+			if ((InFallbackSlotSources) && (FallbackNum > 0u))
+			{
+				const UINT32 CopyNum = EMath::Min(InMatrixNum, FallbackNum);
+				for (UINT32 i = 0u; i < CopyNum; i++)
+				{
+					const USHORT SourceSlot = (*InFallbackSlotSources)[i];
+					if ((SourceSlot == 0xFFFFu) || (SourceSlot >= InMatrixNum))
+					{
+						continue;
+					}
+					UploadMatrices[i] = UploadMatrices[SourceSlot];
+					UploadInverseTranspose[i] = UploadInverseTranspose[SourceSlot];
+				}
 			}
 			IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 			RenderResource[ESkeletonRenderResourceType::SKELETON_RENDER_RESOURCE_MATRIX].Upload(

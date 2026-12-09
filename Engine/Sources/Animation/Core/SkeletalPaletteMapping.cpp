@@ -28,23 +28,29 @@ namespace PigeonEngine
 		OutMapping.ActiveEntryIndices.Empty();
 		OutMapping.ActiveSlots.Empty();
 		OutMapping.FallbackEntryIndices.Empty();
+		OutMapping.FallbackUploadSlots.Empty();
+		OutMapping.FallbackSlotSources.Empty();
 		OutMapping.ActiveEntryNum = 0u;
 		OutMapping.FallbackEntryNum = 0u;
 
 		const INT32 SlotNum = EMath::Max(InPaletteSlotNum, 0);
 		OutMapping.ResolvedSnapshotIndex.SetNum(InEntries.Num());
 		OutMapping.FallbackEntryIndices.SetNum(InEntries.Num());
+		OutMapping.FallbackUploadSlots.SetNum(InEntries.Num());
 		OutMapping.ActiveSlots.SetNum(SlotNum);
+		OutMapping.FallbackSlotSources.SetNum(SlotNum);
 		TArray<BOOL32> EntryActive;
 		EntryActive.SetNum(InEntries.Num());
 		for (INT32 SlotIndex = 0; SlotIndex < SlotNum; SlotIndex++)
 		{
 			OutMapping.ActiveSlots[SlotIndex] = 0u;
+			OutMapping.FallbackSlotSources[SlotIndex] = 0xFFFFu;
 		}
 		for (INT32 EntryIndex = 0; EntryIndex < InEntries.Num(); EntryIndex++)
 		{
 			OutMapping.ResolvedSnapshotIndex[EntryIndex] = -1;
 			OutMapping.FallbackEntryIndices[EntryIndex] = -1;
+			OutMapping.FallbackUploadSlots[EntryIndex] = 0xFFFFu;
 			EntryActive[EntryIndex] = FALSE;
 		}
 
@@ -121,9 +127,12 @@ namespace PigeonEngine
 						&& (EntryActive[AncestorEntryIndex] != FALSE))
 					{
 						OutMapping.FallbackEntryIndices[EntryIndex] = AncestorEntryIndex;
+						OutMapping.FallbackUploadSlots[EntryIndex] = InEntries[AncestorEntryIndex].UploadSlot;
 						if (Entry.UploadSlot < SlotNum)
 						{
 							OutMapping.ActiveSlots[Entry.UploadSlot] = 1u;
+							OutMapping.FallbackSlotSources[Entry.UploadSlot]
+								= InEntries[AncestorEntryIndex].UploadSlot;
 							OutMapping.FallbackEntryNum += 1u;
 						}
 						break;
