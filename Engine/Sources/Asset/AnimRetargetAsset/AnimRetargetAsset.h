@@ -45,7 +45,13 @@ namespace PigeonEngine
 #endif
 		BOOL32	LoadRetargetAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EAnimRetargetAsset*& OutAsset);
-		BOOL32	RequireLoadRetargetAsset(const EString& InLoadPath, const EString& InLoadName
+				BOOL32	AcquireRetargetAsset(const EString& InLoadPath, const EString& InLoadName
+			, const EAnimRetargetAsset*& OutAsset
+			, TUniquePtr<TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>>& OutLease);
+		BOOL32	AcquireRetargetLeaseByResource(const EAnimRetarget* InResource
+			, TUniquePtr<TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>>& OutLease);
+		void	ReleaseAssetRetain(EAnimRetargetAsset* InAsset);
+BOOL32	RequireLoadRetargetAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EAnimRetargetAsset*& OutAsset, EAssetLoadCompleteType InOnLoadComplete = nullptr);
 		PE_NODISCARD EAnimRetarget* BuildTransientRetarget(const EString& InJsonText, EString& OutError);
 		void	GetLoadedAssets(TArray<const EAnimRetargetAsset*>& OutAssets);

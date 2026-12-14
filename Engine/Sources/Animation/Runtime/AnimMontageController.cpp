@@ -72,6 +72,7 @@ namespace PigeonEngine
 					InInstance.bPoseDirty = TRUE;
 					InInstance.ResetRootMotionState();
 				}
+				RefreshMontageAssetLeases();
 				InInstance.RefreshAnimationAssetHolders();
 				return bTransitioned;
 			}
@@ -111,6 +112,7 @@ namespace PigeonEngine
 		InInstance.bPoseDirty = TRUE;
 		// Start extraction from the first montage pose instead of the previous base pose.
 		InInstance.ResetRootMotionState();
+		RefreshMontageAssetLeases();
 		InInstance.RefreshAnimationAssetHolders();
 		return TRUE;
 	}
@@ -450,6 +452,7 @@ namespace PigeonEngine
 		{
 			InInstance.MontageSlotNode.SortByLayerPriority();
 		}
+		RefreshMontageAssetLeases();
 	}
 
 	void FAnimMontageController::ClearAllMontages(EAnimInstance& InInstance)
@@ -463,7 +466,51 @@ namespace PigeonEngine
 		}
 		InInstance.MontageSlotNode.Clear();
 		InInstance.ResetRootMotionState();
+		RefreshMontageAssetLeases();
 		InInstance.RefreshAnimationAssetHolders();
+	}
+
+	void FAnimMontageController::RefreshMontageAssetLeases()
+	{
+		TArray<const EAnimMontage*> ActiveMontages;
+		for (INT32 Index = 0; Index < Stack.GetMontageNum(); Index++)
+		{
+			const EAnimMontageInstance* Instance = Stack.GetMontageAt(Index);
+			const EAnimMontage* Montage = (Instance ? Instance->GetMontage() : nullptr);
+			if ((!Montage) || (ActiveMontages.Find(Montage) != static_cast<UINT32>(-1)))
+			{
+				continue;
+			}
+			ActiveMontages.Add(Montage);
+		}
+		BOOL32 bSameSet = (ActiveMontages.Num() == LeasedMontageAssets.Num()) ? TRUE : FALSE;
+		if (bSameSet != FALSE)
+		{
+			for (INT32 Index = 0; Index < ActiveMontages.Num(); Index++)
+			{
+				if (LeasedMontageAssets.Find(ActiveMontages[Index]) == static_cast<UINT32>(-1))
+				{
+					bSameSet = FALSE;
+					break;
+				}
+			}
+		}
+		if (bSameSet != FALSE)
+		{
+			return;
+		}
+		LeasedMontageAssets.Empty();
+		MontageAssetLeases.Empty();
+		for (INT32 Index = 0; Index < ActiveMontages.Num(); Index++)
+		{
+			const EAnimMontage* Montage = ActiveMontages[Index];
+			TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>> Lease;
+			if (EAnimMontageManager::GetManagerSingleton()->AcquireMontageLeaseByResource(Montage, Lease))
+			{
+				LeasedMontageAssets.Add(Montage);
+				MontageAssetLeases.Add(static_cast<TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>>&&>(Lease));
+			}
+		}
 	}
 
 	BOOL32 FAnimMontageController::HasFullBodyMontage(const EAnimInstance& InInstance) const

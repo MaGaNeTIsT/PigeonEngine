@@ -138,6 +138,13 @@ namespace PigeonEngine
 				+ EString(" parameter(s) but the shared block is empty."));
 		}
 		GraphAsset = InGraph;
+		{
+			TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>> RootLease;
+			if (EAnimGraphManager::GetManagerSingleton()->AcquireAnimGraphLeaseByResource(InGraph, RootLease))
+			{
+				RootGraphLease = static_cast<TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>&&>(RootLease);
+			}
+		}
 		OwnerGraph = (InOwnerGraph ? InOwnerGraph : InGraph);
 		ExternalContext = InExternalContext;
 		bHasSlotNode = FALSE;
@@ -564,6 +571,7 @@ namespace PigeonEngine
 				}
 				const EAnimMotionDatabase* Database = nullptr;
 				const EMotionDatabaseAsset* DatabaseAsset = nullptr;
+				TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>> DatabaseLease;
 				if (const EAnimMotionDatabase* const* Override
 					= MotionDatabaseOverrides.FindValueAsPtr(RuntimeNode.MotionDatabaseName))
 				{
@@ -571,8 +579,9 @@ namespace PigeonEngine
 				}
 				else
 				{
-					if (!EMotionDatabaseManager::GetManagerSingleton()->LoadMotionDatabaseAsset(
-						EBaseSettings::ENGINE_MOTION_DATABASE_PATH, RuntimeNode.MotionDatabaseName, DatabaseAsset)
+					if (!EMotionDatabaseManager::GetManagerSingleton()->AcquireMotionDatabaseAsset(
+						EBaseSettings::ENGINE_MOTION_DATABASE_PATH, RuntimeNode.MotionDatabaseName
+						, DatabaseAsset, DatabaseLease)
 						|| (!DatabaseAsset) || (!DatabaseAsset->GetStoragedResource()))
 					{
 						OutError = EString("AnimGraph motion database missing: ")
@@ -580,6 +589,10 @@ namespace PigeonEngine
 						return FALSE;
 					}
 					MotionDatabaseAssets.Add(DatabaseAsset);
+					if (DatabaseLease)
+					{
+						MotionDatabaseAssetLeases.Add(static_cast<TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>>&&>(DatabaseLease));
+					}
 					Database = DatabaseAsset->GetStoragedResource();
 				}
 				if (!Database)
@@ -818,8 +831,9 @@ namespace PigeonEngine
 			if (Node->Type == EAnimGraphNodeType::BlendSpace)
 			{
 				const EAnimBlendSpaceAsset* BlendSpaceAsset = nullptr;
-				BOOL32 bBlendSpaceLoaded = EAnimBlendSpaceManager::GetManagerSingleton()->LoadBlendSpaceAsset(
-					EBaseSettings::ENGINE_BLEND_SPACE_PATH, Node->BlendSpaceName, BlendSpaceAsset);
+				TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>> BlendSpaceLease;
+				BOOL32 bBlendSpaceLoaded = EAnimBlendSpaceManager::GetManagerSingleton()->AcquireBlendSpaceAsset(
+					EBaseSettings::ENGINE_BLEND_SPACE_PATH, Node->BlendSpaceName, BlendSpaceAsset, BlendSpaceLease);
 #if ENGINE_EDITOR_ONLY
 				if (!bBlendSpaceLoaded)
 				{
@@ -836,8 +850,8 @@ namespace PigeonEngine
 							if (EAnimBlendSpaceManager::GetManagerSingleton()->ImportBlendSpace(
 								Node->BlendSpaceName, JsonPath, EBaseSettings::ENGINE_BLEND_SPACE_PATH))
 							{
-								bBlendSpaceLoaded = EAnimBlendSpaceManager::GetManagerSingleton()->LoadBlendSpaceAsset(
-									EBaseSettings::ENGINE_BLEND_SPACE_PATH, Node->BlendSpaceName, BlendSpaceAsset);
+								bBlendSpaceLoaded = EAnimBlendSpaceManager::GetManagerSingleton()->AcquireBlendSpaceAsset(
+									EBaseSettings::ENGINE_BLEND_SPACE_PATH, Node->BlendSpaceName, BlendSpaceAsset, BlendSpaceLease);
 							}
 						}
 					}
@@ -920,6 +934,10 @@ namespace PigeonEngine
 					return FALSE;
 				}
 				BlendSpaceAssets.Add(BlendSpaceAsset);
+				if (BlendSpaceLease)
+				{
+					BlendSpaceAssetLeases.Add(static_cast<TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>>&&>(BlendSpaceLease));
+				}
 			}
 
 			OutNodePoseIndices[PlanIndex] = PoseIndex;
@@ -981,12 +999,17 @@ namespace PigeonEngine
 		if (InAssetName.Length() > 0u)
 		{
 			const EAnimGraphAsset* ChildAsset = nullptr;
-			if (EAnimGraphManager::GetManagerSingleton()->LoadAnimGraphAsset(
-				EBaseSettings::ENGINE_ANIM_GRAPH_PATH, InAssetName, ChildAsset)
+			TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>> ChildLease;
+			if (EAnimGraphManager::GetManagerSingleton()->AcquireAnimGraphAsset(
+				EBaseSettings::ENGINE_ANIM_GRAPH_PATH, InAssetName, ChildAsset, ChildLease)
 				&& ChildAsset && ChildAsset->GetStoragedResource())
 			{
 				OutGraph = ChildAsset->GetStoragedResource();
 				GraphAssets.Add(ChildAsset);
+				if (ChildLease)
+				{
+					GraphAssetLeases.Add(static_cast<TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>&&>(ChildLease));
+				}
 			}
 		}
 		if (!OutGraph)
@@ -1082,14 +1105,19 @@ namespace PigeonEngine
 			return ((OutSkeleton) ? TRUE : FALSE);
 		}
 		const ESkeletonAsset* SkeletonAsset = nullptr;
-		if (!ESkeletonAssetManager::GetManagerSingleton()->LoadSkeletonAsset(
-			EBaseSettings::ENGINE_SKELETON_PATH, InSkeletonName, SkeletonAsset, TRUE)
+		TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>> SkeletonLease;
+		if (!ESkeletonAssetManager::GetManagerSingleton()->AcquireSkeletonAsset(
+			EBaseSettings::ENGINE_SKELETON_PATH, InSkeletonName, SkeletonAsset, SkeletonLease)
 			|| (!SkeletonAsset) || (!SkeletonAsset->GetStoragedResource()))
 		{
 			OutError = EString("AnimGraph source skeleton missing: ") + InSkeletonName;
 			return FALSE;
 		}
 		SkeletonAssets.Add(SkeletonAsset);
+		if (SkeletonLease)
+		{
+			SkeletonAssetLeases.Add(static_cast<TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>>&&>(SkeletonLease));
+		}
 		OutSkeleton = SkeletonAsset->GetStoragedResource();
 		return TRUE;
 	}
@@ -1109,14 +1137,19 @@ namespace PigeonEngine
 			return ((OutRetarget) ? TRUE : FALSE);
 		}
 		const EAnimRetargetAsset* RetargetAsset = nullptr;
-		if (!EAnimRetargetManager::GetManagerSingleton()->LoadRetargetAsset(
-			EBaseSettings::ENGINE_RETARGET_PATH, InAssetName, RetargetAsset)
+		TUniquePtr<TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>> RetargetLease;
+		if (!EAnimRetargetManager::GetManagerSingleton()->AcquireRetargetAsset(
+			EBaseSettings::ENGINE_RETARGET_PATH, InAssetName, RetargetAsset, RetargetLease)
 			|| (!RetargetAsset) || (!RetargetAsset->GetStoragedResource()))
 		{
 			OutError = EString("AnimGraph retarget asset missing: ") + InAssetName;
 			return FALSE;
 		}
 		RetargetAssets.Add(RetargetAsset);
+		if (RetargetLease)
+		{
+			RetargetAssetLeases.Add(static_cast<TUniquePtr<TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>>&&>(RetargetLease));
+		}
 		OutRetarget = RetargetAsset->GetStoragedResource();
 		return TRUE;
 	}

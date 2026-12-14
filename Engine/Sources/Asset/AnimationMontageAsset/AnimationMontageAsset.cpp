@@ -780,4 +780,59 @@ namespace PigeonEngine
 
 	PE_REGISTER_CLASS_TYPE(&RegisterClassTypes);
 
+
+	BOOL32 EAnimMontageManager::AcquireMontageAsset(const EString& InLoadPath, const EString& InLoadName
+		, const EAnimMontageAsset*& OutAsset, TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>>& OutLease)
+	{
+		OutAsset = nullptr;
+		OutLease.reset();
+		const EAnimMontageAsset* LoadedAsset = nullptr;
+		if ((!LoadMontageAsset(InLoadPath, InLoadName, LoadedAsset)) || (!LoadedAsset))
+		{
+			return FALSE;
+		}
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+		EAnimMontageAsset* RetainedAsset = MontageAssetManager.FindAndRetain(FullPathName);
+		if (!RetainedAsset)
+		{
+			return FALSE;
+		}
+		OutAsset = RetainedAsset;
+		OutLease.reset(new TAssetLease<EAnimMontageAsset, EAnimMontageManager>(this, RetainedAsset));
+		return TRUE;
+	}
+
+	BOOL32 EAnimMontageManager::AcquireMontageLeaseByResource(const EAnimMontage* InResource
+		, TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>>& OutLease)
+	{
+		OutLease.reset();
+		if (!InResource)
+		{
+			return FALSE;
+		}
+		TArray<EAnimMontageAsset*> Assets;
+		MontageAssetManager.GenerateValueArray(Assets);
+		TArray<EAnimMontageAsset*> RetiredAssets;
+		MontageAssetManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			EAnimMontageAsset* Asset = Assets[Index];
+			if ((Asset) && (Asset->GetStoragedResource() == InResource)
+				&& (MontageAssetManager.RetainAsset(Asset)))
+			{
+				OutLease.reset(new TAssetLease<EAnimMontageAsset, EAnimMontageManager>(this, Asset));
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	void EAnimMontageManager::ReleaseAssetRetain(EAnimMontageAsset* InAsset)
+	{
+		MontageAssetManager.ReleaseAssetRetain(InAsset);
+	}
 }

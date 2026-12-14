@@ -416,4 +416,59 @@ namespace PigeonEngine
 		return Result;
 	}
 
+
+	BOOL32 EMotionDatabaseManager::AcquireMotionDatabaseAsset(const EString& InLoadPath, const EString& InLoadName
+		, const EMotionDatabaseAsset*& OutAsset, TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>>& OutLease)
+	{
+		OutAsset = nullptr;
+		OutLease.reset();
+		const EMotionDatabaseAsset* LoadedAsset = nullptr;
+		if ((!LoadMotionDatabaseAsset(InLoadPath, InLoadName, LoadedAsset)) || (!LoadedAsset))
+		{
+			return FALSE;
+		}
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+		EMotionDatabaseAsset* RetainedAsset = MotionDatabaseAssetManager.FindAndRetain(FullPathName);
+		if (!RetainedAsset)
+		{
+			return FALSE;
+		}
+		OutAsset = RetainedAsset;
+		OutLease.reset(new TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>(this, RetainedAsset));
+		return TRUE;
+	}
+
+	BOOL32 EMotionDatabaseManager::AcquireMotionDatabaseLeaseByResource(const EAnimMotionDatabase* InResource
+		, TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>>& OutLease)
+	{
+		OutLease.reset();
+		if (!InResource)
+		{
+			return FALSE;
+		}
+		TArray<EMotionDatabaseAsset*> Assets;
+		MotionDatabaseAssetManager.GenerateValueArray(Assets);
+		TArray<EMotionDatabaseAsset*> RetiredAssets;
+		MotionDatabaseAssetManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			EMotionDatabaseAsset* Asset = Assets[Index];
+			if ((Asset) && (Asset->GetStoragedResource() == InResource)
+				&& (MotionDatabaseAssetManager.RetainAsset(Asset)))
+			{
+				OutLease.reset(new TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>(this, Asset));
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	void EMotionDatabaseManager::ReleaseAssetRetain(EMotionDatabaseAsset* InAsset)
+	{
+		MotionDatabaseAssetManager.ReleaseAssetRetain(InAsset);
+	}
 }

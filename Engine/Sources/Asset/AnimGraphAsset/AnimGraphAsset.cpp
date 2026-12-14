@@ -1434,4 +1434,59 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
+
+	BOOL32 EAnimGraphManager::AcquireAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName
+		, const EAnimGraphAsset*& OutAsset, TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>& OutLease)
+	{
+		OutAsset = nullptr;
+		OutLease.reset();
+		const EAnimGraphAsset* LoadedAsset = nullptr;
+		if ((!LoadAnimGraphAsset(InLoadPath, InLoadName, LoadedAsset)) || (!LoadedAsset))
+		{
+			return FALSE;
+		}
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+		EAnimGraphAsset* RetainedAsset = AnimGraphAssetManager.FindAndRetain(FullPathName);
+		if (!RetainedAsset)
+		{
+			return FALSE;
+		}
+		OutAsset = RetainedAsset;
+		OutLease.reset(new TAssetLease<EAnimGraphAsset, EAnimGraphManager>(this, RetainedAsset));
+		return TRUE;
+	}
+
+	BOOL32 EAnimGraphManager::AcquireAnimGraphLeaseByResource(const EAnimGraph* InResource
+		, TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>& OutLease)
+	{
+		OutLease.reset();
+		if (!InResource)
+		{
+			return FALSE;
+		}
+		TArray<EAnimGraphAsset*> Assets;
+		AnimGraphAssetManager.GenerateValueArray(Assets);
+		TArray<EAnimGraphAsset*> RetiredAssets;
+		AnimGraphAssetManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			EAnimGraphAsset* Asset = Assets[Index];
+			if ((Asset) && (Asset->GetStoragedResource() == InResource)
+				&& (AnimGraphAssetManager.RetainAsset(Asset)))
+			{
+				OutLease.reset(new TAssetLease<EAnimGraphAsset, EAnimGraphManager>(this, Asset));
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	void EAnimGraphManager::ReleaseAssetRetain(EAnimGraphAsset* InAsset)
+	{
+		AnimGraphAssetManager.ReleaseAssetRetain(InAsset);
+	}
 }

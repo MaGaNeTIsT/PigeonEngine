@@ -557,4 +557,59 @@ namespace PigeonEngine
 #endif
 
 
+
+	BOOL32 EAnimBlendSpaceManager::AcquireBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName
+		, const EAnimBlendSpaceAsset*& OutAsset, TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>>& OutLease)
+	{
+		OutAsset = nullptr;
+		OutLease.reset();
+		const EAnimBlendSpaceAsset* LoadedAsset = nullptr;
+		if ((!LoadBlendSpaceAsset(InLoadPath, InLoadName, LoadedAsset)) || (!LoadedAsset))
+		{
+			return FALSE;
+		}
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+		EAnimBlendSpaceAsset* RetainedAsset = BlendSpaceAssetManager.FindAndRetain(FullPathName);
+		if (!RetainedAsset)
+		{
+			return FALSE;
+		}
+		OutAsset = RetainedAsset;
+		OutLease.reset(new TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>(this, RetainedAsset));
+		return TRUE;
+	}
+
+	BOOL32 EAnimBlendSpaceManager::AcquireBlendSpaceLeaseByResource(const EAnimBlendSpace* InResource
+		, TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>>& OutLease)
+	{
+		OutLease.reset();
+		if (!InResource)
+		{
+			return FALSE;
+		}
+		TArray<EAnimBlendSpaceAsset*> Assets;
+		BlendSpaceAssetManager.GenerateValueArray(Assets);
+		TArray<EAnimBlendSpaceAsset*> RetiredAssets;
+		BlendSpaceAssetManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			EAnimBlendSpaceAsset* Asset = Assets[Index];
+			if ((Asset) && (Asset->GetStoragedResource() == InResource)
+				&& (BlendSpaceAssetManager.RetainAsset(Asset)))
+			{
+				OutLease.reset(new TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>(this, Asset));
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	void EAnimBlendSpaceManager::ReleaseAssetRetain(EAnimBlendSpaceAsset* InAsset)
+	{
+		BlendSpaceAssetManager.ReleaseAssetRetain(InAsset);
+	}
 }

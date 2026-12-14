@@ -328,6 +328,7 @@ namespace PigeonEngine
 				return 0u;
 			}
 			TAssetType* ReplacedData = nullptr;
+			BOOL32 bRetireReplaced = FALSE;
 			UINT32 ResultNum = 0u;
 			{
 				EScopedLock ScopedLock(TableMutex);
@@ -351,12 +352,21 @@ namespace PigeonEngine
 						}
 						SavedDatas.Remove(InKeyValue);
 						ReplacedData = TempData;
+						const INT32* RetainCount = RetainCounts.FindValueAsPtr(TempData);
+						if ((RetainCount) && (*RetainCount > 0))
+						{
+							bRetireReplaced = TRUE;
+							if (RetiredDatas.Find(TempData) == static_cast<UINT32>(-1))
+							{
+								RetiredDatas.Add(TempData);
+							}
+						}
 					}
 				}
 				SavedDatas.Add(InKeyValue, InDataValue);
 				ResultNum = SavedDatas.Num<UINT32>();
 			}
-			if (ReplacedData)
+			if ((ReplacedData) && (bRetireReplaced == FALSE))
 			{
 				ReleaseAsset(ReplacedData);
 			}
@@ -369,16 +379,26 @@ namespace PigeonEngine
 		UINT32 Remove(const TKeyType& InKeyValue)
 		{
 			TAssetType* RemovedData = nullptr;
+			BOOL32 bRetireRemoved = FALSE;
 			UINT32 ResultNum = 0u;
 			{
 				EScopedLock ScopedLock(TableMutex);
 				if (SavedDatas.FindValue(InKeyValue, RemovedData))
 				{
 					SavedDatas.Remove(InKeyValue);
+					const INT32* RetainCount = RetainCounts.FindValueAsPtr(RemovedData);
+					if ((RetainCount) && (*RetainCount > 0))
+					{
+						bRetireRemoved = TRUE;
+						if (RetiredDatas.Find(RemovedData) == static_cast<UINT32>(-1))
+						{
+							RetiredDatas.Add(RemovedData);
+						}
+					}
 				}
 				ResultNum = SavedDatas.Num<UINT32>();
 			}
-			if (RemovedData)
+			if ((RemovedData) && (bRetireRemoved == FALSE))
 			{
 				ReleaseAsset(RemovedData);
 			}
@@ -430,6 +450,11 @@ namespace PigeonEngine
 				{
 					return FALSE;
 				}
+				const INT32* RetainCount = RetainCounts.FindValueAsPtr(InDataValue);
+				if ((RetainCount) && (*RetainCount > 0))
+				{
+					return FALSE;
+				}
 				RetiredDatas.RemoveAt(RetiredIndex);
 			}
 			ReleaseAsset(InDataValue);
@@ -448,6 +473,92 @@ namespace PigeonEngine
 		{
 			EScopedLock ScopedLock(TableMutex);
 			OutAssets = RetiredDatas;
+		}
+		/*
+		* Retains the asset currently cached under InKeyValue and returns it. The caller must
+		* pair the call with ReleaseAssetRetain. A retired/replaced entry stays parked while
+		* its retain count is above zero.
+		*/
+		TAssetType* FindAndRetain(const TKeyType& InKeyValue)
+		{
+			EScopedLock ScopedLock(TableMutex);
+			TAssetType* TempData = nullptr;
+			if (!SavedDatas.FindValue(InKeyValue, TempData) || (!TempData))
+			{
+				return nullptr;
+			}
+			INT32* RetainCount = RetainCounts.FindValueAsPtr(TempData);
+			if (RetainCount)
+			{
+				*RetainCount += 1;
+			}
+			else
+			{
+				RetainCounts.Add(TempData, 1);
+			}
+			return TempData;
+		}
+		// Increments the retain count for an asset the caller already holds. Returns FALSE
+		// when the asset is not currently owned by this manager.
+		BOOL32 RetainAsset(TAssetType* InAsset)
+		{
+			if (!InAsset)
+			{
+				return FALSE;
+			}
+			EScopedLock ScopedLock(TableMutex);
+			BOOL32 bInTable = FALSE;
+			for (TMap<TKeyType, TAssetType*>::TIterator It = SavedDatas.Begin(); It != SavedDatas.End(); It++)
+			{
+				if (It->second == InAsset)
+				{
+					bInTable = TRUE;
+					break;
+				}
+			}
+			const BOOL32 bRetired = (RetiredDatas.Find(InAsset) != static_cast<UINT32>(-1)) ? TRUE : FALSE;
+			if ((!bInTable) && (!bRetired))
+			{
+				return FALSE;
+			}
+			INT32* RetainCount = RetainCounts.FindValueAsPtr(InAsset);
+			if (RetainCount)
+			{
+				*RetainCount += 1;
+			}
+			else
+			{
+				RetainCounts.Add(InAsset, 1);
+			}
+			return TRUE;
+		}
+		void ReleaseAssetRetain(TAssetType* InAsset)
+		{
+			if (!InAsset)
+			{
+				return;
+			}
+			EScopedLock ScopedLock(TableMutex);
+			INT32* RetainCount = RetainCounts.FindValueAsPtr(InAsset);
+			if (!RetainCount)
+			{
+				return;
+			}
+			*RetainCount -= 1;
+			if (*RetainCount <= 0)
+			{
+				RetainCounts.Remove(InAsset);
+			}
+		}
+		PE_NODISCARD INT32 GetAssetRetainCount(const TAssetType* InAsset) const
+		{
+			if (!InAsset)
+			{
+				return 0;
+			}
+			EScopedLock ScopedLock(TableMutex);
+			const INT32* RetainCount = RetainCounts.FindValueAsPtr(const_cast<TAssetType*>(InAsset));
+			return (RetainCount ? *RetainCount : 0);
 		}
 		/*
 		* Find item with InKeyValue in mapped datas.
@@ -503,6 +614,7 @@ namespace PigeonEngine
 				}
 				SavedDatas.Empty();
 				RetiredDatas.Empty();
+				RetainCounts.Empty();
 			}
 			for (UINT32 Index = 0u, Num = ReleasedAssets.Num<UINT32>(); Index < Num; Index++)
 			{
@@ -548,12 +660,67 @@ namespace PigeonEngine
 		// Editor reload replacements. They are no longer handed out by Find, but running
 		// instances may still hold pointers into them, so they stay alive until Clear().
 		TArray<TAssetType*> RetiredDatas;
+		// Assets borrowed through TAssetLease. Retired entries stay parked while retained.
+		TMap<TAssetType*, INT32> RetainCounts;
 		// Guards SavedDatas. Mutable because the const entry points (Contain, Size) read the same
 		// table the load thread writes.
 		mutable EMutex TableMutex;
 
 		CLASS_REMOVE_COPY_BODY(TAssetManager)
 
+	};
+
+	/*
+	* Move-only RAII retain for an asset held by TAssetManager. Reset/destruction releases
+	* the retain count; the manager keeps retired replacements parked while any lease lives.
+	*/
+	template<typename TAssetType, typename TManagerType>
+	class TAssetLease final
+	{
+	public:
+		TAssetLease() = default;
+		TAssetLease(TManagerType* InManager, TAssetType* InAsset)
+			: Manager(InManager), Asset(InAsset)
+		{
+		}
+		~TAssetLease()
+		{
+			Reset();
+		}
+		TAssetLease(const TAssetLease&) = delete;
+		TAssetLease& operator=(const TAssetLease&) = delete;
+		TAssetLease(TAssetLease&& Other) noexcept
+			: Manager(Other.Manager), Asset(Other.Asset)
+		{
+			Other.Manager = nullptr;
+			Other.Asset = nullptr;
+		}
+		TAssetLease& operator=(TAssetLease&& Other) noexcept
+		{
+			if (this != &Other)
+			{
+				Reset();
+				Manager = Other.Manager;
+				Asset = Other.Asset;
+				Other.Manager = nullptr;
+				Other.Asset = nullptr;
+			}
+			return *this;
+		}
+		PE_NODISCARD TAssetType* GetAsset() const { return Asset; }
+		void Reset()
+		{
+			if ((Manager) && (Asset))
+			{
+				Manager->ReleaseAssetRetain(Asset);
+			}
+			Manager = nullptr;
+			Asset = nullptr;
+		}
+
+	private:
+		TManagerType*	Manager = nullptr;
+		TAssetType*		Asset = nullptr;
 	};
 
 };

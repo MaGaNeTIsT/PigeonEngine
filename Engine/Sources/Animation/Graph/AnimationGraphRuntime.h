@@ -7,6 +7,11 @@
 #include <Animation/MotionMatching/MotionDatabaseBake.h>
 #include <Animation/Graph/AnimationGraph.h>
 #include <Animation/Graph/AnimationGraphNodeBase.h>
+#include <Asset/AnimGraphAsset/AnimGraphAsset.h>
+#include <Asset/AnimationBlendSpaceAsset/AnimationBlendSpaceAsset.h>
+#include <Asset/AnimRetargetAsset/AnimRetargetAsset.h>
+#include <Asset/MotionDatabaseAsset/MotionDatabaseAsset.h>
+#include <Asset/SkeletonAsset/SkeletonAsset.h>
 #include <Animation/Graph/AnimationGraphMotionMatching.h>
 #include <Animation/Graph/AnimationGraphBlendSpace.h>
 #include <Animation/Graph/AnimationGraphAimOffset.h>
@@ -308,6 +313,12 @@ namespace PigeonEngine
 		UINT32					BoneContainerVersion = 0u;
 		FAnimParameterBlock*		Parameters = nullptr;
 		// Declared first so leases outlive the graph nodes/players that reference the assets.
+		TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>> RootGraphLease;
+		TArray<TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>> GraphAssetLeases;
+		TArray<TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>>> BlendSpaceAssetLeases;
+		TArray<TUniquePtr<TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>>> RetargetAssetLeases;
+		TArray<TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>>> MotionDatabaseAssetLeases;
+		TArray<TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>>> SkeletonAssetLeases;
 		TArray<TUniquePtr<FAnimationAssetLease>> AnimationAssetLeases;
 		FAnimGraphInstance			Graph;
 		TArray<TUniquePtr<FAnimNode>> Nodes;

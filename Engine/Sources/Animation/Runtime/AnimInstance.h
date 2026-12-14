@@ -555,6 +555,7 @@ namespace PigeonEngine
 		INT32							OutputPoseIndex = -1;
 		// Base pose source when a blend space is bound. The asset pointers keep the sample
 		// animations alive for the node's bindings; the resource itself is owned by its manager.
+		TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>> BaseBlendSpaceLease;
 		const EAnimBlendSpace*			BlendSpace = nullptr;
 		TArray<const ESkeletonAnimationAsset*> BlendSpaceAnimationAssets;
 		// Resources this instance currently keeps alive; parallel to the manager's holder map.

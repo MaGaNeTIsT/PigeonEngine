@@ -611,4 +611,59 @@ namespace PigeonEngine
 		return TRUE;
 	}
 #endif
+
+	BOOL32 EAnimRetargetManager::AcquireRetargetAsset(const EString& InLoadPath, const EString& InLoadName
+		, const EAnimRetargetAsset*& OutAsset, TUniquePtr<TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>>& OutLease)
+	{
+		OutAsset = nullptr;
+		OutLease.reset();
+		const EAnimRetargetAsset* LoadedAsset = nullptr;
+		if ((!LoadRetargetAsset(InLoadPath, InLoadName, LoadedAsset)) || (!LoadedAsset))
+		{
+			return FALSE;
+		}
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+		EAnimRetargetAsset* RetainedAsset = RetargetAssetManager.FindAndRetain(FullPathName);
+		if (!RetainedAsset)
+		{
+			return FALSE;
+		}
+		OutAsset = RetainedAsset;
+		OutLease.reset(new TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>(this, RetainedAsset));
+		return TRUE;
+	}
+
+	BOOL32 EAnimRetargetManager::AcquireRetargetLeaseByResource(const EAnimRetarget* InResource
+		, TUniquePtr<TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>>& OutLease)
+	{
+		OutLease.reset();
+		if (!InResource)
+		{
+			return FALSE;
+		}
+		TArray<EAnimRetargetAsset*> Assets;
+		RetargetAssetManager.GenerateValueArray(Assets);
+		TArray<EAnimRetargetAsset*> RetiredAssets;
+		RetargetAssetManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			EAnimRetargetAsset* Asset = Assets[Index];
+			if ((Asset) && (Asset->GetStoragedResource() == InResource)
+				&& (RetargetAssetManager.RetainAsset(Asset)))
+			{
+				OutLease.reset(new TAssetLease<EAnimRetargetAsset, EAnimRetargetManager>(this, Asset));
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	void EAnimRetargetManager::ReleaseAssetRetain(EAnimRetargetAsset* InAsset)
+	{
+		RetargetAssetManager.ReleaseAssetRetain(InAsset);
+	}
 }

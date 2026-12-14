@@ -50,7 +50,13 @@ namespace PigeonEngine
 		BOOL32	SaveBlendSpaceAsset(const EAnimBlendSpaceAsset* InAsset, const EString& InJsonText, EString& OutError);
 #endif
 		BOOL32	LoadBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName, const EAnimBlendSpaceAsset*& OutAsset);
-		BOOL32	RequireLoadBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName
+				BOOL32	AcquireBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName
+			, const EAnimBlendSpaceAsset*& OutAsset
+			, TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>>& OutLease);
+		BOOL32	AcquireBlendSpaceLeaseByResource(const EAnimBlendSpace* InResource
+			, TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>>& OutLease);
+		void	ReleaseAssetRetain(EAnimBlendSpaceAsset* InAsset);
+BOOL32	RequireLoadBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EAnimBlendSpaceAsset*& OutAsset, EAssetLoadCompleteType InOnLoadComplete = nullptr);
 		/*
 		* Parses JSON into a standalone resource owned by the caller. Used by the editor and

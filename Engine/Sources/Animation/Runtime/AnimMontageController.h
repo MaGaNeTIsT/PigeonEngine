@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Graph/AnimationGraphSlot.h>
+#include <Asset/AnimationMontageAsset/AnimationMontageAsset.h>
 
 namespace PigeonEngine
 {
@@ -42,8 +43,11 @@ namespace PigeonEngine
 		void ClearAllMontages(EAnimInstance& InInstance);
 		PE_NODISCARD BOOL32 HasFullBodyMontage(const EAnimInstance& InInstance) const;
 		PE_NODISCARD EAnimMontageInstance* FindFullBodyMontage(const EAnimInstance& InInstance) const;
+		void RefreshMontageAssetLeases();
 
 		FAnimMontageStack Stack;
+		TArray<const EAnimMontage*> LeasedMontageAssets;
+		TArray<TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>>> MontageAssetLeases;
 	};
 
 }

@@ -66,7 +66,13 @@ namespace PigeonEngine
 			, const EString& InSavePath, EString& OutError);
 #endif
 		BOOL32	LoadAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName, const EAnimGraphAsset*& OutAsset);
-		BOOL32	RequireLoadAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName
+				BOOL32	AcquireAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName
+			, const EAnimGraphAsset*& OutAsset
+			, TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>& OutLease);
+		BOOL32	AcquireAnimGraphLeaseByResource(const EAnimGraph* InResource
+			, TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>& OutLease);
+		void	ReleaseAssetRetain(EAnimGraphAsset* InAsset);
+BOOL32	RequireLoadAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EAnimGraphAsset*& OutAsset, EAssetLoadCompleteType InOnLoadComplete = nullptr);
 		/*
 		* Parses JSON. bValidate = FALSE keeps a structurally parseable but currently invalid

@@ -1920,4 +1920,59 @@ namespace PigeonEngine
 #endif
 	}
 
+
+	BOOL32 ESkeletonAssetManager::AcquireSkeletonAsset(const EString& InLoadPath, const EString& InLoadName
+		, const ESkeletonAsset*& OutAsset, TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>>& OutLease)
+	{
+		OutAsset = nullptr;
+		OutLease.reset();
+		const ESkeletonAsset* LoadedAsset = nullptr;
+		if ((!LoadSkeletonAsset(InLoadPath, InLoadName, LoadedAsset)) || (!LoadedAsset))
+		{
+			return FALSE;
+		}
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+		ESkeletonAsset* RetainedAsset = SkeletonAssetDataManager.FindAndRetain(FullPathName);
+		if (!RetainedAsset)
+		{
+			return FALSE;
+		}
+		OutAsset = RetainedAsset;
+		OutLease.reset(new TAssetLease<ESkeletonAsset, ESkeletonAssetManager>(this, RetainedAsset));
+		return TRUE;
+	}
+
+	BOOL32 ESkeletonAssetManager::AcquireSkeletonLeaseByResource(const ESkeleton* InResource
+		, TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>>& OutLease)
+	{
+		OutLease.reset();
+		if (!InResource)
+		{
+			return FALSE;
+		}
+		TArray<ESkeletonAsset*> Assets;
+		SkeletonAssetDataManager.GenerateValueArray(Assets);
+		TArray<ESkeletonAsset*> RetiredAssets;
+		SkeletonAssetDataManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			ESkeletonAsset* Asset = Assets[Index];
+			if ((Asset) && (Asset->GetStoragedResource() == InResource)
+				&& (SkeletonAssetDataManager.RetainAsset(Asset)))
+			{
+				OutLease.reset(new TAssetLease<ESkeletonAsset, ESkeletonAssetManager>(this, Asset));
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	void ESkeletonAssetManager::ReleaseAssetRetain(ESkeletonAsset* InAsset)
+	{
+		SkeletonAssetDataManager.ReleaseAssetRetain(InAsset);
+	}
 };

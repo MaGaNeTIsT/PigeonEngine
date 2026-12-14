@@ -42,6 +42,12 @@ namespace PigeonEngine
 			, const EString& InSavePath, EString& OutError);
 #endif
 		BOOL32	LoadMontageAsset(const EString& InLoadPath, const EString& InLoadName, const EAnimMontageAsset*& OutAsset);
+		BOOL32	AcquireMontageAsset(const EString& InLoadPath, const EString& InLoadName
+			, const EAnimMontageAsset*& OutAsset
+			, TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>>& OutLease);
+		BOOL32	AcquireMontageLeaseByResource(const EAnimMontage* InResource
+			, TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>>& OutLease);
+		void	ReleaseAssetRetain(EAnimMontageAsset* InAsset);
 		/*
 		* Editor: loads a fresh montage from disk, swaps the cache entry and keeps the old
 		* object alive for running instances. OutAsset receives the new object.

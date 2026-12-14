@@ -13328,6 +13328,61 @@ namespace PigeonEngine
 			BuiltinComponent.StopAnimation();
 			return TRUE;
 		}
+
+		BOOL32 CheckAnimationAssetLeaseLifetime()
+		{
+			EAnimGraphManager::EAnimGraphAssetManager Manager;
+			EAnimGraphAsset* AssetA = new EAnimGraphAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("LeaseA"))
+#if ENGINE_EDITOR_ONLY
+				, EString(PE_TEXT("LeaseA"))
+#endif
+			);
+			EAnimGraphAsset* AssetB = new EAnimGraphAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("LeaseB"))
+#if ENGINE_EDITOR_ONLY
+				, EString(PE_TEXT("LeaseB"))
+#endif
+			);
+			const EString KeyA(PE_TEXT("SanityLeaseKeyA"));
+			if (Manager.Add(KeyA, AssetA, FALSE) == 0u)
+			{
+				delete AssetA;
+				delete AssetB;
+				return FALSE;
+			}
+			if (Manager.GetAssetRetainCount(AssetA) != 0)
+			{
+				Manager.Clear();
+				return FALSE;
+			}
+			EAnimGraphAsset* Retained = Manager.FindAndRetain(KeyA);
+			if ((Retained != AssetA) || (Manager.GetAssetRetainCount(AssetA) != 1))
+			{
+				Manager.Clear();
+				return FALSE;
+			}
+			typedef TAssetLease<EAnimGraphAsset, EAnimGraphManager::EAnimGraphAssetManager> FLease;
+			TUniquePtr<FLease> Lease(new FLease(&Manager, Retained));
+			if (Manager.Add(KeyA, AssetB, TRUE) == 0u)
+			{
+				delete AssetA;
+				delete AssetB;
+				return FALSE;
+			}
+			if ((Manager.GetRetiredNum() != 1u) || (Manager.ReleaseRetiredAsset(AssetA) != FALSE))
+			{
+				Manager.Clear();
+				return FALSE;
+			}
+			Lease.reset();
+			if ((Manager.GetAssetRetainCount(AssetA) != 0) || (Manager.ReleaseRetiredAsset(AssetA) != TRUE)
+				|| (Manager.GetRetiredNum() != 0u))
+			{
+				Manager.Clear();
+				return FALSE;
+			}
+			Manager.Clear();
+			return TRUE;
+		}
 	}
 
 	void EAnimationSanityCheck::RunAllChecks(PWorld* InWorld, UINT32& InOutFailedCount)
@@ -13482,6 +13537,13 @@ namespace PigeonEngine
 		const BOOL32 bBuiltinGraphParity = CheckAnimationBuiltinGraphParity();
 		ReportSanityResult(EString(PE_TEXT("animation builtin graph parity")), bBuiltinGraphParity);
 		if (!bBuiltinGraphParity)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bAssetLeaseLifetime = CheckAnimationAssetLeaseLifetime();
+		ReportSanityResult(EString(PE_TEXT("animation asset lease lifetime")), bAssetLeaseLifetime);
+		if (!bAssetLeaseLifetime)
 		{
 			InOutFailedCount += 1u;
 		}

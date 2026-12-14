@@ -651,9 +651,18 @@ namespace PigeonEngine
 		CurrentClipIndex = -1;
 
 		BlendSpace = InBlendSpace;
+		BaseBlendSpaceLease.reset();
+		{
+			TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>> Lease;
+			if (EAnimBlendSpaceManager::GetManagerSingleton()->AcquireBlendSpaceLeaseByResource(InBlendSpace, Lease))
+			{
+				BaseBlendSpaceLease = static_cast<TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>>&&>(Lease);
+			}
+		}
 		if (!BindBlendSpace())
 		{
 			BlendSpace = nullptr;
+			BaseBlendSpaceLease.reset();
 			BlendSpaceNode.Clear();
 			BlendSpaceAnimationAssets.Empty();
 			RefreshAnimationAssetHolders();
@@ -668,6 +677,7 @@ namespace PigeonEngine
 	{
 		BlendSpaceNode.Clear();
 		BlendSpace = nullptr;
+		BaseBlendSpaceLease.reset();
 		BlendSpaceAnimationAssets.Empty();
 		bPoseDirty = TRUE;
 		RefreshAnimationAssetHolders();

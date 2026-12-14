@@ -469,6 +469,12 @@ namespace PigeonEngine
 #if ENGINE_EDITOR_ONLY
 		BOOL32	ImportSkeleton(const EString& InAssetName, const EString& InImportFullPathName, const EString& InSavePath);
 #endif
+		BOOL32	AcquireSkeletonAsset(const EString& InLoadPath, const EString& InLoadName
+			, const ESkeletonAsset*& OutAsset
+			, TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>>& OutLease);
+		BOOL32	AcquireSkeletonLeaseByResource(const ESkeleton* InResource
+			, TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>>& OutLease);
+		void	ReleaseAssetRetain(ESkeletonAsset* InAsset);
 		BOOL32	LoadSkeletonAsset(const EString& InLoadPath, const EString& InLoadName, const ESkeletonAsset*& OutSkeletonAsset, const BOOL32 bTryLoad = FALSE);
 		/*
 		* Editor: loads a fresh skeleton from disk, swaps the cache entry and keeps the old

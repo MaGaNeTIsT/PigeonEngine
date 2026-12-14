@@ -66,7 +66,13 @@ namespace PigeonEngine
 #endif
 		BOOL32	LoadMotionDatabaseAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EMotionDatabaseAsset*& OutAsset);
-		BOOL32	RequireLoadMotionDatabaseAsset(const EString& InLoadPath, const EString& InLoadName
+				BOOL32	AcquireMotionDatabaseAsset(const EString& InLoadPath, const EString& InLoadName
+			, const EMotionDatabaseAsset*& OutAsset
+			, TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>>& OutLease);
+		BOOL32	AcquireMotionDatabaseLeaseByResource(const EAnimMotionDatabase* InResource
+			, TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>>& OutLease);
+		void	ReleaseAssetRetain(EMotionDatabaseAsset* InAsset);
+BOOL32	RequireLoadMotionDatabaseAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EMotionDatabaseAsset*& OutAsset, EAssetLoadCompleteType InOnLoadComplete = nullptr);
 		PE_NODISCARD EAnimMotionDatabase* BuildTransientMotionDatabaseResource(const EString& InJsonText
 			, EString& OutError);
