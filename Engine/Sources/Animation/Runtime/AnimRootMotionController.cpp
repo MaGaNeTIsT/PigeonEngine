@@ -100,7 +100,7 @@ namespace PigeonEngine
 		const EAnimMontageInstance* FullBodyMontage = (bFullBodyMontage != FALSE
 			? InAnimInstance.FindFullBodyMontage() : nullptr);
 		const EAnimationClipPlayer* LoopPlayer = ((FullBodyMontage)
-			? &FullBodyMontage->GetClipPlayer() : &InAnimInstance.ClipPlayer);
+			? &FullBodyMontage->GetClipPlayer() : &InAnimInstance.Proxy.ClipPlayer);
 		const ESkeletonBinding* LoopBinding = ((FullBodyMontage)
 			? ((FullBodyMontage->GetActiveBindingOverride())
 				? FullBodyMontage->GetActiveBindingOverride() : &InAnimInstance.Proxy.Binding) : &InAnimInstance.Proxy.Binding);

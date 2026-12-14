@@ -90,6 +90,9 @@ namespace PigeonEngine
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_BONE_TO_ROOT_COMPACT	= PE_TEXT("GameThread.Anim.BoneToRootCompact");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_DENSE_MATERIALIZE		= PE_TEXT("GameThread.Anim.DenseMaterialize");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_SNAPSHOT		= PE_TEXT("GameThread.Anim.Snapshot");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_WORKER		= PE_TEXT("AnimWorker.Pose");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_WAIT			= PE_TEXT("GameThread.Anim.WaitWorkers");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_ANIM_COMMIT		= PE_TEXT("GameThread.Anim.Commit");
 	// The render thread's half of the same pipeline: turning bone-to-root matrices into the
 	// palette and uploading it. Kept separate so a slow game thread and a slow palette build
 	// do not look like the same problem.

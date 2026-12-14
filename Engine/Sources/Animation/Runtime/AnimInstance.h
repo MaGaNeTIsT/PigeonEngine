@@ -503,68 +503,24 @@ namespace PigeonEngine
 		// proxy is a value member so its address (and the graph nodes' pointers into it) stays
 		// stable for the lifetime of the instance.
 		FAnimInstanceProxy				Proxy;
-		EAnimationClipPlayer			ClipPlayer;
 		// Active montage layers are owned by the Slot node. EAnimInstance keeps the notify and
 		// section-transition orchestration; the node owns the layer state and evaluation.
-		EAnimationClipPlayer			PreviousClipPlayer;
-		FAnimNode_SequencePlayer		CurrentClipNode;
-		FAnimNode_SequencePlayer		PreviousClipNode;
-		FAnimNode_BlendList				CrossFadeNode;
-		FAnimNode_InertializedPose		InertializedBaseNode;
-		FAnimInertializationBlend		BaseClipInertia;
-		FAnimPose						BaseClipInertiaSourcePose;
-		FAnimPose						BaseClipInertiaTargetPose;
 		BOOL32							bBaseClipInertializationEnabled = FALSE;
 		BOOL32							bBaseClipInertiaPending = FALSE;
-		FAnimNode_BlendSpace			BlendSpaceNode;
-		EAnimationClipPlayer			LayerClipPlayer;
-		FAnimNode_SequencePlayer		LayerClipNode;
-		FAnimNode_LayeredBlendPerBone	LayeredBlendNode;
-		EAnimationClipPlayer			AdditiveClipPlayer;
-		EAnimationClipPlayer			AdditiveReferenceClipPlayer;
-		FAnimNode_AdditiveSequencePlayer AdditiveSequenceNode;
-		FAnimNode_ApplyAdditive			AdditiveApplyNode;
-		FAnimNode_AimOffset				AimOffsetNode;
-		FAnimNode_ExternalPose			ExternalPoseNode;
-		FAnimGraphRuntime				AnimGraphRuntime;
-		FAnimationBuiltinGraph			BuiltinGraph;
-		BOOL32							bBuiltinGraphEnabled = FALSE;
-		FAnimMontageController		MontageController;
-		FAnimGraphExternalContext		GraphExternalContext;
+		BOOL32							bBuiltinGraphEnabled = TRUE;
 		// Stable storage the external context points at for RetargetPose nodes. The version
 		// changes whenever Set/ClearRetargetSourcePose is called.
-		FAnimPose						GraphRetargetSourcePose;
-		const ESkeleton*				GraphRetargetSourceSkeleton = nullptr;
-		UINT32							GraphRetargetSourcePoseVersion = 0u;
-		FAnimTrajectory					MotionMatchingTrajectory;
-		BOOL32							bMotionMatchingInputValid = FALSE;
-		FMotionDatabaseFeatureWeights	MotionMatchingWeightOverride;
-		BOOL32							bMotionMatchingWeightOverrideValid = FALSE;
-		FAnimNode_Slot					MontageSlotNode;
-		FAnimNode_TwoBoneIK				TwoBoneIKNode;
-		FAnimNode_Output				OutputNode;
-		INT32							CurrentPoseIndex = -1;
-		INT32							PreviousPoseIndex = -1;
-		INT32							BlendPoseIndex = -1;
-		INT32							InertializedBasePoseIndex = -1;
-		INT32							BlendSpacePoseIndex = -1;
-		INT32							LayerClipPoseIndex = -1;
-		INT32							LayeredPoseIndex = -1;
-		INT32							AdditivePoseIndex = -1;
-		INT32							AdditiveAppliedPoseIndex = -1;
-		INT32							AimPoseIndex = -1;
-		INT32							ExternalPoseIndex = -1;
-		INT32							MontageSlotPoseIndex = -1;
-		INT32							IKPoseIndex = -1;
-		INT32							OutputPoseIndex = -1;
 		// Base pose source when a blend space is bound. The asset pointers keep the sample
 		// animations alive for the node's bindings; the resource itself is owned by its manager.
 		TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>> BaseBlendSpaceLease;
 		const EAnimBlendSpace*			BlendSpace = nullptr;
 		TArray<const ESkeletonAnimationAsset*> BlendSpaceAnimationAssets;
+		TArray<TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>>> BlendSpaceAnimationAssetLeases;
+		TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>> AnimationAssetLease;
 		// Resources this instance currently keeps alive; parallel to the manager's holder map.
 		FAnimAssetHolderTracker		AssetHolderTracker;
 		// Data-driven graph owns the base/layer/additive/aim stages while bound.
+		TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>> AnimGraphAssetLease;
 		const EAnimGraph*				AnimGraph = nullptr;
 		// Monotonic generation bumped on bind/clear so re-entrant notify callbacks cannot
 		// leave DispatchGraphNotifies iterating stale player pointers.
@@ -595,7 +551,6 @@ namespace PigeonEngine
 		// Base-clip state windows; the dispatcher owns the containers and dispatch helpers.
 		FAnimNotifyDispatcher			NotifyDispatcher;
 		// Root-motion state (extraction, pending/applied delta, enabled/bone configuration).
-		FAnimRootMotionController		RootMotionController;
 		FLOAT							CrossFadeDuration = 0.0f;
 		FLOAT							CrossFadeRemaining = 0.0f;
 		// The last delta each player actually advanced by. The inertial velocity of the

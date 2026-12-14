@@ -111,9 +111,11 @@ namespace PigeonEngine
 		}
 		bUsesPerStateSources = bForcePerStateSources;
 		StateGraphAssets.SetNum(InMachine->States.Num());
+		StateGraphAssetLeases.SetNum(InMachine->States.Num());
 		for (INT32 StateIndex = 0; StateIndex < StateGraphAssets.Num(); StateIndex++)
 		{
 			StateGraphAssets[StateIndex] = nullptr;
+			StateGraphAssetLeases[StateIndex].reset();
 		}
 		for (INT32 StateIndex = 0; StateIndex < InMachine->States.Num(); StateIndex++)
 		{
@@ -133,6 +135,12 @@ namespace PigeonEngine
 			StateGraphAssets[StateIndex] = ResolveGraphAsset(GraphName, Error);
 			if (StateGraphAssets[StateIndex])
 			{
+				TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>> Lease;
+				if (EAnimGraphManager::GetManagerSingleton()->AcquireAnimGraphLeaseByResource(
+					StateGraphAssets[StateIndex], Lease))
+				{
+					StateGraphAssetLeases[StateIndex] = static_cast<TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>&&>(Lease);
+				}
 				EAnimGraphCompileService::Get().Request(StateGraphAssets[StateIndex]);
 			}
 			if ((!StateGraphAssets[StateIndex]) && (Error.Length() > 0u))
@@ -187,6 +195,7 @@ namespace PigeonEngine
 		Instance.reset();
 		bUsesPerStateSources = FALSE;
 		ClearStateRuntimes();
+		StateGraphAssetLeases.Empty();
 		StateGraphAssets.Empty();
 		StateRuntimes.Empty();
 		ParameterNameMap.Empty();

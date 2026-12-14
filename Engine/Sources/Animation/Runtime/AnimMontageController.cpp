@@ -55,9 +55,9 @@ namespace PigeonEngine
 
 		// Playing another section of the same montage on the same slot is a section
 		// transition, not a replacement: keep the old instance and crossfade its pose.
-		for (INT32 Index = InInstance.MontageSlotNode.GetMontageNum() - 1; Index >= 0; Index--)
+		for (INT32 Index = InInstance.Proxy.MontageSlotNode.GetMontageNum() - 1; Index >= 0; Index--)
 		{
-			EAnimMontageInstance* Existing = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Existing = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			const EAnimMontageSection* ExistingSection = (Existing ? Existing->GetCurrentSection() : nullptr);
 			if ((Existing) && (Existing->GetMontage() == InMontage) && (ExistingSection)
 				&& (ExistingSection->SlotName == TargetSection.SlotName) && (!Existing->IsStopping()))
@@ -96,19 +96,19 @@ namespace PigeonEngine
 
 		// A slot can only host one montage. Replace the layer with the same current slot;
 		// other slots remain stacked.
-		for (INT32 Index = InInstance.MontageSlotNode.GetMontageNum() - 1; Index >= 0; Index--)
+		for (INT32 Index = InInstance.Proxy.MontageSlotNode.GetMontageNum() - 1; Index >= 0; Index--)
 		{
-			EAnimMontageInstance* Existing = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Existing = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			const EAnimMontageSection* ExistingSection = (Existing ? Existing->GetCurrentSection() : nullptr);
 			if ((ExistingSection) && (ExistingSection->SlotName == NewSection->SlotName))
 			{
 				InInstance.EndNotifyStates(Existing->GetActiveNotifyStates());
-				InInstance.MontageSlotNode.RemoveAt(Index);
+				InInstance.Proxy.MontageSlotNode.RemoveAt(Index);
 			}
 		}
 
-		InInstance.MontageSlotNode.AddMontage(static_cast<TUniquePtr<EAnimMontageInstance>&&>(NewInstance));
-		InInstance.MontageSlotNode.SortByLayerPriority();
+		InInstance.Proxy.MontageSlotNode.AddMontage(static_cast<TUniquePtr<EAnimMontageInstance>&&>(NewInstance));
+		InInstance.Proxy.MontageSlotNode.SortByLayerPriority();
 		InInstance.bPoseDirty = TRUE;
 		// Start extraction from the first montage pose instead of the previous base pose.
 		InInstance.ResetRootMotionState();
@@ -119,9 +119,9 @@ namespace PigeonEngine
 
 	void FAnimMontageController::StopMontage(EAnimInstance& InInstance, FLOAT InBlendOutSeconds)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			if (Montage)
 			{
 				// A stop closes the windows immediately; the pose can still blend out.
@@ -134,9 +134,9 @@ namespace PigeonEngine
 
 	void FAnimMontageController::StopMontage(EAnimInstance& InInstance, const EString& InSlotName, FLOAT InBlendOutSeconds)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
 			if ((Section) && (Section->SlotName == InSlotName))
 			{
@@ -149,20 +149,20 @@ namespace PigeonEngine
 
 	void FAnimMontageController::PauseMontage(EAnimInstance& InInstance)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			if (InInstance.MontageSlotNode.GetMontageAt(Index))
+			if (InInstance.Proxy.MontageSlotNode.GetMontageAt(Index))
 			{
-				InInstance.MontageSlotNode.GetMontageAt(Index)->Pause();
+				InInstance.Proxy.MontageSlotNode.GetMontageAt(Index)->Pause();
 			}
 		}
 	}
 
 	void FAnimMontageController::PauseMontage(EAnimInstance& InInstance, const EString& InSlotName)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
 			if ((Section) && (Section->SlotName == InSlotName))
 			{
@@ -173,20 +173,20 @@ namespace PigeonEngine
 
 	void FAnimMontageController::ResumeMontage(EAnimInstance& InInstance)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			if (InInstance.MontageSlotNode.GetMontageAt(Index))
+			if (InInstance.Proxy.MontageSlotNode.GetMontageAt(Index))
 			{
-				InInstance.MontageSlotNode.GetMontageAt(Index)->Resume();
+				InInstance.Proxy.MontageSlotNode.GetMontageAt(Index)->Resume();
 			}
 		}
 	}
 
 	void FAnimMontageController::ResumeMontage(EAnimInstance& InInstance, const EString& InSlotName)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
 			if ((Section) && (Section->SlotName == InSlotName))
 			{
@@ -197,9 +197,9 @@ namespace PigeonEngine
 
 	void FAnimMontageController::SetMontagePositionSeconds(EAnimInstance& InInstance, FLOAT InPositionSeconds)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			if (Montage)
 			{
 				InInstance.EndNotifyStates(Montage->GetActiveNotifyStates());
@@ -212,32 +212,32 @@ namespace PigeonEngine
 
 	void FAnimMontageController::SetMontagePlayRate(EAnimInstance& InInstance, FLOAT InPlayRate)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			if (InInstance.MontageSlotNode.GetMontageAt(Index))
+			if (InInstance.Proxy.MontageSlotNode.GetMontageAt(Index))
 			{
-				InInstance.MontageSlotNode.GetMontageAt(Index)->SetPlayRate(InPlayRate);
+				InInstance.Proxy.MontageSlotNode.GetMontageAt(Index)->SetPlayRate(InPlayRate);
 			}
 		}
 	}
 
 	void FAnimMontageController::SetMontageLoopMode(EAnimInstance& InInstance, EAnimationLoopMode InLoopMode)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			if (InInstance.MontageSlotNode.GetMontageAt(Index))
+			if (InInstance.Proxy.MontageSlotNode.GetMontageAt(Index))
 			{
-				InInstance.MontageSlotNode.GetMontageAt(Index)->SetLoopMode(InLoopMode);
+				InInstance.Proxy.MontageSlotNode.GetMontageAt(Index)->SetLoopMode(InLoopMode);
 			}
 		}
 	}
 
 	BOOL32 FAnimMontageController::IsMontagePlaying(const EAnimInstance& InInstance) const
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			if ((InInstance.MontageSlotNode.GetMontageAt(Index))
-				&& (InInstance.MontageSlotNode.GetMontageAt(Index)->IsPlaying()))
+			if ((InInstance.Proxy.MontageSlotNode.GetMontageAt(Index))
+				&& (InInstance.Proxy.MontageSlotNode.GetMontageAt(Index)->IsPlaying()))
 			{
 				return TRUE;
 			}
@@ -247,9 +247,9 @@ namespace PigeonEngine
 
 	BOOL32 FAnimMontageController::IsMontagePlaying(const EAnimInstance& InInstance, const EString& InSlotName) const
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
 			if ((Section) && (Section->SlotName == InSlotName) && (Montage->IsPlaying()))
 			{
@@ -261,11 +261,11 @@ namespace PigeonEngine
 
 	EAnimMontageInstance* FAnimMontageController::GetMontageInstance(const EAnimInstance& InInstance) const
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			if (InInstance.MontageSlotNode.GetMontageAt(Index))
+			if (InInstance.Proxy.MontageSlotNode.GetMontageAt(Index))
 			{
-				return InInstance.MontageSlotNode.GetMontageAt(Index);
+				return InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			}
 		}
 		return nullptr;
@@ -274,9 +274,9 @@ namespace PigeonEngine
 	EAnimMontageInstance* FAnimMontageController::GetMontageInstanceBySlot(const EAnimInstance& InInstance
 		, const EString& InSlotName) const
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
 			if ((Section) && (Section->SlotName == InSlotName))
 			{
@@ -288,17 +288,17 @@ namespace PigeonEngine
 
 	INT32 FAnimMontageController::GetMontageInstanceCount(const EAnimInstance& InInstance) const
 	{
-		return InInstance.MontageSlotNode.GetMontageNum();
+		return InInstance.Proxy.MontageSlotNode.GetMontageNum();
 	}
 
 	EAnimMontageInstance* FAnimMontageController::GetMontageInstanceAt(const EAnimInstance& InInstance
 		, INT32 InIndex) const
 	{
-		if ((InIndex < 0) || (InIndex >= InInstance.MontageSlotNode.GetMontageNum()))
+		if ((InIndex < 0) || (InIndex >= InInstance.Proxy.MontageSlotNode.GetMontageNum()))
 		{
 			return nullptr;
 		}
-		return InInstance.MontageSlotNode.GetMontageAt(InIndex);
+		return InInstance.Proxy.MontageSlotNode.GetMontageAt(InIndex);
 	}
 
 	void FAnimMontageController::CommitSideEffects(EAnimInstance& InInstance, FLOAT InDeltaSeconds)
@@ -308,20 +308,20 @@ namespace PigeonEngine
 		TArray<EAnimMontageInstance*> PassMontages;
 		TArray<BOOL32> PassAliveFlags;
 		{
-			const TArray<BOOL32>& MontageAliveFlags = InInstance.MontageSlotNode.GetAliveFlags();
-			const INT32 PassCount = EMath::Min(MontageAliveFlags.Num(), InInstance.MontageSlotNode.GetMontageNum());
+			const TArray<BOOL32>& MontageAliveFlags = InInstance.Proxy.MontageSlotNode.GetAliveFlags();
+			const INT32 PassCount = EMath::Min(MontageAliveFlags.Num(), InInstance.Proxy.MontageSlotNode.GetMontageNum());
 			PassMontages.Reserve(PassCount);
 			PassAliveFlags.Reserve(PassCount);
 			for (INT32 Index = 0; Index < PassCount; Index++)
 			{
-				PassMontages.Add(InInstance.MontageSlotNode.GetMontageAt(Index));
+				PassMontages.Add(InInstance.Proxy.MontageSlotNode.GetMontageAt(Index));
 				PassAliveFlags.Add(MontageAliveFlags[Index]);
 			}
 		}
 		for (INT32 Index = 0; Index < PassMontages.Num(); Index++)
 		{
 			EAnimMontageInstance* Montage = PassMontages[Index];
-			if ((!Montage) || (FindMontageIndex(InInstance.MontageSlotNode, Montage) < 0))
+			if ((!Montage) || (FindMontageIndex(InInstance.Proxy.MontageSlotNode, Montage) < 0))
 			{
 				continue;
 			}
@@ -335,17 +335,17 @@ namespace PigeonEngine
 					InInstance.UpdateNotifyStates(Montage->GetActiveNotifyStates(), MontageSection->Notifies
 						, Montage->GetClipPlayer(), TRUE, InDeltaSeconds);
 				}
-				if (FindMontageIndex(InInstance.MontageSlotNode, Montage) < 0)
+				if (FindMontageIndex(InInstance.Proxy.MontageSlotNode, Montage) < 0)
 				{
 					continue;
 				}
 				InInstance.DispatchNotifies(Montage->GetClipPlayer());
-				if (FindMontageIndex(InInstance.MontageSlotNode, Montage) < 0)
+				if (FindMontageIndex(InInstance.Proxy.MontageSlotNode, Montage) < 0)
 				{
 					continue;
 				}
 				InInstance.DispatchMontageSectionNotifies(*Montage);
-				if (FindMontageIndex(InInstance.MontageSlotNode, Montage) < 0)
+				if (FindMontageIndex(InInstance.Proxy.MontageSlotNode, Montage) < 0)
 				{
 					continue;
 				}
@@ -353,7 +353,7 @@ namespace PigeonEngine
 			if ((!bAlive) || (Montage->IsStopping()))
 			{
 				InInstance.EndNotifyStates(Montage->GetActiveNotifyStates());
-				if (FindMontageIndex(InInstance.MontageSlotNode, Montage) < 0)
+				if (FindMontageIndex(InInstance.Proxy.MontageSlotNode, Montage) < 0)
 				{
 					continue;
 				}
@@ -366,7 +366,7 @@ namespace PigeonEngine
 					{
 						InInstance.OnMontageBlendingOut.Broadcast(EndedMontage, bInterrupted);
 					}
-					if (FindMontageIndex(InInstance.MontageSlotNode, Montage) < 0)
+					if (FindMontageIndex(InInstance.Proxy.MontageSlotNode, Montage) < 0)
 					{
 						continue;
 					}
@@ -378,7 +378,7 @@ namespace PigeonEngine
 			{
 				// The chained section has its own timeline; close the old windows first.
 				InInstance.EndNotifyStates(Montage->GetActiveNotifyStates());
-				if (FindMontageIndex(InInstance.MontageSlotNode, Montage) < 0)
+				if (FindMontageIndex(InInstance.Proxy.MontageSlotNode, Montage) < 0)
 				{
 					continue;
 				}
@@ -390,16 +390,16 @@ namespace PigeonEngine
 				{
 					// A slot hosts one layer. A chained section that moved to another slot must
 					// clear any layer that already occupied it.
-					for (INT32 OtherIndex = InInstance.MontageSlotNode.GetMontageNum() - 1; OtherIndex >= 0; OtherIndex--)
+					for (INT32 OtherIndex = InInstance.Proxy.MontageSlotNode.GetMontageNum() - 1; OtherIndex >= 0; OtherIndex--)
 					{
-						EAnimMontageInstance* Other = InInstance.MontageSlotNode.GetMontageAt(OtherIndex);
+						EAnimMontageInstance* Other = InInstance.Proxy.MontageSlotNode.GetMontageAt(OtherIndex);
 						const EAnimMontageSection* OtherSection = (Other ? Other->GetCurrentSection() : nullptr);
 						if ((Other) && (Other != Montage) && (OtherSection)
 							&& (OtherSection->SlotName == AppliedSection->SlotName))
 						{
 							InInstance.EndNotifyStates(Other->GetActiveNotifyStates());
 							const EAnimMontage* ReplacedAsset = Other->GetMontage();
-							InInstance.MontageSlotNode.RemoveAt(OtherIndex);
+							InInstance.Proxy.MontageSlotNode.RemoveAt(OtherIndex);
 							if (ReplacedAsset)
 							{
 								InInstance.OnMontageBlendingOut.Broadcast(ReplacedAsset, TRUE);
@@ -420,23 +420,23 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			const INT32 CurrentIndex = FindMontageIndex(InInstance.MontageSlotNode, PassMontages[Index]);
+			const INT32 CurrentIndex = FindMontageIndex(InInstance.Proxy.MontageSlotNode, PassMontages[Index]);
 			if (CurrentIndex < 0)
 			{
 				continue;
 			}
 			const EAnimMontage* EndedAsset = nullptr;
 			BOOL32 bInterrupted = TRUE;
-			if (EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(CurrentIndex))
+			if (EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(CurrentIndex))
 			{
 				InInstance.EndNotifyStates(Montage->GetActiveNotifyStates());
 				EndedAsset = Montage->GetMontage();
 				bInterrupted = (Montage->WasNaturalFinish() == FALSE) ? TRUE : FALSE;
 			}
-			const INT32 RemoveIndex = FindMontageIndex(InInstance.MontageSlotNode, PassMontages[Index]);
+			const INT32 RemoveIndex = FindMontageIndex(InInstance.Proxy.MontageSlotNode, PassMontages[Index]);
 			if (RemoveIndex >= 0)
 			{
-				InInstance.MontageSlotNode.RemoveAt(RemoveIndex);
+				InInstance.Proxy.MontageSlotNode.RemoveAt(RemoveIndex);
 				bMontagesRemoved = TRUE;
 			}
 			if (EndedAsset)
@@ -450,21 +450,21 @@ namespace PigeonEngine
 		}
 		if (bMontageOrderDirty)
 		{
-			InInstance.MontageSlotNode.SortByLayerPriority();
+			InInstance.Proxy.MontageSlotNode.SortByLayerPriority();
 		}
 		RefreshMontageAssetLeases();
 	}
 
 	void FAnimMontageController::ClearAllMontages(EAnimInstance& InInstance)
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			if (EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index))
+			if (EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index))
 			{
 				InInstance.EndNotifyStates(Montage->GetActiveNotifyStates());
 			}
 		}
-		InInstance.MontageSlotNode.Clear();
+		InInstance.Proxy.MontageSlotNode.Clear();
 		InInstance.ResetRootMotionState();
 		RefreshMontageAssetLeases();
 		InInstance.RefreshAnimationAssetHolders();
@@ -520,9 +520,9 @@ namespace PigeonEngine
 
 	EAnimMontageInstance* FAnimMontageController::FindFullBodyMontage(const EAnimInstance& InInstance) const
 	{
-		for (INT32 Index = 0; Index < InInstance.MontageSlotNode.GetMontageNum(); Index++)
+		for (INT32 Index = 0; Index < InInstance.Proxy.MontageSlotNode.GetMontageNum(); Index++)
 		{
-			EAnimMontageInstance* Montage = InInstance.MontageSlotNode.GetMontageAt(Index);
+			EAnimMontageInstance* Montage = InInstance.Proxy.MontageSlotNode.GetMontageAt(Index);
 			if ((Montage) && (Montage->IsFullBody() != FALSE) && (Montage->IsAdditive() == FALSE)
 				&& (Montage->GetLayerWeight() > 1.0e-4f))
 			{

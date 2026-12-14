@@ -590,6 +590,12 @@ namespace PigeonEngine
 		InOutStack.RemoveAt(InOutStack.Num() - 1);
 	}
 
+	const EAnimGraphAsset* EAnimGraphManager::FindAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName)
+	{
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+		return AnimGraphAssetManager.Find(FullPathName);
+	}
+
 	BOOL32 EAnimGraphManager::LoadAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName
 		, const EAnimGraphAsset*& OutAsset)
 	{
@@ -746,7 +752,15 @@ namespace PigeonEngine
 			OutError = EString(PE_TEXT("Failed to publish reloaded AnimGraph asset: ")) + FullPathName;
 			return FALSE;
 		}
+		if ((OldAsset) && (OldAsset->GetStoragedResource()))
+		{
+			EAnimGraphCompileService::Get().Forget(OldAsset->GetStoragedResource());
+		}
 		AnimGraphAssetManager.RetireDetached(OldAsset);
+		if ((FreshAsset) && (FreshAsset->GetStoragedResource()))
+		{
+			EAnimGraphCompileService::Get().Request(FreshAsset->GetStoragedResource());
+		}
 		OutAsset = FreshAsset;
 		return TRUE;
 	}
@@ -834,7 +848,15 @@ namespace PigeonEngine
 			OutError = EString(PE_TEXT("Failed to publish AnimGraph asset: ")) + FullPathName;
 			return FALSE;
 		}
+		if ((OldAsset) && (OldAsset->GetStoragedResource()))
+		{
+			EAnimGraphCompileService::Get().Forget(OldAsset->GetStoragedResource());
+		}
 		AnimGraphAssetManager.RetireDetached(OldAsset);
+		if ((FreshAsset) && (FreshAsset->GetStoragedResource()))
+		{
+			EAnimGraphCompileService::Get().Request(FreshAsset->GetStoragedResource());
+		}
 		OutAsset = FreshAsset;
 		return TRUE;
 	}
@@ -1026,7 +1048,9 @@ namespace PigeonEngine
 				}
 				EAnimGraphCurveBinding Binding;
 				BindingObject->GetStringField(PE_TEXT("Parameter"), Binding.ParameterName);
-				BindingObject->GetStringField(PE_TEXT("Curve"), Binding.CurveName);
+				EString BindingCurveName;
+				BindingObject->GetStringField(PE_TEXT("Curve"), BindingCurveName);
+				Binding.CurveName = EName(BindingCurveName);
 				FLOAT Scale = 1.0f;
 				if (BindingObject->GetFloatField(PE_TEXT("Scale"), Scale))
 				{
@@ -1296,7 +1320,9 @@ namespace PigeonEngine
 				}
 				case EAnimGraphNodeType::Curve:
 				{
-					NodeObject->GetStringField(PE_TEXT("Curve"), Node.CurveName);
+					EString NodeCurveName;
+					NodeObject->GetStringField(PE_TEXT("Curve"), NodeCurveName);
+					Node.CurveName = EName(NodeCurveName);
 					NodeObject->GetStringField(PE_TEXT("Parameter"), Node.CurveParameter);
 					NodeObject->GetStringField(PE_TEXT("Mode"), Node.CurveMode);
 					if (Node.CurveMode.Length() <= 0u)
@@ -1454,6 +1480,58 @@ namespace PigeonEngine
 		OutAsset = RetainedAsset;
 		OutLease.reset(new TAssetLease<EAnimGraphAsset, EAnimGraphManager>(this, RetainedAsset));
 		return TRUE;
+	}
+
+	BOOL32 EAnimGraphManager::RetainGraphResource(const EAnimGraph* InResource)
+	{
+		if (!InResource)
+		{
+			return FALSE;
+		}
+		TArray<EAnimGraphAsset*> Assets;
+		AnimGraphAssetManager.GenerateValueArray(Assets);
+		TArray<EAnimGraphAsset*> RetiredAssets;
+		AnimGraphAssetManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			EAnimGraphAsset* Asset = Assets[Index];
+			if ((Asset) && (Asset->GetStoragedResource() == InResource)
+				&& (AnimGraphAssetManager.RetainAsset(Asset)))
+			{
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	void EAnimGraphManager::ReleaseGraphResource(const EAnimGraph* InResource)
+	{
+		if (!InResource)
+		{
+			return;
+		}
+		TArray<EAnimGraphAsset*> Assets;
+		AnimGraphAssetManager.GenerateValueArray(Assets);
+		TArray<EAnimGraphAsset*> RetiredAssets;
+		AnimGraphAssetManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			EAnimGraphAsset* Asset = Assets[Index];
+			if ((Asset) && (Asset->GetStoragedResource() == InResource)
+				&& (AnimGraphAssetManager.GetAssetRetainCount(Asset) > 0))
+			{
+				AnimGraphAssetManager.ReleaseAssetRetain(Asset);
+				return;
+			}
+		}
 	}
 
 	BOOL32 EAnimGraphManager::AcquireAnimGraphLeaseByResource(const EAnimGraph* InResource

@@ -384,10 +384,14 @@ namespace PigeonEngine
 		EString                         RequestedBlendSpaceAssetName;
 		EString                         BoundBlendSpaceAssetName;
 		BOOL32                          bBlendSpaceImportAttempted = FALSE;
+		BOOL32                          bBlendSpaceLoadRequested = FALSE;
+		INT32                           BlendSpaceLoadWaitFrames = 0;
 		TArray<EString>                 BlendSpaceSampleImportAttempted;
 		EString                         RequestedAnimGraphAssetName;
 		EString                         BoundAnimGraphAssetName;
 		BOOL32                          bAnimGraphImportAttempted = FALSE;
+		BOOL32                          bAnimGraphLoadRequested = FALSE;
+		INT32                           AnimGraphLoadWaitFrames = 0;
 		// The graph's clip source is requested once per graph request; the deferred step keeps
 		// retrying every frame, so an unguarded RequestAnimationAsset would enqueue duplicates.
 		BOOL32                          bAnimGraphAnimationAssetRequested = FALSE;

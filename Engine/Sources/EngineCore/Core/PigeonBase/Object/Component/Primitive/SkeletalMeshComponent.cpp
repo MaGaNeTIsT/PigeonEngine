@@ -1077,6 +1077,8 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		RequestedBlendSpaceAssetName = InBlendSpaceAssetName;
 		BoundBlendSpaceAssetName = EString();
 		bBlendSpaceImportAttempted = FALSE;
+		bBlendSpaceLoadRequested = FALSE;
+		BlendSpaceLoadWaitFrames = 0;
 		BlendSpaceSampleImportAttempted.Empty();
 		if (InBlendSpaceAssetName.Length() == 0u)
 		{
@@ -1087,11 +1089,15 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		PSkeletalMeshComponent* Component = this;
 		TFunction<BOOL32()> Step = [Component, InBlendSpaceAssetName]() -> BOOL32
 		{
-			const EAnimBlendSpaceAsset* BlendSpaceAsset = nullptr;
-			BOOL32 bLoaded = EAnimBlendSpaceManager::GetManagerSingleton()->LoadBlendSpaceAsset(
-				EBaseSettings::ENGINE_BLEND_SPACE_PATH, InBlendSpaceAssetName, BlendSpaceAsset);
+			if (Component->RequestedBlendSpaceAssetName != InBlendSpaceAssetName)
+			{
+				return TRUE;
+			}
+			EAnimBlendSpaceManager* Manager = EAnimBlendSpaceManager::GetManagerSingleton();
+			const EAnimBlendSpaceAsset* BlendSpaceAsset = Manager->FindBlendSpaceAsset(
+				EBaseSettings::ENGINE_BLEND_SPACE_PATH, InBlendSpaceAssetName);
 #if ENGINE_EDITOR_ONLY
-			if ((bLoaded == FALSE) && (Component->bBlendSpaceImportAttempted == FALSE))
+			if ((!BlendSpaceAsset) && (Component->bBlendSpaceImportAttempted == FALSE))
 			{
 				const EString AssetPath = EString(EBaseSettings::ENGINE_BLEND_SPACE_PATH)
 					+ InBlendSpaceAssetName + EString(PE_TEXT(".PAsset"));
@@ -1103,23 +1109,44 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 					{
 						const EString JsonPath = ImportSource.ImportPath + ImportSource.ImportName
 							+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
-						if (EAnimBlendSpaceManager::GetManagerSingleton()->ImportBlendSpace(
-							InBlendSpaceAssetName, JsonPath, EBaseSettings::ENGINE_BLEND_SPACE_PATH))
+						if (Manager->ImportBlendSpace(InBlendSpaceAssetName, JsonPath
+							, EBaseSettings::ENGINE_BLEND_SPACE_PATH))
 						{
-							bLoaded = EAnimBlendSpaceManager::GetManagerSingleton()->LoadBlendSpaceAsset(
-								EBaseSettings::ENGINE_BLEND_SPACE_PATH, InBlendSpaceAssetName, BlendSpaceAsset);
+							BlendSpaceAsset = Manager->FindBlendSpaceAsset(
+								EBaseSettings::ENGINE_BLEND_SPACE_PATH, InBlendSpaceAssetName);
 						}
 					}
 				}
 			}
 #endif
-			if ((bLoaded == FALSE) || (!BlendSpaceAsset) || (!BlendSpaceAsset->GetStoragedResource()))
+			if (!BlendSpaceAsset)
 			{
-				PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: blend space asset missing: ")) + InBlendSpaceAssetName);
-				return TRUE;	// retrying an asset that is not on disk would only spam the log
+				if (Component->bBlendSpaceLoadRequested == FALSE)
+				{
+					const EAnimBlendSpaceAsset* LoadedAsset = nullptr;
+					Manager->RequireLoadBlendSpaceAsset(EBaseSettings::ENGINE_BLEND_SPACE_PATH
+						, InBlendSpaceAssetName, LoadedAsset);
+					Component->bBlendSpaceLoadRequested = TRUE;
+					Component->BlendSpaceLoadWaitFrames = 0;
+					return FALSE;
+				}
+				Component->BlendSpaceLoadWaitFrames += 1;
+				if (Component->BlendSpaceLoadWaitFrames > 600)
+				{
+					PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: blend space asset missing: "))
+						+ InBlendSpaceAssetName);
+					return TRUE;
+				}
+				return FALSE;
+			}
+			const EAnimBlendSpace* BlendSpace = BlendSpaceAsset->GetStoragedResource();
+			if (!BlendSpace)
+			{
+				PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: blend space asset has no resource: "))
+					+ InBlendSpaceAssetName);
+				return TRUE;
 			}
 
-			const EAnimBlendSpace* BlendSpace = BlendSpaceAsset->GetStoragedResource();
 			for (INT32 SampleIndex = 0; SampleIndex < BlendSpace->Samples.Num(); SampleIndex++)
 			{
 				const EString& SampleAssetName = BlendSpace->GetSampleAnimationAssetName(SampleIndex);
@@ -1129,43 +1156,56 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 						+ InBlendSpaceAssetName);
 					return TRUE;
 				}
-				const EString SampleAssetPath = EString(EBaseSettings::ENGINE_ANIMATION_PATH)
+				const EString SampleFullPath = EString(EBaseSettings::ENGINE_ANIMATION_PATH)
 					+ SampleAssetName + EString(PE_TEXT(".PAsset"));
-				if (!EFileHelper::IsFileExists(SampleAssetPath))
+				const ESkeletonAnimationAsset* SampleAsset
+					= EAnimationManager::GetManagerSingleton()->FindSkeletonAnimationAsset(SampleFullPath);
+				if (!SampleAsset)
 				{
-#if ENGINE_EDITOR_ONLY
-					if (Component->BlendSpaceSampleImportAttempted.Contains(SampleAssetName) == FALSE)
+					if (!EFileHelper::IsFileExists(SampleFullPath))
 					{
-						Component->BlendSpaceSampleImportAttempted.Add(SampleAssetName);
-						FAssetImportSource ImportSource;
-						if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION, SampleAssetName, ImportSource))
+#if ENGINE_EDITOR_ONLY
+						if (Component->BlendSpaceSampleImportAttempted.Contains(SampleAssetName) == FALSE)
 						{
-							const EString AnimJsonPath = ImportSource.ImportPath + ImportSource.ImportName
-								+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
-							EAnimationManager::GetManagerSingleton()->ImportSkeletonAnimation(
-								SampleAssetName, AnimJsonPath, EBaseSettings::ENGINE_ANIMATION_PATH
-								, ImportSource.SkeletonName, ImportSource.RootBoneName, ImportSource.ClipName
-								, ImportSource.bReduceAnimationKeys, ImportSource.bQuantizeAnimationKeys
-								, ImportSource.Tags, ImportSource.QuantizeBits, ImportSource.bStripRootTranslation
-								, ImportSource.ImportBoneLODDepth, ImportSource.SyncMarkers);
+							Component->BlendSpaceSampleImportAttempted.Add(SampleAssetName);
+							FAssetImportSource ImportSource;
+							if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION
+								, SampleAssetName, ImportSource))
+							{
+								const EString AnimJsonPath = ImportSource.ImportPath + ImportSource.ImportName
+									+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+								EAnimationManager::GetManagerSingleton()->ImportSkeletonAnimation(
+									SampleAssetName, AnimJsonPath, EBaseSettings::ENGINE_ANIMATION_PATH
+									, ImportSource.SkeletonName, ImportSource.RootBoneName, ImportSource.ClipName
+									, ImportSource.bReduceAnimationKeys, ImportSource.bQuantizeAnimationKeys
+									, ImportSource.Tags, ImportSource.QuantizeBits, ImportSource.bStripRootTranslation
+									, ImportSource.ImportBoneLODDepth, ImportSource.SyncMarkers);
+							}
+						}
+#endif
+						if (!EFileHelper::IsFileExists(SampleFullPath))
+						{
+							PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: blend space sample animation missing: "))
+								+ SampleAssetName + EString(PE_TEXT(" (blend space '"))
+								+ InBlendSpaceAssetName + EString(PE_TEXT("')")));
+							return TRUE;
 						}
 					}
-#endif
-					if (!EFileHelper::IsFileExists(SampleAssetPath))
+					FAssetImportSource SampleImportSource;
+					const FAssetImportSource* SampleImportSourcePtr = nullptr;
+#if ENGINE_EDITOR_ONLY
+					if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION
+						, SampleAssetName, SampleImportSource))
 					{
-						PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: blend space sample animation missing: "))
-							+ SampleAssetName + EString(PE_TEXT(" (blend space '"))
-							+ InBlendSpaceAssetName + EString(PE_TEXT("')")));
-						return TRUE;
+						SampleImportSourcePtr = &SampleImportSource;
 					}
-				}
-				const ESkeletonAnimationAsset* SampleAsset = nullptr;
-				if (!(EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
-					EBaseSettings::ENGINE_ANIMATION_PATH, SampleAssetName, SampleAsset)) || (!SampleAsset))
-				{
-					PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: blend space sample animation did not load: "))
-						+ SampleAssetName);
-					return TRUE;
+#endif
+					if (!EAnimationManager::GetManagerSingleton()->RequireLoadSkeletonAnimationAsset(
+						EBaseSettings::ENGINE_ANIMATION_PATH, SampleAssetName, SampleAsset
+						, SampleImportSourcePtr, nullptr) || (!SampleAsset))
+					{
+						return FALSE;
+					}
 				}
 			}
 
@@ -1409,6 +1449,8 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		RequestedAnimGraphAssetName = InAnimGraphAssetName;
 		BoundAnimGraphAssetName = EString();
 		bAnimGraphImportAttempted = FALSE;
+		bAnimGraphLoadRequested = FALSE;
+		AnimGraphLoadWaitFrames = 0;
 		bAnimGraphAnimationAssetRequested = FALSE;
 		if (InAnimGraphAssetName.Length() == 0u)
 		{
@@ -1425,11 +1467,15 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		PSkeletalMeshComponent* Component = this;
 		TFunction<BOOL32()> Step = [Component, InAnimGraphAssetName]() -> BOOL32
 		{
-			const EAnimGraphAsset* GraphAsset = nullptr;
-			BOOL32 bLoaded = EAnimGraphManager::GetManagerSingleton()->LoadAnimGraphAsset(
-				EBaseSettings::ENGINE_ANIM_GRAPH_PATH, InAnimGraphAssetName, GraphAsset);
+			if (Component->RequestedAnimGraphAssetName != InAnimGraphAssetName)
+			{
+				return TRUE;
+			}
+			EAnimGraphManager* Manager = EAnimGraphManager::GetManagerSingleton();
+			const EAnimGraphAsset* GraphAsset = Manager->FindAnimGraphAsset(
+				EBaseSettings::ENGINE_ANIM_GRAPH_PATH, InAnimGraphAssetName);
 #if ENGINE_EDITOR_ONLY
-			if ((bLoaded == FALSE) && (Component->bAnimGraphImportAttempted == FALSE))
+			if ((!GraphAsset) && (Component->bAnimGraphImportAttempted == FALSE))
 			{
 				const EString AssetPath = EString(EBaseSettings::ENGINE_ANIM_GRAPH_PATH)
 					+ InAnimGraphAssetName + EString(PE_TEXT(".PAsset"));
@@ -1441,19 +1487,38 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 					{
 						const EString JsonPath = ImportSource.ImportPath + ImportSource.ImportName
 							+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
-						if (EAnimGraphManager::GetManagerSingleton()->ImportAnimGraph(
-							InAnimGraphAssetName, JsonPath, EBaseSettings::ENGINE_ANIM_GRAPH_PATH))
+						if (Manager->ImportAnimGraph(InAnimGraphAssetName, JsonPath
+							, EBaseSettings::ENGINE_ANIM_GRAPH_PATH))
 						{
-							bLoaded = EAnimGraphManager::GetManagerSingleton()->LoadAnimGraphAsset(
-								EBaseSettings::ENGINE_ANIM_GRAPH_PATH, InAnimGraphAssetName, GraphAsset);
+							GraphAsset = Manager->FindAnimGraphAsset(
+								EBaseSettings::ENGINE_ANIM_GRAPH_PATH, InAnimGraphAssetName);
 						}
 					}
 				}
 			}
 #endif
-			if ((bLoaded == FALSE) || (!GraphAsset) || (!GraphAsset->GetStoragedResource()))
+			if (!GraphAsset)
 			{
-				PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: AnimGraph asset missing: ")) + InAnimGraphAssetName);
+				if (Component->bAnimGraphLoadRequested == FALSE)
+				{
+					const EAnimGraphAsset* LoadedAsset = nullptr;
+					Manager->RequireLoadAnimGraphAsset(EBaseSettings::ENGINE_ANIM_GRAPH_PATH
+						, InAnimGraphAssetName, LoadedAsset);
+					Component->bAnimGraphLoadRequested = TRUE;
+					Component->AnimGraphLoadWaitFrames = 0;
+					return FALSE;
+				}
+				Component->AnimGraphLoadWaitFrames += 1;
+				if (Component->AnimGraphLoadWaitFrames > 600)
+				{
+					PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: AnimGraph asset missing: ")) + InAnimGraphAssetName);
+					return TRUE;
+				}
+				return FALSE;
+			}
+			if (!GraphAsset->GetStoragedResource())
+			{
+				PE_LOG_WARN(EString(PE_TEXT("Skeletal mesh: AnimGraph asset has no resource: ")) + InAnimGraphAssetName);
 				return TRUE;
 			}
 			if (!Component->GetSkeletonAsset())
@@ -1464,7 +1529,6 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 			if ((Graph->AnimationAssetName.Length() > 0u) && (!Component->GetAnimationAsset()))
 			{
 				// Bind the clip source without auto-playing clip 0; the graph decides what runs.
-				// The deferred step retries every frame, so request the clip source only once.
 				if (Component->bAnimGraphAnimationAssetRequested == FALSE)
 				{
 					Component->bAnimGraphAnimationAssetRequested = TRUE;

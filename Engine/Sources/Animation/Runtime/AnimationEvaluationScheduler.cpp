@@ -1,6 +1,7 @@
 #include <Animation/Runtime/AnimationEvaluationScheduler.h>
 
 #include <Animation/Runtime/AnimInstance.h>
+#include <Development/Profiler.h>
 
 #include <MultiThread/Thread.h>
 #include <MultiThread/Event.h>
@@ -197,6 +198,7 @@ namespace PigeonEngine
 
 		void RunJob(INT32 InJobIndex)
 		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_WORKER);
 			FJob& Job = Jobs[InJobIndex];
 			FAnimRootMotionDelta Delta;
 			const BOOL32 bEvaluated = ((Job.Instance) && (Job.BonePool))
@@ -257,10 +259,14 @@ namespace PigeonEngine
 			{
 				return;
 			}
-			while (Pending.Load(std::memory_order_acquire) > 0)
 			{
-				DoneEvent.Wait();
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_WAIT);
+				while (Pending.Load(std::memory_order_acquire) > 0)
+				{
+					DoneEvent.Wait();
+				}
 			}
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_COMMIT);
 			for (INT32 Index = 0; Index < ActiveJobs.Num(); Index++)
 			{
 				const INT32 JobIndex = ActiveJobs[Index];

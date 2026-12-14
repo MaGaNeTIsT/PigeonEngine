@@ -3,6 +3,7 @@
 #include <Animation/Graph/AnimGraph.h>
 #include <Animation/Graph/AnimationGraphCompilePlan.h>
 #include <Animation/Graph/AnimationStateMachine.h>
+#include <Asset/AnimGraphAsset/AnimGraphAsset.h>
 
 #include <thread>
 #include <chrono>
@@ -45,12 +46,20 @@ namespace PigeonEngine
 		WorkEvent.Signal();
 		Worker.RequestStop();
 		Worker.Join();
+		TArray<const EAnimGraph*> GraphsToRelease;
 		{
 			EScopedLock Lock(Mutex);
 			Queue.Empty();
 			Pending.Empty();
 			Generations.Empty();
 			Results.Empty();
+			GraphsToRelease = RetainedGraphs;
+			RetainedGraphs.Empty();
+			InFlightGraph = nullptr;
+		}
+		for (INT32 Index = 0; Index < GraphsToRelease.Num(); Index++)
+		{
+			EAnimGraphManager::GetManagerSingleton()->ReleaseGraphResource(GraphsToRelease[Index]);
 		}
 		bInitialized = FALSE;
 	}
@@ -82,6 +91,11 @@ namespace PigeonEngine
 			Job.Generation = Generation;
 			Pending.Add(Job);
 			Queue.Add(Job);
+			if ((RetainedGraphs.Find(InGraph) == static_cast<UINT32>(-1))
+				&& (EAnimGraphManager::GetManagerSingleton()->RetainGraphResource(InGraph)))
+			{
+				RetainedGraphs.Add(InGraph);
+			}
 			IdleEvent.Reset();
 		}
 		WorkEvent.Signal();
@@ -130,28 +144,55 @@ namespace PigeonEngine
 
 	void EAnimGraphCompileService::Forget(const EAnimGraph* InGraph)
 	{
-		if (bInitialized == FALSE)
+		if ((bInitialized == FALSE) || (!InGraph))
 		{
 			return;
 		}
-		EScopedLock Lock(Mutex);
-		// Bump the generation even if no result exists: a job already dequeued by the worker
-		// must fail its publish check when it finishes.
-		Generations.Add(InGraph, NextGeneration++);
-		Results.Remove(InGraph);
-		for (INT32 Index = Queue.Num() - 1; Index >= 0; Index--)
 		{
-			if (Queue[Index].Graph == InGraph)
+			EScopedLock Lock(Mutex);
+			// Bump the generation even if no result exists: a job already dequeued by the worker
+			// must fail its publish check when it finishes.
+			Generations.Add(InGraph, NextGeneration++);
+			Results.Remove(InGraph);
+			for (INT32 Index = Queue.Num() - 1; Index >= 0; Index--)
 			{
-				Queue.RemoveAt(Index);
+				if (Queue[Index].Graph == InGraph)
+				{
+					Queue.RemoveAt(Index);
+				}
+			}
+			for (INT32 Index = Pending.Num() - 1; Index >= 0; Index--)
+			{
+				if (Pending[Index].Graph == InGraph)
+				{
+					Pending.RemoveAt(Index);
+				}
 			}
 		}
-		for (INT32 Index = Pending.Num() - 1; Index >= 0; Index--)
+		// Let an in-flight compile stop reading the graph before the caller mutates/retires it.
+		for (INT32 WaitIndex = 0; WaitIndex < 2000; WaitIndex++)
 		{
-			if (Pending[Index].Graph == InGraph)
 			{
-				Pending.RemoveAt(Index);
+				EScopedLock Lock(Mutex);
+				if (InFlightGraph != InGraph)
+				{
+					break;
+				}
 			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		BOOL32 bReleaseRetain = FALSE;
+		{
+			EScopedLock Lock(Mutex);
+			if ((InFlightGraph != InGraph) && (RetainedGraphs.Find(InGraph) != static_cast<UINT32>(-1)))
+			{
+				RetainedGraphs.Remove(InGraph);
+				bReleaseRetain = TRUE;
+			}
+		}
+		if (bReleaseRetain != FALSE)
+		{
+			EAnimGraphManager::GetManagerSingleton()->ReleaseGraphResource(InGraph);
 		}
 	}
 
@@ -207,6 +248,7 @@ namespace PigeonEngine
 			{
 				return;
 			}
+			InFlightGraph = InJob.Graph;
 		}
 
 		TSharedPtr<FAnimGraphCompilePlan> Plan = EMemory::MakeShared<FAnimGraphCompilePlan>();
@@ -224,24 +266,51 @@ namespace PigeonEngine
 			}
 		}
 
-		EScopedLock Lock(Mutex);
-		// A Forget or a newer Request may have replaced the generation while we were building.
-		const UINT64* CurrentGeneration = Generations.FindValueAsPtr(InJob.Graph);
-		if ((!CurrentGeneration) || (*CurrentGeneration != InJob.Generation))
+		BOOL32 bReleaseRetain = FALSE;
 		{
-			return;
-		}
-		for (INT32 Index = Pending.Num() - 1; Index >= 0; Index--)
-		{
-			if (Pending[Index].Graph == InJob.Graph)
+			EScopedLock Lock(Mutex);
+			if (InFlightGraph == InJob.Graph)
 			{
-				Pending.RemoveAt(Index);
+				InFlightGraph = nullptr;
+			}
+			// A Forget or a newer Request may have replaced the generation while we were building.
+			const UINT64* CurrentGeneration = Generations.FindValueAsPtr(InJob.Graph);
+			if ((CurrentGeneration) && (*CurrentGeneration == InJob.Generation))
+			{
+				for (INT32 Index = Pending.Num() - 1; Index >= 0; Index--)
+				{
+					if (Pending[Index].Graph == InJob.Graph)
+					{
+						Pending.RemoveAt(Index);
+					}
+				}
+				FCompileResult Result;
+				Result.Generation = InJob.Generation;
+				Result.Plan = Plan;
+				Results.Add(InJob.Graph, Result);
+			}
+			BOOL32 bStillPendingForGraph = FALSE;
+			for (INT32 PendingIndex = 0; PendingIndex < Pending.Num(); PendingIndex++)
+			{
+				if (Pending[PendingIndex].Graph == InJob.Graph)
+				{
+					bStillPendingForGraph = TRUE;
+					break;
+				}
+			}
+			if ((bStillPendingForGraph == FALSE) && (InFlightGraph != InJob.Graph))
+			{
+				if (RetainedGraphs.Find(InJob.Graph) != static_cast<UINT32>(-1))
+				{
+					RetainedGraphs.Remove(InJob.Graph);
+					bReleaseRetain = TRUE;
+				}
 			}
 		}
-		FCompileResult Result;
-		Result.Generation = InJob.Generation;
-		Result.Plan = Plan;
-		Results.Add(InJob.Graph, Result);
+		if (bReleaseRetain != FALSE)
+		{
+			EAnimGraphManager::GetManagerSingleton()->ReleaseGraphResource(InJob.Graph);
+		}
 	}
 
 }

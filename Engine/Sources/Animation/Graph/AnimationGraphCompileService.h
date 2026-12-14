@@ -65,6 +65,8 @@ namespace PigeonEngine
 		TMap<const EAnimGraph*, UINT64>		Generations;
 		TMap<const EAnimGraph*, FCompileResult>	Results;
 		UINT64			NextGeneration = 1u;
+		TArray<const EAnimGraph*> RetainedGraphs;
+		const EAnimGraph* InFlightGraph = nullptr;
 		BOOL32			bInitialized = FALSE;
 		TAtomic<BOOL32>	bRunning{ FALSE };
 	};

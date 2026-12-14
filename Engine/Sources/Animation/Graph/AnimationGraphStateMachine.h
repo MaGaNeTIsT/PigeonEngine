@@ -144,6 +144,7 @@ namespace PigeonEngine
 		TMap<EString, EString> ParameterNameMap;
 		// Resolved once when the machine binds (parameters are unioned then) and reused by the
 		// state runtimes, so entering a graph state does not hit the asset manager again.
+		TArray<TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>> StateGraphAssetLeases;
 		TArray<const EAnimGraph*> StateGraphAssets;
 		TArray<TUniquePtr<FStateRuntime>> StateRuntimes;
 

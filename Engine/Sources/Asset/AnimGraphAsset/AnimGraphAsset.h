@@ -66,11 +66,14 @@ namespace PigeonEngine
 			, const EString& InSavePath, EString& OutError);
 #endif
 		BOOL32	LoadAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName, const EAnimGraphAsset*& OutAsset);
+		PE_NODISCARD const EAnimGraphAsset* FindAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName);
 				BOOL32	AcquireAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EAnimGraphAsset*& OutAsset
 			, TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>& OutLease);
 		BOOL32	AcquireAnimGraphLeaseByResource(const EAnimGraph* InResource
 			, TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>& OutLease);
+		BOOL32	RetainGraphResource(const EAnimGraph* InResource);
+		void	ReleaseGraphResource(const EAnimGraph* InResource);
 		void	ReleaseAssetRetain(EAnimGraphAsset* InAsset);
 BOOL32	RequireLoadAnimGraphAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EAnimGraphAsset*& OutAsset, EAssetLoadCompleteType InOnLoadComplete = nullptr);

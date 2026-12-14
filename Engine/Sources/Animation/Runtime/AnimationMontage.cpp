@@ -114,7 +114,9 @@ namespace PigeonEngine
 		BoundAnimation = InAnimation;
 		CurrentSectionAnimationAsset = nullptr;
 		CurrentSectionAnimation = nullptr;
+		CurrentSectionAnimationLease.reset();
 		OutgoingSectionAnimation = nullptr;
+		OutgoingSectionAnimationLease.reset();
 		bSectionBindingActive = FALSE;
 		bOutgoingSectionBindingActive = FALSE;
 		SectionBinding.Unbind();
@@ -139,7 +141,9 @@ namespace PigeonEngine
 		BoundAnimation = nullptr;
 		CurrentSectionAnimationAsset = nullptr;
 		CurrentSectionAnimation = nullptr;
+		CurrentSectionAnimationLease.reset();
 		OutgoingSectionAnimation = nullptr;
+		OutgoingSectionAnimationLease.reset();
 		bSectionBindingActive = FALSE;
 		bOutgoingSectionBindingActive = FALSE;
 		SectionBinding.Unbind();
@@ -181,6 +185,7 @@ namespace PigeonEngine
 		const EAnimMontageSection& Section = Montage->Sections[InSectionIndex];
 		const ESkeletonAnimation* SectionAnimation = BoundAnimation;
 		const ESkeletonAnimationAsset* SectionAnimationAsset = nullptr;
+		TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>> SectionAnimationLease;
 		if (Section.AnimationAssetName.Length() > 0u)
 		{
 			if ((!EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
@@ -192,6 +197,8 @@ namespace PigeonEngine
 					+ Section.AnimationAssetName + EString("'."));
 				return FALSE;
 			}
+			EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationLeaseByResource(
+				SectionAnimationAsset, SectionAnimationLease);
 			SectionAnimation = SectionAnimationAsset->GetStoragedResource();
 			const EString& SectionSkeletonName = SectionAnimation->GetSkeletonName();
 			if ((SectionSkeletonName.Length() > 0u)
@@ -243,6 +250,7 @@ namespace PigeonEngine
 			OutgoingClipPlayer = ClipPlayer;
 			OutgoingSectionIndex = SectionIndex;
 			OutgoingSectionAnimation = CurrentSectionAnimation;
+			OutgoingSectionAnimationLease = static_cast<TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>>&&>(CurrentSectionAnimationLease);
 			bOutgoingAdditive = bAdditive;
 			bOutgoingSectionBindingActive = bSectionBindingActive;
 			if (bOutgoingSectionBindingActive != FALSE)
@@ -269,6 +277,7 @@ namespace PigeonEngine
 		SectionIndex = InSectionIndex;
 		PendingSectionIndex = -1;
 		CurrentSectionAnimationAsset = SectionAnimationAsset;
+		CurrentSectionAnimationLease = static_cast<TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>>&&>(SectionAnimationLease);
 		CurrentSectionAnimation = ((SectionAnimationAsset) ? SectionAnimation : nullptr);
 		bSectionBindingActive = bNewSectionOverride;
 		if (bSectionBindingActive != FALSE)
@@ -319,6 +328,7 @@ namespace PigeonEngine
 		OutgoingLayerPose.Reset(0);
 		OutgoingSectionIndex = -1;
 		OutgoingSectionAnimation = nullptr;
+		OutgoingSectionAnimationLease.reset();
 		bOutgoingAdditive = FALSE;
 		bOutgoingSectionBindingActive = FALSE;
 		OutgoingSectionBinding.Unbind();

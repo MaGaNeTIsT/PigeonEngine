@@ -8,6 +8,7 @@
 #include <Animation/Core/AnimationPose.h>
 #include <Animation/Core/AnimationTypes.h>
 #include <Animation/Core/SkeletonBinding.h>
+#include <Asset/AnimationAsset/AnimationAsset.h>
 
 namespace PigeonEngine
 {
@@ -188,9 +189,11 @@ namespace PigeonEngine
 		const ESkeleton*			BoundSkeleton = nullptr;
 		const ESkeletonAnimation*	BoundAnimation = nullptr;
 		// Section-level override; null means the montage-level animation is current.
+		TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>> CurrentSectionAnimationLease;
 		const ESkeletonAnimationAsset* CurrentSectionAnimationAsset = nullptr;
 		const ESkeletonAnimation*	CurrentSectionAnimation = nullptr;
 		const ESkeletonAnimation*	OutgoingSectionAnimation = nullptr;
+		TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>> OutgoingSectionAnimationLease;
 		ESkeletonBinding			SectionBinding;
 		BOOL32						bSectionBindingActive = FALSE;
 		ESkeletonBinding			OutgoingSectionBinding;

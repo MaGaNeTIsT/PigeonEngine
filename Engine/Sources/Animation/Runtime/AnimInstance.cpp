@@ -24,68 +24,68 @@ namespace PigeonEngine
 		// additive layer, aim offset, montage slot, two-bone IK, output. The nodes reference the
 		// players, the binding and the slot stack owned below, so a clip or skeleton change does
 		// not rebuild the graph.
-		CurrentClipNode.Initialize(ClipPlayer, Proxy.Binding);
-		PreviousClipNode.Initialize(PreviousClipPlayer, Proxy.Binding);
-		LayerClipNode.Initialize(LayerClipPlayer, Proxy.Binding);
-		AdditiveSequenceNode.Initialize(AdditiveClipPlayer, AdditiveReferenceClipPlayer, Proxy.Binding);
-		CurrentPoseIndex = Proxy.Graph.AllocatePose();
-		PreviousPoseIndex = Proxy.Graph.AllocatePose();
-		BlendPoseIndex = Proxy.Graph.AllocatePose();
-		InertializedBasePoseIndex = Proxy.Graph.AllocatePose();
-		BlendSpacePoseIndex = Proxy.Graph.AllocatePose();
-		LayerClipPoseIndex = Proxy.Graph.AllocatePose();
-		LayeredPoseIndex = Proxy.Graph.AllocatePose();
-		AdditivePoseIndex = Proxy.Graph.AllocatePose();
-		AdditiveAppliedPoseIndex = Proxy.Graph.AllocatePose();
-		AimPoseIndex = Proxy.Graph.AllocatePose();
-		ExternalPoseIndex = Proxy.Graph.AllocatePose();
-		MontageSlotPoseIndex = Proxy.Graph.AllocatePose();
-		IKPoseIndex = Proxy.Graph.AllocatePose();
-		OutputPoseIndex = Proxy.Graph.AllocatePose();
-		CurrentClipNode.SetPoseIndex(CurrentPoseIndex);
-		PreviousClipNode.SetPoseIndex(PreviousPoseIndex);
-		CrossFadeNode.SetPoseIndex(BlendPoseIndex);
-		CrossFadeNode.SetInputPoseIndices(PreviousPoseIndex, CurrentPoseIndex);
-		InertializedBaseNode.SetPoseIndex(InertializedBasePoseIndex);
-		InertializedBaseNode.SetInputPoseIndex(CurrentPoseIndex);
-		InertializedBaseNode.SetInertialization(&BaseClipInertia);
-		InertializedBaseNode.SetEnabled(FALSE);
-		BlendSpaceNode.SetPoseIndex(BlendSpacePoseIndex);
-		LayerClipNode.SetPoseIndex(LayerClipPoseIndex);
-		LayeredBlendNode.SetPoseIndex(LayeredPoseIndex);
-		LayeredBlendNode.SetInputPoseIndices(CurrentPoseIndex, LayerClipPoseIndex);
-		AdditiveSequenceNode.SetPoseIndex(AdditivePoseIndex);
-		AdditiveApplyNode.SetPoseIndex(AdditiveAppliedPoseIndex);
-		AdditiveApplyNode.SetInputPoseIndices(CurrentPoseIndex, AdditivePoseIndex);
-		AimOffsetNode.SetPoseIndex(AimPoseIndex);
-		AimOffsetNode.SetInputPoseIndex(CurrentPoseIndex);
-		ExternalPoseNode.SetPoseIndex(ExternalPoseIndex);
-		GraphExternalContext.MontageStack = &MontageController.Stack;
-		GraphExternalContext.RetargetSourcePose.LocalTransforms = &GraphRetargetSourcePose.LocalTransforms;
-		GraphExternalContext.RetargetSourcePose.Curves = &GraphRetargetSourcePose.Curves;
-		MontageSlotNode.SetStack(&MontageController.Stack);
-		MontageSlotNode.SetAdvanceStack(FALSE);
-		MontageSlotNode.SetPoseIndex(MontageSlotPoseIndex);
-		MontageSlotNode.SetInputPoseIndex(CurrentPoseIndex);
-		TwoBoneIKNode.SetPoseIndex(IKPoseIndex);
-		TwoBoneIKNode.SetInputPoseIndex(CurrentPoseIndex);
-		OutputNode.SetPoseIndex(OutputPoseIndex);
-		OutputNode.SetInputPoseIndex(CurrentPoseIndex);
-		Proxy.Graph.AddNode(&CurrentClipNode);
-		Proxy.Graph.AddNode(&PreviousClipNode);
-		Proxy.Graph.AddNode(&CrossFadeNode);
-		Proxy.Graph.AddNode(&InertializedBaseNode);
-		Proxy.Graph.AddNode(&BlendSpaceNode);
-		Proxy.Graph.AddNode(&LayerClipNode);
-		Proxy.Graph.AddNode(&LayeredBlendNode);
-		Proxy.Graph.AddNode(&AdditiveSequenceNode);
-		Proxy.Graph.AddNode(&AdditiveApplyNode);
-		Proxy.Graph.AddNode(&AimOffsetNode);
-		Proxy.Graph.AddNode(&ExternalPoseNode);
-		Proxy.Graph.AddNode(&MontageSlotNode);
-		Proxy.Graph.AddNode(&TwoBoneIKNode);
-		Proxy.Graph.AddNode(&OutputNode);
-		Proxy.Graph.SetOutputPoseIndex(OutputPoseIndex);
+		Proxy.CurrentClipNode.Initialize(Proxy.ClipPlayer, Proxy.Binding);
+		Proxy.PreviousClipNode.Initialize(Proxy.PreviousClipPlayer, Proxy.Binding);
+		Proxy.LayerClipNode.Initialize(Proxy.LayerClipPlayer, Proxy.Binding);
+		Proxy.AdditiveSequenceNode.Initialize(Proxy.AdditiveClipPlayer, Proxy.AdditiveReferenceClipPlayer, Proxy.Binding);
+		Proxy.CurrentPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.PreviousPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.BlendPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.InertializedBasePoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.BlendSpacePoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.LayerClipPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.LayeredPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.AdditivePoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.AdditiveAppliedPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.AimPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.ExternalPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.MontageSlotPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.IKPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.OutputPoseIndex = Proxy.Graph.AllocatePose();
+		Proxy.CurrentClipNode.SetPoseIndex(Proxy.CurrentPoseIndex);
+		Proxy.PreviousClipNode.SetPoseIndex(Proxy.PreviousPoseIndex);
+		Proxy.CrossFadeNode.SetPoseIndex(Proxy.BlendPoseIndex);
+		Proxy.CrossFadeNode.SetInputPoseIndices(Proxy.PreviousPoseIndex, Proxy.CurrentPoseIndex);
+		Proxy.InertializedBaseNode.SetPoseIndex(Proxy.InertializedBasePoseIndex);
+		Proxy.InertializedBaseNode.SetInputPoseIndex(Proxy.CurrentPoseIndex);
+		Proxy.InertializedBaseNode.SetInertialization(&Proxy.BaseClipInertia);
+		Proxy.InertializedBaseNode.SetEnabled(FALSE);
+		Proxy.BlendSpaceNode.SetPoseIndex(Proxy.BlendSpacePoseIndex);
+		Proxy.LayerClipNode.SetPoseIndex(Proxy.LayerClipPoseIndex);
+		Proxy.LayeredBlendNode.SetPoseIndex(Proxy.LayeredPoseIndex);
+		Proxy.LayeredBlendNode.SetInputPoseIndices(Proxy.CurrentPoseIndex, Proxy.LayerClipPoseIndex);
+		Proxy.AdditiveSequenceNode.SetPoseIndex(Proxy.AdditivePoseIndex);
+		Proxy.AdditiveApplyNode.SetPoseIndex(Proxy.AdditiveAppliedPoseIndex);
+		Proxy.AdditiveApplyNode.SetInputPoseIndices(Proxy.CurrentPoseIndex, Proxy.AdditivePoseIndex);
+		Proxy.AimOffsetNode.SetPoseIndex(Proxy.AimPoseIndex);
+		Proxy.AimOffsetNode.SetInputPoseIndex(Proxy.CurrentPoseIndex);
+		Proxy.ExternalPoseNode.SetPoseIndex(Proxy.ExternalPoseIndex);
+		Proxy.GraphExternalContext.MontageStack = &Proxy.MontageController.Stack;
+		Proxy.GraphExternalContext.RetargetSourcePose.LocalTransforms = &Proxy.GraphRetargetSourcePose.LocalTransforms;
+		Proxy.GraphExternalContext.RetargetSourcePose.Curves = &Proxy.GraphRetargetSourcePose.Curves;
+		Proxy.MontageSlotNode.SetStack(&Proxy.MontageController.Stack);
+		Proxy.MontageSlotNode.SetAdvanceStack(FALSE);
+		Proxy.MontageSlotNode.SetPoseIndex(Proxy.MontageSlotPoseIndex);
+		Proxy.MontageSlotNode.SetInputPoseIndex(Proxy.CurrentPoseIndex);
+		Proxy.TwoBoneIKNode.SetPoseIndex(Proxy.IKPoseIndex);
+		Proxy.TwoBoneIKNode.SetInputPoseIndex(Proxy.CurrentPoseIndex);
+		Proxy.OutputNode.SetPoseIndex(Proxy.OutputPoseIndex);
+		Proxy.OutputNode.SetInputPoseIndex(Proxy.CurrentPoseIndex);
+		Proxy.Graph.AddNode(&Proxy.CurrentClipNode);
+		Proxy.Graph.AddNode(&Proxy.PreviousClipNode);
+		Proxy.Graph.AddNode(&Proxy.CrossFadeNode);
+		Proxy.Graph.AddNode(&Proxy.InertializedBaseNode);
+		Proxy.Graph.AddNode(&Proxy.BlendSpaceNode);
+		Proxy.Graph.AddNode(&Proxy.LayerClipNode);
+		Proxy.Graph.AddNode(&Proxy.LayeredBlendNode);
+		Proxy.Graph.AddNode(&Proxy.AdditiveSequenceNode);
+		Proxy.Graph.AddNode(&Proxy.AdditiveApplyNode);
+		Proxy.Graph.AddNode(&Proxy.AimOffsetNode);
+		Proxy.Graph.AddNode(&Proxy.ExternalPoseNode);
+		Proxy.Graph.AddNode(&Proxy.MontageSlotNode);
+		Proxy.Graph.AddNode(&Proxy.TwoBoneIKNode);
+		Proxy.Graph.AddNode(&Proxy.OutputNode);
+		Proxy.Graph.SetOutputPoseIndex(Proxy.OutputPoseIndex);
 	}
 
 	EAnimInstance::~EAnimInstance()
@@ -104,18 +104,18 @@ namespace PigeonEngine
 		Proxy.Binding.Unbind();
 		Proxy.BoneContainer.Reset();
 		Proxy.Graph.SetBoneNum(0);
-		TwoBoneIKNode.SetEnabled(FALSE);
+		Proxy.TwoBoneIKNode.SetEnabled(FALSE);
 		TwoBoneIKUpperBoneIndex = -1;
 		TwoBoneIKLowerBoneIndex = -1;
 		TwoBoneIKEndBoneIndex = -1;
-		ClipPlayer.Reset();
+		Proxy.ClipPlayer.Reset();
 		AnimationAssetFullPath = EString();
 		AnimationAssetPublishSerial = 0u;
 		LastAnimationCatalogVersion = 0u;
 		CancelCrossFade();
 		ClearBlendSpace();
 		ClearAnimGraph();
-		ExternalPoseNode.SetExternalPose(nullptr);
+		Proxy.ExternalPoseNode.SetExternalPose(nullptr);
 		ClearAnimationLayer();
 		ClearAdditiveAnimationLayer();
 		bAimOffsetEnabled = FALSE;
@@ -126,7 +126,7 @@ namespace PigeonEngine
 		AimOffsetChainLength = 2;
 		AimOffsetChain.Empty();
 		AimOffsetChainWeights.Empty();
-		AimOffsetNode.SetSettings(FAimOffsetSettings(), 1.0f);
+		Proxy.AimOffsetNode.SetSettings(FAimOffsetSettings(), 1.0f);
 		CurrentClipIndex = -1;
 		bPoseDirty = ((AnimationAsset != nullptr) ? TRUE : FALSE);
 	}
@@ -149,11 +149,20 @@ namespace PigeonEngine
 		ClearAllMontages();
 		ResetRootMotionState();
 		AnimationAsset = InAnimationAsset;
+		AnimationAssetLease.reset();
+		if (InAnimationAsset)
+		{
+			TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>> Lease;
+			if (EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationLeaseByResource(InAnimationAsset, Lease))
+			{
+				AnimationAssetLease = static_cast<TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>>&&>(Lease);
+			}
+		}
 		AnimationAssetFullPath = EString();
 		AnimationAssetPublishSerial = 0u;
 		LastAnimationCatalogVersion = 0u;
 		CurrentClipIndex = -1;
-		ClipPlayer.Reset();
+		Proxy.ClipPlayer.Reset();
 		CancelCrossFade();
 		const BOOL32 bBound = BindAnimation();
 		if (bBound)
@@ -217,7 +226,7 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		// Keep graph/blend-space/montage-owned state intact until they release the base pose.
-		if ((AnimGraph) || (BlendSpace) || (MontageSlotNode.GetMontageNum() > 0))
+		if ((AnimGraph) || (BlendSpace) || (Proxy.MontageSlotNode.GetMontageNum() > 0))
 		{
 			return FALSE;
 		}
@@ -236,15 +245,15 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
-		const ESkeletonAnimationClip* OldClip = ClipPlayer.GetClip();
+		const ESkeletonAnimationClip* OldClip = Proxy.ClipPlayer.GetClip();
 		const UINT64 OldClipId = (OldClip ? OldClip->ClipId : 0u);
 		const EString OldClipName = (OldClip ? OldClip->ClipName : EString());
 		const INT32 OldClipIndex = CurrentClipIndex;
-		const FLOAT OldPosition = ClipPlayer.GetPositionSeconds();
-		const FLOAT OldPlayRate = ClipPlayer.GetPlayRate();
-		const EAnimationLoopMode OldLoopMode = ClipPlayer.GetLoopMode();
-		const INT32 OldDirection = ClipPlayer.GetPlayDirection();
-		const BOOL32 bWasPlaying = ClipPlayer.IsPlaying();
+		const FLOAT OldPosition = Proxy.ClipPlayer.GetPositionSeconds();
+		const FLOAT OldPlayRate = Proxy.ClipPlayer.GetPlayRate();
+		const EAnimationLoopMode OldLoopMode = Proxy.ClipPlayer.GetLoopMode();
+		const INT32 OldDirection = Proxy.ClipPlayer.GetPlayDirection();
+		const BOOL32 bWasPlaying = Proxy.ClipPlayer.IsPlaying();
 		const ESkeletonAnimationAsset* OldAsset = AnimationAsset;
 
 		if (SetAnimationAsset(FreshAsset) == FALSE)
@@ -284,25 +293,25 @@ namespace PigeonEngine
 			INT32 NewClipIndex = -1;
 			NewResource->GetAnimationClipMapping().FindValue(NewClip->ClipName, NewClipIndex);
 			CurrentClipIndex = NewClipIndex;
-			ClipPlayer.SetClip(NewClip, NewClipIndex);
-			ClipPlayer.SetLoopMode(OldLoopMode);
-			ClipPlayer.SetPlayRate(OldPlayRate);
-			ClipPlayer.SetPositionSeconds(OldPosition);
-			ClipPlayer.SetPlayDirection(OldDirection);
+			Proxy.ClipPlayer.SetClip(NewClip, NewClipIndex);
+			Proxy.ClipPlayer.SetLoopMode(OldLoopMode);
+			Proxy.ClipPlayer.SetPlayRate(OldPlayRate);
+			Proxy.ClipPlayer.SetPositionSeconds(OldPosition);
+			Proxy.ClipPlayer.SetPlayDirection(OldDirection);
 			if (bWasPlaying != FALSE)
 			{
-				ClipPlayer.Play();
+				Proxy.ClipPlayer.Play();
 			}
 			else
 			{
-				ClipPlayer.Pause();
+				Proxy.ClipPlayer.Pause();
 			}
 		}
 		else
 		{
 			// The replacement removed the playing clip: keep the new asset but stop the base.
 			CurrentClipIndex = -1;
-			ClipPlayer.Reset();
+			Proxy.ClipPlayer.Reset();
 		}
 		bPoseDirty = TRUE;
 		return TRUE;
@@ -376,7 +385,7 @@ namespace PigeonEngine
 		// The outgoing clip's state windows end before its data stops being the active
 		// timeline. This also covers restarting the same clip. An inertial transition keeps
 		// them in a separate list so its frozen player can finish open state windows.
-		const BOOL32 bWillInertialize = ((InFadeSeconds > 0.0f) && (ClipPlayer.GetClip() != nullptr)
+		const BOOL32 bWillInertialize = ((InFadeSeconds > 0.0f) && (Proxy.ClipPlayer.GetClip() != nullptr)
 			&& (CurrentClipIndex != InClipIndex) && (bBaseClipInertializationEnabled != FALSE)) ? TRUE : FALSE;
 		if (bWillInertialize != FALSE)
 		{
@@ -393,13 +402,13 @@ namespace PigeonEngine
 
 		// Hand the outgoing clip to the previous player before the new one takes over. A
 		// same-clip restart has nothing to blend, so it switches immediately.
-		BaseClipInertia.Reset();
+		Proxy.BaseClipInertia.Reset();
 		bBaseClipInertiaPending = FALSE;
-		BaseClipInertiaSourcePose.Reset(0);
-		BaseClipInertiaTargetPose.Reset(0);
-		if ((InFadeSeconds > 0.0f) && (ClipPlayer.GetClip() != nullptr) && (CurrentClipIndex != InClipIndex))
+		Proxy.BaseClipInertiaSourcePose.Reset(0);
+		Proxy.BaseClipInertiaTargetPose.Reset(0);
+		if ((InFadeSeconds > 0.0f) && (Proxy.ClipPlayer.GetClip() != nullptr) && (CurrentClipIndex != InClipIndex))
 		{
-			PreviousClipPlayer = ClipPlayer;
+			Proxy.PreviousClipPlayer = Proxy.ClipPlayer;
 			PreviousClipAdvanceDelta = CurrentClipAdvanceDelta;
 			CrossFadeDuration = InFadeSeconds;
 			CrossFadeRemaining = InFadeSeconds;
@@ -411,10 +420,10 @@ namespace PigeonEngine
 		}
 
 		CurrentClipIndex = InClipIndex;
-		ClipPlayer.SetClip(Clip, InClipIndex);
-		ClipPlayer.SetLoopMode(InLoopMode);
-		ClipPlayer.SetPlayRate(InPlayRate);
-		ClipPlayer.Play();
+		Proxy.ClipPlayer.SetClip(Clip, InClipIndex);
+		Proxy.ClipPlayer.SetLoopMode(InLoopMode);
+		Proxy.ClipPlayer.SetPlayRate(InPlayRate);
+		Proxy.ClipPlayer.Play();
 		bPoseDirty = TRUE;
 		return TRUE;
 	}
@@ -423,15 +432,15 @@ namespace PigeonEngine
 	{
 		if (BlendSpace)
 		{
-			BlendSpaceNode.Pause();
+			Proxy.BlendSpaceNode.Pause();
 		}
-		ClipPlayer.Pause();
-		LayerClipPlayer.Pause();
-		AdditiveClipPlayer.Pause();
-		AnimGraphRuntime.Pause();
+		Proxy.ClipPlayer.Pause();
+		Proxy.LayerClipPlayer.Pause();
+		Proxy.AdditiveClipPlayer.Pause();
+		Proxy.AnimGraphRuntime.Pause();
 		if (CrossFadeRemaining > 0.0f)
 		{
-			PreviousClipPlayer.Pause();
+			Proxy.PreviousClipPlayer.Pause();
 		}
 	}
 
@@ -439,31 +448,31 @@ namespace PigeonEngine
 	{
 		if (BlendSpace)
 		{
-			BlendSpaceNode.Resume();
+			Proxy.BlendSpaceNode.Resume();
 			bPoseDirty = TRUE;
 		}
-		if (ClipPlayer.GetClip())
+		if (Proxy.ClipPlayer.GetClip())
 		{
-			ClipPlayer.Play();
+			Proxy.ClipPlayer.Play();
 			if (CrossFadeRemaining > 0.0f)
 			{
-				PreviousClipPlayer.Play();
+				Proxy.PreviousClipPlayer.Play();
 			}
 			bPoseDirty = TRUE;
 		}
-		if (LayerClipPlayer.GetClip())
+		if (Proxy.LayerClipPlayer.GetClip())
 		{
-			LayerClipPlayer.Play();
+			Proxy.LayerClipPlayer.Play();
 			bPoseDirty = TRUE;
 		}
-		if (AdditiveClipPlayer.GetClip())
+		if (Proxy.AdditiveClipPlayer.GetClip())
 		{
-			AdditiveClipPlayer.Play();
+			Proxy.AdditiveClipPlayer.Play();
 			bPoseDirty = TRUE;
 		}
 		if (AnimGraph)
 		{
-			AnimGraphRuntime.Resume();
+			Proxy.AnimGraphRuntime.Resume();
 			bPoseDirty = TRUE;
 		}
 	}
@@ -477,14 +486,14 @@ namespace PigeonEngine
 		ResetRootMotionState();
 		if (BlendSpace)
 		{
-			BlendSpaceNode.Stop();
+			Proxy.BlendSpaceNode.Stop();
 		}
-		LayerClipPlayer.Pause();
-		LayerClipPlayer.SetPositionSeconds(0.0f);
-		AdditiveClipPlayer.Pause();
-		AdditiveClipPlayer.SetPositionSeconds(0.0f);
-		AnimGraphRuntime.Stop();
-		ClipPlayer.Reset();
+		Proxy.LayerClipPlayer.Pause();
+		Proxy.LayerClipPlayer.SetPositionSeconds(0.0f);
+		Proxy.AdditiveClipPlayer.Pause();
+		Proxy.AdditiveClipPlayer.SetPositionSeconds(0.0f);
+		Proxy.AnimGraphRuntime.Stop();
+		Proxy.ClipPlayer.Reset();
 		CancelCrossFade();
 		CurrentClipIndex = -1;
 		bPoseDirty = TRUE;
@@ -494,19 +503,19 @@ namespace PigeonEngine
 	{
 		if (BlendSpace)
 		{
-			BlendSpaceNode.SetPlayRate(InPlayRate);
+			Proxy.BlendSpaceNode.SetPlayRate(InPlayRate);
 		}
-		ClipPlayer.SetPlayRate(InPlayRate);
+		Proxy.ClipPlayer.SetPlayRate(InPlayRate);
 		LayerPlayRate = InPlayRate;
 		AdditivePlayRate = InPlayRate;
-		LayerClipPlayer.SetPlayRate(InPlayRate);
-		AdditiveClipPlayer.SetPlayRate(InPlayRate);
-		AnimGraphRuntime.SetPlayRate(InPlayRate);
+		Proxy.LayerClipPlayer.SetPlayRate(InPlayRate);
+		Proxy.AdditiveClipPlayer.SetPlayRate(InPlayRate);
+		Proxy.AnimGraphRuntime.SetPlayRate(InPlayRate);
 	}
 
 	FLOAT EAnimInstance::GetPlayRate() const
 	{
-		return (BlendSpace ? BlendSpaceNode.GetPlayRate() : ClipPlayer.GetPlayRate());
+		return (BlendSpace ? Proxy.BlendSpaceNode.GetPlayRate() : Proxy.ClipPlayer.GetPlayRate());
 	}
 
 	void EAnimInstance::SetLoop(BOOL32 bInLoop)
@@ -518,16 +527,16 @@ namespace PigeonEngine
 	{
 		if (BlendSpace)
 		{
-			BlendSpaceNode.SetLoopMode(InLoopMode);
+			Proxy.BlendSpaceNode.SetLoopMode(InLoopMode);
 		}
-		ClipPlayer.SetLoopMode(InLoopMode);
+		Proxy.ClipPlayer.SetLoopMode(InLoopMode);
 		LayerLoopMode = InLoopMode;
-		LayerClipPlayer.SetLoopMode(InLoopMode);
+		Proxy.LayerClipPlayer.SetLoopMode(InLoopMode);
 	}
 
 	EAnimationLoopMode EAnimInstance::GetLoopMode() const
 	{
-		return (BlendSpace ? BlendSpaceNode.GetLoopMode() : ClipPlayer.GetLoopMode());
+		return (BlendSpace ? Proxy.BlendSpaceNode.GetLoopMode() : Proxy.ClipPlayer.GetLoopMode());
 	}
 
 	BOOL32 EAnimInstance::IsLooping() const
@@ -545,43 +554,43 @@ namespace PigeonEngine
 		EndNotifyStates(NotifyDispatcher.ActiveBaseNotifyStates);
 		ClearGraphNotifyStates();
 		ResetRootMotionState();
-		BlendSpaceNode.SetPositionSeconds(InPositionSeconds);
-		ClipPlayer.SetPositionSeconds(InPositionSeconds);
-		LayerClipPlayer.SetPositionSeconds(InPositionSeconds);
-		AdditiveClipPlayer.SetPositionSeconds(InPositionSeconds);
-		AnimGraphRuntime.SetPositionSeconds(InPositionSeconds);
+		Proxy.BlendSpaceNode.SetPositionSeconds(InPositionSeconds);
+		Proxy.ClipPlayer.SetPositionSeconds(InPositionSeconds);
+		Proxy.LayerClipPlayer.SetPositionSeconds(InPositionSeconds);
+		Proxy.AdditiveClipPlayer.SetPositionSeconds(InPositionSeconds);
+		Proxy.AnimGraphRuntime.SetPositionSeconds(InPositionSeconds);
 		bPoseDirty = TRUE;
 	}
 
 	FLOAT EAnimInstance::GetPositionSeconds() const
 	{
-		return (BlendSpace ? BlendSpaceNode.GetPositionSeconds() : ClipPlayer.GetPositionSeconds());
+		return (BlendSpace ? Proxy.BlendSpaceNode.GetPositionSeconds() : Proxy.ClipPlayer.GetPositionSeconds());
 	}
 
 	BOOL32 EAnimInstance::IsPlaying() const
 	{
-		if ((AnimGraph) && (AnimGraphRuntime.IsPlaying()))
+		if ((AnimGraph) && (Proxy.AnimGraphRuntime.IsPlaying()))
 		{
 			return TRUE;
 		}
-		if ((BlendSpace) && (BlendSpaceNode.IsPlaying()))
+		if ((BlendSpace) && (Proxy.BlendSpaceNode.IsPlaying()))
 		{
 			return TRUE;
 		}
-		if (ClipPlayer.IsPlaying())
+		if (Proxy.ClipPlayer.IsPlaying())
 		{
 			return TRUE;
 		}
-		return (((LayerClipPlayer.IsPlaying()) || (AdditiveClipPlayer.IsPlaying())) ? TRUE : FALSE);
+		return (((Proxy.LayerClipPlayer.IsPlaying()) || (Proxy.AdditiveClipPlayer.IsPlaying())) ? TRUE : FALSE);
 	}
 
 	const ESkeletonAnimationClip* EAnimInstance::GetCurrentClip() const
 	{
 		if (BlendSpace)
 		{
-			return BlendSpaceNode.GetDominantClip();
+			return Proxy.BlendSpaceNode.GetDominantClip();
 		}
-		return ClipPlayer.GetClip();
+		return Proxy.ClipPlayer.GetClip();
 	}
 
 	INT32 EAnimInstance::GetCurrentClipIndex() const
@@ -595,7 +604,7 @@ namespace PigeonEngine
 
 	FLOAT EAnimInstance::GetCurveValue(const EString& InName) const
 	{
-		const FAnimPose& OutputPose = Proxy.Graph.GetPose(OutputPoseIndex);
+		const FAnimPose& OutputPose = Proxy.Graph.GetPose(Proxy.OutputPoseIndex);
 		return EAnimCurveMath::FindValue(OutputPose.Curves, InName);
 	}
 
@@ -603,7 +612,7 @@ namespace PigeonEngine
 	{
 		bBaseClipInertializationEnabled = bInEnabled;
 		if ((bBaseClipInertializationEnabled == FALSE)
-			&& ((bBaseClipInertiaPending != FALSE) || (BaseClipInertia.IsActive())))
+			&& ((bBaseClipInertiaPending != FALSE) || (Proxy.BaseClipInertia.IsActive())))
 		{
 			// Turning the feature off mid-transition finishes on the current clip instead of
 			// reviving a frozen linear crossfade.
@@ -618,12 +627,12 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::IsBaseClipInertializing() const
 	{
-		return BaseClipInertia.IsActive();
+		return Proxy.BaseClipInertia.IsActive();
 	}
 
 	FLOAT EAnimInstance::GetBaseClipInertializationAlpha() const
 	{
-		return BaseClipInertia.GetAlpha();
+		return Proxy.BaseClipInertia.GetAlpha();
 	}
 
 	BOOL32 EAnimInstance::SetBlendSpace(const EAnimBlendSpace* InBlendSpace)
@@ -646,7 +655,7 @@ namespace PigeonEngine
 		// otherwise keep sampling underneath it.
 		EndNotifyStates(NotifyDispatcher.ActiveBaseNotifyStates);
 		ResetRootMotionState();
-		ClipPlayer.Reset();
+		Proxy.ClipPlayer.Reset();
 		CancelCrossFade();
 		CurrentClipIndex = -1;
 
@@ -663,8 +672,9 @@ namespace PigeonEngine
 		{
 			BlendSpace = nullptr;
 			BaseBlendSpaceLease.reset();
-			BlendSpaceNode.Clear();
+			Proxy.BlendSpaceNode.Clear();
 			BlendSpaceAnimationAssets.Empty();
+		BlendSpaceAnimationAssetLeases.Empty();
 			RefreshAnimationAssetHolders();
 			return FALSE;
 		}
@@ -675,10 +685,11 @@ namespace PigeonEngine
 
 	void EAnimInstance::ClearBlendSpace()
 	{
-		BlendSpaceNode.Clear();
+		Proxy.BlendSpaceNode.Clear();
 		BlendSpace = nullptr;
 		BaseBlendSpaceLease.reset();
 		BlendSpaceAnimationAssets.Empty();
+		BlendSpaceAnimationAssetLeases.Empty();
 		bPoseDirty = TRUE;
 		RefreshAnimationAssetHolders();
 	}
@@ -695,7 +706,7 @@ namespace PigeonEngine
 
 	void EAnimInstance::SetBlendSpacePosition(FLOAT InX, FLOAT InY)
 	{
-		BlendSpaceNode.SetSamplePosition(InX, InY);
+		Proxy.BlendSpaceNode.SetSamplePosition(InX, InY);
 		if (BlendSpace)
 		{
 			bPoseDirty = TRUE;
@@ -704,17 +715,17 @@ namespace PigeonEngine
 
 	FLOAT EAnimInstance::GetBlendSpacePositionX() const
 	{
-		return BlendSpaceNode.GetSamplePositionX();
+		return Proxy.BlendSpaceNode.GetSamplePositionX();
 	}
 
 	FLOAT EAnimInstance::GetBlendSpacePositionY() const
 	{
-		return BlendSpaceNode.GetSamplePositionY();
+		return Proxy.BlendSpaceNode.GetSamplePositionY();
 	}
 
 	void EAnimInstance::SetBlendSpaceSyncPhases(BOOL32 bInEnabled)
 	{
-		BlendSpaceNode.SetSyncPhasesEnabled(bInEnabled);
+		Proxy.BlendSpaceNode.SetSyncPhasesEnabled(bInEnabled);
 		if (BlendSpace)
 		{
 			bPoseDirty = TRUE;
@@ -723,13 +734,15 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::IsBlendSpaceSyncPhasesEnabled() const
 	{
-		return BlendSpaceNode.IsSyncPhasesEnabled();
+		return Proxy.BlendSpaceNode.IsSyncPhasesEnabled();
 	}
 
 	BOOL32 EAnimInstance::BindBlendSpace()
 	{
-		BlendSpaceNode.Clear();
+		Proxy.BlendSpaceNode.Clear();
 		BlendSpaceAnimationAssets.Empty();
+		BlendSpaceAnimationAssetLeases.Empty();
+		BlendSpaceAnimationAssetLeases.Empty();
 		if ((!BlendSpace) || (!Component))
 		{
 			return FALSE;
@@ -773,12 +786,18 @@ namespace PigeonEngine
 					return FALSE;
 				}
 				BlendSpaceAnimationAssets.Add(LoadedAnimationAsset);
+				TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>> SampleLease;
+				if (EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationLeaseByResource(
+					LoadedAnimationAsset, SampleLease))
+				{
+					BlendSpaceAnimationAssetLeases.Add(static_cast<TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>>&&>(SampleLease));
+				}
 			}
 			SampleAnimations[SampleIndex] = LoadedAnimationAsset->GetStoragedResource();
 		}
 
-		BlendSpaceNode.SetBoneContainer(Proxy.BoneContainer.IsValid() ? &Proxy.BoneContainer : nullptr);
-		if (!BlendSpaceNode.SetBlendSpace(BlendSpace, Skeleton, SampleAnimations))
+		Proxy.BlendSpaceNode.SetBoneContainer(Proxy.BoneContainer.IsValid() ? &Proxy.BoneContainer : nullptr);
+		if (!Proxy.BlendSpaceNode.SetBlendSpace(BlendSpace, Skeleton, SampleAnimations))
 		{
 			PE_LOG_WARN(EString(PE_TEXT("Animation: blend space samples did not bind: ")) + BlendSpace->Name);
 			return FALSE;
@@ -821,9 +840,9 @@ namespace PigeonEngine
 		LayerWeight = 1.0f;
 		LayerPlayRate = 1.0f;
 		LayerLoopMode = ANIMATION_LOOP_REPEAT;
-		LayerClipPlayer.Reset();
-		LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
-		LayeredBlendNode.SetLayerWeight(1.0f);
+		Proxy.LayerClipPlayer.Reset();
+		Proxy.LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
+		Proxy.LayeredBlendNode.SetLayerWeight(1.0f);
 		bPoseDirty = TRUE;
 	}
 
@@ -835,7 +854,7 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::HasAnimationLayer() const
 	{
-		return (((LayerClipPlayer.GetClip() != nullptr) && (LayerBoneWeights.Num() > 0)) ? TRUE : FALSE);
+		return (((Proxy.LayerClipPlayer.GetClip() != nullptr) && (LayerBoneWeights.Num() > 0)) ? TRUE : FALSE);
 	}
 
 	FLOAT EAnimInstance::GetAnimationLayerWeight() const
@@ -845,9 +864,9 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::BindAnimationLayer()
 	{
-		LayerClipPlayer.Reset();
+		Proxy.LayerClipPlayer.Reset();
 		LayerBoneWeights.Empty();
-		LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
+		Proxy.LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
 		if (LayerClipName.Length() <= 0u)
 		{
 			return TRUE;
@@ -882,15 +901,15 @@ namespace PigeonEngine
 		if (!bMaskCompiled)
 		{
 			LayerBoneWeights.Empty();
-			LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
+			Proxy.LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
 			return FALSE;
 		}
 
-		LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
-		LayerClipPlayer.SetClip(Clip, ClipIndex);
-		LayerClipPlayer.SetLoopMode(LayerLoopMode);
-		LayerClipPlayer.SetPlayRate(LayerPlayRate);
-		LayerClipPlayer.Play();
+		Proxy.LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
+		Proxy.LayerClipPlayer.SetClip(Clip, ClipIndex);
+		Proxy.LayerClipPlayer.SetLoopMode(LayerLoopMode);
+		Proxy.LayerClipPlayer.SetPlayRate(LayerPlayRate);
+		Proxy.LayerClipPlayer.Play();
 		return TRUE;
 	}
 
@@ -930,10 +949,10 @@ namespace PigeonEngine
 		AdditiveBoneWeights.Empty();
 		AdditiveWeight = 1.0f;
 		AdditivePlayRate = 1.0f;
-		AdditiveClipPlayer.Reset();
-		AdditiveReferenceClipPlayer.Reset();
-		AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
-		AdditiveApplyNode.SetWeight(1.0f);
+		Proxy.AdditiveClipPlayer.Reset();
+		Proxy.AdditiveReferenceClipPlayer.Reset();
+		Proxy.AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
+		Proxy.AdditiveApplyNode.SetWeight(1.0f);
 		bPoseDirty = TRUE;
 	}
 
@@ -945,7 +964,7 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::HasAdditiveAnimationLayer() const
 	{
-		return (((AdditiveClipPlayer.GetClip() != nullptr) && (AdditiveBoneWeights.Num() > 0)) ? TRUE : FALSE);
+		return (((Proxy.AdditiveClipPlayer.GetClip() != nullptr) && (AdditiveBoneWeights.Num() > 0)) ? TRUE : FALSE);
 	}
 
 	FLOAT EAnimInstance::GetAdditiveAnimationLayerWeight() const
@@ -955,10 +974,10 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::BindAdditiveAnimationLayer()
 	{
-		AdditiveClipPlayer.Reset();
-		AdditiveReferenceClipPlayer.Reset();
+		Proxy.AdditiveClipPlayer.Reset();
+		Proxy.AdditiveReferenceClipPlayer.Reset();
 		AdditiveBoneWeights.Empty();
-		AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
+		Proxy.AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
 		if (AdditiveClipName.Length() <= 0u)
 		{
 			return TRUE;
@@ -1009,22 +1028,22 @@ namespace PigeonEngine
 		if (!bMaskCompiled)
 		{
 			AdditiveBoneWeights.Empty();
-			AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
+			Proxy.AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
 			return FALSE;
 		}
-		AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
+		Proxy.AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
 
-		AdditiveClipPlayer.SetClip(Clip, ClipIndex);
-		AdditiveClipPlayer.SetLoopMode(ANIMATION_LOOP_REPEAT);
-		AdditiveClipPlayer.SetPlayRate(AdditivePlayRate);
-		AdditiveClipPlayer.Play();
+		Proxy.AdditiveClipPlayer.SetClip(Clip, ClipIndex);
+		Proxy.AdditiveClipPlayer.SetLoopMode(ANIMATION_LOOP_REPEAT);
+		Proxy.AdditiveClipPlayer.SetPlayRate(AdditivePlayRate);
+		Proxy.AdditiveClipPlayer.Play();
 		if (ReferenceClip)
 		{
 			// The reference is a pose, not a timeline: sample it at zero and leave it paused.
-			AdditiveReferenceClipPlayer.SetClip(ReferenceClip, ReferenceClipIndex);
-			AdditiveReferenceClipPlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
-			AdditiveReferenceClipPlayer.SetPositionSeconds(0.0f);
-			AdditiveReferenceClipPlayer.Pause();
+			Proxy.AdditiveReferenceClipPlayer.SetClip(ReferenceClip, ReferenceClipIndex);
+			Proxy.AdditiveReferenceClipPlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+			Proxy.AdditiveReferenceClipPlayer.SetPositionSeconds(0.0f);
+			Proxy.AdditiveReferenceClipPlayer.Pause();
 		}
 		return TRUE;
 	}
@@ -1058,7 +1077,7 @@ namespace PigeonEngine
 	void EAnimInstance::SetAimOffsetWeight(FLOAT InWeight)
 	{
 		AimOffsetWeight = EMath::Clamp(InWeight, 0.0f, 1.0f);
-		AimOffsetNode.SetWeight(AimOffsetWeight);
+		Proxy.AimOffsetNode.SetWeight(AimOffsetWeight);
 		bPoseDirty = TRUE;
 	}
 
@@ -1071,7 +1090,7 @@ namespace PigeonEngine
 	{
 		AimOffsetYaw = InYawDegrees;
 		AimOffsetPitch = InPitchDegrees;
-		AimOffsetNode.SetAngles(AimOffsetYaw, AimOffsetPitch);
+		Proxy.AimOffsetNode.SetAngles(AimOffsetYaw, AimOffsetPitch);
 		bPoseDirty = TRUE;
 	}
 
@@ -1124,7 +1143,7 @@ namespace PigeonEngine
 		}
 		if ((!SkeletonPtr) || (AimOffsetBoneName.Length() <= 0u))
 		{
-			AimOffsetNode.SetSettings(Settings, AimOffsetWeight);
+			Proxy.AimOffsetNode.SetSettings(Settings, AimOffsetWeight);
 			return;
 		}
 
@@ -1134,7 +1153,7 @@ namespace PigeonEngine
 		if (!Skeleton.GetBoneMapping().FindValue(AimOffsetBoneName, TargetBoneIndex)
 			|| (static_cast<INT32>(TargetBoneIndex) >= Bones.Num()))
 		{
-			AimOffsetNode.SetSettings(Settings, AimOffsetWeight);
+			Proxy.AimOffsetNode.SetSettings(Settings, AimOffsetWeight);
 			return;
 		}
 
@@ -1149,7 +1168,7 @@ namespace PigeonEngine
 		}
 		if (ReverseChain.Num() <= 0)
 		{
-			AimOffsetNode.SetSettings(Settings, AimOffsetWeight);
+			Proxy.AimOffsetNode.SetSettings(Settings, AimOffsetWeight);
 			return;
 		}
 
@@ -1162,13 +1181,13 @@ namespace PigeonEngine
 		}
 		Settings.BoneIndices = AimOffsetChain;
 		Settings.BoneWeights = AimOffsetChainWeights;
-		AimOffsetNode.SetSettings(Settings, AimOffsetWeight);
+		Proxy.AimOffsetNode.SetSettings(Settings, AimOffsetWeight);
 	}
 
 	void EAnimInstance::UpdateAimOffsetSettings()
 	{
-		AimOffsetNode.SetAngles(AimOffsetYaw, AimOffsetPitch);
-		AimOffsetNode.SetWeight(AimOffsetWeight);
+		Proxy.AimOffsetNode.SetAngles(AimOffsetYaw, AimOffsetPitch);
+		Proxy.AimOffsetNode.SetWeight(AimOffsetWeight);
 	}
 
 	BOOL32 EAnimInstance::IsAimOffsetActive() const
@@ -1183,7 +1202,7 @@ namespace PigeonEngine
 		bBuiltinGraphEnabled = ((bInEnabled != FALSE) ? TRUE : FALSE);
 		if (bBuiltinGraphEnabled == FALSE)
 		{
-			BuiltinGraph.Reset();
+			Proxy.BuiltinGraph.Reset();
 		}
 		bPoseDirty = TRUE;
 	}
@@ -1213,15 +1232,24 @@ namespace PigeonEngine
 		bAimOffsetEnabled = FALSE;
 		AimOffsetChain.Empty();
 		AimOffsetChainWeights.Empty();
-		AimOffsetNode.SetSettings(FAimOffsetSettings(), 1.0f);
+		Proxy.AimOffsetNode.SetSettings(FAimOffsetSettings(), 1.0f);
 
 		Proxy.Parameters.Initialize(InAnimGraph->Parameters);
 		AnimGraph = InAnimGraph;
+		AnimGraphAssetLease.reset();
+		{
+			TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>> Lease;
+			if (EAnimGraphManager::GetManagerSingleton()->AcquireAnimGraphLeaseByResource(InAnimGraph, Lease))
+			{
+				AnimGraphAssetLease = static_cast<TUniquePtr<TAssetLease<EAnimGraphAsset, EAnimGraphManager>>&&>(Lease);
+			}
+		}
 		if (!BindAnimGraph())
 		{
 			AnimGraph = nullptr;
-			AnimGraphRuntime.Clear();
-			ExternalPoseNode.SetExternalPose(nullptr);
+			AnimGraphAssetLease.reset();
+			Proxy.AnimGraphRuntime.Clear();
+			Proxy.ExternalPoseNode.SetExternalPose(nullptr);
 			Proxy.Parameters.Reset();
 			return FALSE;
 		}
@@ -1233,9 +1261,10 @@ namespace PigeonEngine
 	{
 		AnimGraphGeneration += 1u;
 		ClearGraphNotifyStates();
-		AnimGraphRuntime.Clear();
-		ExternalPoseNode.SetExternalPose(nullptr);
+		Proxy.AnimGraphRuntime.Clear();
+		Proxy.ExternalPoseNode.SetExternalPose(nullptr);
 		AnimGraph = nullptr;
+		AnimGraphAssetLease.reset();
 		Proxy.Parameters.Reset();
 		bPoseDirty = TRUE;
 	}
@@ -1252,134 +1281,144 @@ namespace PigeonEngine
 
 	EAnimStateMachineInstance* EAnimInstance::GetGraphStateMachineInstance() const
 	{
-		return AnimGraphRuntime.GetFirstStateMachineInstance();
+		return Proxy.AnimGraphRuntime.GetFirstStateMachineInstance();
 	}
 
 	void EAnimInstance::SetRetargetSourcePose(const ESkeleton* InSkeleton, const FAnimPose& InPose)
 	{
-		GraphRetargetSourceSkeleton = InSkeleton;
-		GraphRetargetSourcePose = InPose;
-		GraphRetargetSourcePoseVersion += 1u;
-		GraphExternalContext.RetargetSourcePose.Skeleton = GraphRetargetSourceSkeleton;
-		GraphExternalContext.RetargetSourcePose.Version = GraphRetargetSourcePoseVersion;
+		Proxy.GraphRetargetSourceSkeleton = InSkeleton;
+		Proxy.GraphRetargetSourceSkeletonLease.reset();
+		if (InSkeleton)
+		{
+			TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>> Lease;
+			if (ESkeletonAssetManager::GetManagerSingleton()->AcquireSkeletonLeaseByResource(InSkeleton, Lease))
+			{
+				Proxy.GraphRetargetSourceSkeletonLease = static_cast<TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>>&&>(Lease);
+			}
+		}
+		Proxy.GraphRetargetSourcePose = InPose;
+		Proxy.GraphRetargetSourcePoseVersion += 1u;
+		Proxy.GraphExternalContext.RetargetSourcePose.Skeleton = Proxy.GraphRetargetSourceSkeleton;
+		Proxy.GraphExternalContext.RetargetSourcePose.Version = Proxy.GraphRetargetSourcePoseVersion;
 	}
 
 	void EAnimInstance::ClearRetargetSourcePose()
 	{
-		GraphRetargetSourceSkeleton = nullptr;
-		GraphRetargetSourcePose = FAnimPose();
-		GraphRetargetSourcePoseVersion += 1u;
-		GraphExternalContext.RetargetSourcePose.Skeleton = nullptr;
-		GraphExternalContext.RetargetSourcePose.Version = GraphRetargetSourcePoseVersion;
+		Proxy.GraphRetargetSourceSkeleton = nullptr;
+		Proxy.GraphRetargetSourceSkeletonLease.reset();
+		Proxy.GraphRetargetSourcePose = FAnimPose();
+		Proxy.GraphRetargetSourcePoseVersion += 1u;
+		Proxy.GraphExternalContext.RetargetSourcePose.Skeleton = nullptr;
+		Proxy.GraphExternalContext.RetargetSourcePose.Version = Proxy.GraphRetargetSourcePoseVersion;
 	}
 
 	BOOL32 EAnimInstance::HasRetargetSourcePose() const
 	{
-		return ((GraphRetargetSourceSkeleton) && (GraphRetargetSourcePose.GetBoneNum() > 0)) ? TRUE : FALSE;
+		return ((Proxy.GraphRetargetSourceSkeleton) && (Proxy.GraphRetargetSourcePose.GetBoneNum() > 0)) ? TRUE : FALSE;
 	}
 
 #if ENGINE_EDITOR_ONLY
 	void EAnimInstance::SetPreviewSkeletonOverride(const EString& InSkeletonName, const ESkeleton* InSkeleton)
 	{
-		AnimGraphRuntime.SetSkeletonOverride(InSkeletonName, InSkeleton);
+		Proxy.AnimGraphRuntime.SetSkeletonOverride(InSkeletonName, InSkeleton);
 	}
 
 	void EAnimInstance::SetPreviewRetargetOverride(const EString& InAssetName, const EAnimRetarget* InRetarget)
 	{
-		AnimGraphRuntime.SetRetargetAssetOverride(InAssetName, InRetarget);
+		Proxy.AnimGraphRuntime.SetRetargetAssetOverride(InAssetName, InRetarget);
 	}
 
 	void EAnimInstance::SetPreviewAnimationOverride(const EString& InAssetName, const ESkeletonAnimation* InAnimation)
 	{
-		AnimGraphRuntime.SetAnimationAssetOverride(InAssetName, InAnimation);
+		Proxy.AnimGraphRuntime.SetAnimationAssetOverride(InAssetName, InAnimation);
 	}
 
 	void EAnimInstance::ClearPreviewGraphOverrides()
 	{
-		AnimGraphRuntime.ClearOverrides();
+		Proxy.AnimGraphRuntime.ClearOverrides();
 	}
 #endif
 
 	void EAnimInstance::SetMotionMatchingInput(const Vector3& InDesiredVelocityLocal
 		, FLOAT InDesiredYawRate)
 	{
-		BuildDesiredTrajectory(InDesiredVelocityLocal, MotionMatchingTrajectory, InDesiredYawRate);
-		bMotionMatchingInputValid = TRUE;
-		GraphExternalContext.MotionMatchingTrajectory = &MotionMatchingTrajectory;
+		BuildDesiredTrajectory(InDesiredVelocityLocal, Proxy.MotionMatchingTrajectory, InDesiredYawRate);
+		Proxy.bMotionMatchingInputValid = TRUE;
+		Proxy.GraphExternalContext.MotionMatchingTrajectory = &Proxy.MotionMatchingTrajectory;
 	}
 
 	void EAnimInstance::ClearMotionMatchingInput()
 	{
-		MotionMatchingTrajectory.Samples.Empty();
-		MotionMatchingTrajectory.Version += 1u;
-		bMotionMatchingInputValid = FALSE;
-		GraphExternalContext.MotionMatchingTrajectory = nullptr;
+		Proxy.MotionMatchingTrajectory.Samples.Empty();
+		Proxy.MotionMatchingTrajectory.Version += 1u;
+		Proxy.bMotionMatchingInputValid = FALSE;
+		Proxy.GraphExternalContext.MotionMatchingTrajectory = nullptr;
 	}
 
 	void EAnimInstance::SetMotionMatchingIntent(const FMotionMatchingIntent& InIntent)
 	{
-		GraphExternalContext.MotionMatchingIntent = InIntent;
-		GraphExternalContext.bMotionMatchingIntentValid = TRUE;
+		Proxy.GraphExternalContext.MotionMatchingIntent = InIntent;
+		Proxy.GraphExternalContext.bMotionMatchingIntentValid = TRUE;
 	}
 
 	void EAnimInstance::ClearMotionMatchingIntent()
 	{
-		GraphExternalContext.MotionMatchingIntent = FMotionMatchingIntent();
-		GraphExternalContext.bMotionMatchingIntentValid = FALSE;
+		Proxy.GraphExternalContext.MotionMatchingIntent = FMotionMatchingIntent();
+		Proxy.GraphExternalContext.bMotionMatchingIntentValid = FALSE;
 	}
 
 	BOOL32 EAnimInstance::HasMotionMatchingIntent() const
 	{
-		return GraphExternalContext.bMotionMatchingIntentValid;
+		return Proxy.GraphExternalContext.bMotionMatchingIntentValid;
 	}
 
 	BOOL32 EAnimInstance::HasMotionMatchingInput() const
 	{
-		return ((bMotionMatchingInputValid != FALSE) && (MotionMatchingTrajectory.Samples.Num() > 0)) ? TRUE : FALSE;
+		return ((Proxy.bMotionMatchingInputValid != FALSE) && (Proxy.MotionMatchingTrajectory.Samples.Num() > 0)) ? TRUE : FALSE;
 	}
 
 	const FAnimTrajectory& EAnimInstance::GetMotionMatchingTrajectory() const
 	{
-		return MotionMatchingTrajectory;
+		return Proxy.MotionMatchingTrajectory;
 	}
 
 	void EAnimInstance::SetMotionMatchingWeightOverride(const FMotionDatabaseFeatureWeights& InWeights)
 	{
-		MotionMatchingWeightOverride = InWeights;
-		bMotionMatchingWeightOverrideValid = TRUE;
-		GraphExternalContext.MotionMatchingWeightOverride = &MotionMatchingWeightOverride;
+		Proxy.MotionMatchingWeightOverride = InWeights;
+		Proxy.bMotionMatchingWeightOverrideValid = TRUE;
+		Proxy.GraphExternalContext.MotionMatchingWeightOverride = &Proxy.MotionMatchingWeightOverride;
 	}
 
 	void EAnimInstance::ClearMotionMatchingWeightOverride()
 	{
-		bMotionMatchingWeightOverrideValid = FALSE;
-		MotionMatchingWeightOverride = FMotionDatabaseFeatureWeights();
-		GraphExternalContext.MotionMatchingWeightOverride = nullptr;
+		Proxy.bMotionMatchingWeightOverrideValid = FALSE;
+		Proxy.MotionMatchingWeightOverride = FMotionDatabaseFeatureWeights();
+		Proxy.GraphExternalContext.MotionMatchingWeightOverride = nullptr;
 	}
 
 	BOOL32 EAnimInstance::HasMotionMatchingWeightOverride() const
 	{
-		return bMotionMatchingWeightOverrideValid;
+		return Proxy.bMotionMatchingWeightOverrideValid;
 	}
 
 	void EAnimInstance::SetMotionMatchingFootLockWeight(FLOAT InWeight)
 	{
-		GraphExternalContext.MotionMatchingFootLockWeightOverride = EMath::Clamp(InWeight, 0.0f, 1.0f);
+		Proxy.GraphExternalContext.MotionMatchingFootLockWeightOverride = EMath::Clamp(InWeight, 0.0f, 1.0f);
 	}
 
 	void EAnimInstance::ClearMotionMatchingFootLockWeight()
 	{
-		GraphExternalContext.MotionMatchingFootLockWeightOverride = -1.0f;
+		Proxy.GraphExternalContext.MotionMatchingFootLockWeightOverride = -1.0f;
 	}
 
 	BOOL32 EAnimInstance::HasMotionMatchingFootLockOverride() const
 	{
-		return (GraphExternalContext.MotionMatchingFootLockWeightOverride >= 0.0f) ? TRUE : FALSE;
+		return (Proxy.GraphExternalContext.MotionMatchingFootLockWeightOverride >= 0.0f) ? TRUE : FALSE;
 	}
 
 	BOOL32 EAnimInstance::GetMotionMatchingDebugSnapshot(FMotionMatchingDebugSnapshot& OutSnapshot) const
 	{
-		const FAnimNode_GraphMotionMatching* Node = AnimGraphRuntime.GetFirstMotionMatchingNode();
+		const FAnimNode_GraphMotionMatching* Node = Proxy.AnimGraphRuntime.GetFirstMotionMatchingNode();
 		return (Node ? Node->GetDebugSnapshot(OutSnapshot) : FALSE);
 	}
 
@@ -1387,8 +1426,8 @@ namespace PigeonEngine
 	{
 		AnimGraphGeneration += 1u;
 		ClearGraphNotifyStates();
-		AnimGraphRuntime.Clear();
-		ExternalPoseNode.SetExternalPose(nullptr);
+		Proxy.AnimGraphRuntime.Clear();
+		Proxy.ExternalPoseNode.SetExternalPose(nullptr);
 		if ((!AnimGraph) || (!Component))
 		{
 			return FALSE;
@@ -1401,12 +1440,12 @@ namespace PigeonEngine
 		}
 
 		EString Error;
-		if (!AnimGraphRuntime.Build(AnimGraph, Skeleton, Proxy.Binding, Proxy.Parameters, Error
-			, &Proxy.BoneContainer, nullptr, nullptr, &GraphExternalContext))
+		if (!Proxy.AnimGraphRuntime.Build(AnimGraph, Skeleton, Proxy.Binding, Proxy.Parameters, Error
+			, &Proxy.BoneContainer, nullptr, nullptr, &Proxy.GraphExternalContext))
 		{
 			PE_LOG_WARN(EString(PE_TEXT("Animation: AnimGraph did not compile: ")) + AnimGraph->Name
 				+ EString(PE_TEXT(" (")) + Error + EString(PE_TEXT(")")));
-			AnimGraphRuntime.Clear();
+			Proxy.AnimGraphRuntime.Clear();
 			return FALSE;
 		}
 		return TRUE;
@@ -1422,8 +1461,8 @@ namespace PigeonEngine
 		}
 		AnimationBoneLODDepth = ClampedDepth;
 		Proxy.Binding.SetBoneLODDepth(AnimationBoneLODDepth);
-		BlendSpaceNode.SetBoneLODDepth(AnimationBoneLODDepth);
-		AnimGraphRuntime.SetBoneLODDepth(AnimationBoneLODDepth);
+		Proxy.BlendSpaceNode.SetBoneLODDepth(AnimationBoneLODDepth);
+		Proxy.AnimGraphRuntime.SetBoneLODDepth(AnimationBoneLODDepth);
 		if (Proxy.Binding.IsValid())
 		{
 			RebuildBoneContainer();
@@ -1551,7 +1590,7 @@ namespace PigeonEngine
 		bTwoBoneIKEnabled = ((bInEnabled != FALSE) ? TRUE : FALSE);
 		if (!bTwoBoneIKEnabled)
 		{
-			TwoBoneIKNode.SetEnabled(FALSE);
+			Proxy.TwoBoneIKNode.SetEnabled(FALSE);
 		}
 	}
 
@@ -1654,8 +1693,8 @@ namespace PigeonEngine
 
 	void EAnimInstance::UpdateTwoBoneIKSettings()
 	{
-		TwoBoneIKNode.SetEnabled(FALSE);
-		GraphExternalContext.bTwoBoneIKValid = FALSE;
+		Proxy.TwoBoneIKNode.SetEnabled(FALSE);
+		Proxy.GraphExternalContext.bTwoBoneIKValid = FALSE;
 		if ((!bTwoBoneIKEnabled) || (TwoBoneIKWeight <= 1.0e-4f) || (!Component) || (!Proxy.Binding.IsValid()))
 		{
 			return;
@@ -1673,20 +1712,20 @@ namespace PigeonEngine
 		Settings.EndBoneIndex = TwoBoneIKEndBoneIndex;
 		Settings.TargetLocation = Matrix4x4TransformPosition(WorldToLocal, TwoBoneIKTargetWorld);
 		Settings.PoleLocation = Matrix4x4TransformPosition(WorldToLocal, TwoBoneIKPoleWorld);
-		TwoBoneIKNode.SetSettings(Settings, TwoBoneIKWeight);
-		TwoBoneIKNode.SetEnabled(TRUE);
-		GraphExternalContext.TwoBoneIKSettings = Settings;
-		GraphExternalContext.TwoBoneIKWeight = TwoBoneIKWeight;
-		GraphExternalContext.bTwoBoneIKValid = TRUE;
+		Proxy.TwoBoneIKNode.SetSettings(Settings, TwoBoneIKWeight);
+		Proxy.TwoBoneIKNode.SetEnabled(TRUE);
+		Proxy.GraphExternalContext.TwoBoneIKSettings = Settings;
+		Proxy.GraphExternalContext.TwoBoneIKWeight = TwoBoneIKWeight;
+		Proxy.GraphExternalContext.bTwoBoneIKValid = TRUE;
 	}
 
 	void EAnimInstance::UpdateFootGroundSamples()
 	{
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
-			GraphExternalContext.FootGround[FootIndex] = FAnimFootGroundSample();
+			Proxy.GraphExternalContext.FootGround[FootIndex] = FAnimFootGroundSample();
 		}
-		FAnimNode_GraphMotionMatching* Node = AnimGraphRuntime.GetFirstMotionMatchingNode();
+		FAnimNode_GraphMotionMatching* Node = Proxy.AnimGraphRuntime.GetFirstMotionMatchingNode();
 		if ((!Node) || (!Node->WantsFootGroundSamples()) || (!Component) || (!Proxy.Binding.IsValid()))
 		{
 			return;
@@ -1755,112 +1794,112 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			GraphExternalContext.FootGround[FootIndex].bValid = TRUE;
-			GraphExternalContext.FootGround[FootIndex].Position = LocalHit;
-			GraphExternalContext.FootGround[FootIndex].Normal = LocalNormal;
+			Proxy.GraphExternalContext.FootGround[FootIndex].bValid = TRUE;
+			Proxy.GraphExternalContext.FootGround[FootIndex].Position = LocalHit;
+			Proxy.GraphExternalContext.FootGround[FootIndex].Normal = LocalNormal;
 		}
 	}
 
 	BOOL32 EAnimInstance::PlayMontage(const EAnimMontage* InMontage, const EString& InSectionName, FLOAT InPlayRate)
 	{
-		return MontageController.PlayMontage(*this, InMontage, InSectionName, InPlayRate);
+		return Proxy.MontageController.PlayMontage(*this, InMontage, InSectionName, InPlayRate);
 	}
 
 	void EAnimInstance::StopMontage(FLOAT InBlendOutSeconds)
 	{
-		MontageController.StopMontage(*this, InBlendOutSeconds);
+		Proxy.MontageController.StopMontage(*this, InBlendOutSeconds);
 	}
 
 	void EAnimInstance::StopMontage(const EString& InSlotName, FLOAT InBlendOutSeconds)
 	{
-		MontageController.StopMontage(*this, InSlotName, InBlendOutSeconds);
+		Proxy.MontageController.StopMontage(*this, InSlotName, InBlendOutSeconds);
 	}
 
 	void EAnimInstance::PauseMontage()
 	{
-		MontageController.PauseMontage(*this);
+		Proxy.MontageController.PauseMontage(*this);
 	}
 
 	void EAnimInstance::PauseMontage(const EString& InSlotName)
 	{
-		MontageController.PauseMontage(*this, InSlotName);
+		Proxy.MontageController.PauseMontage(*this, InSlotName);
 	}
 
 	void EAnimInstance::ResumeMontage()
 	{
-		MontageController.ResumeMontage(*this);
+		Proxy.MontageController.ResumeMontage(*this);
 	}
 
 	void EAnimInstance::ResumeMontage(const EString& InSlotName)
 	{
-		MontageController.ResumeMontage(*this, InSlotName);
+		Proxy.MontageController.ResumeMontage(*this, InSlotName);
 	}
 
 	void EAnimInstance::SetMontagePositionSeconds(FLOAT InPositionSeconds)
 	{
-		MontageController.SetMontagePositionSeconds(*this, InPositionSeconds);
+		Proxy.MontageController.SetMontagePositionSeconds(*this, InPositionSeconds);
 	}
 
 	void EAnimInstance::SetMontagePlayRate(FLOAT InPlayRate)
 	{
-		MontageController.SetMontagePlayRate(*this, InPlayRate);
+		Proxy.MontageController.SetMontagePlayRate(*this, InPlayRate);
 	}
 
 	void EAnimInstance::SetMontageLoopMode(EAnimationLoopMode InLoopMode)
 	{
-		MontageController.SetMontageLoopMode(*this, InLoopMode);
+		Proxy.MontageController.SetMontageLoopMode(*this, InLoopMode);
 	}
 
 	BOOL32 EAnimInstance::IsMontagePlaying() const
 	{
-		return MontageController.IsMontagePlaying(*this);
+		return Proxy.MontageController.IsMontagePlaying(*this);
 	}
 
 	BOOL32 EAnimInstance::IsMontagePlaying(const EString& InSlotName) const
 	{
-		return MontageController.IsMontagePlaying(*this, InSlotName);
+		return Proxy.MontageController.IsMontagePlaying(*this, InSlotName);
 	}
 
 	EAnimMontageInstance* EAnimInstance::GetMontageInstance() const
 	{
-		return MontageController.GetMontageInstance(*this);
+		return Proxy.MontageController.GetMontageInstance(*this);
 	}
 
 	EAnimMontageInstance* EAnimInstance::GetMontageInstanceBySlot(const EString& InSlotName) const
 	{
-		return MontageController.GetMontageInstanceBySlot(*this, InSlotName);
+		return Proxy.MontageController.GetMontageInstanceBySlot(*this, InSlotName);
 	}
 
 	INT32 EAnimInstance::GetMontageInstanceCount() const
 	{
-		return MontageController.GetMontageInstanceCount(*this);
+		return Proxy.MontageController.GetMontageInstanceCount(*this);
 	}
 
 	EAnimMontageInstance* EAnimInstance::GetMontageInstanceAt(INT32 InIndex) const
 	{
-		return MontageController.GetMontageInstanceAt(*this, InIndex);
+		return Proxy.MontageController.GetMontageInstanceAt(*this, InIndex);
 	}
 
 	void EAnimInstance::SetRootMotionEnabled(BOOL32 bInEnabled)
 	{
-		RootMotionController.bEnabled = (bInEnabled ? TRUE : FALSE);
+		Proxy.RootMotionController.bEnabled = (bInEnabled ? TRUE : FALSE);
 		ResetRootMotionState();
 	}
 
 	BOOL32 EAnimInstance::IsRootMotionEnabled() const
 	{
-		return RootMotionController.bEnabled;
+		return Proxy.RootMotionController.bEnabled;
 	}
 
 	void EAnimInstance::SetRootMotionBoneIndex(INT32 InBoneIndex)
 	{
-		RootMotionController.BoneIndex = EMath::Max(InBoneIndex, 0);
+		Proxy.RootMotionController.BoneIndex = EMath::Max(InBoneIndex, 0);
 		ResetRootMotionState();
 	}
 
 	INT32 EAnimInstance::GetRootMotionBoneIndex() const
 	{
-		return RootMotionController.BoneIndex;
+		return Proxy.RootMotionController.BoneIndex;
 	}
 
 	void EAnimInstance::OnSkeletonChanged()
@@ -1871,31 +1910,32 @@ namespace PigeonEngine
 		ClearAllMontages();
 		ResetRootMotionState();
 		const BOOL32 bHadBlendSpace = ((BlendSpace != nullptr) ? TRUE : FALSE);
-		const FLOAT PreviousBlendX = BlendSpaceNode.GetSamplePositionX();
-		const FLOAT PreviousBlendY = BlendSpaceNode.GetSamplePositionY();
-		const FLOAT PreviousBlendPosition = BlendSpaceNode.GetPositionSeconds();
-		const BOOL32 bBlendSpaceWasPlaying = BlendSpaceNode.IsPlaying();
-		const FLOAT PreviousLayerPosition = LayerClipPlayer.GetPositionSeconds();
-		const BOOL32 bLayerWasPlaying = LayerClipPlayer.IsPlaying();
-		const FLOAT PreviousAdditivePosition = AdditiveClipPlayer.GetPositionSeconds();
-		const BOOL32 bAdditiveWasPlaying = AdditiveClipPlayer.IsPlaying();
-		const BOOL32 bWasPlaying = ClipPlayer.IsPlaying();
+		const FLOAT PreviousBlendX = Proxy.BlendSpaceNode.GetSamplePositionX();
+		const FLOAT PreviousBlendY = Proxy.BlendSpaceNode.GetSamplePositionY();
+		const FLOAT PreviousBlendPosition = Proxy.BlendSpaceNode.GetPositionSeconds();
+		const BOOL32 bBlendSpaceWasPlaying = Proxy.BlendSpaceNode.IsPlaying();
+		const FLOAT PreviousLayerPosition = Proxy.LayerClipPlayer.GetPositionSeconds();
+		const BOOL32 bLayerWasPlaying = Proxy.LayerClipPlayer.IsPlaying();
+		const FLOAT PreviousAdditivePosition = Proxy.AdditiveClipPlayer.GetPositionSeconds();
+		const BOOL32 bAdditiveWasPlaying = Proxy.AdditiveClipPlayer.IsPlaying();
+		const BOOL32 bWasPlaying = Proxy.ClipPlayer.IsPlaying();
 		const INT32 PreviousClipIndex = CurrentClipIndex;
-		const FLOAT PreviousPositionSeconds = ClipPlayer.GetPositionSeconds();
-		const FLOAT PreviousPlayRate = ClipPlayer.GetPlayRate();
-		const EAnimationLoopMode PreviousLoopMode = ClipPlayer.GetLoopMode();
+		const FLOAT PreviousPositionSeconds = Proxy.ClipPlayer.GetPositionSeconds();
+		const FLOAT PreviousPlayRate = Proxy.ClipPlayer.GetPlayRate();
+		const EAnimationLoopMode PreviousLoopMode = Proxy.ClipPlayer.GetLoopMode();
 
 		Proxy.Binding.Unbind();
 		Proxy.BoneContainer.Reset();
 		Proxy.Graph.SetBoneNum(0);
-		TwoBoneIKNode.SetEnabled(FALSE);
+		Proxy.TwoBoneIKNode.SetEnabled(FALSE);
 		TwoBoneIKUpperBoneIndex = -1;
 		TwoBoneIKLowerBoneIndex = -1;
 		TwoBoneIKEndBoneIndex = -1;
-		ClipPlayer.Reset();
+		Proxy.ClipPlayer.Reset();
 		CancelCrossFade();
-		BlendSpaceNode.Clear();
+		Proxy.BlendSpaceNode.Clear();
 		BlendSpaceAnimationAssets.Empty();
+		BlendSpaceAnimationAssetLeases.Empty();
 		CurrentClipIndex = -1;
 		// A component that has no animation asset yet must not touch the bone pool: the
 		// editor preview writes its own pose into that pool, and an unconditional reset here
@@ -1912,10 +1952,10 @@ namespace PigeonEngine
 			{
 				if (PlayInternal(PreviousClipIndex, PreviousLoopMode, PreviousPlayRate, 0.0f))
 				{
-					ClipPlayer.SetPositionSeconds(PreviousPositionSeconds);
+					Proxy.ClipPlayer.SetPositionSeconds(PreviousPositionSeconds);
 					if (!bWasPlaying)
 					{
-						ClipPlayer.Pause();
+						Proxy.ClipPlayer.Pause();
 					}
 				}
 			}
@@ -1931,12 +1971,12 @@ namespace PigeonEngine
 					+ LayerClipName);
 				ClearAnimationLayer();
 			}
-			else if (LayerClipPlayer.GetClip())
+			else if (Proxy.LayerClipPlayer.GetClip())
 			{
-				LayerClipPlayer.SetPositionSeconds(PreviousLayerPosition);
+				Proxy.LayerClipPlayer.SetPositionSeconds(PreviousLayerPosition);
 				if (!bLayerWasPlaying)
 				{
-					LayerClipPlayer.Pause();
+					Proxy.LayerClipPlayer.Pause();
 				}
 			}
 			if (!BindAdditiveAnimationLayer())
@@ -1945,12 +1985,12 @@ namespace PigeonEngine
 					+ AdditiveClipName);
 				ClearAdditiveAnimationLayer();
 			}
-			else if (AdditiveClipPlayer.GetClip())
+			else if (Proxy.AdditiveClipPlayer.GetClip())
 			{
-				AdditiveClipPlayer.SetPositionSeconds(PreviousAdditivePosition);
+				Proxy.AdditiveClipPlayer.SetPositionSeconds(PreviousAdditivePosition);
 				if (!bAdditiveWasPlaying)
 				{
-					AdditiveClipPlayer.Pause();
+					Proxy.AdditiveClipPlayer.Pause();
 				}
 			}
 			ResolveAimOffsetChain();
@@ -1986,11 +2026,11 @@ namespace PigeonEngine
 		{
 			if (BindBlendSpace())
 			{
-				BlendSpaceNode.SetSamplePosition(PreviousBlendX, PreviousBlendY);
-				BlendSpaceNode.SetPositionSeconds(PreviousBlendPosition);
+				Proxy.BlendSpaceNode.SetSamplePosition(PreviousBlendX, PreviousBlendY);
+				Proxy.BlendSpaceNode.SetPositionSeconds(PreviousBlendPosition);
 				if (!bBlendSpaceWasPlaying)
 				{
-					BlendSpaceNode.Pause();
+					Proxy.BlendSpaceNode.Pause();
 				}
 			}
 			else
@@ -1998,8 +2038,9 @@ namespace PigeonEngine
 				PE_LOG_WARN(EString(PE_TEXT("Animation: blend space did not rebind after a skeleton change: "))
 					+ (BlendSpace ? BlendSpace->Name : EString()));
 				BlendSpace = nullptr;
-				BlendSpaceNode.Clear();
+				Proxy.BlendSpaceNode.Clear();
 				BlendSpaceAnimationAssets.Empty();
+		BlendSpaceAnimationAssetLeases.Empty();
 			}
 			bPoseDirty = TRUE;
 		}
@@ -2054,9 +2095,9 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
-		const BOOL32 bBlendSpaceActive = ((BlendSpaceNode.HasBlendSpace())
-			&& (BlendSpaceNode.HasUsableSamples())) ? TRUE : FALSE;
-		const BOOL32 bAnimGraphActive = (((AnimGraph) && (AnimGraphRuntime.IsBuilt())) ? TRUE : FALSE);
+		const BOOL32 bBlendSpaceActive = ((Proxy.BlendSpaceNode.HasBlendSpace())
+			&& (Proxy.BlendSpaceNode.HasUsableSamples())) ? TRUE : FALSE;
+		const BOOL32 bAnimGraphActive = (((AnimGraph) && (Proxy.AnimGraphRuntime.IsBuilt())) ? TRUE : FALSE);
 		if ((!Proxy.Binding.IsValid()) && (!bBlendSpaceActive) && (!bAnimGraphActive))
 		{
 			// The asset and the skeleton could not be bound. A caller that asked for a pose
@@ -2070,7 +2111,7 @@ namespace PigeonEngine
 		// IK targets are game-world inputs; convert them once per frame before evaluation.
 		// The activity gate below uses the request flags, so the expensive world-to-local
 		// conversion and foot raycasts only run on frames that actually evaluate.
-		const BOOL32 bCrossFading = ((CrossFadeRemaining > 0.0f) && (PreviousClipPlayer.GetClip() != nullptr)) ? TRUE : FALSE;
+		const BOOL32 bCrossFading = ((CrossFadeRemaining > 0.0f) && (Proxy.PreviousClipPlayer.GetClip() != nullptr)) ? TRUE : FALSE;
 		// Snapshot both clips before either player advances: the outgoing pose is the last
 		// evaluated one and the incoming pose is still at its start time.
 		if ((bCrossFading) && (bBaseClipInertiaPending))
@@ -2078,23 +2119,23 @@ namespace PigeonEngine
 			bBaseClipInertiaPending = FALSE;
 			BeginBaseClipInertialization(InDeltaSeconds);
 		}
-		const BOOL32 bBaseClipInertializing = BaseClipInertia.IsActive();
-		const BOOL32 bAdvancing = ((ClipPlayer.IsPlaying()) && (ClipPlayer.GetClip() != nullptr)) ? TRUE : FALSE;
-		const BOOL32 bPreviousAdvancing = ((bCrossFading) && (PreviousClipPlayer.IsPlaying())
+		const BOOL32 bBaseClipInertializing = Proxy.BaseClipInertia.IsActive();
+		const BOOL32 bAdvancing = ((Proxy.ClipPlayer.IsPlaying()) && (Proxy.ClipPlayer.GetClip() != nullptr)) ? TRUE : FALSE;
+		const BOOL32 bPreviousAdvancing = ((bCrossFading) && (Proxy.PreviousClipPlayer.IsPlaying())
 			&& (!bBaseClipInertializing)) ? TRUE : FALSE;
-		const BOOL32 bBlendSpaceAdvancing = ((bBlendSpaceActive) && (BlendSpaceNode.IsPlaying())) ? TRUE : FALSE;
+		const BOOL32 bBlendSpaceAdvancing = ((bBlendSpaceActive) && (Proxy.BlendSpaceNode.IsPlaying())) ? TRUE : FALSE;
 		const BOOL32 bLayerActive = IsAnimationLayerActive();
-		const BOOL32 bLayerAdvancing = ((bLayerActive) && (LayerClipPlayer.IsPlaying())) ? TRUE : FALSE;
+		const BOOL32 bLayerAdvancing = ((bLayerActive) && (Proxy.LayerClipPlayer.IsPlaying())) ? TRUE : FALSE;
 		const BOOL32 bAdditiveActive = IsAdditiveAnimationLayerActive();
-		const BOOL32 bAdditiveAdvancing = ((bAdditiveActive) && (AdditiveClipPlayer.IsPlaying())) ? TRUE : FALSE;
+		const BOOL32 bAdditiveAdvancing = ((bAdditiveActive) && (Proxy.AdditiveClipPlayer.IsPlaying())) ? TRUE : FALSE;
 		const BOOL32 bAimActive = IsAimOffsetActive();
-		const BOOL32 bMontageActive = MontageSlotNode.HasMontages();
+		const BOOL32 bMontageActive = Proxy.MontageSlotNode.HasMontages();
 		// Cheap request predicate: the target conversion runs after the gate, so this must not
 		// depend on the settings the update produces.
 		const BOOL32 bIKActive = ((bTwoBoneIKEnabled != FALSE) && (TwoBoneIKWeight > 1.0e-4f)
 			&& (TwoBoneIKUpperBoneIndex >= 0) && (TwoBoneIKLowerBoneIndex >= 0)
 			&& (TwoBoneIKEndBoneIndex >= 0)) ? TRUE : FALSE;
-		const BOOL32 bMontageTransitionPending = MontageSlotNode.HasPendingSectionTransition();
+		const BOOL32 bMontageTransitionPending = Proxy.MontageSlotNode.HasPendingSectionTransition();
 		if ((!bAdvancing) && (!bPreviousAdvancing) && (!bBaseClipInertializing)
 			&& (!bBlendSpaceAdvancing) && (!bAnimGraphActive)
 			&& (!bLayerAdvancing) && (!bAdditiveAdvancing) && (!bAimActive)
@@ -2116,27 +2157,27 @@ namespace PigeonEngine
 		UpdateAimOffsetSettings();
 		if (bAnimGraphActive)
 		{
-			AnimGraphRuntime.Update(InDeltaSeconds);
+			Proxy.AnimGraphRuntime.Update(InDeltaSeconds);
 		}
 
 			if (bAdvancing)
 			{
-				ClipPlayer.Advance(InDeltaSeconds);
+				Proxy.ClipPlayer.Advance(InDeltaSeconds);
 				CurrentClipAdvanceDelta = InDeltaSeconds;
 			}
 			if (bPreviousAdvancing)
 			{
-				PreviousClipPlayer.Advance(InDeltaSeconds);
+				Proxy.PreviousClipPlayer.Advance(InDeltaSeconds);
 				PreviousClipAdvanceDelta = InDeltaSeconds;
 			}
 		if (bLayerAdvancing)
 		{
-			LayerClipPlayer.Advance(InDeltaSeconds);
+			Proxy.LayerClipPlayer.Advance(InDeltaSeconds);
 		}
 		if (bAdditiveAdvancing)
 		{
 			// The reference player is a static pose at zero and is deliberately not advanced.
-			AdditiveClipPlayer.Advance(InDeltaSeconds);
+			Proxy.AdditiveClipPlayer.Advance(InDeltaSeconds);
 		}
 
 		// The crossfade clock belongs to Advance. EvaluatePose only consumes the weight, so the
@@ -2147,8 +2188,8 @@ namespace PigeonEngine
 		{
 			// The inertial helper owns the duration; the linear clock is frozen because the
 			// outgoing player is no longer advancing.
-			BaseClipInertia.Advance(InDeltaSeconds);
-			if (BaseClipInertia.IsActive() == FALSE)
+			Proxy.BaseClipInertia.Advance(InDeltaSeconds);
+			if (Proxy.BaseClipInertia.IsActive() == FALSE)
 			{
 				bBaseClipInertializingThisFrame = FALSE;
 				bCrossFadingThisFrame = FALSE;
@@ -2210,10 +2251,10 @@ namespace PigeonEngine
 			BuiltinSettings.AimPitch = AimOffsetPitch;
 			BuiltinSettings.bSlotActive = bMontageActive;
 			BuiltinSettings.bIKActive = bIKActive;
-			OutAdvance.bBuiltinGraphActive = BuiltinGraph.Update(InDeltaSeconds, BuiltinSettings
+			OutAdvance.bBuiltinGraphActive = Proxy.BuiltinGraph.Update(InDeltaSeconds, BuiltinSettings
 				, Proxy.Binding.GetSkeleton(), &Proxy.Binding, &Proxy.Parameters
 				, (Proxy.BoneContainer.IsValid() ? &Proxy.BoneContainer : nullptr)
-				, &MontageController.Stack, &GraphExternalContext);
+				, &Proxy.MontageController.Stack, &Proxy.GraphExternalContext);
 		}
 
 		// Fixed/built-in node wiring is game-thread data; EvaluatePose only evaluates it.
@@ -2227,7 +2268,7 @@ namespace PigeonEngine
 		UpdateContext.bCrossFading = bCrossFadingThisFrame;
 		// Montage clocks are global to the instance, not to the fixed Slot node: graph Slot
 		// nodes and inactive graph states still need them advanced exactly once per frame.
-		MontageController.Advance(InDeltaSeconds);
+		Proxy.MontageController.Advance(InDeltaSeconds);
 		Proxy.Graph.Update(UpdateContext);
 		return TRUE;
 	}
@@ -2239,69 +2280,69 @@ namespace PigeonEngine
 		const BOOL32 bBlendSpaceBase = ((InAdvance.bBlendSpaceActive) && (!bGraphBase)) ? TRUE : FALSE;
 		const BOOL32 bBaseInertializing = ((InAdvance.bBaseClipInertializing) && (!bBlendSpaceBase)
 			&& (!bGraphBase)) ? TRUE : FALSE;
-		CurrentClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase));
-		PreviousClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase)
+		Proxy.CurrentClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase));
+		Proxy.PreviousClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase)
 			&& (InAdvance.bCrossFading) && (!bBaseInertializing));
-		CrossFadeNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase)
+		Proxy.CrossFadeNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase)
 			&& (InAdvance.bCrossFading) && (!bBaseInertializing));
-		CrossFadeNode.SetWeight(InAdvance.CrossFadeWeight);
-		InertializedBaseNode.SetEnabled(bBaseInertializing);
-		BlendSpaceNode.SetEnabled(bBlendSpaceBase);
-		ExternalPoseNode.SetEnabled(bGraphBase);
+		Proxy.CrossFadeNode.SetWeight(InAdvance.CrossFadeWeight);
+		Proxy.InertializedBaseNode.SetEnabled(bBaseInertializing);
+		Proxy.BlendSpaceNode.SetEnabled(bBlendSpaceBase);
+		Proxy.ExternalPoseNode.SetEnabled(bGraphBase);
 		if (bGraphBase == FALSE)
 		{
-			ExternalPoseNode.SetExternalPose(nullptr);
+			Proxy.ExternalPoseNode.SetExternalPose(nullptr);
 		}
 		const INT32 BasePoseIndex = (bGraphBase
-			? ExternalPoseIndex
+			? Proxy.ExternalPoseIndex
 			: (bBlendSpaceBase
-				? BlendSpacePoseIndex
+				? Proxy.BlendSpacePoseIndex
 				: (bBaseInertializing
-					? InertializedBasePoseIndex
-					: (InAdvance.bCrossFading ? BlendPoseIndex : CurrentPoseIndex))));
+					? Proxy.InertializedBasePoseIndex
+					: (InAdvance.bCrossFading ? Proxy.BlendPoseIndex : Proxy.CurrentPoseIndex))));
 
 		INT32 PreSlotPoseIndex = BasePoseIndex;
 		const BOOL32 bLayer = ((InAdvance.bAnimationLayerActive) && (!bGraphBase)
 			&& (!bBuiltinGraph)) ? TRUE : FALSE;
-		LayerClipNode.SetEnabled(bLayer);
-		LayeredBlendNode.SetEnabled(bLayer);
+		Proxy.LayerClipNode.SetEnabled(bLayer);
+		Proxy.LayeredBlendNode.SetEnabled(bLayer);
 		if (bLayer)
 		{
-			LayeredBlendNode.SetInputPoseIndices(BasePoseIndex, LayerClipPoseIndex);
-			LayeredBlendNode.SetLayerWeight(LayerWeight);
-			PreSlotPoseIndex = LayeredPoseIndex;
+			Proxy.LayeredBlendNode.SetInputPoseIndices(BasePoseIndex, Proxy.LayerClipPoseIndex);
+			Proxy.LayeredBlendNode.SetLayerWeight(LayerWeight);
+			PreSlotPoseIndex = Proxy.LayeredPoseIndex;
 		}
 		const BOOL32 bAdditive = ((InAdvance.bAdditiveLayerActive) && (!bGraphBase)
 			&& (!bBuiltinGraph)) ? TRUE : FALSE;
-		AdditiveSequenceNode.SetEnabled(bAdditive);
-		AdditiveApplyNode.SetEnabled(bAdditive);
+		Proxy.AdditiveSequenceNode.SetEnabled(bAdditive);
+		Proxy.AdditiveApplyNode.SetEnabled(bAdditive);
 		if (bAdditive)
 		{
-			AdditiveApplyNode.SetInputPoseIndices(PreSlotPoseIndex, AdditivePoseIndex);
-			AdditiveApplyNode.SetWeight(AdditiveWeight);
-			PreSlotPoseIndex = AdditiveAppliedPoseIndex;
+			Proxy.AdditiveApplyNode.SetInputPoseIndices(PreSlotPoseIndex, Proxy.AdditivePoseIndex);
+			Proxy.AdditiveApplyNode.SetWeight(AdditiveWeight);
+			PreSlotPoseIndex = Proxy.AdditiveAppliedPoseIndex;
 		}
 		const BOOL32 bAim = ((InAdvance.bAimOffsetActive) && (!bGraphBase)
 			&& (!bBuiltinGraph)) ? TRUE : FALSE;
-		AimOffsetNode.SetEnabled(bAim);
+		Proxy.AimOffsetNode.SetEnabled(bAim);
 		if (bAim)
 		{
-			AimOffsetNode.SetInputPoseIndex(PreSlotPoseIndex);
-			PreSlotPoseIndex = AimPoseIndex;
+			Proxy.AimOffsetNode.SetInputPoseIndex(PreSlotPoseIndex);
+			PreSlotPoseIndex = Proxy.AimPoseIndex;
 		}
 
-		const BOOL32 bGraphSlot = ((bGraphBase) && (AnimGraphRuntime.UsesSlotNode())) ? TRUE : FALSE;
+		const BOOL32 bGraphSlot = ((bGraphBase) && (Proxy.AnimGraphRuntime.UsesSlotNode())) ? TRUE : FALSE;
 		const BOOL32 bHasMontages = ((bGraphSlot == FALSE) && (!bBuiltinGraph)
-			&& (MontageSlotNode.HasMontages())) ? TRUE : FALSE;
-		MontageSlotNode.SetEnabled(bHasMontages);
-		MontageSlotNode.SetInputPoseIndex(PreSlotPoseIndex);
-		const INT32 PreIKPoseIndex = (bHasMontages ? MontageSlotPoseIndex : PreSlotPoseIndex);
-		const BOOL32 bGraphIK = ((bGraphBase) && (AnimGraphRuntime.UsesIKNode())) ? TRUE : FALSE;
+			&& (Proxy.MontageSlotNode.HasMontages())) ? TRUE : FALSE;
+		Proxy.MontageSlotNode.SetEnabled(bHasMontages);
+		Proxy.MontageSlotNode.SetInputPoseIndex(PreSlotPoseIndex);
+		const INT32 PreIKPoseIndex = (bHasMontages ? Proxy.MontageSlotPoseIndex : PreSlotPoseIndex);
+		const BOOL32 bGraphIK = ((bGraphBase) && (Proxy.AnimGraphRuntime.UsesIKNode())) ? TRUE : FALSE;
 		const BOOL32 bTwoBoneIK = ((bGraphIK == FALSE) && (!bBuiltinGraph)
-			&& (TwoBoneIKNode.IsEnabled()) && (TwoBoneIKNode.HasValidSettings())) ? TRUE : FALSE;
-		TwoBoneIKNode.SetInputPoseIndex(PreIKPoseIndex);
-		OutputNode.SetInputPoseIndex((bBuiltinGraph) ? BasePoseIndex
-			: (bTwoBoneIK ? IKPoseIndex : PreIKPoseIndex));
+			&& (Proxy.TwoBoneIKNode.IsEnabled()) && (Proxy.TwoBoneIKNode.HasValidSettings())) ? TRUE : FALSE;
+		Proxy.TwoBoneIKNode.SetInputPoseIndex(PreIKPoseIndex);
+		Proxy.OutputNode.SetInputPoseIndex((bBuiltinGraph) ? BasePoseIndex
+			: (bTwoBoneIK ? Proxy.IKPoseIndex : PreIKPoseIndex));
 	}
 
 	BOOL32 EAnimInstance::EvaluatePose(const FAnimAdvanceResult& InAdvance, const ESkeleton* InSkeleton
@@ -2335,8 +2376,8 @@ namespace PigeonEngine
 		const BOOL32 bBuiltinGraph = InAdvance.bBuiltinGraphActive;
 		if (bGraphBase)
 		{
-			const FAnimPose* GraphBasePose = AnimGraphRuntime.Evaluate(&Proxy.BoneContainer);
-			ExternalPoseNode.SetExternalPose(GraphBasePose);
+			const FAnimPose* GraphBasePose = Proxy.AnimGraphRuntime.Evaluate(&Proxy.BoneContainer);
+			Proxy.ExternalPoseNode.SetExternalPose(GraphBasePose);
 		}
 
 		FAnimPose* GraphPose = nullptr;
@@ -2349,7 +2390,7 @@ namespace PigeonEngine
 			GraphPose = &Proxy.Graph.Evaluate(EvaluateContext);
 			if (bBuiltinGraph)
 			{
-				FAnimPose* BuiltinPose = BuiltinGraph.Evaluate(EvaluateContext, *GraphPose);
+				FAnimPose* BuiltinPose = Proxy.BuiltinGraph.Evaluate(EvaluateContext, *GraphPose);
 				if (BuiltinPose)
 				{
 					GraphPose = BuiltinPose;
@@ -2384,7 +2425,7 @@ namespace PigeonEngine
 		// Root motion consumes the root bone delta before the pose-to-root matrices are
 		// rebuilt, so the mesh renders at the bind root while the actor carries the motion.
 		OutRootMotionDelta = FAnimRootMotionDelta();
-		RootMotionController.Compute(*this, *GraphPose, InAdvance.DeltaSeconds, OutRootMotionDelta);
+		Proxy.RootMotionController.Compute(*this, *GraphPose, InAdvance.DeltaSeconds, OutRootMotionDelta);
 
 		// The compact pose only contains active bones. Build its bone-to-root matrices
 		// directly so the render snapshot does not force a skeleton-wide dense recursion.
@@ -2450,21 +2491,21 @@ namespace PigeonEngine
 		{
 			// Notify states and instant events run after the pose and bone-to-root matrices
 			// are current, so a notify that reads a socket sees this frame's pose.
-			if (const ESkeletonAnimationClip* BaseClip = ClipPlayer.GetClip())
+			if (const ESkeletonAnimationClip* BaseClip = Proxy.ClipPlayer.GetClip())
 			{
-				UpdateNotifyStates(NotifyDispatcher.ActiveBaseNotifyStates, BaseClip->Notifies, ClipPlayer, TRUE, InAdvance.DeltaSeconds);
+				UpdateNotifyStates(NotifyDispatcher.ActiveBaseNotifyStates, BaseClip->Notifies, Proxy.ClipPlayer, TRUE, InAdvance.DeltaSeconds);
 			}
-			DispatchNotifies(ClipPlayer);
+			DispatchNotifies(Proxy.ClipPlayer);
 		}
 		if (InAdvance.bBaseClipInertializing != FALSE)
 		{
-			if (const ESkeletonAnimationClip* PreviousClip = PreviousClipPlayer.GetClip())
+			if (const ESkeletonAnimationClip* PreviousClip = Proxy.PreviousClipPlayer.GetClip())
 			{
 				// Frozen timeline: only the already-open state windows tick; no new window is
 				// opened and no instant event is replayed for a span the outgoing clip did not
 				// advance through.
 				UpdateNotifyStates(NotifyDispatcher.PreviousBaseNotifyStates, PreviousClip->Notifies
-					, PreviousClipPlayer, TRUE, InAdvance.DeltaSeconds, FALSE);
+					, Proxy.PreviousClipPlayer, TRUE, InAdvance.DeltaSeconds, FALSE);
 			}
 		}
 		else if (NotifyDispatcher.PreviousBaseNotifyStates.Num() > 0)
@@ -2475,24 +2516,24 @@ namespace PigeonEngine
 		{
 			DispatchGraphNotifies(InAdvance.DeltaSeconds);
 		}
-		MontageController.CommitSideEffects(*this, InAdvance.DeltaSeconds);
+		Proxy.MontageController.CommitSideEffects(*this, InAdvance.DeltaSeconds);
 		bPoseDirty = FALSE;
 	}
 
 	void EAnimInstance::ClearAllMontages()
 	{
-		MontageController.ClearAllMontages(*this);
+		Proxy.MontageController.ClearAllMontages(*this);
 	}
 
 	void EAnimInstance::RefreshAnimationAssetHolders()
 	{
 		AssetHolderTracker.Refresh((AnimationAsset ? AnimationAsset->GetStoragedResource() : nullptr)
-			, BlendSpaceAnimationAssets, MontageController.Stack);
+			, BlendSpaceAnimationAssets, Proxy.MontageController.Stack);
 	}
 
 	void EAnimInstance::SortMontagesByLayerPriority()
 	{
-		MontageSlotNode.SortByLayerPriority();
+		Proxy.MontageSlotNode.SortByLayerPriority();
 	}
 
 	void EAnimInstance::DispatchNotifies(const EAnimationClipPlayer& InPlayer)
@@ -2507,7 +2548,7 @@ namespace PigeonEngine
 
 	void EAnimInstance::DispatchGraphNotifies(FLOAT InDeltaSeconds)
 	{
-		NotifyDispatcher.DispatchGraphNotifies(*this, AnimGraphRuntime, AnimGraphGeneration, InDeltaSeconds);
+		NotifyDispatcher.DispatchGraphNotifies(*this, Proxy.AnimGraphRuntime, AnimGraphGeneration, InDeltaSeconds);
 	}
 
 	void EAnimInstance::ClearGraphNotifyStates()
@@ -2530,34 +2571,34 @@ namespace PigeonEngine
 
 	void EAnimInstance::ResetRootMotionState()
 	{
-		RootMotionController.Reset();
+		Proxy.RootMotionController.Reset();
 	}
 
 	BOOL32 EAnimInstance::ConsumeAppliedRootMotionWorld(FAnimRootMotionDelta& OutDelta
 		, UINT64& InOutConsumedVersion) const
 	{
-		return RootMotionController.ConsumeAppliedWorld(OutDelta, InOutConsumedVersion);
+		return Proxy.RootMotionController.ConsumeAppliedWorld(OutDelta, InOutConsumedVersion);
 	}
 
 	void EAnimInstance::ComputeRootMotion(FAnimPose& InOutPose, FLOAT InDeltaSeconds
 		, FAnimRootMotionDelta& OutDelta)
 	{
-		RootMotionController.Compute(*this, InOutPose, InDeltaSeconds, OutDelta);
+		Proxy.RootMotionController.Compute(*this, InOutPose, InDeltaSeconds, OutDelta);
 	}
 
 	void EAnimInstance::ApplyRootMotionDelta(const FAnimRootMotionDelta& InDelta)
 	{
-		RootMotionController.Apply(*this, InDelta);
+		Proxy.RootMotionController.Apply(*this, InDelta);
 	}
 
 	BOOL32 EAnimInstance::HasFullBodyMontage() const
 	{
-		return MontageController.HasFullBodyMontage(*this);
+		return Proxy.MontageController.HasFullBodyMontage(*this);
 	}
 
 	EAnimMontageInstance* EAnimInstance::FindFullBodyMontage() const
 	{
-		return MontageController.FindFullBodyMontage(*this);
+		return Proxy.MontageController.FindFullBodyMontage(*this);
 	}
 
 	BOOL32 EAnimInstance::BindAnimation()
@@ -2602,13 +2643,13 @@ namespace PigeonEngine
 
 		// The inertial helper stores pose-sized buffers; a container/LOD change invalidates
 		// them and the transition falls back to the linear crossfade still in place.
-		BaseClipInertia.Reset();
+		Proxy.BaseClipInertia.Reset();
 		bBaseClipInertiaPending = FALSE;
 		const INT32 BoneNum = (Proxy.BoneContainer.IsValid() ? Proxy.BoneContainer.GetBoneNum() : 0);
 		const FBoneContainer* PoseContainer = (Proxy.BoneContainer.IsValid() ? &Proxy.BoneContainer : nullptr);
 		Proxy.Graph.SetBoneNum(BoneNum);
-		AnimGraphRuntime.SetBoneContainer(PoseContainer);
-		BlendSpaceNode.SetBoneContainer(PoseContainer);
+		Proxy.AnimGraphRuntime.SetBoneContainer(PoseContainer);
+		Proxy.BlendSpaceNode.SetBoneContainer(PoseContainer);
 		RecompileFixedBoneMasks();
 		bPoseDirty = TRUE;
 	}
@@ -2633,7 +2674,7 @@ namespace PigeonEngine
 			{
 				LayerBoneWeights.Empty();
 			}
-			LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
+			Proxy.LayeredBlendNode.SetBoneWeights(LayerBoneWeights);
 		}
 		if (AdditiveClipName.Length() > 0u)
 		{
@@ -2648,7 +2689,7 @@ namespace PigeonEngine
 			{
 				AdditiveBoneWeights.Empty();
 			}
-			AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
+			Proxy.AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
 		}
 	}
 
@@ -2658,8 +2699,8 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		SampleBaseClipPose(PreviousClipPlayer, BaseClipInertiaSourcePose);
-		SampleBaseClipPose(ClipPlayer, BaseClipInertiaTargetPose);
+		SampleBaseClipPose(Proxy.PreviousClipPlayer, Proxy.BaseClipInertiaSourcePose);
+		SampleBaseClipPose(Proxy.ClipPlayer, Proxy.BaseClipInertiaTargetPose);
 		TArray<EBoneTransform> Velocity;
 		TArray<Vector3> AngularVelocity;
 		const FLOAT PreviousDelta = ((PreviousClipAdvanceDelta > 1.0e-5f)
@@ -2667,29 +2708,29 @@ namespace PigeonEngine
 		if (PreviousDelta > 1.0e-5f)
 		{
 			FAnimPose PreviousSourcePose;
-			SampleBaseClipPoseAtTime(PreviousClipPlayer, PreviousClipPlayer.GetPreviousPositionSeconds()
+			SampleBaseClipPoseAtTime(Proxy.PreviousClipPlayer, Proxy.PreviousClipPlayer.GetPreviousPositionSeconds()
 				, PreviousSourcePose);
 			EAnimPoseMath::ComputePoseVelocity(PreviousSourcePose.LocalTransforms
-				, BaseClipInertiaSourcePose.LocalTransforms, PreviousDelta, Velocity, AngularVelocity);
+				, Proxy.BaseClipInertiaSourcePose.LocalTransforms, PreviousDelta, Velocity, AngularVelocity);
 		}
 		TArray<INT32> ExcludedBones;
-		if (RootMotionController.bEnabled != FALSE)
+		if (Proxy.RootMotionController.bEnabled != FALSE)
 		{
-			INT32 RootPoseIndex = RootMotionController.BoneIndex;
+			INT32 RootPoseIndex = Proxy.RootMotionController.BoneIndex;
 			if (Proxy.BoneContainer.IsValid())
 			{
-				RootPoseIndex = Proxy.BoneContainer.GetCompactBoneIndex(RootMotionController.BoneIndex);
+				RootPoseIndex = Proxy.BoneContainer.GetCompactBoneIndex(Proxy.RootMotionController.BoneIndex);
 			}
 			if (RootPoseIndex >= 0)
 			{
 				ExcludedBones.Add(RootPoseIndex);
 			}
 		}
-		BaseClipInertia.Begin(BaseClipInertiaSourcePose, BaseClipInertiaTargetPose
+		Proxy.BaseClipInertia.Begin(Proxy.BaseClipInertiaSourcePose, Proxy.BaseClipInertiaTargetPose
 			, Velocity, CrossFadeDuration
 			, ((ExcludedBones.Num() > 0) ? &ExcludedBones : nullptr)
 			, ((AngularVelocity.Num() > 0) ? &AngularVelocity : nullptr));
-		return BaseClipInertia.IsActive();
+		return Proxy.BaseClipInertia.IsActive();
 	}
 
 	void EAnimInstance::SampleBaseClipPoseAtTime(const EAnimationClipPlayer& InPlayer
@@ -2729,11 +2770,11 @@ namespace PigeonEngine
 
 	void EAnimInstance::CancelCrossFade()
 	{
-		PreviousClipPlayer.Reset();
+		Proxy.PreviousClipPlayer.Reset();
 		CrossFadeDuration = 0.0f;
 		CrossFadeRemaining = 0.0f;
 		PreviousClipAdvanceDelta = 0.0f;
-		BaseClipInertia.Reset();
+		Proxy.BaseClipInertia.Reset();
 		bBaseClipInertiaPending = FALSE;
 		EndNotifyStates(NotifyDispatcher.PreviousBaseNotifyStates);
 	}

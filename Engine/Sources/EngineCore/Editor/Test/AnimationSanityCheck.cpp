@@ -13256,6 +13256,7 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
+			FixedInstance->SetBuiltinGraphEnabled(FALSE);
 			BuiltinInstance->SetBuiltinGraphEnabled(TRUE);
 
 			const TArray<EString> LayerBones = { EString(PE_TEXT("Spine")), EString(PE_TEXT("Head")) };
