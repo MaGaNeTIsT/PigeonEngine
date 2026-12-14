@@ -10,6 +10,7 @@ namespace PigeonEngine
 
 	class ESkeleton;
 	class ESkeletonBinding;
+	class ESkeletonAnimation;
 	class FBoneContainer;
 
 	/*
@@ -124,6 +125,10 @@ namespace PigeonEngine
 
 		const ESkeleton*				Skeleton = nullptr;
 		const ESkeletonBinding*			Binding = nullptr;
+		// The animation the node players were resolved against. A binding can be rebound to
+		// another animation asset through the same address, so pointer identity of Binding
+		// alone cannot detect a clip source change.
+		const ESkeletonAnimation*		BoundAnimation = nullptr;
 		FAnimParameterBlock*			Parameters = nullptr;
 		const FBoneContainer*			BoneContainer = nullptr;
 		UINT32							BoneContainerVersion = 0u;

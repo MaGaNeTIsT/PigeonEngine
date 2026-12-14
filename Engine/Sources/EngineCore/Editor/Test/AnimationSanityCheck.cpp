@@ -13333,6 +13333,194 @@ namespace PigeonEngine
 			return TRUE;
 		}
 
+		BOOL32 CheckAnimationBuiltinGraphReconfigure()
+		{
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			TArray<SHORT> SpineChildren;
+			SpineChildren.Add(2);
+			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityBuiltinReconfigureSkeleton")));
+			if ((!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Spine")), Vector3(0.0f, 0.0f, 10.0f)
+					, 0, SpineChildren))
+				|| (!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Head")), Vector3(0.0f, 0.0f, 10.0f)
+					, 1, TArray<SHORT>())))
+			{
+				delete SkeletonResource;
+				return FALSE;
+			}
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityBuiltinReconfigureSkeleton"))
+				, EString(PE_TEXT("SanityBuiltinReconfigureSkeleton")));
+			if (!SkeletonAsset.StorageResourceInternal([SkeletonResource]() -> ESkeleton* { return SkeletonResource; }))
+			{
+				return FALSE;
+			}
+
+			auto AddClip = [](ESkeletonAnimation& InAnimation, const EString& InClipName
+				, FLOAT InSpineEnd, FLOAT InHeadStart, FLOAT InHeadEnd) -> BOOL32
+			{
+				ESkeletonAnimationClip Clip(InClipName);
+				Clip.Duration = 30.0f;
+				Clip.TicksPerSecond = 30.0f;
+				EBoneAnimationCurve RootCurve(EString(PE_TEXT("Root")));
+				RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+				RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3::Zero()));
+				Clip.AnimationCurves.Add(RootCurve);
+				EBoneAnimationCurve SpineCurve(EString(PE_TEXT("Spine")));
+				SpineCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, 10.0f)));
+				SpineCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(0.0f, 0.0f, InSpineEnd)));
+				Clip.AnimationCurves.Add(SpineCurve);
+				EBoneAnimationCurve HeadCurve(EString(PE_TEXT("Head")));
+				HeadCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, InHeadStart)));
+				HeadCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(0.0f, 0.0f, InHeadEnd)));
+				Clip.AnimationCurves.Add(HeadCurve);
+				return InAnimation.AddAnimationClip(Clip);
+			};
+			auto BuildAnimationAsset = [&AddClip](ESkeletonAnimationAsset& OutAsset
+				, const EString& InName, FLOAT InHeadBaseEnd, FLOAT InHeadLayerEnd
+				, FLOAT InHeadAdditiveEnd) -> BOOL32
+			{
+				ESkeletonAnimation* Resource = new ESkeletonAnimation(InName);
+				if ((!AddClip(*Resource, EString(PE_TEXT("BaseClip")), 20.0f, 10.0f, InHeadBaseEnd))
+					|| (!AddClip(*Resource, EString(PE_TEXT("LayerClip")), 40.0f, 5.0f, InHeadLayerEnd))
+					|| (!AddClip(*Resource, EString(PE_TEXT("AdditiveClip")), 30.0f, 4.0f, InHeadAdditiveEnd)))
+				{
+					delete Resource;
+					return FALSE;
+				}
+				if (!OutAsset.StorageResourceInternal([Resource]() -> ESkeletonAnimation* { return Resource; }))
+				{
+					return FALSE;
+				}
+				return TRUE;
+			};
+
+			ESkeletonAnimationAsset AnimationAssetA(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityBuiltinReconfigureA"))
+				, EString(PE_TEXT("SanityBuiltinReconfigureA")));
+			ESkeletonAnimationAsset AnimationAssetB(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityBuiltinReconfigureB"))
+				, EString(PE_TEXT("SanityBuiltinReconfigureB")));
+			if ((!BuildAnimationAsset(AnimationAssetA, EString(PE_TEXT("SanityBuiltinReconfigureAnimA")), 16.0f, 15.0f, 8.0f))
+				|| (!BuildAnimationAsset(AnimationAssetB, EString(PE_TEXT("SanityBuiltinReconfigureAnimB")), 26.0f, 55.0f, 38.0f)))
+			{
+				return FALSE;
+			}
+
+			PSkeletalMeshComponent FixedComponent;
+			PSkeletalMeshComponent BuiltinComponent;
+			FixedComponent.SetSkeletonAsset(&SkeletonAsset);
+			BuiltinComponent.SetSkeletonAsset(&SkeletonAsset);
+			if ((!FixedComponent.SetAnimationAsset(&AnimationAssetA))
+				|| (!BuiltinComponent.SetAnimationAsset(&AnimationAssetA)))
+			{
+				return FALSE;
+			}
+			EAnimInstance* FixedInstance = FixedComponent.GetAnimInstance();
+			EAnimInstance* BuiltinInstance = BuiltinComponent.GetAnimInstance();
+			if ((!FixedInstance) || (!BuiltinInstance))
+			{
+				return FALSE;
+			}
+			FixedInstance->SetBuiltinGraphEnabled(FALSE);
+			BuiltinInstance->SetBuiltinGraphEnabled(TRUE);
+			const TArray<EString> LayerBones = { EString(PE_TEXT("Spine")), EString(PE_TEXT("Head")) };
+			const TArray<EString> AdditiveBones = { EString(PE_TEXT("Head")) };
+			auto SetupInstance = [&](EAnimInstance& InInstance) -> BOOL32
+			{
+				if (!InInstance.Play(EString(PE_TEXT("BaseClip"))))
+				{
+					return FALSE;
+				}
+				if (!InInstance.SetAnimationLayer(EString(PE_TEXT("LayerClip")), LayerBones, 1.0f))
+				{
+					return FALSE;
+				}
+				return InInstance.SetAdditiveAnimationLayer(EString(PE_TEXT("AdditiveClip"))
+					, EString(PE_TEXT("BaseClip")), AdditiveBones, 0.5f);
+			};
+			if ((!SetupInstance(*FixedInstance)) || (!SetupInstance(*BuiltinInstance)))
+			{
+				return FALSE;
+			}
+			auto ComparePoses = [](const TArray<EBoneTransform>& InA, const TArray<EBoneTransform>& InB) -> BOOL32
+			{
+				if ((InA.Num() != InB.Num()) || (InA.Num() <= 0))
+				{
+					return FALSE;
+				}
+				for (INT32 BoneIndex = 0; BoneIndex < InA.Num(); BoneIndex++)
+				{
+					const EBoneTransform& A = InA[BoneIndex];
+					const EBoneTransform& B = InB[BoneIndex];
+					const FLOAT RotationDot = EMath::Abs((A.Rotation.x * B.Rotation.x)
+						+ (A.Rotation.y * B.Rotation.y) + (A.Rotation.z * B.Rotation.z)
+						+ (A.Rotation.w * B.Rotation.w));
+					if ((IsVectorNearlyEqual(A.Position, B.Position, 1.0e-3f) == FALSE)
+						|| (IsVectorNearlyEqual(A.Scaling, B.Scaling, 1.0e-3f) == FALSE)
+						|| (RotationDot < 0.9999f))
+					{
+						return FALSE;
+					}
+				}
+				return TRUE;
+			};
+			for (INT32 Step = 0; Step < 4; Step++)
+			{
+				if ((!FixedInstance->Update(0.05f)) || (!BuiltinInstance->Update(0.05f)))
+				{
+					return FALSE;
+				}
+			}
+			const TArray<EBoneTransform>& PoseBeforeSwitch
+				= FixedComponent.GetBoneMemoryPool().GetBoneRelativeTransforms();
+			if ((PoseBeforeSwitch.Num() < 3)
+				|| (ComparePoses(PoseBeforeSwitch, BuiltinComponent.GetBoneMemoryPool().GetBoneRelativeTransforms()) == FALSE))
+			{
+				return FALSE;
+			}
+			const Vector3 HeadBeforeSwitch = PoseBeforeSwitch[2].Position;
+
+			if ((!FixedComponent.SetAnimationAsset(&AnimationAssetB))
+				|| (!BuiltinComponent.SetAnimationAsset(&AnimationAssetB)))
+			{
+				return FALSE;
+			}
+			for (INT32 Step = 0; Step < 4; Step++)
+			{
+				if ((!FixedInstance->Update(0.05f)) || (!BuiltinInstance->Update(0.05f)))
+				{
+					return FALSE;
+				}
+			}
+			const TArray<EBoneTransform>& FixedPoseAfterSwitch
+				= FixedComponent.GetBoneMemoryPool().GetBoneRelativeTransforms();
+			const TArray<EBoneTransform>& BuiltinPoseAfterSwitch
+				= BuiltinComponent.GetBoneMemoryPool().GetBoneRelativeTransforms();
+			if ((FixedPoseAfterSwitch.Num() < 3)
+				|| (ComparePoses(FixedPoseAfterSwitch, BuiltinPoseAfterSwitch) == FALSE)
+				|| (IsVectorNearlyEqual(FixedPoseAfterSwitch[2].Position, HeadBeforeSwitch, 1.0f) != FALSE))
+			{
+				return FALSE;
+			}
+
+			FixedInstance->SetAnimationBoneLODDepth(1);
+			BuiltinInstance->SetAnimationBoneLODDepth(1);
+			for (INT32 Step = 0; Step < 4; Step++)
+			{
+				if ((!FixedInstance->Update(0.05f)) || (!BuiltinInstance->Update(0.05f)))
+				{
+					return FALSE;
+				}
+			}
+			if (ComparePoses(FixedComponent.GetBoneMemoryPool().GetBoneRelativeTransforms()
+				, BuiltinComponent.GetBoneMemoryPool().GetBoneRelativeTransforms()) == FALSE)
+			{
+				return FALSE;
+			}
+			FixedComponent.StopAnimation();
+			BuiltinComponent.StopAnimation();
+			return TRUE;
+		}
+
 		BOOL32 CheckAnimationAssetLeaseLifetime()
 		{
 			EAnimGraphManager::EAnimGraphAssetManager Manager;
@@ -13829,6 +14017,13 @@ namespace PigeonEngine
 		const BOOL32 bBuiltinGraphParity = CheckAnimationBuiltinGraphParity();
 		ReportSanityResult(EString(PE_TEXT("animation builtin graph parity")), bBuiltinGraphParity);
 		if (!bBuiltinGraphParity)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bBuiltinGraphReconfigure = CheckAnimationBuiltinGraphReconfigure();
+		ReportSanityResult(EString(PE_TEXT("animation builtin graph reconfigure")), bBuiltinGraphReconfigure);
+		if (!bBuiltinGraphReconfigure)
 		{
 			InOutFailedCount += 1u;
 		}

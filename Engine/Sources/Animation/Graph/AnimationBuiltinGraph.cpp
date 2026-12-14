@@ -35,6 +35,7 @@ namespace PigeonEngine
 	{
 		Graph.Reset();
 		bConfigured = FALSE;
+		BoundAnimation = nullptr;
 		bLayerConfigured = FALSE;
 		bAdditiveConfigured = FALSE;
 		bAimConfigured = FALSE;
@@ -78,16 +79,38 @@ namespace PigeonEngine
 		const FBoneContainer* NewContainer = ((InBoneContainer) && (InBoneContainer->IsValid()))
 			? InBoneContainer : nullptr;
 		const UINT32 NewVersion = (NewContainer ? NewContainer->GetVersion() : 0u);
+		const ESkeletonAnimation* NewAnimation = (InBinding ? InBinding->GetAnimation() : nullptr);
 		if ((bConfigured) && (Skeleton == InSkeleton) && (Binding == InBinding)
-			&& (Parameters == InParameters) && (MontageStack == InMontageStack)
-			&& (ExternalContext == InExternalContext))
+			&& (BoundAnimation == NewAnimation) && (Parameters == InParameters)
+			&& (MontageStack == InMontageStack) && (ExternalContext == InExternalContext))
 		{
 			if ((BoneContainer != NewContainer) || (BoneContainerVersion != NewVersion))
 			{
 				BoneContainer = NewContainer;
 				BoneContainerVersion = NewVersion;
+				// A compact-pose bone count change resizes every graph pose slot. Nodes that
+				// compiled weights or stored the old container version need a rebuild; clip
+				// players keep their playback state so a LOD change does not restart layers.
+				Graph.SetBoneNum((NewContainer ? NewContainer->GetBoneNum() : InSkeleton->GetBoneCount()));
 				LayerNode.SetBoneContainer(NewContainer);
 				AdditiveNode.SetBoneContainer(NewContainer);
+				if (bAimConfigured != FALSE)
+				{
+					bAimConfigured = ((AimNode.Configure(AimConfig, Skeleton, Binding, Parameters
+						, NewAnimation, NewContainer) != FALSE) ? TRUE : FALSE);
+					if (bAimConfigured != FALSE)
+					{
+						AimNode.SetPoseIndex(AimPoseIndex);
+					}
+				}
+				if (!OutputNode.Configure(OutputConfig, Skeleton, Binding, Parameters
+					, NewAnimation, NewContainer))
+				{
+					bConfigured = FALSE;
+					return FALSE;
+				}
+				OutputNode.SetPoseIndex(OutputPoseIndex);
+				OutputNode.SetEnabled(TRUE);
 			}
 			return TRUE;
 		}
@@ -95,6 +118,7 @@ namespace PigeonEngine
 		Reset();
 		Skeleton = InSkeleton;
 		Binding = InBinding;
+		BoundAnimation = NewAnimation;
 		Parameters = InParameters;
 		BoneContainer = NewContainer;
 		BoneContainerVersion = NewVersion;
@@ -167,7 +191,8 @@ namespace PigeonEngine
 		if (!OutputNode.Configure(OutputConfig, Skeleton, Binding, Parameters
 			, Binding->GetAnimation(), BoneContainer))
 		{
-			return TRUE;
+			bConfigured = FALSE;
+			return FALSE;
 		}
 		OutputNode.SetPoseIndex(OutputPoseIndex);
 		OutputNode.SetEnabled(TRUE);

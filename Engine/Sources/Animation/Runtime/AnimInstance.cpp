@@ -2619,6 +2619,7 @@ namespace PigeonEngine
 		Proxy.Binding.Unbind();
 		Proxy.BoneContainer.Reset();
 		Proxy.Graph.SetBoneNum(0);
+		Proxy.BuiltinGraph.Reset();
 		if ((!Component) || (!AnimationAsset))
 		{
 			return FALSE;
