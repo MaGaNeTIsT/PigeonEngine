@@ -7,6 +7,33 @@
 namespace PigeonEngine
 {
 
+	// Single-clip source node. Phase sync is exposed so a BlendList can align locomotion.
+	class FAnimNode_GraphSequence final : public FAnimNode_GraphBase
+	{
+	public:
+		virtual BOOL32 Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
+			, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
+			, const ESkeletonAnimation* InNodeAnimation = nullptr
+			, const FBoneContainer* InBoneContainer = nullptr) override;
+		virtual void Update(const FAnimUpdateContext& InContext) override;
+		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual void Pause() override;
+		virtual void Resume() override;
+		virtual void Stop() override;
+		virtual void SetPlayRate(FLOAT InPlayRate) override;
+		virtual void SetPositionSeconds(FLOAT InPositionSeconds) override;
+		PE_NODISCARD virtual BOOL32 IsPlaying() const override;
+		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
+		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
+		virtual BOOL32 SupportsPhaseSync() const override;
+		virtual FLOAT GetPhaseDurationSeconds() const override;
+		virtual FLOAT GetNormalizedPhase() const override;
+		virtual void SetNormalizedPhase(FLOAT InPhase) override;
+
+	private:
+		EAnimationClipPlayer	SourcePlayer;
+	};
+
 	// Blend-space source node: owns the sample players and forwards the graph lifecycle.
 	class FAnimNode_GraphBlendSpace final : public FAnimNode_GraphBase
 	{

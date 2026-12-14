@@ -25,6 +25,148 @@ namespace PigeonEngine
 		}
 	}
 
+	// ---------------------------------------------------------------- Sequence
+	BOOL32 FAnimNode_GraphSequence::Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
+		, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
+		, const ESkeletonAnimation* InNodeAnimation, const FBoneContainer* InBoneContainer)
+	{
+		SourcePlayer.Reset();
+		if (!ConfigureCommon(InNode, InSkeleton, InBinding, InParameters, InNodeAnimation, InBoneContainer))
+		{
+			return FALSE;
+		}
+		const ESkeletonAnimationClip* Clip = nullptr;
+		INT32 ClipIndex = -1;
+		if (!ResolveClip(Node->ClipName, Clip, ClipIndex))
+		{
+			return FALSE;
+		}
+		SourcePlayer.SetClip(Clip, ClipIndex);
+		SourcePlayer.SetLoopMode(Node->LoopMode);
+		SourcePlayer.SetPlayRate(Node->PlayRate);
+		SourcePlayer.Play();
+		return TRUE;
+	}
+
+	void FAnimNode_GraphSequence::Update(const FAnimUpdateContext& InContext)
+	{
+		if ((SourcePlayer.IsPlaying()) && (SourcePlayer.GetClip()))
+		{
+			SourcePlayer.Advance(InContext.DeltaSeconds);
+		}
+	}
+
+	void FAnimNode_GraphSequence::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
+	{
+		if (!InContext.Skeleton)
+		{
+			OutPose.Reset(0);
+			return;
+		}
+		if (InContext.BoneContainer)
+		{
+			OutPose.ResetToDefault(*InContext.Skeleton, *InContext.BoneContainer);
+			if ((SourcePlayer.GetClip()) && (Binding) && (Binding->IsValid()))
+			{
+				SourcePlayer.Evaluate(*Binding, *InContext.BoneContainer, OutPose);
+			}
+		}
+		else
+		{
+			OutPose.ResetToDefault(*InContext.Skeleton);
+			if ((SourcePlayer.GetClip()) && (Binding) && (Binding->IsValid()))
+			{
+				SourcePlayer.Evaluate(*Binding, OutPose);
+			}
+		}
+		OutPose.bValid = TRUE;
+	}
+
+	void FAnimNode_GraphSequence::Pause() { SourcePlayer.Pause(); }
+	void FAnimNode_GraphSequence::Resume() { if (SourcePlayer.GetClip()) { SourcePlayer.Play(); } }
+	void FAnimNode_GraphSequence::Stop() { SourcePlayer.Pause(); SourcePlayer.SetPositionSeconds(0.0f); }
+	void FAnimNode_GraphSequence::SetPlayRate(FLOAT InPlayRate) { SourcePlayer.SetPlayRate(InPlayRate); }
+	void FAnimNode_GraphSequence::SetPositionSeconds(FLOAT InPositionSeconds) { SourcePlayer.SetPositionSeconds(InPositionSeconds); }
+	BOOL32 FAnimNode_GraphSequence::IsPlaying() const { return SourcePlayer.IsPlaying(); }
+
+	void FAnimNode_GraphSequence::GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const
+	{
+		if ((SourcePlayer.GetClip()) && (SourcePlayer.IsPlaying()))
+		{
+			OutPlayers.Add(&SourcePlayer);
+		}
+	}
+
+	void FAnimNode_GraphSequence::CollectNotifyPlayers(FLOAT InWeight
+		, TArray<FAnimNotifyPlayerRef>& OutPlayers) const
+	{
+		if ((InWeight <= 0.0f) || (!SourcePlayer.GetClip()) || (SourcePlayer.IsPlaying() == FALSE))
+		{
+			return;
+		}
+		FAnimNotifyPlayerRef Ref;
+		Ref.Player = &SourcePlayer;
+		Ref.Weight = InWeight;
+		OutPlayers.Add(Ref);
+	}
+
+	BOOL32 FAnimNode_GraphSequence::SupportsPhaseSync() const
+	{
+		return ((SourcePlayer.GetClip()) && (SourcePlayer.GetClipDurationSeconds() > 0.0f)
+			&& (SourcePlayer.GetLoopMode() == ANIMATION_LOOP_REPEAT)) ? TRUE : FALSE;
+	}
+
+	FLOAT FAnimNode_GraphSequence::GetPhaseDurationSeconds() const
+	{
+		return SourcePlayer.GetClipDurationSeconds();
+	}
+
+	FLOAT FAnimNode_GraphSequence::GetNormalizedPhase() const
+	{
+		if (SupportsPhaseSync() == FALSE)
+		{
+			return 0.0f;
+		}
+		const FLOAT Duration = SourcePlayer.GetClipDurationSeconds();
+		FLOAT Position = SourcePlayer.GetPositionSeconds();
+		if (SourcePlayer.GetLoopMode() == ANIMATION_LOOP_REPEAT)
+		{
+			Position = EMath::FMod(Position, Duration);
+			if (Position < 0.0f)
+			{
+				Position += Duration;
+			}
+		}
+		else
+		{
+			Position = EMath::Clamp(Position, 0.0f, Duration);
+		}
+		return Position / Duration;
+	}
+
+	void FAnimNode_GraphSequence::SetNormalizedPhase(FLOAT InPhase)
+	{
+		if (SupportsPhaseSync() == FALSE)
+		{
+			return;
+		}
+		const FLOAT Duration = SourcePlayer.GetClipDurationSeconds();
+		FLOAT Phase = InPhase;
+		if (SourcePlayer.GetLoopMode() == ANIMATION_LOOP_REPEAT)
+		{
+			Phase = EMath::FMod(Phase, 1.0f);
+			if (Phase < 0.0f)
+			{
+				Phase += 1.0f;
+			}
+		}
+		else
+		{
+			Phase = EMath::Clamp(Phase, 0.0f, 1.0f);
+		}
+		SourcePlayer.SetPositionSeconds(Phase * Duration);
+	}
+
 	// ---------------------------------------------------------------- BlendSpace
 	BOOL32 FAnimNode_GraphBlendSpace::Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
 		, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters

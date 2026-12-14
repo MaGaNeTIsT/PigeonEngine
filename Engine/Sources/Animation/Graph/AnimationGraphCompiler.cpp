@@ -731,6 +731,9 @@ namespace PigeonEngine
 			TUniquePtr<FAnimNode_GraphBase> NewNode;
 			switch (RuntimeNode.Type)
 			{
+			case EAnimGraphNodeType::Sequence:
+				NewNode = EMemory::MakeUnique<FAnimNode_GraphSequence>();
+				break;
 			case EAnimGraphNodeType::BlendSpace:
 				NewNode = EMemory::MakeUnique<FAnimNode_GraphBlendSpace>();
 				break;
