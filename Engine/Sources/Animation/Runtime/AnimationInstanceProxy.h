@@ -11,13 +11,12 @@ namespace PigeonEngine
 {
 
 	/*
-	* The evaluation-owned part of an anim instance.
-	*
-	* It holds the binding, the bone container, the pose graph and the shared parameter block,
-	* so a future worker/proxy split can hand exactly these to the pose stage without touching
-	* the component or the actor. Clip players, root motion, montage layers and the state
-	* machine still live on EAnimInstance/its nodes; moving them here is part of the parallel
-	* evaluation work, not this step.
+	* Evaluation-facing core of an anim instance: binding, bone container, pose graph and the
+	* shared parameter block. Advance (game thread) advances clocks, gameplay state and node
+	* wiring. EvaluatePose is const, reads this state plus immutable node/asset data, writes
+	* only the output bone pool and per-instance mutable scratch, and returns root motion
+	* through an out parameter. A worker may evaluate one proxy at a time; the game thread
+	* waits before the next Advance/Commit and before render snapshots read the pool.
 	*
 	* Value member of EAnimInstance on purpose: its address is what graph nodes keep as raw
 	* pointers, and EAnimInstance is non-copyable/non-movable.
