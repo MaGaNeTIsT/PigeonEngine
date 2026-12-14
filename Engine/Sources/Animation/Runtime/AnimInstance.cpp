@@ -173,14 +173,7 @@ namespace PigeonEngine
 
 	EAnimInstance::~EAnimInstance()
 	{
-		if (EAnimationManager* Manager = EAnimationManager::GetManagerSingleton())
-		{
-			for (INT32 Index = 0; Index < HeldAnimationResources.Num(); Index++)
-			{
-				Manager->RemoveAnimationAssetHolder(HeldAnimationResources[Index]);
-			}
-		}
-		HeldAnimationResources.Empty();
+		AssetHolderTracker.Clear();
 	}
 
 	void EAnimInstance::SetSkeletalMeshComponent(PSkeletalMeshComponent* InComponent)
@@ -2966,50 +2959,8 @@ namespace PigeonEngine
 
 	void EAnimInstance::RefreshAnimationAssetHolders()
 	{
-		TArray<const ESkeletonAnimation*> NewResources;
-		auto AddResource = [&NewResources](const ESkeletonAnimation* InResource) -> void
-		{
-			if ((InResource) && (NewResources.Find(InResource) == static_cast<UINT32>(-1)))
-			{
-				NewResources.Add(InResource);
-			}
-		};
-		if (AnimationAsset)
-		{
-			AddResource(AnimationAsset->GetStoragedResource());
-		}
-		for (INT32 AssetIndex = 0; AssetIndex < BlendSpaceAnimationAssets.Num(); AssetIndex++)
-		{
-			if (BlendSpaceAnimationAssets[AssetIndex])
-			{
-				AddResource(BlendSpaceAnimationAssets[AssetIndex]->GetStoragedResource());
-			}
-		}
-		for (INT32 MontageIndex = 0; MontageIndex < MontageSlotNode.GetMontageNum(); MontageIndex++)
-		{
-			if (const EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(MontageIndex))
-			{
-				AddResource(Montage->GetBoundAnimation());
-				AddResource(Montage->GetOutgoingBoundAnimation());
-			}
-		}
-		EAnimationManager* Manager = EAnimationManager::GetManagerSingleton();
-		for (INT32 OldIndex = 0; OldIndex < HeldAnimationResources.Num(); OldIndex++)
-		{
-			const ESkeletonAnimation* OldResource = HeldAnimationResources[OldIndex];
-			if ((OldResource) && (NewResources.Find(OldResource) == static_cast<UINT32>(-1)))
-			{
-				Manager->RemoveAnimationAssetHolder(OldResource);
-			}
-		}
-		for (INT32 NewIndex = 0; NewIndex < NewResources.Num(); NewIndex++)
-		{
-			if (HeldAnimationResources.Find(NewResources[NewIndex]) == static_cast<UINT32>(-1))
-			{
-				Manager->AddAnimationAssetHolder(NewResources[NewIndex]);
-			}
-		}
-		HeldAnimationResources = NewResources;
+		AssetHolderTracker.Refresh((AnimationAsset ? AnimationAsset->GetStoragedResource() : nullptr)
+			, BlendSpaceAnimationAssets, MontageStack);
 	}
 
 	void EAnimInstance::SortMontagesByLayerPriority()

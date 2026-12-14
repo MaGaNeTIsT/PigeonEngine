@@ -16,6 +16,7 @@
 #include <Animation/Graph/AnimationGraphStateMachine.h>
 #include <Animation/Graph/AnimationGraphTwoBoneIK.h>
 #include <Animation/Runtime/AnimationInstanceProxy.h>
+#include <Animation/Runtime/AnimAssetHolderTracker.h>
 #include <Animation/Graph/AnimationGraphRuntime.h>
 #include <Animation/MotionMatching/AnimationTrajectory.h>
 
@@ -542,7 +543,7 @@ namespace PigeonEngine
 		const EAnimBlendSpace*			BlendSpace = nullptr;
 		TArray<const ESkeletonAnimationAsset*> BlendSpaceAnimationAssets;
 		// Resources this instance currently keeps alive; parallel to the manager's holder map.
-		TArray<const ESkeletonAnimation*> HeldAnimationResources;
+		FAnimAssetHolderTracker		AssetHolderTracker;
 		// Data-driven graph owns the base/layer/additive/aim stages while bound.
 		const EAnimGraph*				AnimGraph = nullptr;
 		// Monotonic generation bumped on bind/clear so re-entrant notify callbacks cannot
