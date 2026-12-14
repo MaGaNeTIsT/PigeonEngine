@@ -50,6 +50,10 @@ namespace PigeonEngine
 		, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
 		, const ESkeletonAnimation* InNodeAnimation, const FBoneContainer* InBoneContainer)
 	{
+		if (InNode.Type != EAnimGraphNodeType::BlendList)
+		{
+			return FALSE;
+		}
 		InputWeightParameterIndices.Empty();
 		ResetBlendListTransition();
 		if (!ConfigureCommon(InNode, InSkeleton, InBinding, InParameters, InNodeAnimation, InBoneContainer))
@@ -426,10 +430,10 @@ namespace PigeonEngine
 					CurrentWeights[InputIndex] = ((InputIndex < Weights.Num()) ? Weights[InputIndex] : 0.0f);
 				}
 				BlendListMultiInertia.Apply(CurrentPoses, CurrentWeights, TargetPose, OutPose);
+				OutPose.RootMotion = FAnimRootMotionDelta();
 				return;
 			}
-			OutPose.Reset(0);
-			return;
+			// Fall through to the normal blend path instead of leaving the output empty.
 		}
 		if (IsLegacyBlendList() != FALSE)
 		{
@@ -463,7 +467,9 @@ namespace PigeonEngine
 				OutTransform.Rotation = Quaternion::SLerp(TransformA.Rotation, TransformB.Rotation, Weight);
 				OutTransform.Scaling = Vector3::Lerp(TransformA.Scaling, TransformB.Scaling, Weight);
 			}
-			OutPose.bValid = PoseA->bValid && PoseB->bValid;
+			EAnimCurveMath::Blend(PoseA->Curves, PoseB->Curves, Weight, OutPose.Curves);
+			OutPose.RootMotion = FAnimRootMotionDelta();
+			OutPose.bValid = TRUE;
 			return;
 		}
 		TArray<FLOAT> Weights;

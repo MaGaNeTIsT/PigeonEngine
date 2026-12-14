@@ -142,6 +142,10 @@ namespace PigeonEngine
 
 	void FAnimNode_GraphLayer::Update(const FAnimUpdateContext& InContext)
 	{
+		if (!Node)
+		{
+			return;
+		}
 		if ((SourcePlayer.IsPlaying()) && (SourcePlayer.GetClip()))
 		{
 			SourcePlayer.Advance(InContext.DeltaSeconds);
@@ -409,6 +413,10 @@ namespace PigeonEngine
 
 	void FAnimNode_GraphAdditive::Update(const FAnimUpdateContext& InContext)
 	{
+		if (!Node)
+		{
+			return;
+		}
 		if ((SourcePlayer.IsPlaying()) && (SourcePlayer.GetClip()))
 		{
 			SourcePlayer.Advance(InContext.DeltaSeconds);
