@@ -68,6 +68,72 @@ namespace PigeonEngine
 		TArray<FLOAT>			LastBlendListWeights;
 	};
 
+	// Per-bone layer node: samples its clip on the game thread into a scratch pose and only
+	// blends weighted bones into the base during evaluation.
+	class FAnimNode_GraphLayer final : public FAnimNode_GraphBase
+	{
+	public:
+		virtual BOOL32 Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
+			, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
+			, const ESkeletonAnimation* InNodeAnimation = nullptr
+			, const FBoneContainer* InBoneContainer = nullptr) override;
+		virtual void SetBoneLODDepth(INT32 InDepth) override;
+		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
+		virtual void Update(const FAnimUpdateContext& InContext) override;
+		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual void Pause() override;
+		virtual void Resume() override;
+		virtual void Stop() override;
+		virtual void SetPlayRate(FLOAT InPlayRate) override;
+		virtual void SetPositionSeconds(FLOAT InPositionSeconds) override;
+		PE_NODISCARD virtual BOOL32 IsPlaying() const override;
+		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
+		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
+
+	private:
+		void RebuildBoneMask();
+		void UpdateScratch();
+
+	private:
+		EAnimationClipPlayer	SourcePlayer;
+		TArray<FLOAT>			BoneWeights;
+		FAnimPose				ScratchPose;
+	};
+
+	// Additive delta node: samples source/reference clips in Update and applies the per-bone
+	// delta during evaluation.
+	class FAnimNode_GraphAdditive final : public FAnimNode_GraphBase
+	{
+	public:
+		virtual BOOL32 Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
+			, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
+			, const ESkeletonAnimation* InNodeAnimation = nullptr
+			, const FBoneContainer* InBoneContainer = nullptr) override;
+		virtual void SetBoneLODDepth(INT32 InDepth) override;
+		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
+		virtual void Update(const FAnimUpdateContext& InContext) override;
+		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual void Pause() override;
+		virtual void Resume() override;
+		virtual void Stop() override;
+		virtual void SetPlayRate(FLOAT InPlayRate) override;
+		virtual void SetPositionSeconds(FLOAT InPositionSeconds) override;
+		PE_NODISCARD virtual BOOL32 IsPlaying() const override;
+		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
+		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
+
+	private:
+		void RebuildBoneMask();
+		void UpdateScratch();
+
+	private:
+		EAnimationClipPlayer	SourcePlayer;
+		EAnimationClipPlayer	ReferencePlayer;
+		TArray<FLOAT>			BoneWeights;
+		FAnimPose				ScratchPose;
+		FAnimPose				ReferencePose;
+	};
+
 	// Blend-space source node: owns the sample players and forwards the graph lifecycle.
 	class FAnimNode_GraphBlendSpace final : public FAnimNode_GraphBase
 	{
