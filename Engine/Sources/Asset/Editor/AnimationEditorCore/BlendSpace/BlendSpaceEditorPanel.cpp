@@ -15,12 +15,12 @@ namespace PigeonEngine
 
 	namespace
 	{
-		EString JoinSyncCurves(const TArray<EString>& InNames)
+		EString JoinSyncCurves(const TArray<EName>& InNames)
 		{
 			EString Result;
 			for (INT32 Index = 0; Index < InNames.Num(); Index++)
 			{
-				if (InNames[Index].Length() <= 0u)
+				if (InNames[Index].IsValid() == FALSE)
 				{
 					continue;
 				}
@@ -28,7 +28,7 @@ namespace PigeonEngine
 				{
 					Result += EString(", ");
 				}
-				Result += InNames[Index];
+				Result += InNames[Index].ToString();
 			}
 			return Result;
 		}
@@ -111,7 +111,7 @@ namespace PigeonEngine
 		m_AnimationBuffer.SetText(InBlendSpace ? InBlendSpace->AnimationAssetName : EString());
 		m_AxisXBuffer.SetText(InBlendSpace ? InBlendSpace->AxisXName : EString());
 		m_AxisYBuffer.SetText(InBlendSpace ? InBlendSpace->AxisYName : EString());
-		m_SyncCurveBuffer.SetText(InBlendSpace ? InBlendSpace->SyncCurveName : EString());
+		m_SyncCurveBuffer.SetText(InBlendSpace ? InBlendSpace->SyncCurveName.ToString() : EString());
 		m_SyncCurvesBuffer.SetText(InBlendSpace ? JoinSyncCurves(InBlendSpace->SyncCurveNames) : EString());
 		const INT32 SampleCount = (InBlendSpace ? InBlendSpace->Samples.Num() : 0);
 		m_SampleAssetBuffers.SetNum(SampleCount);

@@ -625,7 +625,8 @@ namespace PigeonEngine
 				{
 					continue;
 				}
-				const EString CurveName = Group.Left(static_cast<UINT32>(Colon));
+				const EString CurveNameText = Group.Left(static_cast<UINT32>(Colon));
+				const EName CurveName(CurveNameText);
 				const EString Times = Group.Right(Group.Length() - static_cast<UINT32>(Colon) - 1u);
 				TArray<FLOAT> MarkerTimes;
 				EString RemainingTimes = Times;
@@ -642,7 +643,7 @@ namespace PigeonEngine
 						MarkerTimes.Add(static_cast<FLOAT>(TimeText.AtoF()));
 					}
 				}
-				if ((CurveName.Length() <= 0u) || (MarkerTimes.Num() <= 0))
+				if ((CurveName.IsValid() == FALSE) || (MarkerTimes.Num() <= 0))
 				{
 					continue;
 				}
@@ -842,7 +843,9 @@ namespace PigeonEngine
 						continue;
 					}
 					EFloatAnimationCurve Curve;
-					CurveObject->GetStringField(PE_TEXT("Name"), Curve.Name);
+					EString CurveNameText;
+					CurveObject->GetStringField(PE_TEXT("Name"), CurveNameText);
+					Curve.Name = EName(CurveNameText);
 					TArray<CJsonObject*> KeyObjects;
 					CurveObject->GetObjectArrayField(PE_TEXT("Keys"), KeyObjects);
 					FAnimationJsonArrayOwner KeyOwner(KeyObjects);
@@ -1842,6 +1845,39 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
+	BOOL32 EAnimationManager::AcquireSkeletonAnimationLeaseByResource(const ESkeletonAnimationAsset* InAsset
+		, TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>>& OutLease)
+	{
+		OutLease.reset();
+		if (!InAsset)
+		{
+			return FALSE;
+		}
+		TArray<ESkeletonAnimationAsset*> Assets;
+		SkeletonAnimationAssetManager.GenerateValueArray(Assets);
+		TArray<ESkeletonAnimationAsset*> RetiredAssets;
+		SkeletonAnimationAssetManager.GenerateRetiredValueArray(RetiredAssets);
+		for (INT32 RetiredIndex = 0; RetiredIndex < RetiredAssets.Num(); RetiredIndex++)
+		{
+			Assets.Add(RetiredAssets[RetiredIndex]);
+		}
+		for (INT32 Index = 0; Index < Assets.Num(); Index++)
+		{
+			ESkeletonAnimationAsset* Asset = Assets[Index];
+			if ((Asset == InAsset) && (SkeletonAnimationAssetManager.RetainAsset(Asset)))
+			{
+				OutLease.reset(new TAssetLease<ESkeletonAnimationAsset, EAnimationManager>(this, Asset));
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	void EAnimationManager::ReleaseAssetRetain(ESkeletonAnimationAsset* InAsset)
+	{
+		SkeletonAnimationAssetManager.ReleaseAssetRetain(InAsset);
+	}
+
 	void EAnimationManager::AddAnimationAssetHolder(const ESkeletonAnimation* InAnimation)
 	{
 		if (!InAnimation)
@@ -1903,7 +1939,8 @@ namespace PigeonEngine
 				const INT32* HolderCount = AssetHolderCounts.FindValueAsPtr(Asset->GetStoragedResource());
 				const INT32* StreamedCount = StreamedRefCounts.FindValueAsPtr(Asset);
 				bReferenced = (((HolderCount) && (*HolderCount > 0))
-					|| ((StreamedCount) && (*StreamedCount > 0))) ? TRUE : FALSE;
+					|| ((StreamedCount) && (*StreamedCount > 0))
+					|| (SkeletonAnimationAssetManager.GetAssetRetainCount(Asset) > 0)) ? TRUE : FALSE;
 			}
 			if ((bReferenced == FALSE)
 				&& (SkeletonAnimationAssetManager.ReleaseRetiredAsset(Asset) != FALSE))
@@ -1940,7 +1977,7 @@ namespace PigeonEngine
 				const INT32* RefCount = StreamedRefCounts.FindValueAsPtr(Asset);
 				bStillUnused = ((RefCount) && (*RefCount <= 0));
 			}
-			if (!bStillUnused)
+			if ((!bStillUnused) || (SkeletonAnimationAssetManager.GetAssetRetainCount(Asset) > 0))
 			{
 				continue;
 			}
@@ -2607,7 +2644,7 @@ namespace PigeonEngine
 						LOAD_ASSET_STRING_MEMORY(EEngineSettings::ENGINE_ANIMATION_CLIP_NAME_LENGTH_MAX, TempFloatCurveName);
 						LOAD_ASSET_MEMORY(UINT32, sizeof(UINT32), TempFloatKeyNum);
 						EFloatAnimationCurve& FloatCurve = AnimationClip.FloatCurves.AddDefaultGetRef();
-						FloatCurve.Name = TempFloatCurveName;
+						FloatCurve.Name = EName(TempFloatCurveName);
 						for (UINT32 k = 0u; k < TempFloatKeyNum; k++)
 						{
 							LOAD_ASSET_MEMORY(EFloatAnimationCurve::TKey, sizeof(EFloatAnimationCurve::TKey), TempFloatKey);
@@ -2950,7 +2987,7 @@ namespace PigeonEngine
 				for (INT32 j = 0; j < FloatCurveNum; j++)
 				{
 					const EFloatAnimationCurve& FloatCurve = FloatCurves[j];
-					SAVE_ASSET_STRING_MEMORY(FloatCurve.Name, EEngineSettings::ENGINE_ANIMATION_CLIP_NAME_LENGTH_MAX);
+					SAVE_ASSET_STRING_MEMORY(FloatCurve.Name.ToString(), EEngineSettings::ENGINE_ANIMATION_CLIP_NAME_LENGTH_MAX);
 					const INT32 FloatKeyNum = FloatCurve.Keys.Num();
 					SAVE_ASSET_MEMORY(UINT32, static_cast<UINT32>(FloatKeyNum));
 					for (INT32 k = 0; k < FloatKeyNum; k++)

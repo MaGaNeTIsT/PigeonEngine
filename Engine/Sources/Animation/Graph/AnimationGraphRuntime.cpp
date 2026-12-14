@@ -409,7 +409,7 @@ namespace PigeonEngine
 	{
 		Parameters = InParameters;
 		CurveName = InNode.CurveName;
-		CurveMode = InNode.CurveMode;
+		bSetMode = (InNode.CurveMode == EString("Set")) ? TRUE : FALSE;
 		Value = InNode.CurveValue;
 		Scale = InNode.CurveScale;
 		Offset = InNode.CurveOffset;
@@ -440,11 +440,11 @@ namespace PigeonEngine
 		{
 			OutPose.Reset(0);
 		}
-		if (CurveName.Length() <= 0u)
+		if (CurveName.IsValid() == FALSE)
 		{
 			return;
 		}
-		if (CurveMode == EString("Set"))
+		if (bSetMode != FALSE)
 		{
 			FLOAT CurveValue = Value;
 			if ((ParameterIndex >= 0) && (Parameters))
@@ -663,7 +663,7 @@ namespace PigeonEngine
 		{
 			const EAnimGraphCurveBinding& CurveBinding = CompiledCurveBindings[BindingIndex];
 			const INT32 BlockParameterIndex = CurveBinding.ParameterIndex;
-			if ((BlockParameterIndex < 0) || (CurveBinding.CurveName.Length() <= 0u))
+			if ((BlockParameterIndex < 0) || (CurveBinding.CurveName.IsValid() == FALSE))
 			{
 				continue;
 			}

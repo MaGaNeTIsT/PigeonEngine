@@ -158,7 +158,7 @@ namespace PigeonEngine
 			{
 				const EFloatAnimationCurve& Curve = m_DraftFloatCurves[ClipIndex][CurveIndex];
 				CJsonObject* CurveObject = new CJsonObject();
-				CurveObject->SetStringField(PE_TEXT("Name"), Curve.Name);
+				CurveObject->SetStringField(PE_TEXT("Name"), Curve.Name.ToString());
 				TArray<CJsonObject*> KeyObjects;
 				for (INT32 KeyIndex = 0; KeyIndex < Curve.Keys.Num(); KeyIndex++)
 				{
@@ -220,7 +220,7 @@ namespace PigeonEngine
 			{
 				const EFloatAnimationCurve& Curve = m_DraftFloatCurves[ClipIndex][CurveIndex];
 				CJsonObject* CurveObject = new CJsonObject();
-				CurveObject->SetStringField(PE_TEXT("Name"), Curve.Name);
+				CurveObject->SetStringField(PE_TEXT("Name"), Curve.Name.ToString());
 				TArray<CJsonObject*> KeyObjects;
 				for (INT32 KeyIndex = 0; KeyIndex < Curve.Keys.Num(); KeyIndex++)
 				{
@@ -317,7 +317,9 @@ namespace PigeonEngine
 						continue;
 					}
 					EFloatAnimationCurve Curve;
-					CurveObject->GetStringField(PE_TEXT("Name"), Curve.Name);
+					EString CurveNameText;
+					CurveObject->GetStringField(PE_TEXT("Name"), CurveNameText);
+					Curve.Name = EName(CurveNameText);
 					TArray<CJsonObject*> KeyObjects;
 					if (CurveObject->GetObjectArrayField(PE_TEXT("Keys"), KeyObjects))
 					{
@@ -655,7 +657,7 @@ namespace PigeonEngine
 				}
 			}
 
-			TMap<EString, INT32> FloatCurveNames;
+			TMap<EName, INT32> FloatCurveNames;
 			const TArray<EFloatAnimationCurve>& FloatCurves = m_DraftFloatCurves[ClipIndex];
 			for (INT32 CurveIndex = 0; CurveIndex < FloatCurves.Num(); CurveIndex++)
 			{
@@ -664,14 +666,14 @@ namespace PigeonEngine
 				{
 					Diagnostics.Add(EEditorDiagnosticSeverity::DIAGNOSTIC_ERROR
 						, EString("Float curve needs a name and at least one key.")
-						, Curve.Name, ClipIndex, CurveIndex, EString()
+						, Curve.Name.ToString(), ClipIndex, CurveIndex, EString()
 						, EEditorSelectionType::FLOAT_CURVE);
 				}
 				if (FloatCurveNames.ContainsKey(Curve.Name))
 				{
 					Diagnostics.Add(EEditorDiagnosticSeverity::DIAGNOSTIC_WARNING
-						, EString("Duplicate float curve name in clip: ") + Curve.Name
-						, Curve.Name, ClipIndex, CurveIndex, EString()
+						, EString("Duplicate float curve name in clip: ") + Curve.Name.ToString()
+						, Curve.Name.ToString(), ClipIndex, CurveIndex, EString()
 						, EEditorSelectionType::FLOAT_CURVE);
 				}
 				else
@@ -685,8 +687,8 @@ namespace PigeonEngine
 					if ((KeySeconds < 0.0f) || (KeySeconds > Duration))
 					{
 						Diagnostics.Add(EEditorDiagnosticSeverity::DIAGNOSTIC_WARNING
-							, EString("Float curve key is outside the clip range: ") + Curve.Name
-							, Curve.Name, ClipIndex, CurveIndex, EString()
+							, EString("Float curve key is outside the clip range: ") + Curve.Name.ToString()
+							, Curve.Name.ToString(), ClipIndex, CurveIndex, EString()
 							, EEditorSelectionType::FLOAT_CURVE);
 					}
 				}

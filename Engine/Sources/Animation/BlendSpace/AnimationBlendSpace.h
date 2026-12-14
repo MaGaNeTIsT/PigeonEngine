@@ -55,8 +55,8 @@ namespace PigeonEngine
 		// Optional named float curve whose key times act as gait/event sync markers. When
 		// empty, phase sync falls back to normalized clip time. SyncCurveNames is an
 		// ordered group list; the first curve with markers on the leader is used.
-		EString							SyncCurveName;
-		TArray<EString>					SyncCurveNames;
+		EName							SyncCurveName;
+		TArray<EName>					SyncCurveNames;
 		TArray<EAnimBlendSpaceSample>	Samples;
 		EString							SourceJson;
 

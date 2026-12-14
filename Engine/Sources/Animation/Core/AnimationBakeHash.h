@@ -152,7 +152,7 @@ namespace PigeonEngine
 			for (INT32 CurveIndex = 0; CurveIndex < InClip.FloatCurves.Num(); CurveIndex++)
 			{
 				const EFloatAnimationCurve& Curve = InClip.FloatCurves[CurveIndex];
-				HashString(InOutHash, Curve.Name);
+				HashString(InOutHash, Curve.Name.ToString());
 				HashU32(InOutHash, static_cast<UINT32>(Curve.Keys.Num()));
 				for (INT32 KeyIndex = 0; KeyIndex < Curve.Keys.Num(); KeyIndex++)
 				{

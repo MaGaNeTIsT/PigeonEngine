@@ -50,6 +50,7 @@ namespace PigeonEngine
 		BOOL32	SaveBlendSpaceAsset(const EAnimBlendSpaceAsset* InAsset, const EString& InJsonText, EString& OutError);
 #endif
 		BOOL32	LoadBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName, const EAnimBlendSpaceAsset*& OutAsset);
+		PE_NODISCARD const EAnimBlendSpaceAsset* FindBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName);
 				BOOL32	AcquireBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName
 			, const EAnimBlendSpaceAsset*& OutAsset
 			, TUniquePtr<TAssetLease<EAnimBlendSpaceAsset, EAnimBlendSpaceManager>>& OutLease);

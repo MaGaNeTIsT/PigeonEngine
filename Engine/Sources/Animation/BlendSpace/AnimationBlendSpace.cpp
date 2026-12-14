@@ -38,7 +38,7 @@ namespace PigeonEngine
 		MinY = -1.0f;
 		MaxY = 1.0f;
 		bSyncPhases = TRUE;
-		SyncCurveName = EString();
+		SyncCurveName = EName();
 		SyncCurveNames.Empty();
 		Samples.Empty();
 		SourceJson = EString();

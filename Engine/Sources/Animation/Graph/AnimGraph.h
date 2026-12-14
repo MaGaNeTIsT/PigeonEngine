@@ -64,7 +64,7 @@ namespace PigeonEngine
 	{
 	public:
 		EString	ParameterName;
-		EString	CurveName;
+		EName	CurveName;
 		FLOAT	Scale = 1.0f;
 		FLOAT	Offset = 0.0f;
 		INT32	ParameterIndex = -1;
@@ -147,7 +147,7 @@ namespace PigeonEngine
 
 		// Curve node. Sample reads the input pose curve and writes Parameter; Set writes the
 		// output pose curve from Parameter (or CurveValue when no parameter is named).
-		EString				CurveName;
+		EName				CurveName;
 		EString				CurveParameter;
 		EString				CurveMode;
 		FLOAT				CurveValue = 0.0f;

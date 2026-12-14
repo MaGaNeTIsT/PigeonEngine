@@ -49,11 +49,11 @@ namespace PigeonEngine
 
 		// A named float curve on the clip acts as a marker list: its key times are the
 		// contacts/events the blend space aligns on. Values are ignored.
-		BOOL32 GetSyncMarkerTimes(const ESkeletonAnimationClip* InClip, const EString& InCurveName
+		BOOL32 GetSyncMarkerTimes(const ESkeletonAnimationClip* InClip, const EName& InCurveName
 			, FLOAT InDuration, TArray<FLOAT>& OutTimes)
 		{
 			OutTimes.Empty();
-			if ((!InClip) || (InCurveName.Length() <= 0u) || (InDuration <= 0.0f))
+			if ((!InClip) || (InCurveName.IsValid() == FALSE) || (InDuration <= 0.0f))
 			{
 				return FALSE;
 			}
@@ -172,13 +172,13 @@ namespace PigeonEngine
 		SyncCurveNames.Empty();
 		for (INT32 GroupIndex = 0; GroupIndex < InBlendSpace->SyncCurveNames.Num(); GroupIndex++)
 		{
-			const EString& CurveName = InBlendSpace->SyncCurveNames[GroupIndex];
-			if ((CurveName.Length() > 0u) && (SyncCurveNames.Find(CurveName) < 0))
+			const EName& CurveName = InBlendSpace->SyncCurveNames[GroupIndex];
+			if ((CurveName.IsValid() != FALSE) && (SyncCurveNames.Find(CurveName) < 0))
 			{
 				SyncCurveNames.Add(CurveName);
 			}
 		}
-		if ((InBlendSpace->SyncCurveName.Length() > 0u)
+		if ((InBlendSpace->SyncCurveName.IsValid() != FALSE)
 			&& (SyncCurveNames.Find(InBlendSpace->SyncCurveName) < 0))
 		{
 			SyncCurveNames.Add(InBlendSpace->SyncCurveName);

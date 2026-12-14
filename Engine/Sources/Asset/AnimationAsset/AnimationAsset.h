@@ -169,15 +169,15 @@ namespace PigeonEngine
 		using TKey = ETimeKey<FLOAT, FLOAT>;
 
 		EFloatAnimationCurve() = default;
-		EFloatAnimationCurve(const EString& InName) noexcept : Name(InName) {}
+		EFloatAnimationCurve(const EName& InName) noexcept : Name(InName) {}
 
 		PE_NODISCARD BOOL32 IsValid() const
 		{
-			return ((Name.Length() > 0u) && (Keys.Num() > 0)) ? TRUE : FALSE;
+			return ((Name.IsValid() != FALSE) && (Keys.Num() > 0)) ? TRUE : FALSE;
 		}
 
 	public:
-		EString			Name;
+		EName			Name;
 		TArray<TKey>	Keys;
 	};
 
@@ -560,6 +560,13 @@ namespace PigeonEngine
 		BOOL32	AcquireSkeletonAnimationAsset(const EString& InLoadPath, const EString& InLoadName
 			, const ESkeletonAnimationAsset*& OutSkeletonAnimationAsset
 			, TUniquePtr<FAnimationAssetLease>& OutLease, const BOOL32 bTryLoad = FALSE);
+		/*
+		* Generic retain lease for a loaded animation asset (pinned or streamed). The lease
+		* freezes retired/replaced entries the same way the other animation asset families do.
+		*/
+		BOOL32	AcquireSkeletonAnimationLeaseByResource(const ESkeletonAnimationAsset* InAsset
+			, TUniquePtr<TAssetLease<ESkeletonAnimationAsset, EAnimationManager>>& OutLease);
+		void	ReleaseAssetRetain(ESkeletonAnimationAsset* InAsset);
 		// Game thread: evicts streamed assets whose leases reached zero.
 		void	TrimUnusedAnimationAssets();
 		// Live-instance holders keep a retired (reload/COW) asset alive even when its lease

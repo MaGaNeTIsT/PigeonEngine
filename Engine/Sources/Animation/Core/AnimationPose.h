@@ -17,7 +17,7 @@ namespace PigeonEngine
 	struct FAnimCurveValue
 	{
 	public:
-		EString	Name;
+		EName	Name;
 		FLOAT	Value = 0.0f;
 	};
 
@@ -160,7 +160,7 @@ namespace PigeonEngine
 	*/
 	namespace EAnimCurveMath
 	{
-		PE_NODISCARD FLOAT FindValue(const TArray<FAnimCurveValue>& InCurves, const EString& InName
+		PE_NODISCARD FLOAT FindValue(const TArray<FAnimCurveValue>& InCurves, const EName& InName
 			, FLOAT InDefault = 0.0f);
 		// Out = A * (1 - Weight) + B * Weight, by curve name.
 		void Blend(const TArray<FAnimCurveValue>& InA, const TArray<FAnimCurveValue>& InB
@@ -169,7 +169,7 @@ namespace PigeonEngine
 		void Accumulate(TArray<FAnimCurveValue>& InOut, const TArray<FAnimCurveValue>& In
 			, FLOAT InScale);
 		// Replaces a named curve, or appends it when absent.
-		void SetValue(TArray<FAnimCurveValue>& InOut, const EString& InName, FLOAT InValue);
+		void SetValue(TArray<FAnimCurveValue>& InOut, const EName& InName, FLOAT InValue);
 	}
 
 }

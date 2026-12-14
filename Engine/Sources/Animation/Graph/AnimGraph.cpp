@@ -167,7 +167,7 @@ namespace PigeonEngine
 		{
 			EAnimGraphCurveBinding& Binding = CurveBindings[BindingIndex];
 			Binding.ParameterIndex = -1;
-			if ((Binding.ParameterName.Length() <= 0u) || (Binding.CurveName.Length() <= 0u))
+			if ((Binding.ParameterName.Length() <= 0u) || (Binding.CurveName.IsValid() == FALSE))
 			{
 				return FALSE;
 			}
@@ -314,7 +314,7 @@ namespace PigeonEngine
 		{
 			const EAnimGraphCurveBinding& Binding = CurveBindings[BindingIndex];
 			if ((Binding.ParameterIndex < 0) || (Binding.ParameterIndex >= Parameters.Num())
-				|| (Binding.CurveName.Length() <= 0u))
+				|| (Binding.CurveName.IsValid() == FALSE))
 			{
 				return FALSE;
 			}
@@ -585,7 +585,7 @@ namespace PigeonEngine
 			}
 			break;
 		case EAnimGraphNodeType::Curve:
-			if ((InNode.CurveName.Length() <= 0u) || (InNode.CurveMode.Length() <= 0u)
+			if ((InNode.CurveName.IsValid() == FALSE) || (InNode.CurveMode.Length() <= 0u)
 				|| (!IsFloatParameter(InNode.CurveParameter)))
 			{
 				return FALSE;

@@ -231,7 +231,7 @@ namespace PigeonEngine
 				}
 			}
 			CompiledBinding.ParameterName = RootName;
-			if ((!Parameters) || (CompiledBinding.CurveName.Length() <= 0u))
+			if ((!Parameters) || (CompiledBinding.CurveName.IsValid() == FALSE))
 			{
 				continue;
 			}

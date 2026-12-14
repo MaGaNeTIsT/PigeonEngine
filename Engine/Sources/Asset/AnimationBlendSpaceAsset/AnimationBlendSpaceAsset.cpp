@@ -116,6 +116,12 @@ namespace PigeonEngine
 	}
 #endif
 
+	const EAnimBlendSpaceAsset* EAnimBlendSpaceManager::FindBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName)
+	{
+		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
+		return BlendSpaceAssetManager.Find(FullPathName);
+	}
+
 	BOOL32 EAnimBlendSpaceManager::LoadBlendSpaceAsset(const EString& InLoadPath, const EString& InLoadName
 		, const EAnimBlendSpaceAsset*& OutAsset)
 	{
@@ -360,15 +366,19 @@ namespace PigeonEngine
 		{
 			OutBlendSpace.bSyncPhases = (bSyncPhases ? TRUE : FALSE);
 		}
-		EString SyncCurveName;
-		if (Root.GetStringField(PE_TEXT("SyncCurve"), SyncCurveName))
+		EString SyncCurveNameText;
+		if (Root.GetStringField(PE_TEXT("SyncCurve"), SyncCurveNameText))
 		{
-			OutBlendSpace.SyncCurveName = SyncCurveName;
+			OutBlendSpace.SyncCurveName = EName(SyncCurveNameText);
 		}
-		TArray<EString> SyncCurveNames;
-		if (Root.GetStringArrayField(PE_TEXT("SyncCurves"), SyncCurveNames))
+		TArray<EString> SyncCurveNameTexts;
+		if (Root.GetStringArrayField(PE_TEXT("SyncCurves"), SyncCurveNameTexts))
 		{
-			OutBlendSpace.SyncCurveNames = SyncCurveNames;
+			OutBlendSpace.SyncCurveNames.Empty();
+			for (INT32 SyncIndex = 0; SyncIndex < SyncCurveNameTexts.Num(); SyncIndex++)
+			{
+				OutBlendSpace.SyncCurveNames.Add(EName(SyncCurveNameTexts[SyncIndex]));
+			}
 		}
 
 		TArray<CJsonObject*> SampleObjects;

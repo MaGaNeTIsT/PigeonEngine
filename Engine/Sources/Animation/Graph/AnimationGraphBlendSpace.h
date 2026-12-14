@@ -136,7 +136,7 @@ namespace PigeonEngine
 		TArray<FBoundaryEdge>			BoundaryEdges;
 		// Sorted marker times per sample and per sync-curve index (sample * CurveNum + curve).
 		// Built once at SetBlendSpace; the per-frame sync path only reads them.
-		TArray<EString>					SyncCurveNames;
+		TArray<EName>					SyncCurveNames;
 		TArray<TArray<FLOAT>>			SampleSyncMarkers;
 		BOOL32							bWeightsDirty = TRUE;
 		FLOAT							SampleX = 0.0f;

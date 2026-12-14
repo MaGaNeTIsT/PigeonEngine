@@ -214,8 +214,8 @@ namespace PigeonEngine
 
 	private:
 		const FAnimParameterBlock*	Parameters = nullptr;
-		EString	CurveName;
-		EString	CurveMode;
+		EName	CurveName;
+		BOOL32	bSetMode = FALSE;
 		INT32	ParameterIndex = -1;
 		FLOAT	Value = 0.0f;
 		FLOAT	Scale = 1.0f;

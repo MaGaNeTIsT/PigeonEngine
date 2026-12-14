@@ -1263,7 +1263,7 @@ namespace PigeonEngine
 		m_StateMachineBuffer.SetText(InNode ? InNode->StateMachineAssetName : EString());
 		m_SubGraphBuffer.SetText(InNode ? InNode->SubGraphAssetName : EString());
 		m_SlotBuffer.SetText(InNode ? InNode->SlotName : EString());
-		m_CurveBuffer.SetText(InNode ? InNode->CurveName : EString());
+		m_CurveBuffer.SetText(InNode ? InNode->CurveName.ToString() : EString());
 		m_BoneBuffer.SetText(InNode ? InNode->BoneName : EString());
 		m_RetargetBuffer.SetText(InNode ? InNode->RetargetAssetName : EString());
 		m_MotionDatabaseBuffer.SetText(InNode ? InNode->MotionDatabaseName : EString());
@@ -2598,7 +2598,7 @@ namespace PigeonEngine
 			if (CurveBinding.ParameterName == Parameter->Name)
 			{
 				ImGui::Separator();
-				ImGui::Text("Driven by curve: %s", *CurveBinding.CurveName);
+				ImGui::Text("Driven by curve: %s", CurveBinding.CurveName.GetData());
 				ImGui::TextDisabled("Scale %.2f  Offset %.2f  (applied on the next update)"
 					, CurveBinding.Scale, CurveBinding.Offset);
 			}
@@ -2646,10 +2646,10 @@ namespace PigeonEngine
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
 				const BOOL32 bSelected = (m_SelectedCurveBinding == BindingIndex) ? TRUE : FALSE;
-				if (ImGui::Selectable(*Binding.CurveName, bSelected, ImGuiSelectableFlags_SpanAllColumns))
+				if (ImGui::Selectable(Binding.CurveName.GetData(), bSelected, ImGuiSelectableFlags_SpanAllColumns))
 				{
 					m_SelectedCurveBinding = BindingIndex;
-					m_CurveBindingCurveBuffer.SetText(Binding.CurveName);
+					m_CurveBindingCurveBuffer.SetText(Binding.CurveName.ToString());
 					m_CurveBindingParameterBuffer.SetText(Binding.ParameterName);
 					m_CurveBindingScale = Binding.Scale;
 					m_CurveBindingOffset = Binding.Offset;

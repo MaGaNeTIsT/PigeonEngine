@@ -533,7 +533,7 @@ namespace PigeonEngine
 
 	namespace
 	{
-		PE_NODISCARD INT32 FindCurveIndex(const TArray<FAnimCurveValue>& InCurves, const EString& InName)
+		PE_NODISCARD INT32 FindCurveIndex(const TArray<FAnimCurveValue>& InCurves, const EName& InName)
 		{
 			for (INT32 CurveIndex = 0; CurveIndex < InCurves.Num(); CurveIndex++)
 			{
@@ -583,7 +583,7 @@ namespace PigeonEngine
 
 	namespace EAnimCurveMath
 	{
-		FLOAT FindValue(const TArray<FAnimCurveValue>& InCurves, const EString& InName, FLOAT InDefault)
+		FLOAT FindValue(const TArray<FAnimCurveValue>& InCurves, const EName& InName, FLOAT InDefault)
 		{
 			const INT32 CurveIndex = FindCurveIndex(InCurves, InName);
 			return ((CurveIndex >= 0) ? InCurves[CurveIndex].Value : InDefault);
@@ -674,7 +674,7 @@ namespace PigeonEngine
 			}
 		}
 
-		void SetValue(TArray<FAnimCurveValue>& InOut, const EString& InName, FLOAT InValue)
+		void SetValue(TArray<FAnimCurveValue>& InOut, const EName& InName, FLOAT InValue)
 		{
 			for (INT32 CurveIndex = 0; CurveIndex < InOut.Num(); CurveIndex++)
 			{

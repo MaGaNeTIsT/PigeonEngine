@@ -568,14 +568,14 @@ namespace PigeonEngine
 				const EFloatAnimationCurve& Curve = FloatCurves[CurveIndex];
 				ImGui::PushID(1000 + CurveIndex);
 				CHAR Label[192] = "";
-				::snprintf(Label, sizeof(Label), "%s  (%d keys)", *Curve.Name, Curve.Keys.Num());
+				::snprintf(Label, sizeof(Label), "%s  (%d keys)", Curve.Name.GetData(), Curve.Keys.Num());
 				if (ImGui::Selectable(Label, (InDocument.Selection.Is(EEditorSelectionType::FLOAT_CURVE))
 					&& (CurveIndex == m_SelectedFloatCurveIndex)))
 				{
 					m_SelectedFloatCurveIndex = CurveIndex;
 					ClearFloatKeySelection();
 					InDocument.Selection.Type = EEditorSelectionType::FLOAT_CURVE;
-					InDocument.Selection.ObjectId = Curve.Name;
+					InDocument.Selection.ObjectId = Curve.Name.ToString();
 					InDocument.Selection.ObjectIndex = CurveIndex;
 					m_SelectedNotifyIndex = -1;
 				}
@@ -835,7 +835,7 @@ namespace PigeonEngine
 				m_SelectedFloatKeyIndex = ((m_SelectedFloatKeyIndices.Num() > 0)
 					? m_SelectedFloatKeyIndices[m_SelectedFloatKeyIndices.Num() - 1] : -1);
 			}
-			ImGui::Text("Float curve: %s  (%d keys)", *Curve.Name, Curve.Keys.Num());
+			ImGui::Text("Float curve: %s  (%d keys)", Curve.Name.GetData(), Curve.Keys.Num());
 			const FLOAT TicksPerSecond = (Clip->TicksPerSecond > 1.0e-3f)
 				? Clip->TicksPerSecond : EEngineSettings::ENGINE_ANIMATION_DEFAULT_TICKS_PER_SECOND;
 			const ImVec2 PlotOrigin = ImGui::GetCursorScreenPos();
@@ -1294,7 +1294,7 @@ namespace PigeonEngine
 			if ((m_SelectedFloatCurveIndex >= 0) && (m_SelectedFloatCurveIndex < FloatCurves.Num()))
 			{
 				const EFloatAnimationCurve& Curve = FloatCurves[m_SelectedFloatCurveIndex];
-				ImGui::Text("Float curve: %s", *Curve.Name);
+				ImGui::Text("Float curve: %s", Curve.Name.GetData());
 				ImGui::TextDisabled("Keys: %d", Curve.Keys.Num());
 				ImGui::TextDisabled("Edit keys in the Curves tab; Save writes the sidecar.");
 			}
