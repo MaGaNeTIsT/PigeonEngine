@@ -8388,6 +8388,9 @@ namespace PigeonEngine
 			for (INT32 Step = 0; (Step < 20) && (bPassed != FALSE) && (bSawSeek == FALSE); Step++)
 			{
 				Node.Update(UpdateContext);
+				FAnimPose FramePose;
+				FAnimEvaluateContext EvaluateContext;
+				Node.Evaluate(EvaluateContext, FramePose);
 				FMotionMatchingDebugSnapshot Snapshot;
 				if (!Node.GetDebugSnapshot(Snapshot))
 				{
@@ -8397,15 +8400,13 @@ namespace PigeonEngine
 				if (Snapshot.SameClipSeekCount > 0)
 				{
 					bSawSeek = Snapshot.bFrameSeeked;
-					FAnimPose Pose;
-					FAnimEvaluateContext EvaluateContext;
-					Node.Evaluate(EvaluateContext, Pose);
-					bRootMotionApplied = ((Pose.bValid != FALSE) && (Pose.RootMotion.bHasDelta != FALSE)
-						&& (Pose.RootMotion.DeltaPosition.x > 0.0f)
-						&& (Pose.RootMotion.DeltaPosition.x < 8.0f)) ? TRUE : FALSE;
+					bRootMotionApplied = ((FramePose.bValid != FALSE) && (FramePose.RootMotion.bHasDelta != FALSE)
+						&& (FramePose.RootMotion.DeltaPosition.x > 0.0f)
+						&& (FramePose.RootMotion.DeltaPosition.x < 8.0f)) ? TRUE : FALSE;
 					bPassed = ((Snapshot.CurrentFrameIndex > PreviousFrame)
 						&& (Snapshot.FrameSeekAheadSeconds > 0.0f)) ? TRUE : FALSE;
 				}
+				PreviousFrame = Snapshot.CurrentFrameIndex;
 			}
 			FLOAT PostSeekRootMotionX = 0.0f;
 			if (bPassed != FALSE)

@@ -760,7 +760,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_GraphMotionMatching::SamplePose(EAnimationClipPlayer& InPlayer, INT32 InBindingIndex
+	void FAnimNode_GraphMotionMatching::SamplePose(const EAnimationClipPlayer& InPlayer, INT32 InBindingIndex
 		, FAnimPose& OutPose) const
 	{
 		if ((!Skeleton) || (InBindingIndex < 0) || (InBindingIndex >= Bindings.Num()))
@@ -784,7 +784,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_GraphMotionMatching::UpdateRootMotion()
+	void FAnimNode_GraphMotionMatching::UpdateRootMotion() const
 	{
 		if ((!Skeleton) || (!CurrentPose.bValid) || (RootBoneIndex < 0))
 		{
@@ -875,7 +875,7 @@ namespace PigeonEngine
 		CurrentPose.RootMotion = Delta;
 	}
 
-	void FAnimNode_GraphMotionMatching::ConsumePendingSeekRootMotion()
+	void FAnimNode_GraphMotionMatching::ConsumePendingSeekRootMotion() const
 	{
 		if (bHasPendingSeekRootMotion == FALSE)
 		{
@@ -923,7 +923,7 @@ namespace PigeonEngine
 		return EAnimPoseMath::GetBoneComponentRotation(*Skeleton, InPose.LocalTransforms, InSkeletonIndex);
 	}
 
-	void FAnimNode_GraphMotionMatching::UpdateFootHistory(FLOAT InDeltaSeconds)
+	void FAnimNode_GraphMotionMatching::UpdateFootHistory(FLOAT InDeltaSeconds) const
 	{
 		if ((!CurrentPose.bValid) || (RootBoneIndex < 0) || (bHasPreviousRoot == FALSE))
 		{
@@ -1030,14 +1030,14 @@ namespace PigeonEngine
 		return EMath::Clamp(FootPlacement.FootLockWeightSetting, 0.0f, 1.0f);
 	}
 
-	void FAnimNode_GraphMotionMatching::ResetFootLockState()
+	void FAnimNode_GraphMotionMatching::ResetFootLockState() const
 	{
 		FootPlacement.Reset();
 		LastLockedFootPositions.Empty();
 		bHasLastLockedFootPositions = FALSE;
 	}
 
-	void FAnimNode_GraphMotionMatching::UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 bInHistoryValid)
+	void FAnimNode_GraphMotionMatching::UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 bInHistoryValid) const
 	{
 		FFootPlacementContext Context;
 		Context.Pose = &CurrentPose;
@@ -1050,7 +1050,7 @@ namespace PigeonEngine
 		FootPlacement.UpdateLocks(Context, InDeltaSeconds, bInHistoryValid, ResolveFootLockWeightSetting());
 	}
 
-	void FAnimNode_GraphMotionMatching::ApplyFootLocksToPose()
+	void FAnimNode_GraphMotionMatching::ApplyFootLocksToPose() const
 	{
 		FFootPlacementContext Context;
 		Context.Pose = &CurrentPose;
@@ -1062,7 +1062,7 @@ namespace PigeonEngine
 		FootPlacement.ApplyToPose(Context);
 	}
 
-	void FAnimNode_GraphMotionMatching::ResetFootTracking()
+	void FAnimNode_GraphMotionMatching::ResetFootTracking() const
 	{
 		LastFootContactMask = 0u;
 		FootContactSeconds[0] = 0.0f;
@@ -1078,7 +1078,7 @@ namespace PigeonEngine
 		ResetFootLockState();
 	}
 
-	void FAnimNode_GraphMotionMatching::UpdateFootSlideMetric(FLOAT InDeltaSeconds)
+	void FAnimNode_GraphMotionMatching::UpdateFootSlideMetric(FLOAT InDeltaSeconds) const
 	{
 		if ((Database == nullptr) || (InDeltaSeconds <= 1.0e-5f))
 		{
@@ -1234,12 +1234,10 @@ namespace PigeonEngine
 		if (CurrentBindingIndex >= 0)
 		{
 			CurrentPlayer.Advance(InContext.DeltaSeconds);
-			SamplePose(CurrentPlayer, CurrentBindingIndex, CurrentPose);
 		}
 		if (bBlending != FALSE)
 		{
 			PreviousPlayer.Advance(InContext.DeltaSeconds);
-			SamplePose(PreviousPlayer, PreviousBindingIndex, PreviousPose);
 			BlendRemaining -= InContext.DeltaSeconds;
 			if (BlendRemaining <= 0.0f)
 			{
@@ -1247,6 +1245,18 @@ namespace PigeonEngine
 				BlendRemaining = 0.0f;
 				ActiveBlendTime = 0.0f;
 			}
+		}
+	}
+
+	void FAnimNode_GraphMotionMatching::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
+	{
+		if (CurrentBindingIndex >= 0)
+		{
+			SamplePose(CurrentPlayer, CurrentBindingIndex, CurrentPose);
+		}
+		if (bBlending != FALSE)
+		{
+			SamplePose(PreviousPlayer, PreviousBindingIndex, PreviousPose);
 		}
 		if (Inertialization.IsActive() != FALSE)
 		{
@@ -1279,18 +1289,18 @@ namespace PigeonEngine
 		}
 		else
 		{
-			UpdateFootHistory(InContext.DeltaSeconds);
-			UpdateFootLocks(InContext.DeltaSeconds, bHadFootHistory);
+			UpdateFootHistory(LastUpdateDelta);
+			UpdateFootLocks(LastUpdateDelta, bHadFootHistory);
 			ApplyFootLocksToPose();
-			UpdateFootSlideMetric(InContext.DeltaSeconds);
+			UpdateFootSlideMetric(LastUpdateDelta);
 		}
 		if (bInertializationEnabled != FALSE)
 		{
-			if ((bHasLastSampledPose != FALSE) && (InContext.DeltaSeconds > 1.0e-5f)
+			if ((bHasLastSampledPose != FALSE) && (LastUpdateDelta > 1.0e-5f)
 				&& (LastSampledPose.Num() == CurrentPose.LocalTransforms.Num()))
 			{
 				EAnimPoseMath::ComputePoseVelocity(LastSampledPose, CurrentPose.LocalTransforms
-					, InContext.DeltaSeconds, SampledPoseVelocity, SampledPoseAngularVelocity);
+					, LastUpdateDelta, SampledPoseVelocity, SampledPoseAngularVelocity);
 			}
 			else
 			{
@@ -1303,12 +1313,9 @@ namespace PigeonEngine
 				LastSampledPose[BoneIndex] = CurrentPose.LocalTransforms[BoneIndex];
 			}
 			bHasLastSampledPose = TRUE;
-			Inertialization.Advance(InContext.DeltaSeconds);
+			Inertialization.Advance(LastUpdateDelta);
 		}
-	}
 
-	void FAnimNode_GraphMotionMatching::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
-	{
 		if (CurrentPose.bValid == FALSE)
 		{
 			if (Skeleton)

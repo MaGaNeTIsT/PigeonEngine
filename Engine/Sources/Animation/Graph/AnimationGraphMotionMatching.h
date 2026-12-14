@@ -199,15 +199,15 @@ namespace PigeonEngine
 		void RunSearch();
 		void SelectFrame(INT32 InFrameIndex, const FMotionSearchResult& InResult
 			, FLOAT InBlendTime = -1.0f, const EBoneTransform* InSeekFromRoot = nullptr);
-		void SamplePose(EAnimationClipPlayer& InPlayer, INT32 InBindingIndex, FAnimPose& OutPose) const;
-		void UpdateRootMotion();
-		void ConsumePendingSeekRootMotion();
-		void UpdateFootHistory(FLOAT InDeltaSeconds);
-		void UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 bInHistoryValid);
-		void ApplyFootLocksToPose();
-		void UpdateFootSlideMetric(FLOAT InDeltaSeconds);
-		void ResetFootLockState();
-		void ResetFootTracking();
+		void SamplePose(const EAnimationClipPlayer& InPlayer, INT32 InBindingIndex, FAnimPose& OutPose) const;
+		void UpdateRootMotion() const;
+		void ConsumePendingSeekRootMotion() const;
+		void UpdateFootHistory(FLOAT InDeltaSeconds) const;
+		void UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 bInHistoryValid) const;
+		void ApplyFootLocksToPose() const;
+		void UpdateFootSlideMetric(FLOAT InDeltaSeconds) const;
+		void ResetFootLockState() const;
+		void ResetFootTracking() const;
 		PE_NODISCARD FLOAT ResolveFootLockWeightSetting() const;
 		PE_NODISCARD FLOAT GetBlendAlpha() const;
 		PE_NODISCARD INT32 ResolveCompactBoneIndex(INT32 InSkeletonIndex) const;
@@ -231,8 +231,8 @@ namespace PigeonEngine
 		INT32							CurrentBindingIndex = -1;
 		INT32							PreviousBindingIndex = -1;
 		INT32							CurrentFrameIndex = -1;
-		FAnimPose						CurrentPose;
-		FAnimPose						PreviousPose;
+		mutable FAnimPose						CurrentPose;
+		mutable FAnimPose						PreviousPose;
 		BOOL32							bBlending = FALSE;
 		FLOAT							BlendRemaining = 0.0f;
 		FLOAT							ActiveBlendTime = 0.0f;
@@ -257,16 +257,16 @@ namespace PigeonEngine
 		BOOL32							bLastIntentLanded = FALSE;
 		BOOL32							bLastIntentCrouched = FALSE;
 		EMotionMatchingGroundState		LastIntentGroundState = EMotionMatchingGroundState::Grounded;
-		BOOL32							bHasPendingSeekRootMotion = FALSE;
-		FAnimRootMotionDelta			PendingSeekRootMotion;
+		mutable BOOL32							bHasPendingSeekRootMotion = FALSE;
+		mutable FAnimRootMotionDelta			PendingSeekRootMotion;
 		// Actual root component transform at the sampled playhead (not the locked pose value),
 		// used by foot history and search features.
-		EBoneTransform					PreviousRootTransform;
-		BOOL32							bHasPreviousRoot = FALSE;
-		FAnimRootMotionExtractor		RootMotionExtractor;
-		TArray<Vector3>					LastFootPositions;
-		TArray<Vector3>					LastFootVelocities;
-		BOOL32							bHasLastFootPositions = FALSE;
+		mutable EBoneTransform					PreviousRootTransform;
+		mutable BOOL32							bHasPreviousRoot = FALSE;
+		mutable FAnimRootMotionExtractor		RootMotionExtractor;
+		mutable TArray<Vector3>					LastFootPositions;
+		mutable TArray<Vector3>					LastFootVelocities;
+		mutable BOOL32							bHasLastFootPositions = FALSE;
 		// RunSearch scratch: the foot query arrays, trajectory and feature query are reused so a
 		// search does not allocate.
 		TArray<Vector3>					SearchFootPositions;
@@ -275,26 +275,26 @@ namespace PigeonEngine
 		FMotionSearchQuery				SearchQuery;
 		// Root-relative foot state used for contact detection and slide metrics. Kept separate
 		// from the search features so existing foot placement behavior does not change.
-		TArray<Vector3>					LastPoseFootPositions;
-		BOOL32							bHasLastPoseFootPositions = FALSE;
-		FLOAT							MinPoseFootHeights[2] = { 0.0f, 0.0f };
-		BOOL32							bHasMinPoseFootHeights = FALSE;
-		UINT8							LastFootContactMask = 0u;
-		FLOAT							FootContactSeconds[2] = { 0.0f, 0.0f };
-		FLOAT							FootSlideSpeeds[2] = { 0.0f, 0.0f };
+		mutable TArray<Vector3>					LastPoseFootPositions;
+		mutable BOOL32							bHasLastPoseFootPositions = FALSE;
+		mutable FLOAT							MinPoseFootHeights[2] = { 0.0f, 0.0f };
+		mutable BOOL32							bHasMinPoseFootHeights = FALSE;
+		mutable UINT8							LastFootContactMask = 0u;
+		mutable FLOAT							FootContactSeconds[2] = { 0.0f, 0.0f };
+		mutable FLOAT							FootSlideSpeeds[2] = { 0.0f, 0.0f };
 		// Foot lock v1 state. Chains are skeleton indices; the applied rotation is written into
 		// CurrentPose after contact detection, so Evaluate consumes a locked pose.
-		FFootPlacementSolver			FootPlacement;
-		TArray<Vector3>					LastLockedFootPositions;
-		BOOL32							bHasLastLockedFootPositions = FALSE;
+		mutable FFootPlacementSolver			FootPlacement;
+		mutable TArray<Vector3>					LastLockedFootPositions;
+		mutable BOOL32							bHasLastLockedFootPositions = FALSE;
 		// Inertialization v2a: source snapshot + one-pose linear/angular velocity for clip switches.
 		BOOL32							bInertializationEnabled = FALSE;
-		FAnimInertializationBlend		Inertialization;
-		FAnimPose						InertializedPoseScratch;
-		TArray<EBoneTransform>			LastSampledPose;
-		TArray<EBoneTransform>			SampledPoseVelocity;
-		TArray<Vector3>					SampledPoseAngularVelocity;
-		BOOL32							bHasLastSampledPose = FALSE;
+		mutable FAnimInertializationBlend	Inertialization;
+		mutable FAnimPose						InertializedPoseScratch;
+		mutable TArray<EBoneTransform>			LastSampledPose;
+		mutable TArray<EBoneTransform>			SampledPoseVelocity;
+		mutable TArray<Vector3>					SampledPoseAngularVelocity;
+		mutable BOOL32							bHasLastSampledPose = FALSE;
 		TArray<INT32>					InertializationExcludedBones;
 		// Foot placement v2 configuration and smoothed pelvis correction.
 		FLOAT							FootGroundTraceDistance = 100.0f;
