@@ -17,6 +17,7 @@
 #include <Animation/Graph/AnimationGraphStateMachine.h>
 #include <Animation/Graph/AnimationGraphRetarget.h>
 #include <Animation/Runtime/AnimationMontage.h>
+#include <Animation/IK/AnimationFootPlacement.h>
 #include <Animation/Runtime/AnimationEvaluationScheduler.h>
 #include <Animation/Core/AnimationParameters.h>
 #include <Animation/Core/AnimationPose.h>
