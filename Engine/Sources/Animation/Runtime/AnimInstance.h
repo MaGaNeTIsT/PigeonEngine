@@ -18,6 +18,7 @@
 #include <Animation/Runtime/AnimationInstanceProxy.h>
 #include <Animation/Runtime/AnimAssetHolderTracker.h>
 #include <Animation/Runtime/AnimNotifyDispatcher.h>
+#include <Animation/Runtime/AnimRootMotionController.h>
 #include <Animation/Graph/AnimationGraphRuntime.h>
 #include <Animation/MotionMatching/AnimationTrajectory.h>
 
@@ -575,18 +576,8 @@ namespace PigeonEngine
 		TArray<FLOAT>					AimOffsetChainWeights;
 		// Base-clip state windows; the dispatcher owns the containers and dispatch helpers.
 		FAnimNotifyDispatcher			NotifyDispatcher;
-		// Per-frame scratch: EvaluatePose fills the root motion delta and CommitSideEffects
-		// consumes it. A member rather than a local so the evaluation path does not allocate
-		// every frame.
-		FAnimRootMotionDelta			PendingRootMotion;
-		FAnimRootMotionDelta			LastAppliedRootMotionWorld;
-		UINT64							AppliedRootMotionVersion = 0u;
-		BOOL32							bRootMotionEnabled = FALSE;
-		INT32							RootMotionBoneIndex = 0;
-		// Component-space extraction shared with the graph MotionMatching node. It locks the
-		// rendered motion bone to its reference local transform so the actor carries the motion
-		// exactly once and loop seams keep their full delta.
-		FAnimRootMotionExtractor			RootMotionExtractor;
+		// Root-motion state (extraction, pending/applied delta, enabled/bone configuration).
+		FAnimRootMotionController		RootMotionController;
 		FLOAT							CrossFadeDuration = 0.0f;
 		FLOAT							CrossFadeRemaining = 0.0f;
 		// The last delta each player actually advanced by. The inertial velocity of the

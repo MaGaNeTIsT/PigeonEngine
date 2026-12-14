@@ -2019,24 +2019,24 @@ namespace PigeonEngine
 
 	void EAnimInstance::SetRootMotionEnabled(BOOL32 bInEnabled)
 	{
-		bRootMotionEnabled = (bInEnabled ? TRUE : FALSE);
+		RootMotionController.bEnabled = (bInEnabled ? TRUE : FALSE);
 		ResetRootMotionState();
 	}
 
 	BOOL32 EAnimInstance::IsRootMotionEnabled() const
 	{
-		return bRootMotionEnabled;
+		return RootMotionController.bEnabled;
 	}
 
 	void EAnimInstance::SetRootMotionBoneIndex(INT32 InBoneIndex)
 	{
-		RootMotionBoneIndex = EMath::Max(InBoneIndex, 0);
+		RootMotionController.BoneIndex = EMath::Max(InBoneIndex, 0);
 		ResetRootMotionState();
 	}
 
 	INT32 EAnimInstance::GetRootMotionBoneIndex() const
 	{
-		return RootMotionBoneIndex;
+		return RootMotionController.BoneIndex;
 	}
 
 	void EAnimInstance::OnSkeletonChanged()
@@ -2213,7 +2213,7 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		CommitSideEffects(AdvanceResult, PendingRootMotion);
+		CommitSideEffects(AdvanceResult, RootMotionController.PendingRootMotion);
 		return TRUE;
 	}
 
@@ -2512,8 +2512,8 @@ namespace PigeonEngine
 		TArray<EBoneTransform>& PoseTransforms = GraphPose->LocalTransforms;
 		// Root motion consumes the root bone delta before the pose-to-root matrices are
 		// rebuilt, so the mesh renders at the bind root while the actor carries the motion.
-		PendingRootMotion = FAnimRootMotionDelta();
-		ComputeRootMotion(*GraphPose, InAdvance.DeltaSeconds, PendingRootMotion);
+		RootMotionController.PendingRootMotion = FAnimRootMotionDelta();
+		ComputeRootMotion(*GraphPose, InAdvance.DeltaSeconds, RootMotionController.PendingRootMotion);
 
 		// The compact pose only contains active bones. Build its bone-to-root matrices
 		// directly so the render snapshot does not force a skeleton-wide dense recursion.
@@ -2816,9 +2816,9 @@ namespace PigeonEngine
 
 	void EAnimInstance::ResetRootMotionState()
 	{
-		RootMotionExtractor.Reset();
-		LastAppliedRootMotionWorld = FAnimRootMotionDelta();
-		AppliedRootMotionVersion += 1u;
+		RootMotionController.RootMotionExtractor.Reset();
+		RootMotionController.LastAppliedRootMotionWorld = FAnimRootMotionDelta();
+		RootMotionController.AppliedRootMotionVersion += 1u;
 	}
 
 	BOOL32 EAnimInstance::HasFullBodyMontage() const
@@ -2843,23 +2843,23 @@ namespace PigeonEngine
 	BOOL32 EAnimInstance::ConsumeAppliedRootMotionWorld(FAnimRootMotionDelta& OutDelta
 		, UINT64& InOutConsumedVersion) const
 	{
-		if (AppliedRootMotionVersion <= InOutConsumedVersion)
+		if (RootMotionController.AppliedRootMotionVersion <= InOutConsumedVersion)
 		{
 			return FALSE;
 		}
-		InOutConsumedVersion = AppliedRootMotionVersion;
-		if (LastAppliedRootMotionWorld.bHasDelta == FALSE)
+		InOutConsumedVersion = RootMotionController.AppliedRootMotionVersion;
+		if (RootMotionController.LastAppliedRootMotionWorld.bHasDelta == FALSE)
 		{
 			return FALSE;
 		}
-		OutDelta = LastAppliedRootMotionWorld;
+		OutDelta = RootMotionController.LastAppliedRootMotionWorld;
 		return TRUE;
 	}
 
 	void EAnimInstance::ComputeRootMotion(FAnimPose& InOutPose, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta)
 	{
 		OutDelta = FAnimRootMotionDelta();
-		if ((!bRootMotionEnabled) || (InDeltaSeconds <= 0.0f))
+		if ((!RootMotionController.bEnabled) || (InDeltaSeconds <= 0.0f))
 		{
 			return;
 		}
@@ -2873,7 +2873,7 @@ namespace PigeonEngine
 			{
 				OutDelta = InOutPose.RootMotion;
 				InOutPose.RootMotion = FAnimRootMotionDelta();
-				RootMotionExtractor.Reset();
+				RootMotionController.RootMotionExtractor.Reset();
 				return;
 			}
 			InOutPose.RootMotion = FAnimRootMotionDelta();
@@ -2882,7 +2882,7 @@ namespace PigeonEngine
 		// pose. Legacy clip/blend-space instances have no AnimGraph and use pose differencing.
 		if ((bFullBodyMontage == FALSE) && (AnimGraph != nullptr))
 		{
-			RootMotionExtractor.Reset();
+			RootMotionController.RootMotionExtractor.Reset();
 			return;
 		}
 
@@ -2892,13 +2892,13 @@ namespace PigeonEngine
 		{
 			Skeleton = Component->GetSkeletonAsset()->GetStoragedResource();
 		}
-		if ((!Skeleton) || (RootMotionBoneIndex < 0) || (RootMotionBoneIndex >= Skeleton->GetBoneCount()))
+		if ((!Skeleton) || (RootMotionController.BoneIndex < 0) || (RootMotionController.BoneIndex >= Skeleton->GetBoneCount()))
 		{
 			return;
 		}
 		const BOOL32 bCompact = ((Proxy.BoneContainer.IsValid()) ? TRUE : FALSE);
 		const INT32 PoseRootIndex = (bCompact
-			? Proxy.BoneContainer.GetCompactBoneIndex(RootMotionBoneIndex) : RootMotionBoneIndex);
+			? Proxy.BoneContainer.GetCompactBoneIndex(RootMotionController.BoneIndex) : RootMotionController.BoneIndex);
 		if ((PoseRootIndex < 0) || (PoseRootIndex >= InOutPose.LocalTransforms.Num()))
 		{
 			return;
@@ -2983,7 +2983,7 @@ namespace PigeonEngine
 
 		EBoneTransform LockedLocal;
 		FAnimRootMotionDelta Delta;
-		RootMotionExtractor.Advance(CurrentLocal, CurrentComponentPosition, CurrentComponentRotation
+		RootMotionController.RootMotionExtractor.Advance(CurrentLocal, CurrentComponentPosition, CurrentComponentRotation
 			, bLooped, LoopEndComponentPosition, LoopEndComponentRotation
 			, LoopStartComponentPosition, LoopStartComponentRotation, LockedLocal, Delta);
 		InOutPose.LocalTransforms[PoseRootIndex] = LockedLocal;
@@ -3008,11 +3008,11 @@ namespace PigeonEngine
 		const Vector3 WorldDeltaPosition = QuaternionTransformVector(ComponentWorldRotation, ScaledDeltaPosition);
 		const Quaternion WorldDeltaRotation = Quaternion::MultiplyQuaternion(ComponentWorldRotation
 			, Quaternion::MultiplyQuaternion(InDelta.DeltaRotation, Quaternion::Inverse(ComponentWorldRotation)));
-		LastAppliedRootMotionWorld = FAnimRootMotionDelta();
-		LastAppliedRootMotionWorld.bHasDelta = TRUE;
-		LastAppliedRootMotionWorld.DeltaPosition = WorldDeltaPosition;
-		LastAppliedRootMotionWorld.DeltaRotation = WorldDeltaRotation;
-		AppliedRootMotionVersion += 1u;
+		RootMotionController.LastAppliedRootMotionWorld = FAnimRootMotionDelta();
+		RootMotionController.LastAppliedRootMotionWorld.bHasDelta = TRUE;
+		RootMotionController.LastAppliedRootMotionWorld.DeltaPosition = WorldDeltaPosition;
+		RootMotionController.LastAppliedRootMotionWorld.DeltaRotation = WorldDeltaRotation;
+		RootMotionController.AppliedRootMotionVersion += 1u;
 		if (PActor* OwnerActor = Component->GetOwnerActor())
 		{
 			if (WorldDeltaPosition.Length() > 1e-6f)
@@ -3172,12 +3172,12 @@ namespace PigeonEngine
 				, BaseClipInertiaSourcePose.LocalTransforms, PreviousDelta, Velocity, AngularVelocity);
 		}
 		TArray<INT32> ExcludedBones;
-		if (bRootMotionEnabled != FALSE)
+		if (RootMotionController.bEnabled != FALSE)
 		{
-			INT32 RootPoseIndex = RootMotionBoneIndex;
+			INT32 RootPoseIndex = RootMotionController.BoneIndex;
 			if (Proxy.BoneContainer.IsValid())
 			{
-				RootPoseIndex = Proxy.BoneContainer.GetCompactBoneIndex(RootMotionBoneIndex);
+				RootPoseIndex = Proxy.BoneContainer.GetCompactBoneIndex(RootMotionController.BoneIndex);
 			}
 			if (RootPoseIndex >= 0)
 			{
