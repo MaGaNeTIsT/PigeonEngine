@@ -131,11 +131,12 @@ namespace PigeonEngine
 			break;
 		case ECapturePresetType::CAPTURE_PRESET_SCENE_COLOR:
 		case ECapturePresetType::CAPTURE_PRESET_SCENE_COLOR_DISPLAY:
-			// The three passes that write the scene colour. The shadow mask and the display
-			// copy the last two need are dependency passes and join the set by themselves.
+			// The passes that write the scene colour, plus the water surface that blends into
+			// it. The shadow mask and the colour copies join the set as dependency passes.
 			PassMask	= (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_BASE))
 				| (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_SKY))
-				| (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_LIGHTING));
+				| (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_LIGHTING))
+				| (1ull << static_cast<UINT64>(ERenderPassType::RENDER_PASS_TYPE_WATER_SURFACE));
 			OutputMask	= GetViewOutputRoleMask(EViewOutputRoleType::VIEW_OUTPUT_ROLE_SCENE_COLOR);
 			if (InPreset == ECapturePresetType::CAPTURE_PRESET_SCENE_COLOR_DISPLAY)
 			{

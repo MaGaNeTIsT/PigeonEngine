@@ -4,6 +4,7 @@
 #include <MultiThread/Thread.h>
 #include <MultiThread/Event.h>
 #include <MultiThread/Atomic.h>
+#include <MultiThread/Mutex.h>
 
 namespace PigeonEngine
 {
@@ -13,26 +14,20 @@ namespace PigeonEngine
 	class RSceneRenderer;
 
 	/*
-	* RenderThread worker for the 1-frame lockstep model.
+	* RenderThread worker.
 	*
 	* Frame layout (executed each engine update tick):
-	*   GameThread (main):                      RenderThread (worker):
-	*     World.Tick - emit lambdas to BackSlot
-	*     RenderThread.WaitForRenderIdle()  <- waits for RenderDoneEvent
-	*     RScene.SwapCommandSlots()
-	*     RenderThread.KickRender()          -> signals GameDoneEvent
-	*                                            SceneRenderer.InitNewFrame
-	*                                            SceneRenderer.Render
-	*                                            Device.Present
-	*                                            <- signals RenderDoneEvent
+	*   GameThread:
+	*     World.Tick, WaitForRenderIdle, SwapCommandSlots, KickRender
+	*   RenderThread:
+	*     BeginFramePacket, resource commands, InitNewFrame, AcquireFrameSlot,
+	*     SceneRenderer.Render (records the command streams), EndFramePacket,
+	*     signals RenderDoneEvent
+	*   RHIThread:
+	*     replays the packet, submits, waits the frame fence and presents
 	*
 	* The first call to WaitForRenderIdle returns immediately because
 	* RenderDoneEvent is constructed in the signaled state.
-	*
-	* Threading-wise this model is conservative: D3D11's immediate context
-	* is owned exclusively by the worker thread, and the GameThread never
-	* touches GPU state. Phase 3 (D3D12 backend) will lift the restriction
-	* and allow parallel command-list recording across multiple workers.
 	*/
 	class RRenderThread final
 	{
@@ -64,6 +59,11 @@ namespace PigeonEngine
 		// the FrontSlot when GameThread reuses it as the next BackSlot.
 		void WaitForRenderIdle();
 
+		// GameThread -> RenderThread: asks the next frame to rebuild the swap chain and
+		// the views' targets before it opens. The latest request wins, and the game
+		// thread keeps owning the window, input and viewport state it updates.
+		void RequestResize(UINT32 InWidth, UINT32 InHeight);
+
 		// Optional callback invoked between SceneRenderer.Render and Present
 		// on the RenderThread. Used by editor builds to draw ImGui without
 		// touching the immediate context from the GameThread.
@@ -78,6 +78,9 @@ namespace PigeonEngine
 
 	private:
 		void WorkerEntry();
+		// Consumes the latest resize request at the frame boundary, before the device
+		// frame opens: the swap chain and the views' targets are rebuilt there.
+		void ApplyPendingResize();
 
 	private:
 		IRRHIDevice*			RenderDevice;
@@ -90,6 +93,10 @@ namespace PigeonEngine
 		FAfterRenderCallback	AfterRenderCallback;
 		TAtomic<BOOL8>			bStopRequested;
 		BOOL8					bStarted;
+		EMutex					ResizeMutex;
+		UINT32					PendingResizeWidth	= 0u;
+		UINT32					PendingResizeHeight	= 0u;
+		BOOL8					bResizePending		= FALSE;
 	};
 
 };

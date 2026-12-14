@@ -71,6 +71,14 @@ namespace PigeonEngine
 			{ static_cast<INT32>(EWaterModifierType::WATER_MODIFIER_IMPULSE),   EString(PE_TEXT("IMPULSE")) },
 		});
 
+		RegisterEnumType<EWaterModifierModeType>(PE_TEXT("EWaterModifierModeType"), {
+			{ static_cast<INT32>(EWaterModifierModeType::WATER_MODIFIER_MODE_ADD),    EString(PE_TEXT("ADD")) },
+			{ static_cast<INT32>(EWaterModifierModeType::WATER_MODIFIER_MODE_SET),    EString(PE_TEXT("SET")) },
+			{ static_cast<INT32>(EWaterModifierModeType::WATER_MODIFIER_MODE_ADJUST), EString(PE_TEXT("ADJUST")) },
+			{ static_cast<INT32>(EWaterModifierModeType::WATER_MODIFIER_MODE_MIN),    EString(PE_TEXT("MIN")) },
+			{ static_cast<INT32>(EWaterModifierModeType::WATER_MODIFIER_MODE_MAX),    EString(PE_TEXT("MAX")) },
+		});
+
 		RegisterEnumType<EAnimationLoopMode>(PE_TEXT("EAnimationLoopMode"), {
 			{ static_cast<INT32>(ANIMATION_LOOP_ONCE),     EString(PE_TEXT("ONCE")) },
 			{ static_cast<INT32>(ANIMATION_LOOP_REPEAT),   EString(PE_TEXT("REPEAT")) },

@@ -1,9 +1,12 @@
 #include "DeviceD3D12.h"
 #include "D3D12Native.h"
 #include "CommandListD3D12.h"
+#include "CommandExecutorD3D12.h"
+#include "CommandPacketsD3D12.h"
 #include "DXGIFormatTranslate.h"
 #include <CoreMinimal.h>
 #include <Config/EngineConfig.h>
+#include <Development/Profiler.h>
 #include <RHI/RRHIBindlessManager.h>
 // Unconditional on purpose: the header defines PE_LOG_* as no-ops outside editor builds, and
 // this file logs from paths that are compiled in every configuration.
@@ -1502,7 +1505,6 @@ namespace PigeonEngine
 		// old value against a new fence blocks until a submission that never happens, and the
 		// render thread is the only one that would submit.
 		GlobalFenceCounter = 0ull;
-		LastUploadFenceValue = 0ull;
 		CurrentFrameIndex = 0u;
 		FrameInFlightCount = FRAME_IN_FLIGHT;
 		return TRUE;
@@ -1514,6 +1516,14 @@ namespace PigeonEngine
 		// first frame boundary resets the ring; 64 MB was not enough for the water + animation
 		// content set, so the ring is sized for the largest editor working set instead.
 		UploadHeapSize = 256ull * 1024ull * 1024ull; // 256 MB
+		// One region per slot, aligned down to the texture placement alignment so every
+		// slot's first byte is a legal home for a placed footprint.
+		UploadHeapSlotSize = (UploadHeapSize / FRAME_IN_FLIGHT) & ~static_cast<UINT64>(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1u);
+		for (UINT32 SlotIndex = 0u; SlotIndex < FRAME_IN_FLIGHT; SlotIndex++)
+		{
+			UploadHeapOffset[SlotIndex] = 0ull;
+			UploadHeapHighWater[SlotIndex] = 0ull;
+		}
 
 		D3D12_HEAP_PROPERTIES HeapProps = {};
 		HeapProps.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -1542,30 +1552,19 @@ namespace PigeonEngine
 		}
 
 		UploadHeap->Map(0u, nullptr, &UploadHeapBase);
-		UploadHeapOffset = 0u;
 
-		// Dedicated upload command list (separate from per-frame allocator)
-		if (FAILED(Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-			IID_PPV_ARGS(UploadCommandAllocator.ReleaseAndGetAddressOf()))))
-		{
-			return FALSE;
-		}
-		if (FAILED(Device->CreateCommandList(0u, D3D12_COMMAND_LIST_TYPE_DIRECT,
-			UploadCommandAllocator.Get(), nullptr,
-			IID_PPV_ARGS(UploadCommandList.ReleaseAndGetAddressOf()))))
-		{
-			return FALSE;
-		}
-		// Lists are created in the open state; close so the first lazy-open
-		// Reset() works.
-		UploadCommandList->Close();
-		bUploadCommandListOpen = FALSE;
-
+		// The per-slot upload lists are created on first use, against the slot's own
+		// allocator, and reset once the slot retired.
 		return TRUE;
 	}
 
 	void RDeviceD3D12::CreateBackBufferViews()
 	{
+		// Re-seat the recording index on the buffer the swap chain is about to present from.
+		// Init and resize both come through here, and both leave the swap chain at index 0 or
+		// wherever the runtime put it.
+		RecordingBackBufferIndex = SwapChain->GetCurrentBackBufferIndex();
+
 		// Back buffers occupy fixed slots [0, BackBufferCount) of their own heap. Render targets
 		// created through CreateTexture take descriptors from the RTV chunk pool instead, so the
 		// two never share a heap.
@@ -1673,17 +1672,23 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::WaitForFrameFence(UINT32 InFrameIndex)
 	{
-		// A removed device never signals its fences, so the wait below has to be skipped
-		// rather than entered: the frame that is being joined would never end.
+		// A removed device never signals its fences, so the wait below polls the loss state
+		// instead of blocking forever: the RHI thread is the one that waits here now.
 		CheckDeviceLost(PE_TEXT("WaitForFrameFence"));
 		if (bDeviceLost.Load() != FALSE)
 		{
 			return;
 		}
-		if (FrameFence->GetCompletedValue() < FrameFenceValues[InFrameIndex])
+		const UINT64 TargetValue = FrameFenceValues[InFrameIndex];
+		while (FrameFence->GetCompletedValue() < TargetValue)
 		{
-			FrameFence->SetEventOnCompletion(FrameFenceValues[InFrameIndex], FrameFenceEvent);
-			WaitForSingleObject(FrameFenceEvent, INFINITE);
+			FrameFence->SetEventOnCompletion(TargetValue, FrameFenceEvent);
+			WaitForSingleObject(FrameFenceEvent, 100u);
+			CheckDeviceLost(PE_TEXT("WaitForFrameFence"));
+			if (bDeviceLost.Load() != FALSE)
+			{
+				return;
+			}
 		}
 	}
 
@@ -1709,6 +1714,9 @@ namespace PigeonEngine
 		// A controlled re-initialization starts a new device generation; a previous loss
 		// belongs to the device that is gone.
 		bDeviceLost.Store(FALSE);
+		// No packet of this generation has retired yet. Shutdown emptied the deferred queues,
+		// so the count starts over with them.
+		ExecutedPacketCount.Store(0ull);
 
 		if (BackBufferCount < 2u)
 		{
@@ -1821,6 +1829,18 @@ namespace PigeonEngine
 		}
 
 		bInitialized = TRUE;
+		// The thread is started last: it replays and presents, so everything it touches has
+		// to exist first.
+		RHIThread.Start(this, FRAME_IN_FLIGHT);
+
+		// Lane 0 is the RHI thread; the rest replay one stage's recorder streams in parallel.
+		UINT32 LaneNum = EEngineSettings::ENGINE_RHI_RECORD_THREAD_NUM;
+		if (LaneNum == 0u)
+		{
+			const UINT32 HardwareNum = EThread::GetHardwareThreadNum();
+			LaneNum = ((HardwareNum > 1u) ? (HardwareNum - 1u) : 1u);
+		}
+		StartReplayLanes(LaneNum);
 		return TRUE;
 	}
 
@@ -1828,8 +1848,25 @@ namespace PigeonEngine
 	{
 		if (!bInitialized)
 		{
-			return;
+			// A device that failed halfway through initialization still owns whatever was
+			// created before the failure. Releasing it here keeps the debug layer from
+			// reporting those objects when the process terminates; every step below
+			// tolerates null members.
+			PE_LOG_LOG(PE_TEXT("[DeviceD3D12] Shutdown: releasing a device that did not finish initialization."));
 		}
+
+		// The RHI thread drains the frames still queued and waits for the GPU before it
+		// stops, so nothing below runs while a replay or a present is in flight.
+		RHIThread.Stop();
+		// Lanes only work inside a packet, and the thread above finished the last one.
+		StopReplayLanes();
+
+		// An aborted frame may still hold buffered uploads; their destinations are about to
+		// be released with the device.
+		bDeferUploads = FALSE;
+		DeferredBufferUploads.Empty();
+		DeferredTextureUploads.Empty();
+		DeferredTextureRegionUploads.Empty();
 
 		// A removed device never signals a fence: nothing waits on it during this teardown,
 		// and the release paths below are CPU-side (COM refs, descriptor tables).
@@ -1859,6 +1896,32 @@ namespace PigeonEngine
 			+ EString(PE_TEXT(" peak/")) + ToString(PersistentSamplerStagingPool.GetChunkNum() * PersistentSamplerStagingPool.GetChunkSize())
 			+ EString(PE_TEXT(".")));
 
+		{
+			EString UploadLine(PE_TEXT("[DeviceD3D12] Upload ring high water:"));
+			for (UINT32 SlotIndex = 0u; SlotIndex < FRAME_IN_FLIGHT; SlotIndex++)
+			{
+				UploadLine += EString(PE_TEXT(" slot")) + ToString(SlotIndex)
+					+ EString(PE_TEXT("=")) + ToString(UploadHeapHighWater[SlotIndex])
+					+ EString(PE_TEXT("/")) + ToString(UploadHeapSlotSize);
+			}
+			PE_LOG_LOG(UploadLine);
+		}
+
+#if !(ENGINE_SHIPPING_MODE)
+		if constexpr (EEngineSettings::ENGINE_RHI_EXECUTOR_STATS)
+		{
+			FRHIExecutorStats Stats;
+			GetRHIExecutorStats(Stats);
+			const FLOAT WalkPercent = ((Stats.ExecuteTicks > 0ull)
+				? (100.f * static_cast<FLOAT>(Stats.WalkTicks) / static_cast<FLOAT>(Stats.ExecuteTicks))
+				: 0.f);
+			PE_LOG_LOG(EString(PE_TEXT("[DeviceD3D12] Executor stats: commands "))
+				+ ToString(Stats.CommandNum) + EString(PE_TEXT(", draws ")) + ToString(Stats.DrawNum)
+				+ EString(PE_TEXT(", walk ")) + ToString(WalkPercent) + EString(PE_TEXT("% of replay time.")));
+			ResetRHIExecutorStats();
+		}
+#endif
+
 		// The engine defaults are owned by the base class rather than by the render tier, so they
 		// enter the deferred queue here and are freed by the drain just below with everything else.
 		ReleaseDefaultResources();
@@ -1881,13 +1944,16 @@ namespace PigeonEngine
 		}
 		PipelineStateCache.Empty();
 
-		// Clear command list pool. Both are per-recorder arrays, so every recorder's entries go:
-		// an old list holds the native list and allocator of the device being torn down, and a
-		// soft restart would otherwise carry them into the next generation.
-		for (UINT32 RecorderIndex = 0u; RecorderIndex < MAX_RECORDERS; RecorderIndex++)
+		// Clear the recorded stream pool. Every entry holds the native list and allocator of the
+		// device being torn down, and a soft restart would otherwise carry them into the next
+		// generation.
+		for (UINT32 SlotIndex = 0u; SlotIndex < FRAME_IN_FLIGHT; SlotIndex++)
 		{
-			CommandListFreeList[RecorderIndex].Empty();
-			CommandListPool[RecorderIndex].Empty();
+			for (UINT32 RecorderIndex = 0u; RecorderIndex < MAX_RECORDERS; RecorderIndex++)
+			{
+				CommandStreamPool[SlotIndex][RecorderIndex].Empty();
+				CommandStreamUsed[SlotIndex][RecorderIndex] = 0u;
+			}
 		}
 
 		// Release back buffers
@@ -1944,12 +2010,22 @@ namespace PigeonEngine
 			UploadHeap.Reset();
 		}
 		UploadHeapBase = nullptr;
-		UploadCommandList.Reset();
-		UploadCommandAllocator.Reset();
-		bUploadCommandListOpen = FALSE;
+		for (UINT32 SlotIndex = 0u; SlotIndex < FRAME_IN_FLIGHT; SlotIndex++)
+		{
+			UploadCommandLists[SlotIndex].Reset();
+			UploadCommandAllocators[SlotIndex].Reset();
+			UploadStreams[SlotIndex].Reset();
+			UploadHeapOffset[SlotIndex] = 0ull;
+		}
+		UploadHeapSlotSize = 0ull;
 
 		SwapChain.Reset();
 		CommandQueue.Reset();
+
+		// The info queue is a device interface and holds a reference to the device. It has to
+		// go before Device does, or the device outlives Shutdown and the debug layer reports
+		// it as a live producer when the process terminates.
+		DebugInfoQueue.Reset();
 		Device.Reset();
 
 		bInitialized = FALSE;
@@ -1959,71 +2035,119 @@ namespace PigeonEngine
 	// IRRHIDevice - Frame fencing
 	// =========================================================================
 
-	void RDeviceD3D12::BeginFrame() noexcept
+	void RDeviceD3D12::AcquireFrameSlot() noexcept
 	{
-		if (bDeviceLost.Load() != FALSE)
+		if ((bDeviceLost.Load() != FALSE) || (bFrameSlotAcquired != FALSE))
 		{
 			return;
 		}
 
-		// Flush any upload commands that were queued during engine init or by
-		// the previous frame but never submitted. Without this, the upload-heap
-		// offset reset below would recycle memory the GPU has not yet read,
-		// which silently corrupts e.g. the FullScreenTriangle's static VB/IB
-		// (init-time queued CopyBufferRegion reads upload-heap[0..N], then this
-		// frame's view CB upload overwrites the same bytes before GPU executes).
-		// FlushPendingUploads is a no-op when bUploadCommandListOpen == FALSE,
-		// so the steady-state cost is one branch.
-		FlushPendingUploads();
-
-		// Wait for GPU work (including the upload work we may have just flushed
-		// above, and the previous frame's main cmdlist) that previously occupied
-		// this slot to complete. FrameFenceValues[CurrentFrameIndex] is set by
-		// FlushPendingUploads / SubmitCommandList to the latest fence value
-		// associated with this slot, so this wait covers both.
-		WaitForFrameFence(CurrentFrameIndex);
-
-		// Upload ring resets per frame; slot tables rotate by frame index so
-		// no per-frame CBV/SRV/UAV bump reset is needed.
-		UploadHeapOffset = 0u;
-
-		// Descriptor slots are returned on the same schedule as the resources that owned them:
-		// the fence wait above is what makes a slot safe to hand to another resource.
-		ReleaseRetiredDescriptors();
-
-		// Process deferred deletions whose retire frame now matches us.
-		for (INT32 i = static_cast<INT32>(DeferredDeleteQueue.Num()) - 1; i >= 0; i--)
+		// Leases this slot from the RHI thread. It returns once the packet that last used the
+		// slot retired, which is what makes the allocators, the descriptor arena and the
+		// upload region safe to reset here. The fence wait itself happens on the RHI thread.
+		// Engine init uploads run before the first frame: their slot has no GPU work behind it
+		// yet, so they take the per-slot resets without consuming a slot signal. Consuming one
+		// there would leave the first frame waiting for a release no packet can produce.
+		if (bFrameActive != FALSE)
 		{
-			if (DeferredDeleteQueue[i].RetireFrameIndex == CurrentFrameIndex)
-			{
-				delete (DeferredDeleteQueue[i].Resource);
-				DeferredDeleteQueue.RemoveAt(i);
-			}
+			RHIThread.AcquireFrameSlot(CurrentFrameIndex);
+		}
+		bFrameSlotAcquired = TRUE;
+
+		// The lease means the packet that last used this slot retired, so the descriptor slots
+		// and deferred deletions whose packet count has passed can go. Both queues own
+		// render-thread state - the descriptor pools and the bindless free lists are only
+		// touched here - which is why the drain runs on this thread and not on the RHI
+		// thread. The packet count, not the slot, is what decides eligibility: engine init
+		// uploads are recorded before the first frame, so their destroy entries have to
+		// outlive the packet that replays them.
+		ReleaseRetiredDescriptors();
+		DrainDeferredDeleteQueue();
+
+		// The slot's upload region belongs to the render thread again. The stream is left
+		// alone: engine init uploads are recorded before the first frame and must survive
+		// until the RHI thread replays them. In the steady state the previous occupancy's
+		// replay already reset it, so only the offset needs to start over.
+		if (UploadStreams[CurrentFrameIndex].IsEmpty() != FALSE)
+		{
+			UploadHeapOffset[CurrentFrameIndex] = 0ull;
 		}
 
 		// Reset every recorder's command allocator now that the GPU is done with the slot.
-		// The fence wait above covers the whole slot: every list submitted from this frame
-		// index used one of these allocators and has retired by now.
+		// The stream counter starts over, so the frame's first stream of each recorder reuses
+		// the pool's first entry.
 		for (UINT32 RecorderIndex = 0u; RecorderIndex < MAX_RECORDERS; RecorderIndex++)
 		{
 			SlotSetArenaUsed[CurrentFrameIndex][RecorderIndex] = 0u;
+			CommandStreamUsed[CurrentFrameIndex][RecorderIndex] = 0u;
 			CommandAllocators[CurrentFrameIndex][RecorderIndex]->Reset();
 
-			// Release pooled command-list ComPtrs so AcquireCommandList rebuilds them
-			// against the current frame's allocator for that recorder.
-			for (RCommandListD3D12* List : CommandListFreeList[RecorderIndex])
+			// The per-stream allocators belong to this slot as well: their lists were closed
+			// by the RHI replay and the slot lease retired that work, so they can be reset.
+			TArray<TUniquePtr<FCommandStreamSlot>>& Pool = CommandStreamPool[CurrentFrameIndex][RecorderIndex];
+			for (UINT32 StreamIndex = 0u; StreamIndex < Pool.Num<UINT32>(); StreamIndex++)
 			{
-				List->SetNativeList(nullptr, CommandAllocators[CurrentFrameIndex][RecorderIndex], RecorderIndex);
+				FCommandStreamSlot& CommandSlot = *Pool[StreamIndex];
+				if (CommandSlot.CommandAllocator)
+				{
+					CommandSlot.CommandAllocator->Reset();
+				}
 			}
 		}
 	}
 
-	void RDeviceD3D12::EndFrame() noexcept
+	void RDeviceD3D12::BeginFramePacket() noexcept
 	{
 		if (bDeviceLost.Load() != FALSE)
 		{
 			return;
 		}
+
+		// The slot is leased later, by the first upload/list of the frame or by the explicit
+		// call after the render thread resolved it. Taking the wait out of the frame boundary
+		// is what lets it overlap the CPU-only preparation.
+		bFrameActive = TRUE;
+		bFrameSlotAcquired = FALSE;
+		PendingFramePacket = FRHIFramePacket();
+		PendingFramePacket.SlotIndex = CurrentFrameIndex;
+		PendingFramePacket.BackBufferIndex = RecordingBackBufferIndex;
+	}
+
+	void RDeviceD3D12::EndFramePacket() noexcept
+	{
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
+
+		// A frame that never reached its explicit flush still owns the buffered uploads; write
+		// them before the packet is handed over so no upload silently disappears.
+		if (bDeferUploads != FALSE)
+		{
+			FlushDeferredUploads();
+		}
+
+		// Hand the frame over. Submission, the fence wait and presentation happen on the RHI
+		// thread; it signals the slot free only after the packet retired, so the next
+		// BeginFramePacket for this slot cannot race the GPU.
+		if (RHIThread.IsRunning() != FALSE)
+		{
+			RHIThread.SubmitFrame(EMemory::Move(PendingFramePacket));
+		}
+		else
+		{
+			// No thread (teardown): run the frame here so it is still presented. The slot
+			// event stays consumed, which is fine because no later frame will lease it.
+			ExecuteFramePacket(PendingFramePacket);
+			WaitFrameSlot(PendingFramePacket.SlotIndex);
+			ReleaseFrameSlot(PendingFramePacket.SlotIndex);
+			PresentFrame(PendingFramePacket.BackBufferIndex);
+		}
+		PendingFramePacket = FRHIFramePacket();
+		bFrameActive = FALSE;
+		// One Present per packet in packet order is what makes the next frame's prediction
+		// hold; the executor checks it before presenting.
+		RecordingBackBufferIndex = (RecordingBackBufferIndex + 1u) % ((BackBufferCount > 0u) ? BackBufferCount : 1u);
 		CurrentFrameIndex = (CurrentFrameIndex + 1u) % FRAME_IN_FLIGHT;
 	}
 
@@ -2042,6 +2166,24 @@ namespace PigeonEngine
 
 	BOOL8 RDeviceD3D12::ResizeSwapChain(UINT32 InWidth, UINT32 InHeight) noexcept
 	{
+		if (RHIThread.IsRunning() == FALSE)
+		{
+			return ResizeSwapChainInternal(InWidth, InHeight);
+		}
+
+		// The swap chain and the queue belong to the RHI thread while it runs, so the resize
+		// is executed there and this call waits for it. CreateBackBufferViews re-seats the
+		// recording index on the buffer the chain reports after ResizeBuffers.
+		BOOL8 bResult = FALSE;
+		RHIThread.RunSyncCommand([this, InWidth, InHeight, &bResult]() -> void
+		{
+			bResult = ResizeSwapChainInternal(InWidth, InHeight);
+		});
+		return bResult;
+	}
+
+	BOOL8 RDeviceD3D12::ResizeSwapChainInternal(UINT32 InWidth, UINT32 InHeight) noexcept
+	{
 		if (InWidth == 0u || InHeight == 0u)
 		{
 			return FALSE;
@@ -2057,7 +2199,7 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
-		WaitForGPUIdle();
+		WaitForGPUIdleInternal();
 
 		ReleaseBackBufferViews();
 
@@ -2077,6 +2219,22 @@ namespace PigeonEngine
 	}
 
 	void RDeviceD3D12::WaitForGPUIdle() noexcept
+	{
+		if (RHIThread.IsRunning() == FALSE)
+		{
+			WaitForGPUIdleInternal();
+			return;
+		}
+
+		// The RHI thread is the only submitter, so the signal has to be issued there; the
+		// caller waits for it through the sync command.
+		RHIThread.RunSyncCommand([this]() -> void
+		{
+			WaitForGPUIdleInternal();
+		});
+	}
+
+	void RDeviceD3D12::WaitForGPUIdleInternal() noexcept
 	{
 		if (bDeviceLost.Load() != FALSE)
 		{
@@ -2284,6 +2442,23 @@ namespace PigeonEngine
 	};
 
 	IRRHISwapChain* RDeviceD3D12::CreateSwapChainForWindow(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept
+	{
+		if (RHIThread.IsRunning() == FALSE)
+		{
+			return CreateSwapChainForWindowInternal(InWindowHandle, InWidth, InHeight, InFormat);
+		}
+
+		// The queue and the swap-chain objects belong to the RHI thread while it runs, so the
+		// creation is executed there and this call waits for it.
+		IRRHISwapChain* Result = nullptr;
+		RHIThread.RunSyncCommand([this, InWindowHandle, InWidth, InHeight, InFormat, &Result]() -> void
+		{
+			Result = CreateSwapChainForWindowInternal(InWindowHandle, InWidth, InHeight, InFormat);
+		});
+		return Result;
+	}
+
+	IRRHISwapChain* RDeviceD3D12::CreateSwapChainForWindowInternal(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept
 	{
 		if ((!Device) || (!CommandQueue) || (!InWindowHandle) || (InWidth == 0u) || (InHeight == 0u))
 		{
@@ -2754,10 +2929,17 @@ namespace PigeonEngine
 		}
 
 		// Creation carries the payload: the RHI hands over one subresource and the
-		// back-end fills it through the same upload path UploadBuffer uses.
+		// back-end fills it through the same upload path UploadBuffer uses. A caller that
+		// states pitches but leaves DataSize at zero still has one slice of payload; the
+		// deferred path copies by that size, so it is derived here.
 		if (InInitialSubresources.Data)
 		{
-			UploadTexture(Texture, &InInitialSubresources, 1u, 0u);
+			RRHISubresourceData InitialData = InInitialSubresources;
+			if ((InitialData.DataSize == 0ull) && (InitialData.SlicePitch > 0u))
+			{
+				InitialData.DataSize = InitialData.SlicePitch;
+			}
+			UploadTexture(Texture, &InitialData, 1u, 0u);
 		}
 
 		*OutTexture = Texture;
@@ -3265,7 +3447,7 @@ namespace PigeonEngine
 		}
 
 		// Every descriptor the resource took goes back through the retire queue: a recorded
-		// command may still name one until this frame's slot retires.
+		// command may still name one until every packet that references it has executed.
 		switch (InResource->GetResourceType())
 		{
 		case ERHIResourceTypeTag::RHI_RESOURCE_TYPE_BUFFER:
@@ -3313,11 +3495,44 @@ namespace PigeonEngine
 			}
 		}
 
-		// Defer deletion for N+2 frames
+		// Defer deletion until every packet that could still name the object has executed.
+		// Up to FrameInFlightCount packets can be queued or on the GPU when a destroy
+		// arrives, including the init uploads recorded before the first frame. Counting
+		// packets is what keeps those uploads alive through their own replay; a slot index
+		// cannot, because the first frame leases a slot before its packet has run.
 		FDeferredDeleteEntry Entry;
 		Entry.Resource				= InResource;
-		Entry.RetireFrameIndex		= (CurrentFrameIndex + 2u) % FRAME_IN_FLIGHT;
-		DeferredDeleteQueue.Add(Entry);
+		Entry.RetirePacketCount		= GetDeferredRetirePacketCount();
+		{
+			EScopedLock Lock(RetireMutex);
+			DeferredDeleteQueue.Add(Entry);
+		}
+	}
+
+	void RDeviceD3D12::DrainDeferredDeleteQueue() noexcept
+	{
+		const UINT64 ExecutedCount = ExecutedPacketCount.Load();
+		EScopedLock Lock(RetireMutex);
+		// Backwards so removing the visited entry cannot skip the next one.
+		for (INT32 Index = static_cast<INT32>(DeferredDeleteQueue.Num()) - 1; Index >= 0; Index--)
+		{
+			const FDeferredDeleteEntry& Entry = DeferredDeleteQueue[static_cast<UINT32>(Index)];
+			if (Entry.RetirePacketCount > ExecutedCount)
+			{
+				continue;
+			}
+			delete (Entry.Resource);
+			DeferredDeleteQueue.RemoveAt(static_cast<UINT32>(Index));
+		}
+	}
+
+	UINT64 RDeviceD3D12::GetDeferredRetirePacketCount() const noexcept
+	{
+		// At most FrameInFlightCount packets can be queued or on the GPU, because a slot is
+		// leased only after its previous packet retired. A device that has not reached
+		// Initialize has no packets, so one is the safe minimum.
+		const UINT32 InFlightPacketNum = ((FrameInFlightCount > 0u) ? FrameInFlightCount : 1u);
+		return (ExecutedPacketCount.Load() + static_cast<UINT64>(InFlightPacketNum));
 	}
 
 	// =========================================================================
@@ -3502,7 +3717,7 @@ namespace PigeonEngine
 		// Indices are absolute heap offsets; classify by region. The CPU table entry is emptied
 		// now, so a caller that still holds the index resolves it to nothing as soon as the
 		// resource it named is destroyed. The physical slot itself is returned by the retire
-		// queue: a frame that is still in flight may name it until this frame's slot retires, and
+		// queue: a packet that is still in flight may name it until it has executed, and
 		// handing it to a new resource before that would make the shader read the wrong one.
 		// Emptying exactly once is also what keeps a double release from putting one slot on the
 		// free list twice and giving two live resources the same index.
@@ -3555,12 +3770,90 @@ namespace PigeonEngine
 	// IRRHIDevice - Upload
 	// =========================================================================
 
+	void RDeviceD3D12::BeginDeferredUploads() noexcept
+	{
+		if (bDeviceLost.Load() == FALSE)
+		{
+			bDeferUploads = TRUE;
+		}
+	}
+
+	void RDeviceD3D12::FlushDeferredUploads() noexcept
+	{
+		bDeferUploads = FALSE;
+		if (bDeviceLost.Load() != FALSE)
+		{
+			DeferredBufferUploads.Empty();
+			DeferredTextureUploads.Empty();
+			DeferredTextureRegionUploads.Empty();
+			return;
+		}
+		if ((DeferredBufferUploads.IsEmpty() != FALSE) && (DeferredTextureUploads.IsEmpty() != FALSE)
+			&& (DeferredTextureRegionUploads.IsEmpty() != FALSE))
+		{
+			return;
+		}
+
+		// The slot lease is what makes the per-slot upload region safe to write again; the
+		// deferred payloads are already copied, so nothing here depends on the caller.
+		AcquireFrameSlot();
+
+		for (UINT32 UploadIndex = 0u, UploadNum = DeferredBufferUploads.Num<UINT32>(); UploadIndex < UploadNum; UploadIndex++)
+		{
+			const FDeferredBufferUpload& Pending = DeferredBufferUploads[UploadIndex];
+			UploadBuffer(Pending.Dest, Pending.Data.GetData(), Pending.Data.Num<UINT64>(), Pending.DestOffset);
+		}
+		DeferredBufferUploads.Empty();
+
+		TArray<RRHISubresourceData> Subresources;
+		for (UINT32 UploadIndex = 0u, UploadNum = DeferredTextureUploads.Num<UINT32>(); UploadIndex < UploadNum; UploadIndex++)
+		{
+			const FDeferredTextureUpload& Pending = DeferredTextureUploads[UploadIndex];
+			const UINT32 SubresourceNum = Pending.Subresources.Num<UINT32>();
+			Subresources.SetNum(SubresourceNum);
+			for (UINT32 SubresourceIndex = 0u; SubresourceIndex < SubresourceNum; SubresourceIndex++)
+			{
+				const FDeferredTextureSubresource& Stored = Pending.Subresources[SubresourceIndex];
+				const UINT8* Data = ((Stored.DataSize > 0u) ? (Pending.Data.GetData() + Stored.DataOffset) : nullptr);
+				Subresources[SubresourceIndex] = RRHISubresourceData(Data, static_cast<UINT64>(Stored.DataSize), Stored.RowPitch, Stored.SlicePitch);
+			}
+			UploadTexture(Pending.Dest, Subresources.GetData(), SubresourceNum, Pending.FirstSubresource);
+		}
+		DeferredTextureUploads.Empty();
+
+		for (UINT32 UploadIndex = 0u, UploadNum = DeferredTextureRegionUploads.Num<UINT32>(); UploadIndex < UploadNum; UploadIndex++)
+		{
+			const FDeferredTextureRegionUpload& Pending = DeferredTextureRegionUploads[UploadIndex];
+			RRHITextureRegionUpdate Region = Pending.Region;
+			Region.Data = Pending.Data.GetData();
+			Region.DataSize = Pending.Data.Num<UINT64>();
+			UpdateTextureRegion(Pending.Dest, Region);
+		}
+		DeferredTextureRegionUploads.Empty();
+	}
+
 	void RDeviceD3D12::UploadBuffer(IRRHIBuffer* InDest, const UINT8* InData, UINT64 InSize, UINT64 InDestOffset) noexcept
 	{
 		if (!InDest || !InData || InSize == 0u)
 		{
 			return;
 		}
+		if (bDeferUploads != FALSE)
+		{
+			// TArray sizes are 32 bit; a deferred copy larger than that is not a frame upload.
+			if (InSize > static_cast<UINT64>(0xffffffffu))
+			{
+				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: deferred buffer upload exceeds the staging limit.")));
+				return;
+			}
+			FDeferredBufferUpload& Pending = DeferredBufferUploads.AddDefaultGetRef();
+			Pending.Dest = InDest;
+			Pending.DestOffset = InDestOffset;
+			Pending.Data.SetNum(static_cast<UINT32>(InSize));
+			memcpy(Pending.Data.GetData(), InData, static_cast<SIZE_T>(InSize));
+			return;
+		}
+		AcquireFrameSlot();
 
 		void* CPUAddress = nullptr;
 		D3D12_GPU_VIRTUAL_ADDRESS GPUAddress = 0;
@@ -3580,39 +3873,21 @@ namespace PigeonEngine
 			return;
 		}
 
-		// Open the dedicated upload command list lazily.
-		if (!bUploadCommandListOpen)
-		{
-			if (LastUploadFenceValue > 0ull && FrameFence->GetCompletedValue() < LastUploadFenceValue)
-			{
-				FrameFence->SetEventOnCompletion(LastUploadFenceValue, FrameFenceEvent);
-				WaitForSingleObject(FrameFenceEvent, INFINITE);
-			}
-			UploadCommandAllocator->Reset();
-			if (FAILED(UploadCommandList->Reset(UploadCommandAllocator.Get(), nullptr)))
-			{
-				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Upload command list Reset failed.")));
-				return;
-			}
-			bUploadCommandListOpen = TRUE;
-		}
-
 		D3D12_RESOURCE_STATES InitialState = D3D12_RESOURCE_STATE_COMMON;
 		RDeviceD3D12::TranslateResourceStates(InitialState, InDest->GetCurrentState());
 
 		// Transition: current -> COPY_DEST
 		if (InitialState != D3D12_RESOURCE_STATE_COPY_DEST)
 		{
-			D3D12_RESOURCE_BARRIER Barrier = {};
-			Barrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			Barrier.Transition.pResource   = DstResource;
-			Barrier.Transition.StateBefore = InitialState;
-			Barrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
-			Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			UploadCommandList->ResourceBarrier(1u, &Barrier);
+			AppendUploadBarrier(DstResource, InitialState, D3D12_RESOURCE_STATE_COPY_DEST);
 		}
 
-		UploadCommandList->CopyBufferRegion(DstResource, InDestOffset, UploadHeap.Get(), UploadOffset, InSize);
+		FRHID3D12CopyBufferRegionCommand& Copy = UploadStreams[CurrentFrameIndex].Push<FRHID3D12CopyBufferRegionCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_COPY_BUFFER_REGION));
+		Copy.Dest         = DstResource;
+		Copy.Source       = UploadHeap.Get();
+		Copy.DestOffset   = InDestOffset;
+		Copy.SourceOffset = UploadOffset;
+		Copy.Size         = InSize;
 
 		// Pick a usable post-copy state for the destination based on its bind flags.
 		D3D12_RESOURCE_STATES PostState = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
@@ -3630,15 +3905,10 @@ namespace PigeonEngine
 			PostState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 		}
 
-		D3D12_RESOURCE_BARRIER PostBarrier = {};
-		PostBarrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		PostBarrier.Transition.pResource   = DstResource;
-		PostBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-		PostBarrier.Transition.StateAfter  = PostState;
-		PostBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-		UploadCommandList->ResourceBarrier(1u, &PostBarrier);
+		AppendUploadBarrier(DstResource, D3D12_RESOURCE_STATE_COPY_DEST, PostState);
 
-		// Update tracked state; the actual GPU transition will run on FlushPendingUploads.
+		// Update tracked state; the actual GPU transition runs when the upload stream is
+		// replayed at submit time.
 		if (PostState == D3D12_RESOURCE_STATE_INDEX_BUFFER)
 		{
 			InDest->SetCurrentState(ERHIResourceState::RHI_RESOURCE_STATE_INDEX_BUFFER);
@@ -3661,27 +3931,43 @@ namespace PigeonEngine
 		}
 	}
 
-	void RDeviceD3D12::FlushPendingUploads()
+	void RDeviceD3D12::AppendUploadBarrier(ID3D12Resource* InResource, const D3D12_RESOURCE_STATES InBefore, const D3D12_RESOURCE_STATES InAfter)
 	{
-		if ((!bUploadCommandListOpen) || (bDeviceLost.Load() != FALSE))
-		{
-			return;
-		}
-		if (FAILED(UploadCommandList->Close()))
-		{
-			bUploadCommandListOpen = FALSE;
-			return;
-		}
-		ID3D12CommandList* Lists[] = { UploadCommandList.Get() };
-		CommandQueue->ExecuteCommandLists(1u, Lists);
+		FRHID3D12ResourceBarrierCommand& Command = UploadStreams[CurrentFrameIndex].Push<FRHID3D12ResourceBarrierCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_RESOURCE_BARRIER));
+		D3D12_RESOURCE_BARRIER& Barrier = Command.Barrier;
+		Barrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+		Barrier.Transition.pResource   = InResource;
+		Barrier.Transition.StateBefore = InBefore;
+		Barrier.Transition.StateAfter  = InAfter;
+		Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+		Barrier.Flags                  = D3D12_RESOURCE_BARRIER_FLAG_NONE;
+	}
 
-		++GlobalFenceCounter;
-		CommandQueue->Signal(FrameFence.Get(), GlobalFenceCounter);
-		// Record against this slot so the upload heap / mapped region isn't
-		// reused by the next occupant of this slot before the GPU is done.
-		FrameFenceValues[CurrentFrameIndex] = GlobalFenceCounter;
-		LastUploadFenceValue = GlobalFenceCounter;
-		bUploadCommandListOpen = FALSE;
+	BOOL8 RDeviceD3D12::PrepareUploadList(const UINT32 InSlotIndex)
+	{
+		if (!UploadCommandAllocators[InSlotIndex])
+		{
+			if (FAILED(Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+				IID_PPV_ARGS(UploadCommandAllocators[InSlotIndex].ReleaseAndGetAddressOf()))))
+			{
+				return FALSE;
+			}
+			if (FAILED(Device->CreateCommandList(0u, D3D12_COMMAND_LIST_TYPE_DIRECT,
+				UploadCommandAllocators[InSlotIndex].Get(), nullptr,
+				IID_PPV_ARGS(UploadCommandLists[InSlotIndex].ReleaseAndGetAddressOf()))))
+			{
+				return FALSE;
+			}
+			// A list is born open, so the replay records into it directly.
+			return TRUE;
+		}
+
+		// The slot lease retired the list's previous work, so both can be reset.
+		if (FAILED(UploadCommandAllocators[InSlotIndex]->Reset()))
+		{
+			return FALSE;
+		}
+		return (SUCCEEDED(UploadCommandLists[InSlotIndex]->Reset(UploadCommandAllocators[InSlotIndex].Get(), nullptr)) ? TRUE : FALSE);
 	}
 
 	void RDeviceD3D12::UploadTexture(IRRHITexture* InDest, const RRHISubresourceData* InSubresources, UINT32 InSubresourceCount, UINT32 InFirstSubresource) noexcept
@@ -3690,6 +3976,37 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		if (bDeferUploads != FALSE)
+		{
+			FDeferredTextureUpload& Pending = DeferredTextureUploads.AddDefaultGetRef();
+			Pending.Dest = InDest;
+			Pending.FirstSubresource = InFirstSubresource;
+			Pending.Subresources.SetNum(InSubresourceCount);
+			for (UINT32 SubresourceIndex = 0u; SubresourceIndex < InSubresourceCount; SubresourceIndex++)
+			{
+				const RRHISubresourceData& Sub = InSubresources[SubresourceIndex];
+				FDeferredTextureSubresource& Stored = Pending.Subresources[SubresourceIndex];
+				Stored.RowPitch = Sub.RowPitch;
+				Stored.SlicePitch = Sub.SlicePitch;
+				if ((!Sub.Data) || (Sub.DataSize == 0u))
+				{
+					continue;
+				}
+				if ((Sub.DataSize > static_cast<UINT64>(0xffffffffu))
+					|| ((Pending.Data.Num<UINT64>() + Sub.DataSize) > static_cast<UINT64>(0xffffffffu)))
+				{
+					PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: deferred texture upload exceeds the staging limit.")));
+					continue;
+				}
+				Stored.DataOffset = Pending.Data.Num<UINT32>();
+				Stored.DataSize = static_cast<UINT32>(Sub.DataSize);
+				const UINT32 OldNum = Pending.Data.Num<UINT32>();
+				Pending.Data.SetNum(OldNum + Stored.DataSize);
+				memcpy(Pending.Data.GetData() + OldNum, Sub.Data, Stored.DataSize);
+			}
+			return;
+		}
+		AcquireFrameSlot();
 
 		IRD3D12Texture* DstTex     = static_cast<IRD3D12Texture*>(InDest);
 		ID3D12Resource* DstResource = DstTex->GetD3D12Resource();
@@ -3764,35 +4081,12 @@ namespace PigeonEngine
 			}
 		}
 
-		// Open the dedicated upload command list lazily.
-		if (!bUploadCommandListOpen)
-		{
-			if (LastUploadFenceValue > 0ull && FrameFence->GetCompletedValue() < LastUploadFenceValue)
-			{
-				FrameFence->SetEventOnCompletion(LastUploadFenceValue, FrameFenceEvent);
-				WaitForSingleObject(FrameFenceEvent, INFINITE);
-			}
-			UploadCommandAllocator->Reset();
-			if (FAILED(UploadCommandList->Reset(UploadCommandAllocator.Get(), nullptr)))
-			{
-				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Upload command list Reset failed.")));
-				return;
-			}
-			bUploadCommandListOpen = TRUE;
-		}
-
 		// Transition: current -> COPY_DEST
 		D3D12_RESOURCE_STATES BeforeState = D3D12_RESOURCE_STATE_COMMON;
 		RDeviceD3D12::TranslateResourceStates(BeforeState, InDest->GetCurrentState());
 		if (BeforeState != D3D12_RESOURCE_STATE_COPY_DEST)
 		{
-			D3D12_RESOURCE_BARRIER Barrier = {};
-			Barrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			Barrier.Transition.pResource   = DstResource;
-			Barrier.Transition.StateBefore = BeforeState;
-			Barrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
-			Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			UploadCommandList->ResourceBarrier(1u, &Barrier);
+			AppendUploadBarrier(DstResource, BeforeState, D3D12_RESOURCE_STATE_COPY_DEST);
 		}
 
 		// GPU-side: record CopyTextureRegion per subresource. Each footprint's
@@ -3817,7 +4111,13 @@ namespace PigeonEngine
 			Dst.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 			Dst.SubresourceIndex = InFirstSubresource + i;
 
-			UploadCommandList->CopyTextureRegion(&Dst, 0u, 0u, 0u, &Src, nullptr);
+			FRHID3D12CopyTextureRegionCommand& Copy = UploadStreams[CurrentFrameIndex].Push<FRHID3D12CopyTextureRegionCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_COPY_TEXTURE_REGION));
+			Copy.Dest    = Dst;
+			Copy.Source  = Src;
+			Copy.DestX   = 0u;
+			Copy.DestY   = 0u;
+			Copy.DestZ   = 0u;
+			Copy.bHasBox = FALSE;
 		}
 
 		// Transition COPY_DEST -> a usable read state based on texture bind flags.
@@ -3840,13 +4140,7 @@ namespace PigeonEngine
 			PostStateRHI  = ERHIResourceState::RHI_RESOURCE_STATE_UNORDERED_ACCESS;
 		}
 
-		D3D12_RESOURCE_BARRIER PostBarrier = {};
-		PostBarrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-		PostBarrier.Transition.pResource   = DstResource;
-		PostBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-		PostBarrier.Transition.StateAfter  = PostState;
-		PostBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-		UploadCommandList->ResourceBarrier(1u, &PostBarrier);
+		AppendUploadBarrier(DstResource, D3D12_RESOURCE_STATE_COPY_DEST, PostState);
 
 		InDest->SetCurrentState(PostStateRHI);
 	}
@@ -3865,6 +4159,31 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
+		if (bDeferUploads != FALSE)
+		{
+			UINT64 CopyBytes = InRegion.DataSize;
+			if (CopyBytes == 0ull)
+			{
+				CopyBytes = static_cast<UINT64>(InRegion.RowPitch) * static_cast<UINT64>(InRegion.Height) * static_cast<UINT64>(InRegion.Depth);
+			}
+			if (CopyBytes > static_cast<UINT64>(0xffffffffu))
+			{
+				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: deferred texture region upload exceeds the staging limit.")));
+				return FALSE;
+			}
+			FDeferredTextureRegionUpload& Pending = DeferredTextureRegionUploads.AddDefaultGetRef();
+			Pending.Dest = InDest;
+			Pending.Region = InRegion;
+			Pending.Region.Data = nullptr;
+			Pending.Region.DataSize = 0ull;
+			Pending.Data.SetNum(static_cast<UINT32>(CopyBytes));
+			if (CopyBytes > 0ull)
+			{
+				memcpy(Pending.Data.GetData(), InRegion.Data, static_cast<SIZE_T>(CopyBytes));
+			}
+			return TRUE;
+		}
+		AcquireFrameSlot();
 
 		IRD3D12Texture* DestinationTexture = static_cast<IRD3D12Texture*>(InDest);
 		ID3D12Resource* DestinationResource = DestinationTexture->GetD3D12Resource();
@@ -3952,36 +4271,13 @@ namespace PigeonEngine
 			}
 		}
 
-		// Open the dedicated upload command list lazily.
-		if (!bUploadCommandListOpen)
-		{
-			if (LastUploadFenceValue > 0ull && FrameFence->GetCompletedValue() < LastUploadFenceValue)
-			{
-				FrameFence->SetEventOnCompletion(LastUploadFenceValue, FrameFenceEvent);
-				WaitForSingleObject(FrameFenceEvent, INFINITE);
-			}
-			UploadCommandAllocator->Reset();
-			if (FAILED(UploadCommandList->Reset(UploadCommandAllocator.Get(), nullptr)))
-			{
-				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: Upload command list Reset failed.")));
-				return FALSE;
-			}
-			bUploadCommandListOpen = TRUE;
-		}
-
 		// Transition: current -> COPY_DEST. The state is captured rather than assumed so the
 		// barrier back below restores exactly what the rest of the frame recorded against.
 		D3D12_RESOURCE_STATES BeforeState = D3D12_RESOURCE_STATE_COMMON;
 		RDeviceD3D12::TranslateResourceStates(BeforeState, InDest->GetCurrentState());
 		if (BeforeState != D3D12_RESOURCE_STATE_COPY_DEST)
 		{
-			D3D12_RESOURCE_BARRIER BeforeBarrier = {};
-			BeforeBarrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			BeforeBarrier.Transition.pResource   = DestinationResource;
-			BeforeBarrier.Transition.StateBefore = BeforeState;
-			BeforeBarrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
-			BeforeBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			UploadCommandList->ResourceBarrier(1u, &BeforeBarrier);
+			AppendUploadBarrier(DestinationResource, BeforeState, D3D12_RESOURCE_STATE_COPY_DEST);
 		}
 
 		D3D12_TEXTURE_COPY_LOCATION SourceLocation = {};
@@ -3999,18 +4295,17 @@ namespace PigeonEngine
 		DestinationLocation.Type             = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
 		DestinationLocation.SubresourceIndex = Subresource;
 
-		UploadCommandList->CopyTextureRegion(&DestinationLocation,
-			InRegion.DestinationX, InRegion.DestinationY, InRegion.DestinationZ, &SourceLocation, nullptr);
+		FRHID3D12CopyTextureRegionCommand& Copy = UploadStreams[CurrentFrameIndex].Push<FRHID3D12CopyTextureRegionCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_COPY_TEXTURE_REGION));
+		Copy.Dest    = DestinationLocation;
+		Copy.Source  = SourceLocation;
+		Copy.DestX   = InRegion.DestinationX;
+		Copy.DestY   = InRegion.DestinationY;
+		Copy.DestZ   = InRegion.DestinationZ;
+		Copy.bHasBox = FALSE;
 
 		if (BeforeState != D3D12_RESOURCE_STATE_COPY_DEST)
 		{
-			D3D12_RESOURCE_BARRIER AfterBarrier = {};
-			AfterBarrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			AfterBarrier.Transition.pResource   = DestinationResource;
-			AfterBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-			AfterBarrier.Transition.StateAfter  = BeforeState;
-			AfterBarrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-			UploadCommandList->ResourceBarrier(1u, &AfterBarrier);
+			AppendUploadBarrier(DestinationResource, D3D12_RESOURCE_STATE_COPY_DEST, BeforeState);
 		}
 
 		return TRUE;
@@ -4046,90 +4341,345 @@ namespace PigeonEngine
 
 	IRCommandList* RDeviceD3D12::AcquireCommandList(const ERHIRecordScopeType InScope, const UINT32 InScopeIndex) noexcept
 	{
-		const UINT32 RecorderIndex = ResolveRecordListIndex(InScope, InScopeIndex);
-		RCommandListD3D12* CommandList = nullptr;
+		// The slot has to be leased before the pool agent below reads its per-slot state.
+		AcquireFrameSlot();
 
-		if (CommandListFreeList[RecorderIndex].Num() > 0)
+		const UINT32 RecorderIndex = ResolveRecordListIndex(InScope, InScopeIndex);
+		const UINT32 SlotIndex = CurrentFrameIndex;
+		const UINT32 StreamIndex = CommandStreamUsed[SlotIndex][RecorderIndex];
+		CommandStreamUsed[SlotIndex][RecorderIndex] = StreamIndex + 1u;
+
+		TArray<TUniquePtr<FCommandStreamSlot>>& Pool = CommandStreamPool[SlotIndex][RecorderIndex];
+		while (Pool.Num<UINT32>() <= StreamIndex)
 		{
-			CommandList = CommandListFreeList[RecorderIndex][CommandListFreeList[RecorderIndex].Num() - 1];
-			CommandListFreeList[RecorderIndex].RemoveAt(CommandListFreeList[RecorderIndex].Num() - 1);
+			TUniquePtr<FCommandStreamSlot> NewSlot = EMemory::MakeUnique<FCommandStreamSlot>();
+			NewSlot->Stream   = EMemory::MakeUnique<RRHICommandStream>();
+			NewSlot->Recorder = EMemory::MakeUnique<RCommandListD3D12>(this);
+			Pool.Add(EMemory::Move(NewSlot));
+		}
+
+		FCommandStreamSlot& CommandSlot = *Pool[StreamIndex];
+		CommandSlot.Stream->Reset();
+
+		// Every stream records against its own allocator. D3D12 allows one open list per
+		// allocator, and these lists stay open until the batch is replayed, so sharing the
+		// recorder's allocator across two stages would fail at the second CreateCommandList.
+		if (!CommandSlot.CommandAllocator)
+		{
+			const HRESULT Result = Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+				IID_PPV_ARGS(CommandSlot.CommandAllocator.ReleaseAndGetAddressOf()));
+			PE_CHECK((ENGINE_RENDER_CORE_ERROR),
+				(PE_TEXT("D3D12: a command allocator could not be created.")),
+				(SUCCEEDED(Result)));
+		}
+
+		ID3D12CommandAllocator* Allocator = CommandSlot.CommandAllocator.Get();
+		if (!CommandSlot.NativeCommandList)
+		{
+			const HRESULT Result = Device->CreateCommandList(0u, D3D12_COMMAND_LIST_TYPE_DIRECT, Allocator,
+				nullptr, IID_PPV_ARGS(CommandSlot.NativeCommandList.ReleaseAndGetAddressOf()));
+			PE_CHECK((ENGINE_RENDER_CORE_ERROR),
+				(PE_TEXT("D3D12: a command list could not be created.")),
+				(SUCCEEDED(Result)));
 		}
 		else
 		{
-			RDeviceD3D12* DeviceD3D12 = this;
-			TUniquePtr<RCommandListD3D12> NewList = EMemory::MakeUnique<RCommandListD3D12>(DeviceD3D12);
-			CommandList = EMemory::GetPtr(NewList);
-			CommandListPool[RecorderIndex].Add(std::move(NewList));
+			const HRESULT Result = CommandSlot.NativeCommandList->Reset(Allocator, nullptr);
+			PE_CHECK((ENGINE_RENDER_CORE_ERROR),
+				(PE_TEXT("D3D12: a command list could not be reset.")),
+				(SUCCEEDED(Result)));
 		}
 
-		// Create or reset native command list. The allocator belongs to (frame, recorder):
-		// two recording threads never share one, which is what D3D12 requires.
-		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> NativeList;
-		Device->CreateCommandList(0u, D3D12_COMMAND_LIST_TYPE_DIRECT, CommandAllocators[CurrentFrameIndex][RecorderIndex].Get(),
-			nullptr, IID_PPV_ARGS(NativeList.ReleaseAndGetAddressOf()));
-		CommandList->SetNativeList(NativeList, CommandAllocators[CurrentFrameIndex][RecorderIndex], RecorderIndex);
-		CommandList->SetRecordMode((InScope == ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER)
+		CommandSlot.Recorder->SetNativeCommandList(CommandSlot.NativeCommandList.Get());
+		CommandSlot.Recorder->SetCommandStream(EMemory::GetPtr(CommandSlot.Stream), RecorderIndex);
+		CommandSlot.Recorder->SetRecordMode((InScope == ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER)
 			? ERHIRecordModeType::RHI_RECORD_MODE_EXTERNAL : ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE);
 
-		return CommandList;
+		return EMemory::GetPtr(CommandSlot.Recorder);
 	}
 
-	void RDeviceD3D12::SubmitCommandList(IRCommandList* InCommandList) noexcept
+	void RDeviceD3D12::AppendFrameCommandList(IRCommandList* InCommandList) noexcept
 	{
 		if ((!InCommandList) || (bDeviceLost.Load() != FALSE))
 		{
 			return;
 		}
-
-		// Flush any pending upload work first so dependent draws see committed data.
-		FlushPendingUploads();
-
-		RCommandListD3D12* CL = static_cast<RCommandListD3D12*>(InCommandList);
-		CL->Close();
-
-		ID3D12CommandList* NativeLists[] = { CL->GetNativeCommandList().Get() };
-		CommandQueue->ExecuteCommandLists(1u, NativeLists);
-
-		// Bump monotonic counter, signal, and record the value against the slot
-		// this work was submitted from so BeginFrame can wait when it cycles back.
-		++GlobalFenceCounter;
-		CommandQueue->Signal(FrameFence.Get(), GlobalFenceCounter);
-		FrameFenceValues[CurrentFrameIndex] = GlobalFenceCounter;
-
-		// Return to the pool the list was acquired from.
-		CommandListFreeList[CL->GetRecorderIndex()].Add(CL);
+		IRCommandList* Lists[1] = { InCommandList };
+		AppendFrameCommandLists(Lists, 1u);
 	}
 
-	void RDeviceD3D12::SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept
+	void RDeviceD3D12::AppendFrameCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept
 	{
-		if ((!InCommandLists) || (InCount == 0u) || (bDeviceLost.Load() != FALSE))
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
+		if ((!InCommandLists) && (InCount > 0u))
 		{
 			return;
 		}
 
-		FlushPendingUploads();
+		// The frame is not executed here: recorders are closed and appended to the packet
+		// EndFramePacket hands to the RHI thread. The packet keeps submit order, so the stage
+		// ordering the scheduler built is preserved.
+		for (UINT32 ListIndex = 0u; ListIndex < InCount; ListIndex++)
+		{
+			RCommandListD3D12* Recorder = static_cast<RCommandListD3D12*>(InCommandLists[ListIndex]);
+			Recorder->Close();
+			PendingFramePacket.Recorders.Add(static_cast<IRCommandList*>(Recorder));
+		}
+	}
 
-		// The recorders close their own lists. This batch is one ExecuteCommandLists call,
-		// which is where the stage order is frozen: the sync list of each stage comes before
-		// that stage's recorder lists, and stage N comes before stage N + 1.
+	// =========================================================================
+	// IRRHIFrameExecutor
+	// =========================================================================
+
+	void RDeviceD3D12::AddNativeList(TArray<ID3D12CommandList*>& InOutLists, ID3D12CommandList* InList)
+	{
+		if (InList)
+		{
+			InOutLists.Add(InList);
+		}
+	}
+
+	ID3D12CommandList* RDeviceD3D12::ReplayOneRecorder(IRCommandList* InRecorder)
+	{
+		RCommandListD3D12* Recorder = static_cast<RCommandListD3D12*>(InRecorder);
+		ID3D12GraphicsCommandList* NativeList = Recorder->GetNativeCommandList();
+		RRHICommandStream* Stream = Recorder->GetCommandStream();
+		if ((!NativeList) || (!Stream))
+		{
+			return nullptr;
+		}
+
+		// The executor is a thin replay loop with no state of its own, so every lane keeps
+		// its own instance.
+		RCommandExecutorD3D12 Executor;
+		Executor.Begin(NativeList, GetCBVSRVUAVHeap(), GetSamplerHeap());
+		Executor.Execute(*Stream);
+		Executor.End();
+		return static_cast<ID3D12CommandList*>(NativeList);
+	}
+
+	void RDeviceD3D12::ReplayParallelBatch(const TArray<IRCommandList*>& InRecorders, const UINT32 InBegin
+		, const UINT32 InCount, TArray<ID3D12CommandList*>& OutNativeLists)
+	{
+		// Lane 0 is this thread; the rest are the persistent lane workers.
+		const UINT32 WorkerLaneNum = ((ReplayLaneNum > 1u) ? (ReplayLaneNum - 1u) : 0u);
+		const UINT32 RemainingNum = ((InCount > 1u) ? (InCount - 1u) : 0u);
+		const UINT32 ThreadedNum = EMath::Min(RemainingNum, WorkerLaneNum);
+
+		ReplayPendingNum.Store(ThreadedNum);
+		ReplayDoneEvent.Reset();
+		for (UINT32 LaneIndex = 0u; LaneIndex < ThreadedNum; LaneIndex++)
+		{
+			FReplayLane& Lane = *ReplayLanes[LaneIndex];
+			Lane.Recorder = InRecorders[InBegin + 1u + LaneIndex];
+			Lane.NativeCommandList = nullptr;
+			Lane.WakeEvent.Signal();
+		}
+
+		// This thread takes the batch's first stream while the lanes work on the rest.
+		AddNativeList(OutNativeLists, ReplayOneRecorder(InRecorders[InBegin]));
+		if (ThreadedNum > 0u)
+		{
+			ReplayDoneEvent.Wait();
+		}
+		for (UINT32 LaneIndex = 0u; LaneIndex < ThreadedNum; LaneIndex++)
+		{
+			AddNativeList(OutNativeLists, ReplayLanes[LaneIndex]->NativeCommandList);
+		}
+
+		// More streams than lanes: the rest run here, still in submit order.
+		for (UINT32 StreamIndex = 1u + ThreadedNum; StreamIndex < InCount; StreamIndex++)
+		{
+			AddNativeList(OutNativeLists, ReplayOneRecorder(InRecorders[InBegin + StreamIndex]));
+		}
+	}
+
+	void RDeviceD3D12::ReplayLaneEntry(const UINT32 InLaneIndex)
+	{
+		FReplayLane& Lane = *ReplayLanes[InLaneIndex - 1u];
+		for (;;)
+		{
+			Lane.WakeEvent.WaitAndReset();
+			if (bStopReplayLanes.Load() != FALSE)
+			{
+				break;
+			}
+
+			Lane.NativeCommandList = ReplayOneRecorder(Lane.Recorder);
+			Lane.Recorder = nullptr;
+			if (ReplayPendingNum.FetchSub(1u) == 1u)
+			{
+				ReplayDoneEvent.Signal();
+			}
+		}
+	}
+
+	void RDeviceD3D12::StartReplayLanes(const UINT32 InLaneNum)
+	{
+		StopReplayLanes();
+
+		ReplayLaneNum = ((InLaneNum < 1u) ? 1u : InLaneNum);
+		if (ReplayLaneNum > RHI_MAX_RECORD_THREAD_NUM)
+		{
+			ReplayLaneNum = RHI_MAX_RECORD_THREAD_NUM;
+		}
+
+		bStopReplayLanes.Store(FALSE);
+		ReplayLanes.SetNum(ReplayLaneNum - 1u);
+		for (UINT32 LaneIndex = 0u; LaneIndex < ReplayLanes.Num<UINT32>(); LaneIndex++)
+		{
+			ReplayLanes[LaneIndex] = EMemory::MakeUnique<FReplayLane>();
+			const UINT32 LaneWorkerIndex = LaneIndex + 1u;
+			ReplayLanes[LaneIndex]->Thread.Start([this, LaneWorkerIndex]() -> void
+			{
+				ReplayLaneEntry(LaneWorkerIndex);
+			});
+		}
+	}
+
+	void RDeviceD3D12::StopReplayLanes()
+	{
+		bStopReplayLanes.Store(TRUE);
+		for (UINT32 LaneIndex = 0u; LaneIndex < ReplayLanes.Num<UINT32>(); LaneIndex++)
+		{
+			ReplayLanes[LaneIndex]->WakeEvent.Signal();
+		}
+		for (UINT32 LaneIndex = 0u; LaneIndex < ReplayLanes.Num<UINT32>(); LaneIndex++)
+		{
+			ReplayLanes[LaneIndex]->Thread.Join();
+		}
+		ReplayLanes.SetNum(0);
+		ReplayLaneNum = 1u;
+	}
+
+	void RDeviceD3D12::ExecuteFramePacket(const FRHIFramePacket& InPacket)
+	{
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
+
 		TArray<ID3D12CommandList*> NativeLists;
-		for (UINT32 ListIndex = 0u; ListIndex < InCount; ListIndex++)
+
+		// Uploads first: their copies have to land before the draws that read them.
+		RRHICommandStream& UploadStream = UploadStreams[InPacket.SlotIndex];
+		if ((!UploadStream.IsEmpty()) && (PrepareUploadList(InPacket.SlotIndex) != FALSE))
 		{
-			RCommandListD3D12* CommandList = static_cast<RCommandListD3D12*>(InCommandLists[ListIndex]);
-			NativeLists.Add(CommandList->GetNativeCommandList().Get());
+			RCommandExecutorD3D12 Executor;
+			Executor.Begin(UploadCommandLists[InPacket.SlotIndex].Get(), GetCBVSRVUAVHeap(), GetSamplerHeap());
+			Executor.Execute(UploadStream);
+			Executor.End();
+			NativeLists.Add(static_cast<ID3D12CommandList*>(UploadCommandLists[InPacket.SlotIndex].Get()));
+		}
+		UploadStream.Reset();
+
+		// Recover the stage groups from the recorder indices the scheduler handed out. A sync
+		// stream (indices above the worker range) is followed by its stage's worker streams,
+		// which replay together; everything else is a single ordered stream (engine tail,
+		// presentation list).
+		const UINT32 RecorderCount = InPacket.Recorders.Num<UINT32>();
+		UINT32 RecorderCursor = 0u;
+		while (RecorderCursor < RecorderCount)
+		{
+			RCommandListD3D12* Recorder = static_cast<RCommandListD3D12*>(InPacket.Recorders[RecorderCursor]);
+			const UINT32 RecorderIndex = Recorder->GetRecorderIndex();
+			const BOOL8 bIsSyncStream = ((RecorderIndex >= RHI_MAX_RECORD_THREAD_NUM)
+				&& (RecorderIndex < (RHI_MAX_RECORD_LIST_NUM - 2u))) ? TRUE : FALSE;
+			if (bIsSyncStream == FALSE)
+			{
+				AddNativeList(NativeLists, ReplayOneRecorder(InPacket.Recorders[RecorderCursor]));
+				RecorderCursor++;
+				continue;
+			}
+
+			// The sync stream is a barrier for the stage: it replays alone first.
+			AddNativeList(NativeLists, ReplayOneRecorder(InPacket.Recorders[RecorderCursor]));
+			RecorderCursor++;
+
+			UINT32 BatchNum = 0u;
+			while ((RecorderCursor + BatchNum) < RecorderCount)
+			{
+				RCommandListD3D12* ParallelRecorder = static_cast<RCommandListD3D12*>(InPacket.Recorders[RecorderCursor + BatchNum]);
+				if (ParallelRecorder->GetRecorderIndex() >= RHI_MAX_RECORD_THREAD_NUM)
+				{
+					break;
+				}
+				BatchNum++;
+			}
+			if (BatchNum > 0u)
+			{
+				ReplayParallelBatch(InPacket.Recorders, RecorderCursor, BatchNum, NativeLists);
+				RecorderCursor += BatchNum;
+			}
 		}
 
-		CommandQueue->ExecuteCommandLists(InCount, NativeLists.GetData());
-
-		++GlobalFenceCounter;
-		CommandQueue->Signal(FrameFence.Get(), GlobalFenceCounter);
-		FrameFenceValues[CurrentFrameIndex] = GlobalFenceCounter;
-
-		for (UINT32 ListIndex = 0u; ListIndex < InCount; ListIndex++)
+		if (NativeLists.IsEmpty())
 		{
-			RCommandListD3D12* CommandList = static_cast<RCommandListD3D12*>(InCommandLists[ListIndex]);
-			CommandListFreeList[CommandList->GetRecorderIndex()].Add(CommandList);
+			return;
 		}
+
+		// One ExecuteCommandLists call freezes the stage order: the sync stream of each stage
+		// comes before that stage's recorder streams, and stage N before stage N + 1.
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RHI_SUBMIT);
+			CommandQueue->ExecuteCommandLists(NativeLists.Num<UINT32>(), NativeLists.GetData());
+
+			++GlobalFenceCounter;
+			CommandQueue->Signal(FrameFence.Get(), GlobalFenceCounter);
+			FrameFenceValues[InPacket.SlotIndex] = GlobalFenceCounter;
+		}
+	}
+
+	void RDeviceD3D12::WaitFrameSlot(const UINT32 InSlotIndex)
+	{
+		if (bDeviceLost.Load() != FALSE)
+		{
+			return;
+		}
+		WaitForFrameFence(InSlotIndex);
+	}
+
+	void RDeviceD3D12::ReleaseFrameSlot(const UINT32 InSlotIndex)
+	{
+		(void)InSlotIndex;
+		// WaitFrameSlot has passed, so no queued or running command can name what this
+		// packet referenced. The queues that act on that are render-thread state, so they
+		// are drained there at the next slot lease; this count is what tells them an entry
+		// became eligible.
+		ExecutedPacketCount.FetchAdd(1ull);
+	}
+
+	void RDeviceD3D12::PresentFrame(const UINT32 InBackBufferIndex)
+	{
+		if ((!SwapChain) || (bDeviceLost.Load() != FALSE))
+		{
+			return;
+		}
+
+		// The render thread recorded into the buffer it predicted by advancing once per
+		// frame. A mismatch means a Present was skipped or a frame was not recorded, and the
+		// frame would present a buffer it did not draw into.
+		const UINT32 ActualIndex = SwapChain->GetCurrentBackBufferIndex();
+		PE_CHECK((ENGINE_RENDER_CORE_ERROR),
+			(PE_TEXT("D3D12: the swap chain did not advance to the back buffer the frame recorded into.")),
+			(ActualIndex == InBackBufferIndex));
+
+		Present(0u);
+	}
+
+	void RDeviceD3D12::WaitForIdle()
+	{
+		// Already on the RHI thread: the public entry point would queue another sync command
+		// and wait on itself.
+		WaitForGPUIdleInternal();
+	}
+
+	UINT64 RDeviceD3D12::GetCompletedFenceValue() const noexcept
+	{
+		return (FrameFence ? FrameFence->GetCompletedValue() : 0ull);
 	}
 
 	// =========================================================================
@@ -4168,7 +4718,9 @@ namespace PigeonEngine
 
 	IRRHITexture* RDeviceD3D12::GetCurrentBackBuffer() const noexcept
 	{
-		UINT32 Index = SwapChain->GetCurrentBackBufferIndex();
+		// The recording target, not the live DXGI index: the render thread records ahead of
+		// the RHI thread, so the swap chain has not advanced to this frame's buffer yet.
+		const UINT32 Index = RecordingBackBufferIndex;
 		if (Index < static_cast<UINT32>(BackBuffers.Num()))
 		{
 			return BackBuffers[Index];
@@ -4278,7 +4830,7 @@ namespace PigeonEngine
 		// at the renderer's discretion (typically right before close-and-submit).
 	}
 
-	BOOL8 RDeviceD3D12::ResolveTimestamps(RRHITimestampHeap* InHeap, UINT32 /*InFrameSlot*/, UINT32 InBeginSlot, UINT32 InCount, UINT64* OutTicks) noexcept
+	BOOL8 RDeviceD3D12::ResolveTimestamps(RRHITimestampHeap* InHeap, const UINT32 InFrameSlot, UINT32 InBeginSlot, UINT32 InCount, UINT64* OutTicks) noexcept
 	{
 		RRHITimestampHeapD3D12* Heap = static_cast<RRHITimestampHeapD3D12*>(InHeap);
 		if ((!Heap) || (!OutTicks) || (InCount == 0u))
@@ -4290,6 +4842,14 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		if ((InBeginSlot + InCount) > Heap->Capacity)
+		{
+			return FALSE;
+		}
+
+		// The readback for this slot was filled by that slot's packet. Mapping before it
+		// retired reads whatever the previous occupancy left there, so the call is refused and
+		// the caller retries; the profiler treats FALSE as "not ready".
+		if ((!FrameFence) || (InFrameSlot >= FRAME_IN_FLIGHT) || (FrameFence->GetCompletedValue() < FrameFenceValues[InFrameSlot]))
 		{
 			return FALSE;
 		}
@@ -4496,7 +5056,8 @@ namespace PigeonEngine
 		Entry.Pool = InPool;
 		Entry.Slot = InSlot;
 		Entry.Index = InIndex;
-		Entry.RetireFrameIndex = (CurrentFrameIndex + 2u) % FRAME_IN_FLIGHT;
+		Entry.RetirePacketCount = GetDeferredRetirePacketCount();
+		EScopedLock Lock(RetireMutex);
 		DescriptorRetireQueue.Add(Entry);
 	}
 
@@ -4531,11 +5092,15 @@ namespace PigeonEngine
 
 	void RDeviceD3D12::ReleaseRetiredDescriptors()
 	{
+		// Called on the render thread at the slot lease; the render thread may be pushing a
+		// new entry at the same time, so the queue stays under the mutex.
+		const UINT64 ExecutedCount = ExecutedPacketCount.Load();
+		EScopedLock Lock(RetireMutex);
 		// Backwards so removing the visited entry cannot skip the next one.
 		for (INT32 Index = static_cast<INT32>(DescriptorRetireQueue.Num<UINT32>()) - 1; Index >= 0; Index--)
 		{
 			const FDescriptorRetireEntry& Entry = DescriptorRetireQueue[static_cast<UINT32>(Index)];
-			if (Entry.RetireFrameIndex != CurrentFrameIndex)
+			if (Entry.RetirePacketCount > ExecutedCount)
 			{
 				continue;
 			}
@@ -4740,16 +5305,24 @@ namespace PigeonEngine
 
 	UINT32 RDeviceD3D12::AllocateUploadMemory(UINT64 InSize, UINT64 InAlignment, void** OutCPUAddress, D3D12_GPU_VIRTUAL_ADDRESS* OutGPUAddress)
 	{
-		UINT64 AlignedOffset = (UploadHeapOffset + InAlignment - 1u) & ~(InAlignment - 1u);
-		if ((AlignedOffset + InSize) > UploadHeapSize)
+		const UINT32 SlotIndex = CurrentFrameIndex;
+		UINT64& SlotOffset = UploadHeapOffset[SlotIndex];
+		const UINT64 AlignedOffset = (SlotOffset + InAlignment - 1u) & ~(InAlignment - 1u);
+		if ((AlignedOffset + InSize) > UploadHeapSlotSize)
 		{
 			return 0u;
 		}
 
-		UploadHeapOffset = AlignedOffset + InSize;
-		*OutCPUAddress  = static_cast<BYTE*>(UploadHeapBase) + AlignedOffset;
-		*OutGPUAddress  = UploadHeap->GetGPUVirtualAddress() + AlignedOffset;
-		return static_cast<UINT32>(AlignedOffset);
+		SlotOffset = AlignedOffset + InSize;
+		if (UploadHeapHighWater[SlotIndex] < SlotOffset)
+		{
+			UploadHeapHighWater[SlotIndex] = SlotOffset;
+		}
+		// The returned offset is absolute in the heap, which is what the copy packets name.
+		const UINT64 AbsoluteOffset = (static_cast<UINT64>(SlotIndex) * UploadHeapSlotSize) + AlignedOffset;
+		*OutCPUAddress  = static_cast<BYTE*>(UploadHeapBase) + AbsoluteOffset;
+		*OutGPUAddress  = UploadHeap->GetGPUVirtualAddress() + AbsoluteOffset;
+		return static_cast<UINT32>(AbsoluteOffset);
 	}
 
 	// =========================================================================
@@ -4789,12 +5362,13 @@ namespace PigeonEngine
 		, FrameFenceEvent(nullptr)
 		, CurrentFrameIndex(0u)
 		, FrameInFlightCount(FRAME_IN_FLIGHT)
+		, bFrameSlotAcquired(FALSE)
+		, bFrameActive(FALSE)
+		, RecordingBackBufferIndex(0u)
 		, GlobalFenceCounter(0ull)
 		, UploadHeapBase(nullptr)
 		, UploadHeapSize(0u)
-		, UploadHeapOffset(0u)
-		, bUploadCommandListOpen(FALSE)
-		, LastUploadFenceValue(0ull)
+		, UploadHeapSlotSize(0u)
 		, bEnableDebugLayer(FALSE)
 		, bEnableGPUValidation(FALSE)
 		, bInitialized(FALSE)
@@ -4803,6 +5377,8 @@ namespace PigeonEngine
 		for (UINT32 i = 0u; i < FRAME_IN_FLIGHT; i++)
 		{
 			FrameFenceValues[i] = 0ull;
+			UploadHeapOffset[i] = 0ull;
+			UploadHeapHighWater[i] = 0ull;
 		}
 	}
 

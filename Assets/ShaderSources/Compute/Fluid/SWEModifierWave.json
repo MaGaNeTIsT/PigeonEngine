@@ -12,16 +12,16 @@
 				{ "Name": "ResolutionZ", "Format": "float", "Default": [0.0] },
 				{ "Name": "SimulationDeltaTime", "Format": "float", "Default": [0.0] },
 				{ "Name": "CaptureY", "Format": "float", "Default": [0.0] },
-				{ "Name": "WaveVelocityScale", "Format": "float", "Default": [1.0], "Exposure": true },
-				{ "Name": "WaveCalming", "Format": "float", "Default": [0.1], "Exposure": true },
-				{ "Name": "WaveSurfaceHeight", "Format": "float", "Default": [1.0], "Exposure": true },
+				{ "Name": "WaveVelocityScale", "Format": "float", "Default": [0.085], "Exposure": true },
+				{ "Name": "WaveCalming", "Format": "float", "Default": [0.015], "Exposure": true },
+				{ "Name": "WaveMaxSurfaceY", "Format": "float", "Default": [250.0], "Exposure": true },
 				{ "Name": "WaveBorderXNegative", "Format": "float", "Default": [1.0], "Exposure": true },
 				{ "Name": "WaveBorderZNegative", "Format": "float", "Default": [1.0], "Exposure": true },
 				{ "Name": "WaveBorderXPositive", "Format": "float", "Default": [1.0], "Exposure": true },
 				{ "Name": "WaveBorderZPositive", "Format": "float", "Default": [1.0], "Exposure": true },
-				{ "Name": "WaveLength", "Format": "float", "Default": [10.0], "Exposure": true },
-				{ "Name": "WaveSpeed", "Format": "float", "Default": [1.0], "Exposure": true },
-				{ "Name": "WaveAmplitude", "Format": "float", "Default": [0.1], "Exposure": true },
+				{ "Name": "WaveLength", "Format": "float", "Default": [500.0], "Exposure": true },
+				{ "Name": "WaveSpeed", "Format": "float", "Default": [200.0], "Exposure": true },
+				{ "Name": "WaveAmplitude", "Format": "float", "Default": [20.0], "Exposure": true },
 				{ "Name": "WaveSteepness", "Format": "float", "Default": [0.5], "Exposure": true },
 				{ "Name": "WaveActiveTime", "Format": "float", "Default": [0.0] },
 				{ "Name": "WaveDirectionAngle", "Format": "float", "Default": [0.0], "Exposure": true }
@@ -29,7 +29,8 @@
 		}
 	],
 	"Textures": [
-		{ "Name": "VelocityHeightFoamTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearClamp", "Slot": 0 }
+		{ "Name": "VelocityHeightFoamTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearClamp", "Slot": 0 },
+		{ "Name": "GroundTex", "Type": "2D", "Format": "float", "SamplerName": "SamplerLinearClamp", "Slot": 1 }
 	],
 	"RWTextures": [
 		{ "Name": "OutVelocityHeightFoamTex", "Type": "2D", "Format": "float4", "Slot": 0 }

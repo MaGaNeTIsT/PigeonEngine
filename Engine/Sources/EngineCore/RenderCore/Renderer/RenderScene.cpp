@@ -45,10 +45,13 @@ namespace PigeonEngine
 	}
 	void RScene::Init()
 	{
-
+		WorldRenderManager.Init(this);
+		WaterSimulationSystem.Init(WorldRenderManager);
 	}
 	void RScene::Uninit()
 	{
+		WaterSimulationSystem.Uninit(WorldRenderManager);
+		WorldRenderManager.Uninit();
 		ClearAll();
 	}
 	void RScene::ClearAll()
@@ -494,6 +497,28 @@ namespace PigeonEngine
 					Scene->RemovePrimitive_RenderThread(SceneProxy);
 					delete SceneProxy;
 				}
+			});
+	}
+	void RScene::SetWaterEnabled(const BOOL32 InIsEnabled)
+	{
+		// The water system is a render thread object; the switch crosses on the scene's update
+		// queue with the same slot contract as a component update.
+		RScene* Scene = this;
+		EnqueueUpdateCommand(
+			[Scene, InIsEnabled]()->void
+			{
+				Scene->WaterSimulationSystem.SetWaterEnabled(InIsEnabled);
+			});
+	}
+	void RScene::SetWaterDrawPausedOutput(const BOOL32 InIsEnabled)
+	{
+		// Same slot contract as the enable switch: the water system lives on the render thread,
+		// so the value crosses on the scene's update queue.
+		RScene* Scene = this;
+		EnqueueUpdateCommand(
+			[Scene, InIsEnabled]()->void
+			{
+				Scene->WaterSimulationSystem.SetDrawPausedOutput(InIsEnabled);
 			});
 	}
 	RPrimitiveSceneProxy* RScene::FindPrimitiveProxy(const ObjectIdentityType& InIdentity) const

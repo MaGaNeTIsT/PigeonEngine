@@ -28,10 +28,9 @@
 //   switched on before it
 //       new an include of the shader root relative library, which is where that
 //       switch now lives and is no longer needed
-//   the legacy disabled evaporation branch is kept verbatim
-//       if (false) // bHeightInNegativeAmount still folds the same way. It is
-//       dead, and rewriting dead code while porting is how live code changes by
-//       accident
+//   the legacy disabled evaporation branch is gone
+//       it was an if (false) around a sample whose result was always zero; the live
+//       threshold below folds to the same value
 // ---------------------------------------------------------------------------
 
 #include "Public/Fluid/ShallowWaterEquationCommon.hlsl"
@@ -78,17 +77,17 @@ bool ComputeIntegrateHeight(
 	float FinalFoam;
 	FluxFoam( Foam, Flux, Volume, Velocity.xyzw, FinalFoam );
 
-	Volume = Volume - (Flux * (FluxEnergy) * (SimulationDeltaTime));
+	// The flux is depth times velocity (cm^2/s), so a cell's depth update divides by the cell
+	// size. The state is a depth in cm, not a per cell volume; without this the height changed
+	// AreaSize/Resolution times too fast, and the old advection bug was hiding it with extra
+	// numerical diffusion.
+	const float CellSize = max(min(Scale.x / max(Resolution.x, 1.0f)
+		, Scale.y / max(Resolution.y, 1.0f)), 1e-4f);
+	Volume = Volume - (Flux * (FluxEnergy) * (SimulationDeltaTime) * (1.0f / CellSize));
 
-	float NoVolumeValue = 0;
-	if (false)	// bHeightInNegativeAmount
-	{
-		float2 TempVel; float TempV; float TempF; float GroundHeight; float GroundHeightLocal; float SurfaceHeight;
-		FluxSample( Texcoord.xy, float2( 0, 0 ), true, TempVel, TempV, TempF, GroundHeight, GroundHeightLocal, SurfaceHeight );
-		NoVolumeValue = (TempV >= (EvaporationDepth)) ? 0 : TempV;
-	}
-
-	Volume = (Volume > (EvaporationDepth)) ? Volume : NoVolumeValue;
+	// A column at or below the evaporation threshold dries in one step; the legacy's disabled
+	// negative amount branch would have produced the same zero here.
+	Volume = (Volume > (EvaporationDepth)) ? Volume : 0.0f;
 	OutValue = float4( Vc.x, Vc.y, Volume, FinalFoam );
 	return true;
 }

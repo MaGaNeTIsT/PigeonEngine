@@ -7,7 +7,6 @@
 namespace PigeonEngine
 {
 
-	class RSceneRenderer;
 	class RWaterBodySceneProxy;
 
 	/*
@@ -17,14 +16,13 @@ namespace PigeonEngine
 	class FWaterGroundCapturePass final : public FRenderPass
 	{
 	public:
-		explicit FWaterGroundCapturePass(RSceneRenderer* InRenderer);
+		FWaterGroundCapturePass();
 	public:
 		virtual void	DeclareViewRequests(const FViewRequestContext& InContext, TArray<FViewRequest>& OutRequests) const override;
 		virtual void	PrepareFrame(FFrameRenderData& InFrameData, const FFrameRenderContext& InContext) const override;
 		virtual void	Dispatch(FPassViewContext& InContext) const override;
 
 	private:
-		RSceneRenderer*	Renderer;
 		mutable TMap<ObjectIdentityType, UINT64>	CaptureRequestKeys;
 		mutable TArray<RWaterBodySceneProxy*>		PendingCaptures;
 

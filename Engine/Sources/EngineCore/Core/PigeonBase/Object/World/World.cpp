@@ -163,6 +163,8 @@ namespace PigeonEngine
 
 	void PWorld::CreateDefaultController()
 	{
+		const Vector3 DefaultPosition = Vector3{ 4000.0f, 500.0f, -800.0f };
+		const Quaternion DefaultRotation = MakeQuaternion(Euler(30.0f, -60.0f, 0.0f));
 #if ENGINE_EDITOR_ONLY
 		// The editor module owns the concrete fly-camera type; it installed this factory
 		// before main, so the world never names it.
@@ -187,8 +189,8 @@ namespace PigeonEngine
 		this->Controller = new PController();
 		this->Controller->SetIsTickable(TRUE);
 		POBJ_DEBUGNAME_SET(this->Controller, "Controller");
-		this->Controller->SetActorLocation(Vector3(0.0f, 350.0f, -500.0f));
-		this->Controller->SetActorRotation(MakeQuaternion(Euler(40.0f, 0.0f, 0.0f)));
+		this->Controller->SetActorLocation(DefaultPosition);
+		this->Controller->SetActorRotation(DefaultRotation);
 		this->AddActor(Controller);
 	}
 

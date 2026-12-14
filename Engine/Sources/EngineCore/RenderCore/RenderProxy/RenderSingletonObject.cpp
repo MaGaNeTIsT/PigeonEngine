@@ -108,6 +108,11 @@ namespace PigeonEngine
 	{
 
 	}
+	void RFullScreenTriangle::ReleaseSharedBuffers(IRRHIDevice* InDevice) noexcept
+	{
+		GFullScreenTriangleVertexBuffer.ReleaseGPU(InDevice);
+		GFullScreenTriangleIndexBuffer.ReleaseGPU(InDevice);
+	}
 	RFullScreenTriangle& RFullScreenTriangle::operator=(const RFullScreenTriangle& Other)
 	{
 		CreateFullScreenTriangleVertexBuffer();
@@ -492,6 +497,11 @@ namespace PigeonEngine
 	{
 		return IndexBuffer;
 	}
+	void RDebugWireframePrimitive::ReleaseGPU(IRRHIDevice* InDevice) noexcept
+	{
+		VertexBuffer.ReleaseGPU(InDevice);
+		IndexBuffer.ReleaseGPU(InDevice);
+	}
 
 	RDebugWireframePrimitiveManager::RDebugWireframePrimitiveManager()
 		: bDebugWireframeVisible(FALSE)
@@ -551,6 +561,54 @@ namespace PigeonEngine
 	}
 	void RDebugWireframePrimitiveManager::ShutDown()
 	{
+		// A custom primitive may still be waiting in the create queue. Running it first
+		// releases the point data its command owns; the walk below then releases whatever
+		// buffers it created.
+		RequireCreateCustomCommands.DoCommands();
+
+		IRRHIDevice* RenderDevice = RRenderResourceManager::GetReleaseDevice();
+		const UINT32 EnginePrimitiveNum = static_cast<UINT32>(RDebugWireframeType::DEBUG_WIREFRAME_ENGINE_COUNT) - 1u;
+		for (UINT32 PrimitiveIndex = 0u; PrimitiveIndex < EnginePrimitiveNum; PrimitiveIndex++)
+		{
+			DebugWireframePrimitives[PrimitiveIndex].ReleaseGPU(RenderDevice);
+			PrimitiveTransformsBuffer[PrimitiveIndex].ReleaseGPU(RenderDevice);
+			PrimitiveColorsBuffer[PrimitiveIndex].ReleaseGPU(RenderDevice);
+			PrimitiveTransforms[PrimitiveIndex].Empty();
+			PrimitiveColors[PrimitiveIndex].Empty();
+		}
+
+		for (TMap<EString, RDebugWireframePrimitive>::TIterator It = DebugWireframeCustomPrimitives.Begin(); It != DebugWireframeCustomPrimitives.End(); It++)
+		{
+			It->second.ReleaseGPU(RenderDevice);
+		}
+		DebugWireframeCustomPrimitives.Empty();
+
+		for (TMap<EString, RRHIStructuredBuffer>::TIterator It = CustomPrimitiveTransformsBuffer.Begin(); It != CustomPrimitiveTransformsBuffer.End(); It++)
+		{
+			It->second.ReleaseGPU(RenderDevice);
+		}
+		CustomPrimitiveTransformsBuffer.Empty();
+		for (TMap<EString, RRHIStructuredBuffer>::TIterator It = CustomPrimitiveColorsBuffer.Begin(); It != CustomPrimitiveColorsBuffer.End(); It++)
+		{
+			It->second.ReleaseGPU(RenderDevice);
+		}
+		CustomPrimitiveColorsBuffer.Empty();
+
+		for (TMap<EString, TArray<Matrix4x4>>::TIterator It = CustomPrimitiveTransforms.Begin(); It != CustomPrimitiveTransforms.End(); It++)
+		{
+			It->second.Empty();
+		}
+		CustomPrimitiveTransforms.Empty();
+		for (TMap<EString, TArray<Color4>>::TIterator It = CustomPrimitiveColors.Begin(); It != CustomPrimitiveColors.End(); It++)
+		{
+			It->second.Empty();
+		}
+		CustomPrimitiveColors.Empty();
+
+		DrawParameterBlock.ReleaseRenderResources(RenderDevice);
+		RequireCreateCustomCommands.EmptyQueue();
+		RequireCommands[0].EmptyQueue();
+		RequireCommands[1].EmptyQueue();
 	}
 	void RDebugWireframePrimitiveManager::SwapCommandSlots()
 	{

@@ -43,6 +43,11 @@
 //       new Public/Fluid/ShallowWaterEquationCommon.hlsl. The .ush extension was
 //       wrong for a file with this content, and the path climbed out of the
 //       shader root, which no include does any more
+//   old FluxAdvectSimulation and FluxAdvectFoam displaced the tap by
+//   Velocity * SimulationDeltaTime * TexelSize
+//       new the displacement is Velocity * SimulationDeltaTime * InvScale. The
+//       state velocity is world cm/s here, not texels/s; the legacy factor made a
+//       150 cm/s current jump 1.7 cells per step instead of 0.22
 //   the FluxOutline switch is kept, still off by default
 //       its inner #if 0 FluxSobelOffsets stub and the empty scope in its body
 //       were dropped; nothing else about it was touched. Neither pass calls it
@@ -183,10 +188,9 @@ float FluxOutline(
 }
 #endif	//SWE_USE_FLUX_OUTLINE_FUNCTION
 
-// Semi-Lagrangian advection of the state one tap away. This is the legacy
-// FluxAdvectSimulation, kept as it was: the tap is displaced by the centre
-// velocity, and the result is masked by abs( sign() ) of that same velocity so a
-// cell with no velocity keeps whatever it sampled.
+// Semi-Lagrangian advection of the state one tap away. The tap is displaced by the
+// centre velocity in world units, and the result is masked by abs( sign() ) of that
+// same velocity so a cell with no velocity keeps whatever it sampled.
 void FluxAdvectSimulation(
 	in float2	InTexcoord,
 	in float2	InOffset,
@@ -199,7 +203,12 @@ void FluxAdvectSimulation(
 	float2 Location; float2 Scale; float2 InvScale; float ReferenceY; float2 TexelSize; float2 Resolution;
 	FluxSimulationUV( Location, Scale, InvScale, ReferenceY, TexelSize, Resolution );
 
-	float2 UV = ((InOffset.xy - (Velocity.xy * (SimulationDeltaTime))) * TexelSize.xy) + InTexcoord.xy;
+	// The state velocity is world cm/s, so its displacement converts through InvScale. The
+	// legacy multiplied the velocity term by the texel size as well, which is correct only if
+	// the velocity is in texels/s; here it made a 150 cm/s current jump 1.7 cells per step
+	// instead of 0.22 and turned the advection into grid-scale noise.
+	float2 UV = (InOffset.xy * TexelSize.xy) + InTexcoord.xy
+		- (Velocity.xy * (SimulationDeltaTime) * InvScale.xy);
 	float4 VelocityHeightFoamValue = PE_SAMPLE_TEX2D_LEVEL( VelocityHeightFoamTex, SamplerLinearClamp, UV, 0 ).rgba;
 
 	OutVelocity = VelocityHeightFoamValue.xy * abs( sign( Velocity.xy ) );
@@ -226,7 +235,8 @@ void FluxAdvectFoam(
 	float2 Location; float2 Scale; float2 InvScale; float ReferenceY; float2 TexelSize; float2 Resolution;
 	FluxSimulationUV( Location, Scale, InvScale, ReferenceY, TexelSize, Resolution );
 
-	float2 UV = ((InOffset.xy - (float2( VelocityX, VelocityY ) * (SimulationDeltaTime))) * TexelSize.xy) + InTexcoord.xy;
+	float2 UV = (InOffset.xy * TexelSize.xy) + InTexcoord.xy
+		- (float2( VelocityX, VelocityY ) * (SimulationDeltaTime) * InvScale.xy);
 	float4 VelocityHeightFoamValue = PE_SAMPLE_TEX2D_LEVEL( VelocityHeightFoamTex, SamplerLinearClamp, UV, 0 ).rgba;
 
 	OutVelocity = VelocityHeightFoamValue.xy;

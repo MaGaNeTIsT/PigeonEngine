@@ -1,12 +1,108 @@
-#include "RWaterSimulationSystem.h"
+#include "WaterSimulationSystem.h"
 
 #include <algorithm>
 
 #include <RenderProxy/WaterBodySceneProxy.h>
 #include <RenderProxy/WaterModifierSceneProxy.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/ScenePass.h>
+#include <Renderer/Water/WaterGroundCapturePass.h>
+#include <Renderer/Water/WaterSDFPass.h>
+#include <Renderer/Water/WaterSimulationPass.h>
+#if !(ENGINE_SHIPPING_MODE)
+#include <Development/EditorLogManager.h>
+#endif	// !(ENGINE_SHIPPING_MODE)
 
 namespace PigeonEngine
 {
+
+#if !(ENGINE_SHIPPING_MODE)
+	PE_CONSTEXPR_STATIC const UINT32 GWaterPendingWarnFrameCount = 60u;
+#endif	// !(ENGINE_SHIPPING_MODE)
+
+	void RWaterSimulationSystem::Init(RWorldRenderManager& InManager)
+	{
+		InManager.RegisterFeature(this);
+		if (bPassesRegistered == FALSE)
+		{
+			InManager.RegisterPass(EMemory::MakeUnique<FWaterGroundCapturePass>());
+			InManager.RegisterPass(EMemory::MakeUnique<FWaterSDFPass>());
+			InManager.RegisterPass(EMemory::MakeUnique<FWaterSimulationPass>());
+			bPassesRegistered = TRUE;
+		}
+	}
+
+	void RWaterSimulationSystem::Uninit(RWorldRenderManager& InManager)
+	{
+		InManager.UnregisterFeature(this);
+	}
+
+	void RWaterSimulationSystem::BeginWorldFrame(const FWorldFrameContext& InContext, TArray<FWorldRenderRequest>& OutRequests)
+	{
+		const BOOL32 bHasBodies = ((bWaterEnabled != FALSE) && (GetBodyNum() > 0u)) ? TRUE : FALSE;
+		const FRenderPassDesc& SimulationDesc = FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_WATER_SIMULATE);
+		FWorldRenderRequest Request;
+		Request.Key = EName(SimulationDesc.PassName);
+		Request.bRequested = bHasBodies;
+		OutRequests.Add(Request);
+
+		// The SDF pass reads the previous frame's surface, so a body only asks for it once the
+		// simulation has produced a valid image. The request is aggregated here; the body keeps
+		// the dirty and valid state.
+		BOOL32 bAnySDFDirty = FALSE;
+		if (bHasBodies != FALSE)
+		{
+			for (UINT32 BodyIndex = 0u, BodyNum = Bodies.Num<UINT32>(); BodyIndex < BodyNum; BodyIndex++)
+			{
+				RWaterBodySceneProxy* Body = Bodies[BodyIndex];
+				if ((Body != nullptr) && (Body->GetBody().NeedsSDFGeneration() != FALSE))
+				{
+					bAnySDFDirty = TRUE;
+					break;
+				}
+			}
+		}
+		const FRenderPassDesc& SDFDesc = FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_WATER_SDF);
+		FWorldRenderRequest SDFRequest;
+		SDFRequest.Key = EName(SDFDesc.PassName);
+		SDFRequest.bRequested = bAnySDFDirty;
+		OutRequests.Add(SDFRequest);
+
+		// A frame with no simulation request has no output to publish later. The status is
+		// explicit so a view pass can tell "off" from "not prepared yet".
+		if ((InContext.Scene != nullptr) && ((bWaterEnabled == FALSE) || (GetBodyNum() == 0u)))
+		{
+			FWorldOutputStatus Status;
+			Status.State = EWorldOutputStateType::WORLD_OUTPUT_STATE_DISABLED;
+			Status.bHasDrawableOutput = FALSE;
+			PublishOutputStatus(InContext.Scene->GetWorldRenderManager(), Status);
+		}
+	}
+
+	void RWaterSimulationSystem::PublishOutputStatus(RWorldRenderManager& InManager, const FWorldOutputStatus& InStatus)
+	{
+		InManager.PublishOutputStatus(GetWaterSimulationOutputKey(), InStatus);
+
+#if !(ENGINE_SHIPPING_MODE)
+		if (InStatus.State == EWorldOutputStateType::WORLD_OUTPUT_STATE_PENDING)
+		{
+			if (PendingFrameCount < GWaterPendingWarnFrameCount)
+			{
+				PendingFrameCount++;
+			}
+			if ((bPendingWarned == FALSE) && (PendingFrameCount >= GWaterPendingWarnFrameCount))
+			{
+				bPendingWarned = TRUE;
+				PE_LOG_WARN(EString(PE_TEXT("[Water] The simulation has stayed pending; check the ground capture and resources.")));
+			}
+		}
+		else
+		{
+			PendingFrameCount = 0u;
+			bPendingWarned = FALSE;
+		}
+#endif	// !(ENGINE_SHIPPING_MODE)
+	}
 
 	void RWaterSimulationSystem::BeginFrameBodies()
 	{

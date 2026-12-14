@@ -1,5 +1,5 @@
 {
-	"Name": "SWEModifier",
+	"Name": "WaterSDFResolve",
 	"Stages": [
 		{
 			"Stage": "CS",
@@ -12,7 +12,7 @@
 			],
 			"Components": [
 				{ "Index": 0, "Type": "General", "Name": "EngineSystem", "Replace": "SYSTEM_MACROS", "JsonFile": "Components/C_EngineSystem.json" },
-				{ "Index": 1, "Type": "General", "Name": "SWEModifier", "Replace": "COMPUTE_BODY", "JsonFile": "Compute/Fluid/SWEModifier.json" }
+				{ "Index": 1, "Type": "General", "Name": "WaterSDFResolve", "Replace": "COMPUTE_BODY", "JsonFile": "Projects/Demo/Water/Compute/C_WaterSDFResolve.json" }
 			]
 		}
 	]

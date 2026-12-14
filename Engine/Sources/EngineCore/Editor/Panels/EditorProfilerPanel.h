@@ -62,6 +62,9 @@ namespace PigeonEngine
 		void			Tick();
 		// Draws the contents only; the window registry owns Begin/End and the size.
 		void			DrawContents();
+		// Writes the current CPU scopes, GPU scopes and counters to three timestamped CSVs (one
+		// file per group) under Build/Temp/Profilers. Editor-only, like the panel itself.
+		BOOL8			DumpToCsv(TArray<EString>& OutPaths);
 	private:
 		void			RefreshRows();
 		void			BuildCpuTree();

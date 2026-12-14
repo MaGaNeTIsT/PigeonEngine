@@ -102,11 +102,7 @@ namespace PigeonEngine
 		FRenderDataAccess(FLocalLightListId(), ERenderDataAccessType::RENDER_DATA_ACCESS_READ),
 		// The water program shades direct light, so it reads the same screen space mask the
 		// deferred lighting pass does; the read also makes the mask pass join this view.
-		FRenderDataAccess(FDirectionalShadowMaskId(), ERenderDataAccessType::RENDER_DATA_ACCESS_READ),
-		// The world level simulation publishes this marker. The read is what places the
-		// simulation pass in the frame and orders it before the translucent stage.
-		FRenderDataAccess(FWaterSimulationReadyId(), ERenderDataAccessType::RENDER_DATA_ACCESS_READ
-			, ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+		FRenderDataAccess(FDirectionalShadowMaskId(), ERenderDataAccessType::RENDER_DATA_ACCESS_READ)
 	};
 
 	static const FRenderDataAccess GWaterGroundCaptureDataAccesses[] =
@@ -118,8 +114,12 @@ namespace PigeonEngine
 	static const FRenderDataAccess GWaterSimulationDataAccesses[] =
 	{
 		FRenderDataAccess(FWaterGroundReadyId(), ERenderDataAccessType::RENDER_DATA_ACCESS_READ
-			, ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME),
-		FRenderDataAccess(FWaterSimulationReadyId(), ERenderDataAccessType::RENDER_DATA_ACCESS_WRITE
+			, ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+	};
+
+	static const FRenderDataAccess GWaterSDFDataAccesses[] =
+	{
+		FRenderDataAccess(FWaterGroundReadyId(), ERenderDataAccessType::RENDER_DATA_ACCESS_READ
 			, ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
 	};
 
@@ -362,6 +362,7 @@ namespace PigeonEngine
 			},
 			// RENDER_PASS_TYPE_WATER_SIMULATE - the world level simulation. It reads the ground
 			// marker and writes the simulation marker; the per body programs live on the body.
+			// It runs after the SDF pass, which reads the previous frame's surface.
 			{
 				ERenderPassType::RENDER_PASS_TYPE_WATER_SIMULATE, "WaterSimulate", nullptr,
 				TRUE, FALSE, RENDER_PASS_STAGE_MASK_COMPUTE,
@@ -370,7 +371,7 @@ namespace PigeonEngine
 				0u, FALSE,
 				8u, 8u, 1u,
 				0ull, GWaterSimulationDataAccesses, PE_ARRAYSIZE(GWaterSimulationDataAccesses), FALSE,
-				ERenderPassStageType::RENDER_PASS_STAGE_SIMULATION, 1u
+				ERenderPassStageType::RENDER_PASS_STAGE_SIMULATION, 2u
 			},
 			// RENDER_PASS_TYPE_COLOR_GRADE - the full screen colour grading compute pass.
 			{
@@ -487,10 +488,24 @@ namespace PigeonEngine
 				RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_TRIANGLELIST,
 				0u, FALSE,
 				0u, 0u, 1u,
-				0ull, GDepthLinearPassDataAccesses, PE_ARRAYSIZE(GDepthLinearPassDataAccesses), TRUE,
-				RENDER_PASS_STAGE_DEPTH_LINEAR, 0u
-			},
-		};
+			0ull, GDepthLinearPassDataAccesses, PE_ARRAYSIZE(GDepthLinearPassDataAccesses), TRUE,
+			RENDER_PASS_STAGE_DEPTH_LINEAR, 0u
+		},
+		// RENDER_PASS_TYPE_WATER_SDF - the water body's own signed distance field. It runs
+		// between the ground conversion (which wrote the ground image) and the simulation, and
+		// reads the previous frame's height image; the per body programs live on the body.
+		{
+			ERenderPassType::RENDER_PASS_TYPE_WATER_SDF, PE_TEXT("WaterSDF"), nullptr,
+			TRUE, FALSE, RENDER_PASS_STAGE_MASK_COMPUTE,
+			RRasterizerState(), RBlendState(), RDepthState(), RStencilState(),
+			RPrimitiveTopologyType::PRIMITIVE_TOPOLOGY_UNDEFINED,
+			0u, FALSE,
+			8u, 8u, 1u,
+			0ull, GWaterSDFDataAccesses, PE_ARRAYSIZE(GWaterSDFDataAccesses), FALSE,
+			ERenderPassStageType::RENDER_PASS_STAGE_SIMULATION, 1u
+		},
+	};
+
 		return PassTable;
 	}
 

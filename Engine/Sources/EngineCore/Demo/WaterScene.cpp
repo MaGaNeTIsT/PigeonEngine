@@ -23,11 +23,11 @@ namespace PigeonEngine
 {
 
 	// The sample pond sits beside the Sponza building. The body's world Y is its reference
-	// plane; the visible ground is at Y = 0, so a reference of 50 gives the initial column a
-	// measurable thickness and the submerged block a visibly shallower one.
+	// plane; the visible ground is at Y = 0, so a surface offset of -50 puts the initial water
+	// line at Y = 50 and the submerged block a visibly shallower column.
 	const Vector3 GWaterSceneLocation = Vector3(3000.f, 0.f, 0.f);
-	static const FLOAT GWaterReferenceY = 50.f;
-	static const FLOAT GWaterInitialDepth = 50.f;
+	static const FLOAT GWaterReferenceY = 100.f;
+	static const FLOAT GWaterInitialSurfaceOffset = -50.f;
 	static const FLOAT GWaterAreaSize = 2000.f;
 	static const UINT32 GWaterResolution = 256u;
 	static const UINT32 GWaterSurfaceTessellation = 256u;
@@ -56,7 +56,7 @@ namespace PigeonEngine
 	// the editor panel edits.
 	static void SetWaterSimulationScalar(PWaterBodyComponent& InComponent, const CHAR* InFieldName, const FLOAT InValue)
 	{
-		InComponent.GetSharedShaderParameters().SetScalar(EName(WATER_SIMULATION_PARAM_BLOCK), EName(InFieldName), InValue);
+		InComponent.GetSharedShaderParameters().SetScalar(EName(GWaterSimulationParamBlock), EName(InFieldName), InValue);
 	}
 
 	// Binds one exposed material texture. A generated image is imported with the colour space
@@ -165,7 +165,7 @@ namespace PigeonEngine
 		Body->SetAreaSize(GWaterAreaSize, GWaterAreaSize);
 		Body->SetResolution(GWaterResolution, GWaterResolution);
 		Body->SetSurfaceTessellation(GWaterSurfaceTessellation);
-		Body->SetInitialDepth(GWaterInitialDepth);
+		Body->SetInitialSurfaceOffset(GWaterInitialSurfaceOffset);
 		Body->SetGroundCaptured(500.f, 2000.f);
 		Body->SetTimeStep(1.f / 60.f, 3u, 1.f);
 		Body->SetMaterialInstance(InMaterial);
@@ -174,27 +174,25 @@ namespace PigeonEngine
 		Body->SetEnabled(TRUE);
 		Body->SetWaveEnabled(TRUE);
 
-		SetWaterSimulationScalar(*Body, PE_TEXT("Gravity"), 981.f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("VelocityClamp"), 1000.f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("AccelerationClamp"), 1000.f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("ScaleY"), 1.f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("Friction"), 0.2f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("Damping"), 0.05f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("OvershootingBlend"), 0.5f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("OvershootingLimit"), 0.1f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("MinWater"), 0.0001f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("FluxEnergy"), 1.f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("FluidTransportMax"), 1.f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("FoamAdvection"), 1.f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("FoamFadeSpeed"), 0.1f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("FoamShallowDepth"), 0.1f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("FoamShallowGenerate"), 0.f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("FoamWaveGenerate"), 0.f);
+		// The physics values live on the component now, so every pass reads the same copy.
+		Body->SetPhysics(981.f, 250.f, 250.f, 0.2f, 0.05f, 0.5f, 2.f, 0.0001f);
+		Body->SetFoamTransport(0.001f, 400.f, 0.1f, 0.f, 1.f, 500.f, 0.001f, 1.f);
+		Body->SetWet(1.f, 2.f, 0.001f);
+		// The pond's island makes the SDF shoreline visible; 256 is the default resolution and
+		// the threshold is the water depth that counts as inside.
+		Body->SetSDFEnabled(TRUE);
+		Body->SetSDFBeachWaveEnabled(TRUE);
+		Body->SetSDFSettings(256u, 256u, 0.5f, 500.f);
+
+		// The wave and outline values are read by one pass each, so they stay in the shared
+		// parameter set and are edited on the shader parameter panel.
 		SetWaterSimulationScalar(*Body, PE_TEXT("WaveLength"), 500.f);
 		SetWaterSimulationScalar(*Body, PE_TEXT("WaveSpeed"), 200.f);
 		SetWaterSimulationScalar(*Body, PE_TEXT("WaveAmplitude"), 20.f);
 		SetWaterSimulationScalar(*Body, PE_TEXT("WaveSteepness"), 0.5f);
-		SetWaterSimulationScalar(*Body, PE_TEXT("WaveSurfaceHeight"), 250.f);
+		SetWaterSimulationScalar(*Body, PE_TEXT("WaveVelocityScale"), 0.085f);
+		SetWaterSimulationScalar(*Body, PE_TEXT("WaveCalming"), 0.015f);
+		SetWaterSimulationScalar(*Body, PE_TEXT("WaveMaxSurfaceY"), 250.f);
 
 		BodyActor->AddComponent(Body);
 	}
@@ -210,13 +208,15 @@ namespace PigeonEngine
 		PWaterModifierComponent* Modifier = new PWaterModifierComponent();
 		Modifier->SetIsTickable(TRUE);
 		ModifierActor->SetActorLocation(InLocation);
-		Modifier->SetModifierType(InType);
+		// Both demo sources are standard modifiers; the mode is what makes one fill and the
+		// other drain. The target is a world Y, so it stays a horizontal surface over any
+		// ground the modifier covers.
+		const BOOL32 bIsInlet = (InType == EWaterModifierType::WATER_MODIFIER_INLET) ? TRUE : FALSE;
+		Modifier->SetModifierType(EWaterModifierType::WATER_MODIFIER_STANDARD);
+		Modifier->SetMode((bIsInlet != FALSE) ? EWaterModifierModeType::WATER_MODIFIER_MODE_MAX : EWaterModifierModeType::WATER_MODIFIER_MODE_MIN);
+		Modifier->SetTargetSurfaceY((bIsInlet != FALSE) ? 90.f : 0.f);
 		Modifier->SetSize(300.f, 300.f);
 		Modifier->SetBoundHeight(600.f);
-		// The inlet rate is depth per second now. 2400 covers the demo column (50 -> 90) in one
-		// fixed step at 60 Hz, which keeps the near instant fill the old one shot lerp gave.
-		Modifier->SetVolumeRate((InType == EWaterModifierType::WATER_MODIFIER_INLET) ? 2400.f : 400.f);
-		Modifier->SetTargetHeight((InType == EWaterModifierType::WATER_MODIFIER_INLET) ? 90.f : 0.f);
 		Modifier->SetVelocity(InVelocity.x, InVelocity.y);
 		Modifier->SetHardness(0.5f);
 		Modifier->SetIntensity(1.f);
@@ -279,8 +279,10 @@ namespace PigeonEngine
 		AddWaterBody(InWorld, GWaterSceneState.MaterialInstance);
 		AddWaterModifier(InWorld, EWaterModifierType::WATER_MODIFIER_INLET
 			, GWaterSceneLocation + Vector3(-500.f, GWaterReferenceY, 0.f), Vector2(150.f, 0.f));
+		// The outlet drains with Min and adds no current: a velocity that points back into the
+		// pond fights the drain and keeps the rim churning instead of settling.
 		AddWaterModifier(InWorld, EWaterModifierType::WATER_MODIFIER_OUTLET
-			, GWaterSceneLocation + Vector3(500.f, GWaterReferenceY, 0.f), Vector2(-150.f, 0.f));
+			, GWaterSceneLocation + Vector3(500.f, GWaterReferenceY, 0.f), Vector2(0.f, 0.f));
 		AddGroundProbe(InWorld);
 
 		GWaterSceneState.bDone = TRUE;

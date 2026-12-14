@@ -80,6 +80,8 @@ namespace PigeonEngine
 	public:
 		BOOL32	SetFloatComponents(const FLOAT* InValues, const UINT32 InNum);
 		BOOL32	SetFloatValue(const FLOAT InValue);
+		// The first scalar read back as a float. Only meaningful for a scalar field.
+		PE_NODISCARD FLOAT	GetFloatValue() const noexcept;
 		BOOL32	SetIntComponents(const INT32* InValues, const UINT32 InNum);
 		BOOL32	SetUIntComponents(const UINT32* InValues, const UINT32 InNum);
 	};

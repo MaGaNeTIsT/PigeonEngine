@@ -176,10 +176,17 @@ namespace PigeonEngine
 			DeviceInitDesc.bEnableDebugLayer = EEngineSettings::ENGINE_RHI_ENABLE_DEBUG_LAYER;
 #endif
 			RenderDevice->Initialize(DeviceInitDesc);
+
+			PE_LOG_LOG(EString(PE_TEXT("[MainManager] RHI backend: "))
+				+ ((EEngineSettings::ENGINE_GRAPHICS_API == 2u) ? EString(PE_TEXT("D3D12")) : EString(PE_TEXT("D3D11")))
+				+ EString(PE_TEXT(", frames in flight ")) + ToString(RenderDevice->GetFrameInFlightCount())
+				+ EString(PE_TEXT(", executor stats "))
+				+ ((EEngineSettings::ENGINE_RHI_EXECUTOR_STATS != FALSE) ? EString(PE_TEXT("on")) : EString(PE_TEXT("off")))
+				+ EString(PE_TEXT(".")));
 		}
 
 		// Explicit even though the GPU timestamp heap is created lazily on the
-		// first BeginFrame: this is the point where both profilers get a clean
+		// first frame packet: this is the point where both profilers get a clean
 		// slate, and the render thread that feeds them starts further down.
 		EProfiler::GetManagerSingleton()->Initialize();
 		EGPUProfiler::GetManagerSingleton()->Initialize();
@@ -557,9 +564,13 @@ namespace PigeonEngine
 		if (bPendingResize)
 		{
 			bPendingResize = FALSE;
-			if (RenderDevice->ResizeSwapChain(PendingResizeWidth, PendingResizeHeight))
+			if ((RenderDevice->IsDeviceLost() == FALSE) && (PendingResizeWidth > 0u) && (PendingResizeHeight > 0u))
 			{
-				SceneRenderer->RebuildTargets(PendingResizeWidth, PendingResizeHeight);
+				// The swap chain and the views' targets are rebuilt by the render thread at
+				// the next frame boundary; this thread only publishes the request and updates
+				// the state it owns. The wait above guarantees the render thread is idle while
+				// the viewport state below is written.
+				RenderThread->RequestResize(PendingResizeWidth, PendingResizeHeight);
 				WorldManager->GetWorld()->UpdateCameraViewports(PendingResizeWidth, PendingResizeHeight);
 				const INT32 NewWidth  = static_cast<INT32>(PendingResizeWidth);
 				const INT32 NewHeight = static_cast<INT32>(PendingResizeHeight);
@@ -575,22 +586,27 @@ namespace PigeonEngine
 		}
 
 #if ENGINE_EDITOR_ONLY
-		ImGUIManager->Update();				// ImGui::NewFrame
-		EditorUpdate();
-		WorldManager->GetWorld()->EditorTick(static_cast<FLOAT>(GameTimer->GetDeltaTime()));
+		// This block runs after the wait and before KickRender, so the render thread is idle
+		// while it runs: its time is added to the frame instead of overlapping one.
 		{
-			RDebugWireframePrimitiveManager* Manager = RDebugWireframePrimitiveManager::GetManagerSingleton();
-			const Vector3 TempPos(-500.f, 100.f, 500.f);
-			Manager->DrawSingleLine(TempPos + Vector3(100.f, -50.f, 0.f), TempPos + Vector3(100.f, -50.f, 0.f) + Vector3(0.f, 100.f, 0.f), Color4::White());
-			Manager->DrawPlane(TempPos + Vector3(200.f, 0.f, 0.f), Quaternion::Identity(), 80.f, 80.f, Color4::White());
-			Manager->DrawCircle(TempPos + Vector3(300.f, 0.f, 0.f), Quaternion::Identity(), 40.f, Color4::White());
-			Manager->DrawCuboid(TempPos + Vector3(400.f, 0.f, 0.f), Quaternion::Identity(), 80.f, 80.f, 80.f, Color4::White());
-			Manager->DrawCone(TempPos + Vector3(500.f, -50.f, 0.f), TempPos + Vector3(500.f, -50.f, 0.f) + Vector3(0.f, 100.f, 0.f), 40.f, Color4::White());
-			Manager->DrawCylinder(TempPos + Vector3(600.f, -50.f, 0.f), TempPos + Vector3(600.f, -50.f, 0.f) + Vector3(0.f, 100.f, 0.f), 40.f, 40.f, Color4::White());
-			Manager->DrawCapsule(TempPos + Vector3(700.f, -50.f, 0.f), TempPos + Vector3(700.f, -50.f, 0.f) + Vector3(0.f, 100.f, 0.f), 40.f, 40.f, Color4::White());
-			Manager->DrawSphere(TempPos + Vector3(800.f, 0.f, 0.f), 40.f, Color4::White(), Quaternion::Identity());
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_GAME_EDITOR_POST_WAIT);
+			ImGUIManager->Update();				// ImGui::NewFrame
+			EditorUpdate();
+			WorldManager->GetWorld()->EditorTick(static_cast<FLOAT>(GameTimer->GetDeltaTime()));
+			{
+				RDebugWireframePrimitiveManager* Manager = RDebugWireframePrimitiveManager::GetManagerSingleton();
+				const Vector3 TempPos(-500.f, 100.f, 500.f);
+				Manager->DrawSingleLine(TempPos + Vector3(100.f, -50.f, 0.f), TempPos + Vector3(100.f, -50.f, 0.f) + Vector3(0.f, 100.f, 0.f), Color4::White());
+				Manager->DrawPlane(TempPos + Vector3(200.f, 0.f, 0.f), Quaternion::Identity(), 80.f, 80.f, Color4::White());
+				Manager->DrawCircle(TempPos + Vector3(300.f, 0.f, 0.f), Quaternion::Identity(), 40.f, Color4::White());
+				Manager->DrawCuboid(TempPos + Vector3(400.f, 0.f, 0.f), Quaternion::Identity(), 80.f, 80.f, 80.f, Color4::White());
+				Manager->DrawCone(TempPos + Vector3(500.f, -50.f, 0.f), TempPos + Vector3(500.f, -50.f, 0.f) + Vector3(0.f, 100.f, 0.f), 40.f, Color4::White());
+				Manager->DrawCylinder(TempPos + Vector3(600.f, -50.f, 0.f), TempPos + Vector3(600.f, -50.f, 0.f) + Vector3(0.f, 100.f, 0.f), 40.f, 40.f, Color4::White());
+				Manager->DrawCapsule(TempPos + Vector3(700.f, -50.f, 0.f), TempPos + Vector3(700.f, -50.f, 0.f) + Vector3(0.f, 100.f, 0.f), 40.f, 40.f, Color4::White());
+				Manager->DrawSphere(TempPos + Vector3(800.f, 0.f, 0.f), 40.f, Color4::White(), Quaternion::Identity());
+			}
+			ImGUIManager->PrepareDrawData();		// ImGui::Render - DrawData ready for the worker
 		}
-		ImGUIManager->PrepareDrawData();		// ImGui::Render - DrawData ready for the worker
 #endif
 
 		// Swap double buffer

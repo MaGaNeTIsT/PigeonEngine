@@ -20,6 +20,12 @@ namespace PigeonEngine
 		PE_CONSTEXPR_STATIC		UINT32			RENDER_TARGET_WIDTH					= 1600u;
 		PE_CONSTEXPR_STATIC		UINT32			RENDER_TARGET_HEIGHT				= 900u;
 
+		// Frames the D3D12 render thread may keep in flight. Two hides the GPU backpressure
+		// behind one frame's resolve; three trades upload ring, descriptor arena and allocator
+		// memory for another frame of cover. The upload ring high water line at shutdown is what
+		// says whether the extra slot fits.
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_FRAME_IN_FLIGHT				= 2u;
+
 		PE_CONSTEXPR_STATIC		UINT8			RENDER_STENCIL_READ_MASK			= 0xffu;
 		PE_CONSTEXPR_STATIC		UINT8			RENDER_STENCIL_WRITE_MASK			= 0xffu;
 
@@ -45,7 +51,9 @@ namespace PigeonEngine
 		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_BINDLESS_SRV_CAPACITY		= 24512u;
 		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_BINDLESS_UAV_CAPACITY		= 8192u;
 		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_SLOT_SET_ARENA_STRIDE		= 4096u;
-		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_SAMPLER_HEAP_CAPACITY		= 32u;
+		// Sixteen sampler descriptors per frame table. Four frames' worth keeps the heap valid
+		// while RENDER_FRAME_IN_FLIGHT is evaluated at two and three.
+		PE_CONSTEXPR_STATIC		UINT32			RENDER_DESCRIPTOR_SAMPLER_HEAP_CAPACITY		= 64u;
 
 		// Capture views a frame may run. Each one owns a full set of view targets, so the cap
 		// is memory rather than a scheduling limit; a view past it reports once and is skipped.

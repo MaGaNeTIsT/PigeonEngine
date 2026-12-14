@@ -4,29 +4,20 @@
 // ---------------------------------------------------------------------------
 // Shallow water equation, integrate momentum.
 //
-// Provenance: SWE_IntegrateVelocity.usf, the velocity step of the plugin the
-// author kept and never brought over. It is named IntegrateMomentum here because
-// The velocity integrator, ported from SWE_IntegrateVelocity.usf. The legacy tree
-// appeared to have one under FluxWater/CS_SWEIntegrateVelocity, but that directory
-// is a verbatim copy of the colour grade pass, so this is the only velocity
-// integrator in the tree.
-// was written before this source was available, it integrates nothing, and it is
-// a documented reconstruction of the advection half of the height pass that its
-// own header says is an addition rather than a port. This file is the real
-// velocity step. The two are not alternates of one algorithm and they are not
-// ordered against each other here: this one takes the surface height gradient,
-// adds gravity, friction and damping, removes the fluid that pours out of a cell,
-// writes the resulting velocity back into the state and corrects the volume with
-// the overshoot term. Every expression below is the legacy one, character for
-// character; what changed is the parameter path, the entry point name, the pixel
-// branch and the two renames listed below.
+// Provenance: SWE_IntegrateVelocity.usf, the velocity step of the legacy plugin. The legacy
+// tree also carried a FluxWater/CS_SWEIntegrateVelocity directory, but it is a verbatim copy
+// of the colour grade pass; this is the only velocity integrator in the tree. The step takes
+// the surface height gradient, adds gravity, friction and damping, removes the fluid that
+// pours out of a cell, writes the velocity back into the state and corrects the volume with
+// the overshoot term. Every expression below is the legacy one, character for character;
+// what changed is the parameter path, the entry point name and the pixel branch.
 //
 // What the port changed:
 //
 //   old Texture2D VelocityHeightFoamTex : register(t0) and the rest of the
 //   binding declarations, plus the #define aliases that named them
 //       new VelocityHeightFoamTex, GroundTex, WaterMask and OutIntegrateVelocity
-//       declared in Compute/Fluid/SWEIntegrateMomentum.json, which is where
+//       declared in Compute/Fluid/SWEIntegrateVelocity.json, which is where
 //       every binding belongs now. The names are the legacy ones, so the taps
 //       below read exactly as they did
 //   old UCGSampler, shared by every sample of the plugin

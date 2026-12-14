@@ -4,6 +4,7 @@
 #include <d3d11.h>
 #include <d3d11_1.h>
 #include <RHI/IRCommandList.h>
+#include <RHI/RHICommandStream.h>
 
 namespace PigeonEngine
 {
@@ -11,42 +12,38 @@ namespace PigeonEngine
 	class RDeviceD3D11;
 
 	/*
-	* IRCommandList implementation for the D3D11 back-end.
+	* IRCommandList implementation for the D3D11 back-end, record side.
 	*
-	* D3D11 has only one immediate context that is not free-threaded;
-	* deferred contexts exist but cannot be mixed with immediate-context
-	* recording from other code paths (e.g. mesh / proxy classes that still
-	* call RDeviceD3D11 directly). To keep the D3D11 path correct without
-	* migrating every proxy in Phase 1, RCommandListD3D11 is an
-	* "immediate-mode" wrapper: every call records straight onto the
-	* device's shared immediate context. AcquireCommandList / Submit are
-	* therefore essentially no-ops at the D3D11 level - they exist only to
-	* satisfy the IRCommandList contract that Phase 3 (D3D12) and Phase 2
-	* (multi-threaded recording) will rely on.
-	*
-	* Multi-threaded recording is delivered by the D3D12 back-end. The
-	* D3D11 path stays single-threaded by design.
+	* Holds no device context. Every call decides what the back-end has to do and appends a
+	* packet to a command stream; RCommandExecutorD3D11 replays that stream on the RHI thread
+	* against the device's single immediate context. D3D11 has one recorder, because the
+	* immediate context cannot be recorded from two threads, so the parallel replay lanes are
+	* a D3D12-only concept.
 	*/
 	class RCommandListD3D11 final : public IRCommandList
 	{
 	public:
-		RCommandListD3D11(RDeviceD3D11* InOwnerDevice, const Microsoft::WRL::ComPtr<ID3D11Device>& InNativeDevice);
+		explicit RCommandListD3D11(RDeviceD3D11* InOwnerDevice);
 		virtual ~RCommandListD3D11();
 
 		RCommandListD3D11(const RCommandListD3D11&) = delete;
 		RCommandListD3D11& operator=(const RCommandListD3D11&) = delete;
+
+		// Called by RDeviceD3D11 when leasing the recorder.
+		void								SetCommandStream(RRHICommandStream* InStream, UINT32 InRecorderIndex);
 
 		// IRCommandList lifecycle ---------------------------------------------
 		virtual void Reset() override;
 		virtual void Close() override;
 
 		// IRCommandList record mode -------------------------------------------
-		// D3D11 ignores state tracking entirely: the immediate context has no barrier call
-		// and the back-end never reads IRRHIResource::CurrentState. The mode is stored so a
-		// caller can assert the single recorder contract, but it changes no command.
-		// The mode is picked by the scope the list was acquired for, not by recording code.
-		void						SetRecordMode(ERHIRecordModeType InMode);
-		PE_NODISCARD ERHIRecordModeType	GetRecordMode() const noexcept { return RecordMode; }
+		// D3D11 ignores state tracking: the immediate context has no barrier call and the
+		// back-end never reads IRRHIResource::CurrentState for a transition. The mode is kept
+		// visible to a debug assertion.
+		void								SetRecordMode(ERHIRecordModeType InMode);
+		PE_NODISCARD ERHIRecordModeType		GetRecordMode() const noexcept { return RecordMode; }
+		PE_NODISCARD UINT32					GetRecorderIndex() const noexcept { return RecorderIndex; }
+		PE_NODISCARD RRHICommandStream*		GetCommandStream() const noexcept { return CommandStream; }
 
 		// IRCommandList render passes -----------------------------------------
 		virtual void BeginRenderPass(const RRHIRenderPassDesc& InDesc) override;
@@ -111,43 +108,17 @@ namespace PigeonEngine
 		virtual void WriteTimestamp(RRHITimestampHeap* InHeap, UINT32 InSlot) override;
 		virtual void ResolveTimestampHeap(RRHITimestampHeap* InHeap, UINT32 InBeginSlot, UINT32 InCount) override;
 
-		// Native access (used by RDeviceD3D11::SubmitCommandList) -------------
-		Microsoft::WRL::ComPtr<ID3D11DeviceContext>		GetImmediateContext() const { return ImmediateContext; }
-
 	private:
-		RDeviceD3D11*										OwnerDevice;
-		Microsoft::WRL::ComPtr<ID3D11DeviceContext>			ImmediateContext;
-		Microsoft::WRL::ComPtr<ID3DUserDefinedAnnotation>	Annotation;
-
-		// Tracked state used to redrive OMSetBlendState / OMSetDepthStencilState
-		// when the user calls SetBlendFactor / SetStencilRef without rebinding
-		// the pipeline.
-		ID3D11BlendState*									CurrentBlendState;
-		ID3D11DepthStencilState*							CurrentDepthStencilState;
-		Color4												CurrentBlendFactor;
-		UINT32												CurrentSampleMask;
-		UINT32												CurrentStencilRef;
-
+		RDeviceD3D11*			OwnerDevice;
+		RRHICommandStream*		CommandStream;
+		UINT32					RecorderIndex;
 		// The state most recently applied through SetPipelineState, or null. A caller about to
-		// set the same state again can skip it; a manual topology change clears this because the
-		// state's own topology is no longer what the input assembler runs with.
-		IRRHIPipelineState*									BoundPipelineState;
-
-		// The state policy this list was asked to run with. D3D11 has no barrier call to
-		// suppress, so the value only documents the contract and lets callers assert it.
-		ERHIRecordModeType									RecordMode = ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE;
-
-		// TRUE once BeginRenderPass opened a pass event on this list (a profiler record or a
-		// debug marker). EndRenderPass only closes an event this list opened; a pass with a
-		// null PassName must not pop another pass's record.
-		BOOL8												bPassEventOpen = FALSE;
-
-		// The compute unordered access view each slot currently holds, as this command list bound
-		// it. A resource bound for write may not be read while that binding stands - D3D11 drops the
-		// read view and leaves the slot holding nothing - so the state change that takes a resource
-		// out of the unordered access state is where this binding is released. Unlike
-		// the state above, the slots mirror the immediate context, so Reset leaves them alone.
-		IRRHIResource*										BoundComputeUAVs[D3D11_PS_CS_UAV_REGISTER_COUNT];
+		// set the same state again can skip it; a manual topology change clears this.
+		IRRHIPipelineState*		BoundPipelineState;
+		ERHIRecordModeType		RecordMode;
+		// TRUE once BeginRenderPass opened a pass event on this recording (a profiler record or
+		// a debug marker). EndRenderPass only closes an event this recording opened.
+		BOOL8					bPassEventOpen;
 	};
 
 };

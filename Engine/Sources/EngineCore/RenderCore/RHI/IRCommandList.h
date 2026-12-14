@@ -25,14 +25,14 @@ namespace PigeonEngine
 	};
 
 	/*
-	* Pure-virtual command list. Concrete back-ends (D3D12: native command
-	* list; D3D11: deferred-context wrapper) implement these methods and
-	* are submitted via IRRHIDevice::SubmitCommandList.
+	* Pure-virtual command list. Concrete back-ends implement these methods as
+	* recorders: a call writes a packet into the list's command stream instead of
+	* issuing a native call. IRRHIDevice::AppendFrameCommandList closes the list and
+	* places it in the frame packet the RHI thread replays.
 	*
-	* Threading: a single IRCommandList is bound to one thread between
-	* AcquireCommandList and SubmitCommandList. Different worker threads
-	* acquire different lists. The device's SubmitCommandList is
-	* thread-safe.
+	* Threading: a single IRCommandList is bound to one recording thread between
+	* AcquireCommandList and AppendFrameCommandList. Different recording threads
+	* acquire different lists. The device's append call is thread-safe.
 	*
 	* Resource bindings:
 	*   - CBVs are bound by root index (root descriptor or 32-bit constant).

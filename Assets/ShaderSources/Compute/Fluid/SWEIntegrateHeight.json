@@ -16,14 +16,14 @@
 				{ "Name": "AreaSizeZ", "Format": "float", "Default": [1.0] },
 				{ "Name": "SimulationDeltaTime", "Format": "float", "Default": [0.0] },
 				{ "Name": "CaptureY", "Format": "float", "Default": [0.0] },
-				{ "Name": "FoamFadeSpeed", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FoamShallowDepth", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FoamShallowGenerate", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FoamWaveGenerate", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FluidTransportMax", "Format": "float", "Default": [1.0], "Exposure": true },
-				{ "Name": "FoamAdvection", "Format": "float", "Default": [1.0], "Exposure": true },
-				{ "Name": "EvaporationDepth", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FluxEnergy", "Format": "float", "Default": [1.0], "Exposure": true }
+				{ "Name": "FoamFadeSpeed", "Format": "float", "Default": [0.001] },
+				{ "Name": "FoamShallowDepth", "Format": "float", "Default": [400.0] },
+				{ "Name": "FoamShallowGenerate", "Format": "float", "Default": [0.1] },
+				{ "Name": "FoamWaveGenerate", "Format": "float", "Default": [0.0] },
+				{ "Name": "FluidTransportMax", "Format": "float", "Default": [500.0] },
+				{ "Name": "FoamAdvection", "Format": "float", "Default": [1.0] },
+				{ "Name": "EvaporationDepth", "Format": "float", "Default": [0.001] },
+				{ "Name": "FluxEnergy", "Format": "float", "Default": [1.0] }
 			]
 		}
 	],

@@ -1,4 +1,5 @@
 #include "CommandListD3D12.h"
+#include "CommandPacketsD3D12.h"
 #include "DeviceD3D12.h"
 #include "D3D12Native.h"
 #include <CoreMinimal.h>
@@ -24,6 +25,8 @@ static inline D3D12_GPU_DESCRIPTOR_HANDLE OffsetGPUHandle(D3D12_GPU_DESCRIPTOR_H
 
 RCommandListD3D12::RCommandListD3D12(RDeviceD3D12* InOwnerDevice)
 	: OwnerDevice(InOwnerDevice)
+	, CommandStream(nullptr)
+	, NativeCommandList(nullptr)
 	, RecorderIndex(0u)
 	, RecordMode(ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE)
 	, GraphicsSignature{}
@@ -31,6 +34,13 @@ RCommandListD3D12::RCommandListD3D12(RDeviceD3D12* InOwnerDevice)
 	, CurrentSRVTableBase(0u)
 	, CurrentUAVTableBase(0u)
 	, CurrentSamplerTableBase(0u)
+	, SetArenaNext(0u)
+	, SetArenaEnd(0u)
+	, LiveSetSRVWidth(0u)
+	, LiveSetUAVWidth(0u)
+	, bResourceSetLive(FALSE)
+	, bResourceSetSealed(FALSE)
+	, bSetArenaWrapped(FALSE)
 	, bTableRegionKnown(FALSE)
 	, CurrentPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
 	, HasBoundPipeline(FALSE)
@@ -46,11 +56,9 @@ RCommandListD3D12::~RCommandListD3D12()
 {
 }
 
-void RCommandListD3D12::SetNativeList(Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> InList,
-	Microsoft::WRL::ComPtr<ID3D12CommandAllocator> InAllocator, const UINT32 InRecorderIndex)
+void RCommandListD3D12::SetCommandStream(RRHICommandStream* InStream, const UINT32 InRecorderIndex)
 {
-	CommandList                = InList;
-	CommandAllocator           = InAllocator;
+	CommandStream               = InStream;
 	RecorderIndex              = InRecorderIndex;
 	RecordMode                 = ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE;
 	GraphicsSignature          = RBoundSignature{};
@@ -66,7 +74,7 @@ void RCommandListD3D12::SetNativeList(Microsoft::WRL::ComPtr<ID3D12GraphicsComma
 	bResourceSetSealed         = FALSE;
 	bSetArenaWrapped           = FALSE;
 	bTableRegionKnown          = FALSE;
-	bPassEventOpen          = FALSE;
+	bPassEventOpen             = FALSE;
 	CurrentPrimitiveTopology   = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 	HasBoundPipeline           = FALSE;
 	BoundPipelineState         = nullptr;
@@ -79,39 +87,19 @@ void RCommandListD3D12::SetNativeList(Microsoft::WRL::ComPtr<ID3D12GraphicsComma
 		BoundRenderTargetFormats[i] = RFormatType::FORMAT_UNKNOWN;
 	}
 
-	// Bind the global shader-visible descriptor heaps so descriptor tables
-	// and HLSL ResourceDescriptorHeap[idx] both resolve. Only valid when
-	// the native list is open (newly created lists are open by default).
-	if (CommandList && OwnerDevice)
+	// No root signature is bound here. Every pipeline state carries the signature its own
+	// program's reflection generated, so the first SetPipelineState of the recording binds
+	// the right one and re-points the tables from that signature's layout.
+	//
+	// The frame's descriptor arena, on the other hand, is a device constant and is known
+	// before any signature is: a descriptor write only needs the arena, and becomes
+	// visible once a pipeline state points its tables at the set holding it. The arena
+	// follows the frame slot and the recorder, and it continues where the recorder's
+	// previous list in this frame stopped: every list of a frame is executed in one
+	// batch, so a list that restarted at the slice base would overwrite descriptors an
+	// earlier list already pointed its draws at.
+	if (CommandStream && OwnerDevice)
 	{
-		ID3D12DescriptorHeap* Heaps[2] = {};
-		UINT32 HeapCount = 0u;
-		if (OwnerDevice->GetCBVSRVUAVHeap())
-		{
-			Heaps[HeapCount++] = OwnerDevice->GetCBVSRVUAVHeap();
-		}
-		if (OwnerDevice->GetSamplerHeap())
-		{
-			Heaps[HeapCount++] = OwnerDevice->GetSamplerHeap();
-		}
-		if (HeapCount > 0u)
-		{
-			CommandList->SetDescriptorHeaps(HeapCount, Heaps);
-		}
-
-		// No root signature is bound here. Every pipeline state carries the signature its own
-		// program's reflection generated, so the first SetPipelineState of the recording binds
-		// the right one and re-points the tables from that signature's layout. Nothing may be
-		// written to a root before then: the bind entry points check the bound signature for
-		// exactly that reason.
-		//
-		// The frame's descriptor arena, on the other hand, is a device constant and is known
-		// before any signature is: a descriptor write only needs the arena, and becomes
-		// visible once a pipeline state points its tables at the set holding it. The arena
-		// follows the frame index and the recorder, and it continues where the recorder's
-		// previous list in this frame stopped: every list of a frame is executed in one
-		// batch, so a list that restarted at the slice base would overwrite descriptors an
-		// earlier list already pointed its draws at.
 		const UINT32 ArenaBase = OwnerDevice->GetSlotSetArenaBase(RecorderIndex);
 		SetArenaNext               = ArenaBase + OwnerDevice->GetSlotSetArenaUsed(RecorderIndex);
 		SetArenaEnd                = ArenaBase + OwnerDevice->GetSlotSetArenaCapacity();
@@ -124,62 +112,47 @@ void RCommandListD3D12::SetNativeList(Microsoft::WRL::ComPtr<ID3D12GraphicsComma
 
 void RCommandListD3D12::BindLayoutTables(const RRHIPipelineLayoutInfo& InLayoutInfo, BOOL8 InIsCompute)
 {
-	if (!CommandList || !OwnerDevice)
+	if (!CommandStream || !OwnerDevice)
 	{
 		return;
 	}
 
 	// Every table of the layout is bound at the live resource set. Which descriptors that
-	// set holds is the command list's answer, not a fixed frame offset: the set is what the
+	// set holds is the recorder's answer, not a fixed frame offset: the set is what the
 	// slot bindings of the current draw wrote into. A layout that has no table of some kind
 	// leaves that root unbound.
 	if (InLayoutInfo.SRVTableRoot != RHI_INVALID_ROOT_INDEX)
 	{
-		D3D12_GPU_DESCRIPTOR_HANDLE SRVTableHandle = OffsetGPUHandle(
+		FRHID3D12BindRootTableCommand& Command = CommandStream->Push<FRHID3D12BindRootTableCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_BIND_ROOT_TABLE));
+		Command.RootIndex  = InLayoutInfo.SRVTableRoot;
+		Command.Table      = OffsetGPUHandle(
 			OwnerDevice->GetCBVSRVUAVHeapGPUStart(),
 			static_cast<INT32>(CurrentSRVTableBase),
 			static_cast<INT32>(OwnerDevice->GetCBVSRVUAVDescriptorSize()));
-		if (InIsCompute)
-		{
-			CommandList->SetComputeRootDescriptorTable(InLayoutInfo.SRVTableRoot, SRVTableHandle);
-		}
-		else
-		{
-			CommandList->SetGraphicsRootDescriptorTable(InLayoutInfo.SRVTableRoot, SRVTableHandle);
-		}
+		Command.bIsCompute = InIsCompute;
 	}
 	if (InLayoutInfo.UAVTableRoot != RHI_INVALID_ROOT_INDEX)
 	{
-		D3D12_GPU_DESCRIPTOR_HANDLE UAVTableHandle = OffsetGPUHandle(
+		FRHID3D12BindRootTableCommand& Command = CommandStream->Push<FRHID3D12BindRootTableCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_BIND_ROOT_TABLE));
+		Command.RootIndex  = InLayoutInfo.UAVTableRoot;
+		Command.Table      = OffsetGPUHandle(
 			OwnerDevice->GetCBVSRVUAVHeapGPUStart(),
 			static_cast<INT32>(CurrentUAVTableBase),
 			static_cast<INT32>(OwnerDevice->GetCBVSRVUAVDescriptorSize()));
-		if (InIsCompute)
-		{
-			CommandList->SetComputeRootDescriptorTable(InLayoutInfo.UAVTableRoot, UAVTableHandle);
-		}
-		else
-		{
-			CommandList->SetGraphicsRootDescriptorTable(InLayoutInfo.UAVTableRoot, UAVTableHandle);
-		}
+		Command.bIsCompute = InIsCompute;
 	}
 	if ((InLayoutInfo.SamplerTableRoot != RHI_INVALID_ROOT_INDEX) && OwnerDevice->GetSamplerHeap())
 	{
 		// Samplers are a fixed region rather than part of the set: every program samples
 		// through the renderer wide samplers, which are written once per frame at their own
 		// registers, so no draw can disagree with another about them.
-		D3D12_GPU_DESCRIPTOR_HANDLE SamplerTableHandle = OffsetGPUHandle(
+		FRHID3D12BindRootTableCommand& Command = CommandStream->Push<FRHID3D12BindRootTableCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_BIND_ROOT_TABLE));
+		Command.RootIndex  = InLayoutInfo.SamplerTableRoot;
+		Command.Table      = OffsetGPUHandle(
 			OwnerDevice->GetSamplerHeap()->GetGPUDescriptorHandleForHeapStart(),
 			static_cast<INT32>(CurrentSamplerTableBase),
 			static_cast<INT32>(OwnerDevice->GetSamplerDescriptorSize()));
-		if (InIsCompute)
-		{
-			CommandList->SetComputeRootDescriptorTable(InLayoutInfo.SamplerTableRoot, SamplerTableHandle);
-		}
-		else
-		{
-			CommandList->SetGraphicsRootDescriptorTable(InLayoutInfo.SamplerTableRoot, SamplerTableHandle);
-		}
+		Command.bIsCompute = InIsCompute;
 	}
 }
 
@@ -195,7 +168,7 @@ BOOL32 RCommandListD3D12::AcquireTransientDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE
 {
 	OutCPU = D3D12_CPU_DESCRIPTOR_HANDLE{};
 	OutGPU = D3D12_GPU_DESCRIPTOR_HANDLE{};
-	if ((!CommandList) || (!OwnerDevice) || (bTableRegionKnown == FALSE))
+	if ((!CommandStream) || (!OwnerDevice) || (bTableRegionKnown == FALSE))
 	{
 		return FALSE;
 	}
@@ -243,7 +216,7 @@ BOOL32 RCommandListD3D12::OpenResourceSet(const RRHIPipelineLayoutInfo& InLayout
 	SetArenaNext += UAVWidth;
 	// The device keeps the session's high water mark, which is what the arena budget is
 	// sized from and what the shutdown report prints. The base is this recorder's own slice,
-	// so the difference is exactly what this list has handed out so far.
+	// so the difference is exactly what this recording has handed out so far.
 	OwnerDevice->NoteSlotSetArenaUsage(SetArenaNext - OwnerDevice->GetSlotSetArenaBase(RecorderIndex));
 	LiveSetSRVWidth = SRVWidth;
 	LiveSetUAVWidth = UAVWidth;
@@ -354,30 +327,27 @@ UINT32 RCommandListD3D12::GetRootParameterBound(const RBoundSignature& InBound) 
 
 void RCommandListD3D12::Reset()
 {
-	// Device::BeginFrame calls SetNativeList(nullptr, ...) to drop pooled
-	// command lists between frames. Reset() is the user-facing variant: it
-	// releases the held ComPtrs without recording any GPU operation.
-	CommandList.Reset();
-	CommandAllocator.Reset();
-	GraphicsSignature        = RBoundSignature{};
-	ComputeSignature         = RBoundSignature{};
-	CurrentSRVTableBase      = 0u;
-	CurrentUAVTableBase      = 0u;
-	CurrentSamplerTableBase  = 0u;
-	SetArenaNext             = 0u;
-	SetArenaEnd              = 0u;
-	LiveSetSRVWidth          = 0u;
-	LiveSetUAVWidth          = 0u;
-	bResourceSetLive         = FALSE;
-	bResourceSetSealed       = FALSE;
-	bSetArenaWrapped         = FALSE;
-	bTableRegionKnown        = FALSE;
-	bPassEventOpen        = FALSE;
-	CurrentPrimitiveTopology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-	HasBoundPipeline         = FALSE;
-	BoundPipelineState       = nullptr;
-	BoundRenderTargetCount   = 0u;
-	BoundDepthStencilFormat  = RFormatType::FORMAT_UNKNOWN;
+	CommandStream              = nullptr;
+	NativeCommandList          = nullptr;
+	GraphicsSignature          = RBoundSignature{};
+	ComputeSignature           = RBoundSignature{};
+	CurrentSRVTableBase        = 0u;
+	CurrentUAVTableBase        = 0u;
+	CurrentSamplerTableBase    = 0u;
+	SetArenaNext               = 0u;
+	SetArenaEnd                = 0u;
+	LiveSetSRVWidth            = 0u;
+	LiveSetUAVWidth            = 0u;
+	bResourceSetLive           = FALSE;
+	bResourceSetSealed         = FALSE;
+	bSetArenaWrapped           = FALSE;
+	bTableRegionKnown          = FALSE;
+	bPassEventOpen             = FALSE;
+	CurrentPrimitiveTopology   = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+	HasBoundPipeline           = FALSE;
+	BoundPipelineState         = nullptr;
+	BoundRenderTargetCount     = 0u;
+	BoundDepthStencilFormat    = RFormatType::FORMAT_UNKNOWN;
 	for (UINT32 i = 0u; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; i++)
 	{
 		BoundRenderTargetFormats[i] = RFormatType::FORMAT_UNKNOWN;
@@ -386,17 +356,13 @@ void RCommandListD3D12::Reset()
 
 void RCommandListD3D12::Close()
 {
-	if (CommandList && OwnerDevice && bTableRegionKnown)
+	if (CommandStream && OwnerDevice && bTableRegionKnown)
 	{
-		// The next list this recorder records in the frame starts after the sets this one
-		// handed out. Committed at close, which happens before the next list is acquired.
+		// The next stream this recorder records in the frame starts after the sets this one
+		// handed out. Committed at close, which happens before the next stream is acquired.
 		const UINT32 ArenaBase = OwnerDevice->GetSlotSetArenaBase(RecorderIndex);
 		const UINT32 ArenaUsed = ((SetArenaNext > ArenaBase) ? (SetArenaNext - ArenaBase) : 0u);
 		OwnerDevice->CommitSlotSetArenaUsed(RecorderIndex, ArenaUsed);
-	}
-	if (CommandList)
-	{
-		CommandList->Close();
 	}
 }
 
@@ -404,7 +370,7 @@ void RCommandListD3D12::SetRecordMode(const ERHIRecordModeType InMode)
 {
 	// The mode decides whether every later render pass reads resource state. Switching it
 	// after the first command would leave a half tracked recording, so the contract is that
-	// a caller leases a list, sets the mode, and records. The scheduler follows that order.
+	// a caller leases a recorder, sets the mode, and records. The scheduler follows that order.
 	PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: the record mode is set after recording started.")),
 		(BoundPipelineState == nullptr));
 	RecordMode = InMode;
@@ -416,16 +382,16 @@ void RCommandListD3D12::SetRecordMode(const ERHIRecordModeType InMode)
 
 void RCommandListD3D12::BeginRenderPass(const RRHIRenderPassDesc& InDesc)
 {
-	if (!CommandList || !OwnerDevice)
+	if (!CommandStream || !OwnerDevice)
 	{
 		return;
 	}
 
 	// Pass event: a profiler record when it is recording, a debug marker otherwise. The flag
-	// is what makes EndRenderPass close only an event this list opened.
+	// is what makes EndRenderPass close only an event this recording opened.
 	bPassEventOpen = EGPUProfiler::OpenPassEvent(this, InDesc.PassName);
 
-	// A worker list runs with EXTERNAL state: the stage sync list has already recorded the
+	// A worker stream runs with EXTERNAL state: the stage sync stream has already recorded the
 	// transitions this pass depends on, so the pass binds the attachments without adding any.
 	const BOOL32 bExternalState = ((RecordMode == ERHIRecordModeType::RHI_RECORD_MODE_EXTERNAL) ? TRUE : FALSE);
 
@@ -436,19 +402,11 @@ void RCommandListD3D12::BeginRenderPass(const RRHIRenderPassDesc& InDesc)
 		(PE_TEXT("D3D12: RenderTargetCount exceeds the simultaneous render-target limit.")),
 		(InDesc.RenderTargetCount <= D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT));
 
-	// Auto-insert transition barriers per Plan Section7.11. Each render target
-	// goes to RENDER_TARGET; the depth-stencil goes to DEPTH_WRITE
-	// (or DEPTH_READ when the binding is read-only). Resources already in
-	// the requested state get skipped.
-	D3D12_RESOURCE_BARRIER Barriers[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 1u] = {};
+	// Auto-insert transition barriers. Each render target goes to RENDER_TARGET; the
+	// depth-stencil goes to DEPTH_WRITE (or DEPTH_READ when the binding is read-only).
+	// Resources already in the requested state get skipped.
+	FRHID3D12BeginRenderPassCommand& Packet = CommandStream->Push<FRHID3D12BeginRenderPassCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_BEGIN_RENDER_PASS));
 	UINT32 BarrierCount = 0u;
-
-	// Gather RTV and DSV handles in the same pass so we record one
-	// OMSetRenderTargets afterwards.
-	D3D12_CPU_DESCRIPTOR_HANDLE RTVHandles[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
-	UINT32 RTVCount = 0u;
-	D3D12_CPU_DESCRIPTOR_HANDLE DSVHandle = {};
-	BOOL8 bHasDSV = FALSE;
 
 	// The formats of what this pass binds, recorded for the pipeline state comparison: a pass
 	// that binds a target whose format its state does not declare is a device removed at the
@@ -460,6 +418,7 @@ void RCommandListD3D12::BeginRenderPass(const RRHIRenderPassDesc& InDesc)
 		BoundRenderTargetFormats[i] = RFormatType::FORMAT_UNKNOWN;
 	}
 
+	UINT32 RTVCount = 0u;
 	for (UINT32 i = 0u; i < InDesc.RenderTargetCount && i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; i++)
 	{
 		const RRHIRenderTargetBinding& RT = InDesc.RenderTargets[i];
@@ -478,7 +437,9 @@ void RCommandListD3D12::BeginRenderPass(const RRHIRenderPassDesc& InDesc)
 			PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: a render pass target carries no render target view.")));
 			continue;
 		}
-		RTVHandles[i] = TargetView;
+		Packet.RenderTargets[i].View       = TargetView;
+		Packet.RenderTargets[i].LoadOp     = static_cast<UINT8>(RT.LoadOp);
+		Packet.RenderTargets[i].ClearColor = RT.ClearColor;
 		RTVCount = i + 1u;
 		BoundRenderTargetFormats[i] = RT.Target->GetViewFormat(ERHIViewFormatType::RHI_VIEW_FORMAT_RTV);
 		BoundRenderTargetCount = i + 1u;
@@ -489,15 +450,16 @@ void RCommandListD3D12::BeginRenderPass(const RRHIRenderPassDesc& InDesc)
 			D3D12_RESOURCE_STATES Before, After;
 			RDeviceD3D12::TranslateResourceStates(Before, CurrentState);
 			RDeviceD3D12::TranslateResourceStates(After, ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET);
-			Barriers[BarrierCount].Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			Barriers[BarrierCount].Transition.pResource   = Tex->GetD3D12Resource();
-			Barriers[BarrierCount].Transition.StateBefore = Before;
-			Barriers[BarrierCount].Transition.StateAfter  = After;
-			Barriers[BarrierCount].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+			Packet.Barriers[BarrierCount].Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			Packet.Barriers[BarrierCount].Transition.pResource   = Tex->GetD3D12Resource();
+			Packet.Barriers[BarrierCount].Transition.StateBefore = Before;
+			Packet.Barriers[BarrierCount].Transition.StateAfter  = After;
+			Packet.Barriers[BarrierCount].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 			BarrierCount++;
 			RT.Target->SetCurrentState(ERHIResourceState::RHI_RESOURCE_STATE_RENDER_TARGET);
 		}
 	}
+	Packet.RenderTargetCount = RTVCount;
 
 	// A pass that asked for targets and got none has nothing to write into: OMSetRenderTargets
 	// with a count of zero unbinds every slot, and the draws of that pass would be recorded
@@ -510,17 +472,17 @@ void RCommandListD3D12::BeginRenderPass(const RRHIRenderPassDesc& InDesc)
 	if (InDesc.DepthStencil.Target)
 	{
 		IRD3D12Texture* Tex = static_cast<IRD3D12Texture*>(InDesc.DepthStencil.Target);
-		DSVHandle = Tex->GetD3D12DSVHandle();
+		Packet.DepthView = Tex->GetD3D12DSVHandle();
 		// A depth target without a view would be passed to the API as a null handle: the pass
 		// would then run with its depth test and depth write switched off, against a pipeline
 		// state that declares both, which shows up as geometry drawing without occlusion. The
 		// binding is dropped rather than handed over in that shape, and the missing view is
 		// named so it can be traced back to whatever created the texture.
-		bHasDSV = ((DSVHandle.ptr != 0u) ? TRUE : FALSE);
+		Packet.bHasDepth = ((Packet.DepthView.ptr != 0u) ? TRUE : FALSE);
 		PE_CHECK((ENGINE_RENDER_CORE_ERROR),
 			(PE_TEXT("D3D12: a render pass depth target carries no depth stencil view.")),
-			(bHasDSV != FALSE));
-		if (bHasDSV != FALSE)
+			(Packet.bHasDepth != FALSE));
+		if (Packet.bHasDepth != FALSE)
 		{
 			BoundDepthStencilFormat = InDesc.DepthStencil.Target->GetViewFormat(ERHIViewFormatType::RHI_VIEW_FORMAT_DSV);
 		}
@@ -534,53 +496,28 @@ void RCommandListD3D12::BeginRenderPass(const RRHIRenderPassDesc& InDesc)
 			D3D12_RESOURCE_STATES Before, After;
 			RDeviceD3D12::TranslateResourceStates(Before, CurrentState);
 			RDeviceD3D12::TranslateResourceStates(After, TargetState);
-			Barriers[BarrierCount].Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-			Barriers[BarrierCount].Transition.pResource   = Tex->GetD3D12Resource();
-			Barriers[BarrierCount].Transition.StateBefore = Before;
-			Barriers[BarrierCount].Transition.StateAfter  = After;
-			Barriers[BarrierCount].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+			Packet.Barriers[BarrierCount].Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+			Packet.Barriers[BarrierCount].Transition.pResource   = Tex->GetD3D12Resource();
+			Packet.Barriers[BarrierCount].Transition.StateBefore = Before;
+			Packet.Barriers[BarrierCount].Transition.StateAfter  = After;
+			Packet.Barriers[BarrierCount].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 			BarrierCount++;
 			InDesc.DepthStencil.Target->SetCurrentState(TargetState);
 		}
 	}
-
-	if (BarrierCount > 0u)
-	{
-		CommandList->ResourceBarrier(BarrierCount, Barriers);
-	}
-
-	CommandList->OMSetRenderTargets(RTVCount, RTVHandles, FALSE, bHasDSV ? &DSVHandle : nullptr);
-
-	// Execute clear-on-load
-	for (UINT32 i = 0u; i < InDesc.RenderTargetCount && i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; i++)
-	{
-		const RRHIRenderTargetBinding& RT = InDesc.RenderTargets[i];
-		if (RT.Target && RT.LoadOp == ERHILoadOp::RHI_LOAD_OP_CLEAR)
-		{
-			FLOAT ClearColor[4] = { RT.ClearColor.r, RT.ClearColor.g, RT.ClearColor.b, RT.ClearColor.a };
-			CommandList->ClearRenderTargetView(RTVHandles[i], ClearColor, 0u, nullptr);
-		}
-	}
-
-	if (bHasDSV && InDesc.DepthStencil.DepthLoadOp == ERHILoadOp::RHI_LOAD_OP_CLEAR)
-	{
-		D3D12_CLEAR_FLAGS ClearFlags = D3D12_CLEAR_FLAG_DEPTH;
-		if (InDesc.DepthStencil.StencilLoadOp == ERHILoadOp::RHI_LOAD_OP_CLEAR)
-		{
-			ClearFlags |= D3D12_CLEAR_FLAG_STENCIL;
-		}
-		CommandList->ClearDepthStencilView(DSVHandle, ClearFlags,
-			InDesc.DepthStencil.ClearDepth, InDesc.DepthStencil.ClearStencil, 0u, nullptr);
-	}
+	Packet.BarrierCount = BarrierCount;
+	Packet.DepthLoadOp   = static_cast<UINT8>(InDesc.DepthStencil.DepthLoadOp);
+	Packet.StencilLoadOp = static_cast<UINT8>(InDesc.DepthStencil.StencilLoadOp);
+	Packet.ClearDepth    = InDesc.DepthStencil.ClearDepth;
+	Packet.ClearStencil  = InDesc.DepthStencil.ClearStencil;
 }
 
 void RCommandListD3D12::EndRenderPass()
 {
 	// No-op on D3D12 (render passes are not natively scoped in basic D3D12).
-	// Future enhancement: use ID3D12GraphicsCommandList4 render pass APIs.
 
-	// Pass event: closes the profiler record or the debug marker this list opened. A worker
-	// list records with a null PassName and must not close the render thread's record.
+	// Pass event: closes the profiler record or the debug marker this recording opened. A
+	// worker stream records with a null PassName and must not close the render thread's record.
 	if (bPassEventOpen != FALSE)
 	{
 		EGPUProfiler::ClosePassEvent(this, bPassEventOpen);
@@ -594,7 +531,7 @@ void RCommandListD3D12::EndRenderPass()
 
 void RCommandListD3D12::SetResourceState(IRRHIResource* InResource, const ERHIResourceState InState)
 {
-	if (!CommandList || !InResource)
+	if (!CommandStream || !InResource)
 	{
 		return;
 	}
@@ -605,9 +542,9 @@ void RCommandListD3D12::SetResourceState(IRRHIResource* InResource, const ERHIRe
 	}
 	if (RecordMode == ERHIRecordModeType::RHI_RECORD_MODE_EXTERNAL)
 	{
-		// The stage sync list owns every transition. A worker recording one is a planning
+		// The stage sync stream owns every transition. A worker recording one is a planning
 		// bug: the transition would be recorded after the resources were already used, or
-		// with a Before state the sync list has since changed.
+		// with a Before state the sync stream has since changed.
 		PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: an EXTERNAL state list requested a resource transition.")));
 		return;
 	}
@@ -636,7 +573,8 @@ void RCommandListD3D12::SetResourceState(IRRHIResource* InResource, const ERHIRe
 		return;
 	}
 
-	D3D12_RESOURCE_BARRIER Barrier = {};
+	FRHID3D12ResourceBarrierCommand& Command = CommandStream->Push<FRHID3D12ResourceBarrierCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_RESOURCE_BARRIER));
+	D3D12_RESOURCE_BARRIER& Barrier = Command.Barrier;
 	Barrier.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
 	Barrier.Transition.pResource   = NativeResource;
 	Barrier.Transition.StateBefore = StateBefore;
@@ -644,7 +582,6 @@ void RCommandListD3D12::SetResourceState(IRRHIResource* InResource, const ERHIRe
 	Barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 	Barrier.Flags                  = D3D12_RESOURCE_BARRIER_FLAG_NONE;
 
-	CommandList->ResourceBarrier(1u, &Barrier);
 	InResource->SetCurrentState(InState);
 }
 
@@ -654,7 +591,7 @@ void RCommandListD3D12::SetResourceState(IRRHIResource* InResource, const ERHIRe
 
 void RCommandListD3D12::SetPipelineState(IRRHIPipelineState* InPipelineState)
 {
-	if (!CommandList || !InPipelineState)
+	if (!CommandStream || !InPipelineState)
 	{
 		return;
 	}
@@ -675,16 +612,13 @@ void RCommandListD3D12::SetPipelineState(IRRHIPipelineState* InPipelineState)
 
 	if (NativePSO)
 	{
-		CommandList->SetPipelineState(NativePSO);
 		HasBoundPipeline = TRUE;
 		BoundPipelineState = InPipelineState;
 	}
 	else
 	{
-		// Phase 1 stub PSO: no native PSO created (graphics PSO factory is
-		// stubbed until Phase 4 reworks shader compilation). Mark pipeline
-		// unbound so the next DrawIndexed / Draw can skip silently rather
-		// than producing D3D12 errors.
+		// A stub PSO without a native state: no native PSO was created, so draws are skipped
+		// silently rather than producing D3D12 errors.
 		HasBoundPipeline = FALSE;
 		BoundPipelineState = nullptr;
 	}
@@ -699,18 +633,21 @@ void RCommandListD3D12::SetPipelineState(IRRHIPipelineState* InPipelineState)
 	// re-pointed from the new layout (never from a fixed root index). Binding one stage's
 	// signature leaves the other stage's bindings alone, so graphics and compute are
 	// tracked apart.
-	if (NativeRootSig && NativeRootSig != Bound.NativeSignature)
+	const BOOL8 bBindRootSignature = ((NativeRootSig && NativeRootSig != Bound.NativeSignature) ? TRUE : FALSE);
+	if (bBindRootSignature != FALSE)
 	{
 		Bound.NativeSignature = NativeRootSig;
-		if (bIsCompute)
-		{
-			CommandList->SetComputeRootSignature(NativeRootSig);
-		}
-		else
-		{
-			CommandList->SetGraphicsRootSignature(NativeRootSig);
-		}
+	}
 
+	FRHID3D12SetPipelineStateCommand& Command = CommandStream->Push<FRHID3D12SetPipelineStateCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_PIPELINE_STATE));
+	Command.PipelineState      = NativePSO;
+	Command.RootSignature      = NativeRootSig;
+	Command.PrimitiveTopology  = NativeTopo;
+	Command.bIsCompute         = bIsCompute;
+	Command.bBindRootSignature = bBindRootSignature;
+
+	if (bBindRootSignature != FALSE)
+	{
 		if (OwnerDevice)
 		{
 			BindLayoutTables(Bound.LayoutInfo, bIsCompute);
@@ -725,7 +662,6 @@ void RCommandListD3D12::SetPipelineState(IRRHIPipelineState* InPipelineState)
 	ReserveResourceSetWidth(Bound.LayoutInfo);
 
 	CurrentPrimitiveTopology = NativeTopo;
-	CommandList->IASetPrimitiveTopology(NativeTopo);
 }
 
 void RCommandListD3D12::ValidateBoundTargetFormats(IRRHIPipelineState* InPipelineState) const
@@ -778,12 +714,13 @@ void RCommandListD3D12::ValidateBoundTargetFormats(IRRHIPipelineState* InPipelin
 
 void RCommandListD3D12::SetPrimitiveTopology(RPrimitiveTopologyType InTopology)
 {
-	if (!CommandList)
+	if (!CommandStream)
 	{
 		return;
 	}
 	RDeviceD3D12::TranslatePrimitiveTopology(CurrentPrimitiveTopology, InTopology);
-	CommandList->IASetPrimitiveTopology(CurrentPrimitiveTopology);
+	FRHID3D12SetPrimitiveTopologyCommand& Command = CommandStream->Push<FRHID3D12SetPrimitiveTopologyCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_PRIMITIVE_TOPOLOGY));
+	Command.PrimitiveTopology = CurrentPrimitiveTopology;
 	// The bound state no longer carries the complete input assembly setup, so a caller may not
 	// treat it as "already applied" until it sets the state again.
 	BoundPipelineState = nullptr;
@@ -791,7 +728,7 @@ void RCommandListD3D12::SetPrimitiveTopology(RPrimitiveTopologyType InTopology)
 
 void RCommandListD3D12::SetViewports(const EViewport* InViewports, UINT32 InCount)
 {
-	if (!CommandList || !InViewports || InCount == 0u)
+	if (!CommandStream || !InViewports || InCount == 0u)
 	{
 		return;
 	}
@@ -799,22 +736,22 @@ void RCommandListD3D12::SetViewports(const EViewport* InViewports, UINT32 InCoun
 	// entries; the caller's count is clamped so the native call cannot read past Viewports.
 	const UINT32 ViewportCount = (InCount > D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)
 		? D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE : InCount;
-	D3D12_VIEWPORT Viewports[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
+	FRHID3D12SetViewportsCommand& Command = CommandStream->Push<FRHID3D12SetViewportsCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_VIEWPORTS));
+	Command.Count = ViewportCount;
 	for (UINT32 i = 0u; i < ViewportCount; i++)
 	{
-		Viewports[i].TopLeftX = InViewports[i].TopLeftX;
-		Viewports[i].TopLeftY = InViewports[i].TopLeftY;
-		Viewports[i].Width    = InViewports[i].Width;
-		Viewports[i].Height   = InViewports[i].Height;
-		Viewports[i].MinDepth = InViewports[i].MinDepth;
-		Viewports[i].MaxDepth = InViewports[i].MaxDepth;
+		Command.Viewports[i].TopLeftX = InViewports[i].TopLeftX;
+		Command.Viewports[i].TopLeftY = InViewports[i].TopLeftY;
+		Command.Viewports[i].Width    = InViewports[i].Width;
+		Command.Viewports[i].Height   = InViewports[i].Height;
+		Command.Viewports[i].MinDepth = InViewports[i].MinDepth;
+		Command.Viewports[i].MaxDepth = InViewports[i].MaxDepth;
 	}
-	CommandList->RSSetViewports(ViewportCount, Viewports);
 }
 
 void RCommandListD3D12::SetScissorRects(const ERect* InRects, UINT32 InCount)
 {
-	if (!CommandList || !InRects || InCount == 0u)
+	if (!CommandStream || !InRects || InCount == 0u)
 	{
 		return;
 	}
@@ -822,34 +759,38 @@ void RCommandListD3D12::SetScissorRects(const ERect* InRects, UINT32 InCount)
 	// D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE rects.
 	const UINT32 ScissorCount = (InCount > D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)
 		? D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE : InCount;
-	D3D12_RECT Rects[D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
+	FRHID3D12SetScissorRectsCommand& Command = CommandStream->Push<FRHID3D12SetScissorRectsCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_SCISSOR_RECTS));
+	Command.Count = ScissorCount;
 	for (UINT32 i = 0u; i < ScissorCount; i++)
 	{
-		Rects[i].left   = static_cast<LONG>(InRects[i].Left);
-		Rects[i].top    = static_cast<LONG>(InRects[i].Top);
-		Rects[i].right  = static_cast<LONG>(InRects[i].Right);
-		Rects[i].bottom = static_cast<LONG>(InRects[i].Bottom);
+		Command.Rects[i].left   = static_cast<LONG>(InRects[i].Left);
+		Command.Rects[i].top    = static_cast<LONG>(InRects[i].Top);
+		Command.Rects[i].right  = static_cast<LONG>(InRects[i].Right);
+		Command.Rects[i].bottom = static_cast<LONG>(InRects[i].Bottom);
 	}
-	CommandList->RSSetScissorRects(ScissorCount, Rects);
 }
 
 void RCommandListD3D12::SetBlendFactor(const Color4& InBlendFactor)
 {
-	if (!CommandList)
+	if (!CommandStream)
 	{
 		return;
 	}
-	FLOAT Factors[4] = { InBlendFactor.r, InBlendFactor.g, InBlendFactor.b, InBlendFactor.a };
-	CommandList->OMSetBlendFactor(Factors);
+	FRHID3D12SetBlendFactorCommand& Command = CommandStream->Push<FRHID3D12SetBlendFactorCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_BLEND_FACTOR));
+	Command.Factors[0] = InBlendFactor.r;
+	Command.Factors[1] = InBlendFactor.g;
+	Command.Factors[2] = InBlendFactor.b;
+	Command.Factors[3] = InBlendFactor.a;
 }
 
 void RCommandListD3D12::SetStencilRef(UINT32 InStencilRef)
 {
-	if (!CommandList)
+	if (!CommandStream)
 	{
 		return;
 	}
-	CommandList->OMSetStencilRef(InStencilRef);
+	FRHID3D12SetStencilRefCommand& Command = CommandStream->Push<FRHID3D12SetStencilRefCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_STENCIL_REF));
+	Command.StencilRef = InStencilRef;
 }
 
 // =========================================================================
@@ -858,7 +799,7 @@ void RCommandListD3D12::SetStencilRef(UINT32 InStencilRef)
 
 void RCommandListD3D12::SetVertexBuffers(UINT32 InStartSlot, UINT32 InCount, IRRHIBuffer* const* InBuffers, const UINT32* InStrides, const UINT32* InOffsets)
 {
-	if (!CommandList || !InBuffers || InCount == 0u)
+	if (!CommandStream || !InBuffers || InCount == 0u)
 	{
 		return;
 	}
@@ -872,7 +813,9 @@ void RCommandListD3D12::SetVertexBuffers(UINT32 InStartSlot, UINT32 InCount, IRR
 	}
 	const UINT32 MaxViewCount = D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT - InStartSlot;
 	const UINT32 ViewCount = (InCount > MaxViewCount) ? MaxViewCount : InCount;
-	D3D12_VERTEX_BUFFER_VIEW Views[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
+	FRHID3D12SetVertexBuffersCommand& Command = CommandStream->Push<FRHID3D12SetVertexBuffersCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_VERTEX_BUFFERS));
+	Command.StartSlot = InStartSlot;
+	Command.Count     = ViewCount;
 	for (UINT32 i = 0u; i < ViewCount; i++)
 	{
 		IRD3D12Buffer* Buf = static_cast<IRD3D12Buffer*>(InBuffers[i]);
@@ -880,32 +823,29 @@ void RCommandListD3D12::SetVertexBuffers(UINT32 InStartSlot, UINT32 InCount, IRR
 		{
 			continue;
 		}
-		Views[i].BufferLocation = Buf->GetD3D12GPUVirtualAddress();
-		Views[i].SizeInBytes    = static_cast<UINT>(Buf->GetByteSize());
-		Views[i].StrideInBytes  = InStrides ? InStrides[i] : 0u;
+		Command.Views[i].BufferLocation = Buf->GetD3D12GPUVirtualAddress();
+		Command.Views[i].SizeInBytes    = static_cast<UINT>(Buf->GetByteSize());
+		Command.Views[i].StrideInBytes  = InStrides ? InStrides[i] : 0u;
 		if (InOffsets)
 		{
-			Views[i].BufferLocation += InOffsets[i];
+			Command.Views[i].BufferLocation += InOffsets[i];
 		}
 	}
-	CommandList->IASetVertexBuffers(InStartSlot, ViewCount, Views);
 }
 
 void RCommandListD3D12::SetIndexBuffer(IRRHIBuffer* InBuffer, ERHIIndexFormat InFormat, UINT32 InOffset)
 {
-	if (!CommandList || !InBuffer)
+	if (!CommandStream || !InBuffer)
 	{
 		return;
 	}
 
 	IRD3D12Buffer* Buf = static_cast<IRD3D12Buffer*>(InBuffer);
-	D3D12_INDEX_BUFFER_VIEW View;
-	View.BufferLocation = Buf->GetD3D12GPUVirtualAddress() + InOffset;
-	View.SizeInBytes    = static_cast<UINT>(Buf->GetByteSize() - InOffset);
-	View.Format         = (InFormat == ERHIIndexFormat::RHI_INDEX_FORMAT_UINT32)
+	FRHID3D12SetIndexBufferCommand& Command = CommandStream->Push<FRHID3D12SetIndexBufferCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_INDEX_BUFFER));
+	Command.View.BufferLocation = Buf->GetD3D12GPUVirtualAddress() + InOffset;
+	Command.View.SizeInBytes    = static_cast<UINT>(Buf->GetByteSize() - InOffset);
+	Command.View.Format         = (InFormat == ERHIIndexFormat::RHI_INDEX_FORMAT_UINT32)
 		? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT;
-
-	CommandList->IASetIndexBuffer(&View);
 }
 
 // =========================================================================
@@ -919,7 +859,7 @@ void RCommandListD3D12::SetGraphicsRootConstantBuffer(UINT32 InRootIndex, IRRHIB
 	// switching it voids the roots the previous one had. A caller therefore binds its blocks
 	// after its own SetPipelineState, which is also the order the root indices come in - they
 	// are read from that program's binding plan, not written down by the caller.
-	if (!CommandList || !InBuffer || !GraphicsSignature.NativeSignature)
+	if (!CommandStream || !InBuffer || !GraphicsSignature.NativeSignature)
 	{
 		return;
 	}
@@ -936,13 +876,14 @@ void RCommandListD3D12::SetGraphicsRootConstantBuffer(UINT32 InRootIndex, IRRHIB
 	}
 
 	IRD3D12Buffer* Buf = static_cast<IRD3D12Buffer*>(InBuffer);
-	D3D12_GPU_VIRTUAL_ADDRESS Address = Buf->GetD3D12GPUVirtualAddress() + InOffset;
-	CommandList->SetGraphicsRootConstantBufferView(InRootIndex, Address);
+	FRHID3D12SetRootConstantBufferCommand& Command = CommandStream->Push<FRHID3D12SetRootConstantBufferCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_GRAPHICS_ROOT_CONSTANT_BUFFER));
+	Command.RootIndex = InRootIndex;
+	Command.Address   = Buf->GetD3D12GPUVirtualAddress() + InOffset;
 }
 
 void RCommandListD3D12::SetGraphicsRoot32BitConstants(UINT32 InRootIndex, const void* InData, UINT32 InNum32BitValues, UINT32 InOffsetIn32BitValues)
 {
-	if (!CommandList || !InData || InNum32BitValues == 0u || !HasBoundPipeline)
+	if (!CommandStream || !InData || InNum32BitValues == 0u || !HasBoundPipeline)
 	{
 		return;
 	}
@@ -963,7 +904,12 @@ void RCommandListD3D12::SetGraphicsRoot32BitConstants(UINT32 InRootIndex, const 
 	{
 		return;
 	}
-	CommandList->SetGraphicsRoot32BitConstants(InRootIndex, InNum32BitValues, InData, InOffsetIn32BitValues);
+
+	FRHID3D12SetRootConstantsCommand& Command = CommandStream->Push<FRHID3D12SetRootConstantsCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_GRAPHICS_ROOT_CONSTANTS));
+	Command.RootIndex           = InRootIndex;
+	Command.Num32BitValues      = InNum32BitValues;
+	Command.OffsetIn32BitValues = InOffsetIn32BitValues;
+	EMemory::Memcpy(Command.Values, InData, static_cast<SIZE_T>(InNum32BitValues) * sizeof(UINT32));
 }
 
 // =========================================================================
@@ -975,7 +921,7 @@ void RCommandListD3D12::SetComputeRootConstantBuffer(UINT32 InRootIndex, IRRHIBu
 	// Gated on the compute signature actually being bound, unlike the graphics variant: no
 	// compute root signature is pre-bound at the start of a recording, so a write before the
 	// first compute SetPipelineState would have no signature to land on.
-	if (!CommandList || !InBuffer || !HasBoundPipeline || !ComputeSignature.NativeSignature)
+	if (!CommandStream || !InBuffer || !HasBoundPipeline || !ComputeSignature.NativeSignature)
 	{
 		return;
 	}
@@ -992,13 +938,14 @@ void RCommandListD3D12::SetComputeRootConstantBuffer(UINT32 InRootIndex, IRRHIBu
 	}
 
 	IRD3D12Buffer* Buf = static_cast<IRD3D12Buffer*>(InBuffer);
-	D3D12_GPU_VIRTUAL_ADDRESS Address = Buf->GetD3D12GPUVirtualAddress() + InOffset;
-	CommandList->SetComputeRootConstantBufferView(InRootIndex, Address);
+	FRHID3D12SetRootConstantBufferCommand& Command = CommandStream->Push<FRHID3D12SetRootConstantBufferCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_COMPUTE_ROOT_CONSTANT_BUFFER));
+	Command.RootIndex = InRootIndex;
+	Command.Address   = Buf->GetD3D12GPUVirtualAddress() + InOffset;
 }
 
 void RCommandListD3D12::SetComputeRoot32BitConstants(UINT32 InRootIndex, const void* InData, UINT32 InNum32BitValues, UINT32 InOffsetIn32BitValues)
 {
-	if (!CommandList || !InData || InNum32BitValues == 0u || !HasBoundPipeline || !ComputeSignature.NativeSignature)
+	if (!CommandStream || !InData || InNum32BitValues == 0u || !HasBoundPipeline || !ComputeSignature.NativeSignature)
 	{
 		return;
 	}
@@ -1015,7 +962,12 @@ void RCommandListD3D12::SetComputeRoot32BitConstants(UINT32 InRootIndex, const v
 	{
 		return;
 	}
-	CommandList->SetComputeRoot32BitConstants(InRootIndex, InNum32BitValues, InData, InOffsetIn32BitValues);
+
+	FRHID3D12SetRootConstantsCommand& Command = CommandStream->Push<FRHID3D12SetRootConstantsCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_SET_COMPUTE_ROOT_CONSTANTS));
+	Command.RootIndex           = InRootIndex;
+	Command.Num32BitValues      = InNum32BitValues;
+	Command.OffsetIn32BitValues = InOffsetIn32BitValues;
+	EMemory::Memcpy(Command.Values, InData, static_cast<SIZE_T>(InNum32BitValues) * sizeof(UINT32));
 }
 
 // =========================================================================
@@ -1026,8 +978,7 @@ void RCommandListD3D12::SetComputeRoot32BitConstants(UINT32 InRootIndex, const v
 // PSO says which root table points at that set. The GPU reads
 // heap[CurrentSRVTableBase + InSlot] as SRV slot InSlot, heap[CurrentUAVTableBase +
 // InSlot] as UAV slot InSlot, and likewise for samplers. Both the table roots and the
-// set's offsets come from the command list's arena, never from a fixed root index.
-// Phase 4: replaced by bindless index writes into material CBVs.
+// set's offsets come from the recorder's arena, never from a fixed root index.
 // =========================================================================
 
 void RCommandListD3D12::BeginResourceTable()
@@ -1040,7 +991,7 @@ void RCommandListD3D12::BeginResourceTable()
 
 void RCommandListD3D12::SetShaderResourceView(ERHIShaderStage InStage, UINT32 InSlot, IRRHITexture* InTexture)
 {
-	if (!CommandList || !OwnerDevice || !InTexture || !bTableRegionKnown)
+	if (!CommandStream || !OwnerDevice || !InTexture || !bTableRegionKnown)
 	{
 		return;
 	}
@@ -1080,7 +1031,7 @@ void RCommandListD3D12::SetShaderResourceView(ERHIShaderStage InStage, UINT32 In
 
 void RCommandListD3D12::SetShaderResourceView(ERHIShaderStage InStage, UINT32 InSlot, IRRHIBuffer* InBuffer)
 {
-	if (!CommandList || !OwnerDevice || !InBuffer || !bTableRegionKnown)
+	if (!CommandStream || !OwnerDevice || !InBuffer || !bTableRegionKnown)
 	{
 		return;
 	}
@@ -1115,7 +1066,7 @@ void RCommandListD3D12::SetShaderResourceView(ERHIShaderStage InStage, UINT32 In
 
 void RCommandListD3D12::ClearShaderResourceView(ERHIShaderStage InStage, UINT32 InSlot)
 {
-	if (!CommandList || !OwnerDevice || !bTableRegionKnown)
+	if (!CommandStream || !OwnerDevice || !bTableRegionKnown)
 	{
 		return;
 	}
@@ -1152,7 +1103,7 @@ void RCommandListD3D12::ClearShaderResourceView(ERHIShaderStage InStage, UINT32 
 
 void RCommandListD3D12::SetUnorderedAccessView(ERHIShaderStage InStage, UINT32 InSlot, IRRHITexture* InTexture)
 {
-	if (!CommandList || !OwnerDevice || !InTexture || !bTableRegionKnown)
+	if (!CommandStream || !OwnerDevice || !InTexture || !bTableRegionKnown)
 	{
 		return;
 	}
@@ -1187,7 +1138,7 @@ void RCommandListD3D12::SetUnorderedAccessView(ERHIShaderStage InStage, UINT32 I
 
 void RCommandListD3D12::SetUnorderedAccessView(ERHIShaderStage InStage, UINT32 InSlot, IRRHIBuffer* InBuffer)
 {
-	if (!CommandList || !OwnerDevice || !InBuffer || !bTableRegionKnown)
+	if (!CommandStream || !OwnerDevice || !InBuffer || !bTableRegionKnown)
 	{
 		return;
 	}
@@ -1222,7 +1173,7 @@ void RCommandListD3D12::SetUnorderedAccessView(ERHIShaderStage InStage, UINT32 I
 
 void RCommandListD3D12::SetUnorderedAccessView(ERHIShaderStage InStage, UINT32 InSlot, IRRHITextureUAVView* InView)
 {
-	if (!CommandList || !OwnerDevice || !InView || !bTableRegionKnown)
+	if (!CommandStream || !OwnerDevice || !InView || !bTableRegionKnown)
 	{
 		return;
 	}
@@ -1257,7 +1208,7 @@ void RCommandListD3D12::SetUnorderedAccessView(ERHIShaderStage InStage, UINT32 I
 
 void RCommandListD3D12::ClearUnorderedAccessView(ERHIShaderStage InStage, UINT32 InSlot)
 {
-	if (!CommandList || !OwnerDevice || !bTableRegionKnown)
+	if (!CommandStream || !OwnerDevice || !bTableRegionKnown)
 	{
 		return;
 	}
@@ -1289,7 +1240,7 @@ void RCommandListD3D12::ClearUnorderedAccessView(ERHIShaderStage InStage, UINT32
 
 void RCommandListD3D12::SetSampler(ERHIShaderStage InStage, UINT32 InSlot, IRRHISampler* InSampler)
 {
-	if (!CommandList || !OwnerDevice || !InSampler || !bTableRegionKnown)
+	if (!CommandStream || !OwnerDevice || !InSampler || !bTableRegionKnown)
 	{
 		return;
 	}
@@ -1330,7 +1281,7 @@ void RCommandListD3D12::ClearRenderTarget(IRRHITexture* InTarget, const Color4& 
 		PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: an EXTERNAL state list issued a clear.")));
 		return;
 	}
-	if (!CommandList || !InTarget)
+	if (!CommandStream || !InTarget)
 	{
 		return;
 	}
@@ -1342,8 +1293,12 @@ void RCommandListD3D12::ClearRenderTarget(IRRHITexture* InTarget, const Color4& 
 		return;
 	}
 
-	FLOAT Color[4] = { InColor.r, InColor.g, InColor.b, InColor.a };
-	CommandList->ClearRenderTargetView(Handle, Color, 0u, nullptr);
+	FRHID3D12ClearRenderTargetCommand& Command = CommandStream->Push<FRHID3D12ClearRenderTargetCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_CLEAR_RENDER_TARGET));
+	Command.View    = Handle;
+	Command.Color[0] = InColor.r;
+	Command.Color[1] = InColor.g;
+	Command.Color[2] = InColor.b;
+	Command.Color[3] = InColor.a;
 }
 
 void RCommandListD3D12::ClearDepthStencil(IRRHITexture* InTarget, UINT8 InClearFlags, FLOAT InDepth, UINT8 InStencil)
@@ -1353,7 +1308,7 @@ void RCommandListD3D12::ClearDepthStencil(IRRHITexture* InTarget, UINT8 InClearF
 		PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: an EXTERNAL state list issued a clear.")));
 		return;
 	}
-	if (!CommandList || !InTarget)
+	if (!CommandStream || !InTarget)
 	{
 		return;
 	}
@@ -1371,7 +1326,11 @@ void RCommandListD3D12::ClearDepthStencil(IRRHITexture* InTarget, UINT8 InClearF
 		Flags |= D3D12_CLEAR_FLAG_STENCIL;
 	}
 
-	CommandList->ClearDepthStencilView(Handle, Flags, InDepth, InStencil, 0u, nullptr);
+	FRHID3D12ClearDepthStencilCommand& Command = CommandStream->Push<FRHID3D12ClearDepthStencilCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_CLEAR_DEPTH_STENCIL));
+	Command.View    = Handle;
+	Command.Flags   = Flags;
+	Command.Depth   = InDepth;
+	Command.Stencil = InStencil;
 }
 
 void RCommandListD3D12::ClearUnorderedAccessFloat(IRRHITexture* InTarget, const Color4& InValue)
@@ -1381,7 +1340,7 @@ void RCommandListD3D12::ClearUnorderedAccessFloat(IRRHITexture* InTarget, const 
 		PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: an EXTERNAL state list issued a clear.")));
 		return;
 	}
-	if (!CommandList || !InTarget || !OwnerDevice)
+	if (!CommandStream || !InTarget || !OwnerDevice)
 	{
 		return;
 	}
@@ -1404,8 +1363,14 @@ void RCommandListD3D12::ClearUnorderedAccessFloat(IRRHITexture* InTarget, const 
 	}
 	OwnerDevice->GetD3D12Device()->CopyDescriptorsSimple(1u, TransientCPU, UAVCPU, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-	FLOAT Values[4] = { InValue.r, InValue.g, InValue.b, InValue.a };
-	CommandList->ClearUnorderedAccessViewFloat(TransientGPU, UAVCPU, Tex->GetD3D12Resource(), Values, 0u, nullptr);
+	FRHID3D12ClearUnorderedAccessFloatCommand& Command = CommandStream->Push<FRHID3D12ClearUnorderedAccessFloatCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_CLEAR_UNORDERED_ACCESS_FLOAT));
+	Command.GPUView  = TransientGPU;
+	Command.CPUView  = UAVCPU;
+	Command.Resource = Tex->GetD3D12Resource();
+	Command.Values[0] = InValue.r;
+	Command.Values[1] = InValue.g;
+	Command.Values[2] = InValue.b;
+	Command.Values[3] = InValue.a;
 }
 
 void RCommandListD3D12::ClearUnorderedAccessUint(IRRHITexture* InTarget, const Vector4Int& InValue)
@@ -1415,7 +1380,7 @@ void RCommandListD3D12::ClearUnorderedAccessUint(IRRHITexture* InTarget, const V
 		PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D12: an EXTERNAL state list issued a clear.")));
 		return;
 	}
-	if (!CommandList || !InTarget || !OwnerDevice)
+	if (!CommandStream || !InTarget || !OwnerDevice)
 	{
 		return;
 	}
@@ -1436,8 +1401,14 @@ void RCommandListD3D12::ClearUnorderedAccessUint(IRRHITexture* InTarget, const V
 	}
 	OwnerDevice->GetD3D12Device()->CopyDescriptorsSimple(1u, TransientCPU, UAVCPU, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
-	UINT32 Values[4] = { static_cast<UINT32>(InValue.v[0]), static_cast<UINT32>(InValue.v[1]), static_cast<UINT32>(InValue.v[2]), static_cast<UINT32>(InValue.v[3]) };
-	CommandList->ClearUnorderedAccessViewUint(TransientGPU, UAVCPU, Tex->GetD3D12Resource(), Values, 0u, nullptr);
+	FRHID3D12ClearUnorderedAccessUintCommand& Command = CommandStream->Push<FRHID3D12ClearUnorderedAccessUintCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_CLEAR_UNORDERED_ACCESS_UINT));
+	Command.GPUView   = TransientGPU;
+	Command.CPUView   = UAVCPU;
+	Command.Resource  = Tex->GetD3D12Resource();
+	Command.Values[0] = static_cast<UINT32>(InValue.v[0]);
+	Command.Values[1] = static_cast<UINT32>(InValue.v[1]);
+	Command.Values[2] = static_cast<UINT32>(InValue.v[2]);
+	Command.Values[3] = static_cast<UINT32>(InValue.v[3]);
 }
 
 // =========================================================================
@@ -1446,7 +1417,7 @@ void RCommandListD3D12::ClearUnorderedAccessUint(IRRHITexture* InTarget, const V
 
 void RCommandListD3D12::CopyResource(IRRHIResource* InDest, IRRHIResource* InSource)
 {
-	if (!CommandList || !InDest || !InSource)
+	if (!CommandStream || !InDest || !InSource)
 	{
 		return;
 	}
@@ -1474,13 +1445,15 @@ void RCommandListD3D12::CopyResource(IRRHIResource* InDest, IRRHIResource* InSou
 
 	if (Dst && Src)
 	{
-		CommandList->CopyResource(Dst, Src);
+		FRHID3D12CopyResourceCommand& Command = CommandStream->Push<FRHID3D12CopyResourceCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_COPY_RESOURCE));
+		Command.Dest   = Dst;
+		Command.Source = Src;
 	}
 }
 
 void RCommandListD3D12::CopyBufferRegion(IRRHIBuffer* InDest, SIZE_T InDestOffset, IRRHIBuffer* InSource, SIZE_T InSourceOffset, SIZE_T InSize)
 {
-	if (!CommandList || !InDest || !InSource)
+	if (!CommandStream || !InDest || !InSource)
 	{
 		return;
 	}
@@ -1490,7 +1463,12 @@ void RCommandListD3D12::CopyBufferRegion(IRRHIBuffer* InDest, SIZE_T InDestOffse
 
 	if (Dst && Src)
 	{
-		CommandList->CopyBufferRegion(Dst, InDestOffset, Src, InSourceOffset, InSize);
+		FRHID3D12CopyBufferRegionCommand& Command = CommandStream->Push<FRHID3D12CopyBufferRegionCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_COPY_BUFFER_REGION));
+		Command.Dest         = Dst;
+		Command.Source       = Src;
+		Command.DestOffset   = static_cast<UINT64>(InDestOffset);
+		Command.SourceOffset = static_cast<UINT64>(InSourceOffset);
+		Command.Size         = static_cast<UINT64>(InSize);
 	}
 }
 
@@ -1500,44 +1478,58 @@ void RCommandListD3D12::CopyBufferRegion(IRRHIBuffer* InDest, SIZE_T InDestOffse
 
 void RCommandListD3D12::Draw(UINT32 InVertexCount, UINT32 InInstanceCount, UINT32 InStartVertex, UINT32 InStartInstance)
 {
-	if (!CommandList || !HasBoundPipeline)
+	if (!CommandStream || !HasBoundPipeline)
 	{
 		return;
 	}
-	CommandList->DrawInstanced(InVertexCount, InInstanceCount, InStartVertex, InStartInstance);
+	FRHID3D12DrawCommand& Command = CommandStream->Push<FRHID3D12DrawCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_DRAW));
+	Command.VertexCount   = InVertexCount;
+	Command.InstanceCount = InInstanceCount;
+	Command.StartVertex   = InStartVertex;
+	Command.StartInstance = InStartInstance;
 	// The draw reads the live set now: it may not be written again (see SealResourceSet).
 	SealResourceSet();
 }
 
 void RCommandListD3D12::DrawIndexed(UINT32 InIndexCount, UINT32 InInstanceCount, UINT32 InStartIndex, INT32 InBaseVertex, UINT32 InStartInstance)
 {
-	if (!CommandList || !HasBoundPipeline)
+	if (!CommandStream || !HasBoundPipeline)
 	{
 		return;
 	}
-	CommandList->DrawIndexedInstanced(InIndexCount, InInstanceCount, InStartIndex, InBaseVertex, InStartInstance);
+	FRHID3D12DrawIndexedCommand& Command = CommandStream->Push<FRHID3D12DrawIndexedCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_DRAW_INDEXED));
+	Command.IndexCount    = InIndexCount;
+	Command.InstanceCount = InInstanceCount;
+	Command.StartIndex    = InStartIndex;
+	Command.BaseVertex    = InBaseVertex;
+	Command.StartInstance = InStartInstance;
 	SealResourceSet();
 }
 
 void RCommandListD3D12::Dispatch(UINT32 InThreadGroupCountX, UINT32 InThreadGroupCountY, UINT32 InThreadGroupCountZ)
 {
-	if (!CommandList)
+	if (!CommandStream)
 	{
 		return;
 	}
-	CommandList->Dispatch(InThreadGroupCountX, InThreadGroupCountY, InThreadGroupCountZ);
+	FRHID3D12DispatchCommand& Command = CommandStream->Push<FRHID3D12DispatchCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_DISPATCH));
+	Command.ThreadGroupCountX = InThreadGroupCountX;
+	Command.ThreadGroupCountY = InThreadGroupCountY;
+	Command.ThreadGroupCountZ = InThreadGroupCountZ;
 	SealResourceSet();
 }
 
 void RCommandListD3D12::DispatchIndirect(IRRHIBuffer* InArgBuffer, SIZE_T InArgOffset)
 {
-	if (!CommandList || !InArgBuffer)
+	if (!CommandStream || !InArgBuffer)
 	{
 		return;
 	}
 
 	IRD3D12Buffer* Buf = static_cast<IRD3D12Buffer*>(InArgBuffer);
-	CommandList->ExecuteIndirect(nullptr, 1u, Buf->GetD3D12Resource(), InArgOffset, nullptr, 0u);
+	FRHID3D12DispatchIndirectCommand& Command = CommandStream->Push<FRHID3D12DispatchIndirectCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_DISPATCH_INDIRECT));
+	Command.ArgBuffer = Buf->GetD3D12Resource();
+	Command.ArgOffset = static_cast<UINT64>(InArgOffset);
 	SealResourceSet();
 }
 
@@ -1548,18 +1540,13 @@ void RCommandListD3D12::DispatchIndirect(IRRHIBuffer* InArgBuffer, SIZE_T InArgO
 void RCommandListD3D12::BeginDebugMarker(const EString& InName)
 {
 #if ENGINE_DEBUG_MODE
-	if (CommandList)
+	if (CommandStream)
 	{
-		WCHAR WideName[256] = {};
 		const CHAR* NamePtr = *InName;
-		MultiByteToWideChar(CP_UTF8, 0u, NamePtr, -1, WideName, 256);
-		// PIX / RenderDoc: ID3D12GraphicsCommandList::BeginEvent's Size
-		// parameter is the byte length of pData, not the character count.
-		// Include the trailing null so capture tools see a properly
-		// terminated wide string - passing the character count would only
-		// reveal half the name (each WCHAR is 2 bytes).
-		const UINT WideBytes = static_cast<UINT>((wcslen(WideName) + 1u) * sizeof(WCHAR));
-		CommandList->BeginEvent(0u, WideName, WideBytes);
+		const UINT32 NameLength = InName.Length();
+		FRHID3D12BeginEventCommand& Command = CommandStream->Push<FRHID3D12BeginEventCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_BEGIN_EVENT));
+		Command.NameOffset = CommandStream->AppendBlob(NamePtr, NameLength);
+		Command.NameLength = NameLength;
 	}
 #else
 	(void)InName;
@@ -1569,9 +1556,9 @@ void RCommandListD3D12::BeginDebugMarker(const EString& InName)
 void RCommandListD3D12::EndDebugMarker()
 {
 #if ENGINE_DEBUG_MODE
-	if (CommandList)
+	if (CommandStream)
 	{
-		CommandList->EndEvent();
+		CommandStream->PushEmpty(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_END_EVENT));
 	}
 #endif
 }
@@ -1579,30 +1566,24 @@ void RCommandListD3D12::EndDebugMarker()
 void RCommandListD3D12::WriteTimestamp(RRHITimestampHeap* InHeap, UINT32 InSlot)
 {
 	RRHITimestampHeapD3D12* Heap = static_cast<RRHITimestampHeapD3D12*>(InHeap);
-	if (!Heap || !Heap->QueryHeap || !CommandList) { return; }
+	if (!Heap || !Heap->QueryHeap || !CommandStream) { return; }
 	if (InSlot >= Heap->Capacity) { return; }
-	// EndQuery on a TIMESTAMP heap snapshots the current GPU pipeline tick
-	// - there is no matching BeginQuery for the TIMESTAMP query type.
-	CommandList->EndQuery(Heap->QueryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, InSlot);
+	FRHID3D12WriteTimestampCommand& Command = CommandStream->Push<FRHID3D12WriteTimestampCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_WRITE_TIMESTAMP));
+	Command.QueryHeap = Heap->QueryHeap.Get();
+	Command.Slot      = InSlot;
 }
 
 void RCommandListD3D12::ResolveTimestampHeap(RRHITimestampHeap* InHeap, UINT32 InBeginSlot, UINT32 InCount)
 {
 	RRHITimestampHeapD3D12* Heap = static_cast<RRHITimestampHeapD3D12*>(InHeap);
-	if (!Heap || !Heap->QueryHeap || !Heap->ReadbackBuffer || !CommandList) { return; }
+	if (!Heap || !Heap->QueryHeap || !Heap->ReadbackBuffer || !CommandStream) { return; }
 	if (InCount == 0u) { return; }
 	if ((InBeginSlot + InCount) > Heap->Capacity) { return; }
-	// Destination offset matches the source slot offset (UINT64 stride) so
-	// RDeviceD3D12::ResolveTimestamps can read [BeginSlot, BeginSlot+Count)
-	// out of the readback at the same indices the caller wrote into.
-	const UINT64 DstOffsetBytes = static_cast<UINT64>(InBeginSlot) * sizeof(UINT64);
-	CommandList->ResolveQueryData(
-		Heap->QueryHeap.Get(),
-		D3D12_QUERY_TYPE_TIMESTAMP,
-		InBeginSlot,
-		InCount,
-		Heap->ReadbackBuffer.Get(),
-		DstOffsetBytes);
+	FRHID3D12ResolveTimestampsCommand& Command = CommandStream->Push<FRHID3D12ResolveTimestampsCommand>(static_cast<UINT16>(ERHID3D12CommandType::RHI_D3D12_COMMAND_RESOLVE_TIMESTAMPS));
+	Command.QueryHeap      = Heap->QueryHeap.Get();
+	Command.ReadbackBuffer = Heap->ReadbackBuffer.Get();
+	Command.BeginSlot      = InBeginSlot;
+	Command.Count          = InCount;
 }
 
 }

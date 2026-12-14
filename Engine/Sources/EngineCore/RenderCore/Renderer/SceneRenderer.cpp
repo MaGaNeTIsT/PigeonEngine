@@ -25,8 +25,6 @@
 #include <RenderProxy/SkeletalMeshSceneProxy.h>
 #include <RenderProxy/BezierGrassSceneProxy.h>
 #include <RenderProxy/WaterBodySceneProxy.h>
-#include <Renderer/Water/WaterGroundCapturePass.h>
-#include <Renderer/Water/WaterSimulationPass.h>
 #include <Renderer/Water/WaterRenderData.h>
 #include <MultiThread/Thread.h>
 // The diagnostics this file reports are written from code that runs in every configuration, and
@@ -566,8 +564,6 @@ namespace PigeonEngine
 		BasePassObject			= EMemory::MakeUnique<FItemPass>(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_BASE));
 		DepthPassObject			= EMemory::MakeUnique<FItemPass>(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_DEPTH));
 		WaterSurfacePassObject	= EMemory::MakeUnique<FWaterSurfacePass>();
-		WaterGroundCapturePassObject = EMemory::MakeUnique<FWaterGroundCapturePass>(this);
-		WaterSimulationPassObject = EMemory::MakeUnique<FWaterSimulationPass>(this);
 		SkyPassObject			= EMemory::MakeUnique<FItemPass>(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_SKY));
 		ShadowMaskPassObject	= EMemory::MakeUnique<FDirectionalShadowMaskPass>(this);
 		LightingPassObject		= EMemory::MakeUnique<FLightingPass>(this);
@@ -576,6 +572,9 @@ namespace PigeonEngine
 		DisplayCopyPassObject	= EMemory::MakeUnique<FDisplayCopyPass>(this);
 		DepthLinearPassObject	= EMemory::MakeUnique<FDepthLinearPass>(this);
 		FinalOutputPassObject	= EMemory::MakeUnique<FFinalOutputPass>(this);
+#if !(ENGINE_SHIPPING_MODE)
+		ValidateFrameDataGraph();
+#endif	// !(ENGINE_SHIPPING_MODE)
 		IRRHIDevice* RenderDevice = EMainManager::GetManagerSingleton()->GetRenderDevice();
 		if (RenderDevice)
 		{
@@ -702,8 +701,6 @@ namespace PigeonEngine
 		BasePassObject.reset();
 		DepthPassObject.reset();
 		WaterSurfacePassObject.reset();
-		WaterGroundCapturePassObject.reset();
-		WaterSimulationPassObject.reset();
 		SkyPassObject.reset();
 		ShadowMaskPassObject.reset();
 		LightingPassObject.reset();
@@ -756,9 +753,8 @@ namespace PigeonEngine
 			// running them is what unregisters (and deletes) the proxies, and the render thread
 			// that would have drained them is gone. Draining both slots here is what makes the
 			// scene's own teardown check mean "a proxy nobody removed" instead of "shutdown
-			// itself left every proxy registered". The main scene happens to be drained earlier,
-			// through RScene::Uninit in EMainManager::Uninit; the asset previews have no such
-			// call, which is why this belongs to the renderer that owns the scene.
+			// itself left every proxy registered". The scene is normally drained by its owner's
+			// Uninit earlier; this call is the renderer's final guard before it deletes the scene.
 			Scene->ClearAll();
 			delete Scene;
 			Scene = nullptr;
@@ -771,8 +767,13 @@ namespace PigeonEngine
 			if (bManageDebugWireframe != FALSE)
 			{
 				DebugWireframePrimitiveManager->ShutDown();
+				// The main renderer is the last user of the process wide triangle; the
+				// preview renderers are shut down with the editor before this runs.
+				RFullScreenTriangle::ReleaseSharedBuffers(RRenderResourceManager::GetReleaseDevice());
 			}
 		}
+#else
+		RFullScreenTriangle::ReleaseSharedBuffers(RRenderResourceManager::GetReleaseDevice());
 #endif
 	}
 	RScene* RSceneRenderer::GetRenderScene()
@@ -866,18 +867,37 @@ namespace PigeonEngine
 		// runs before the device frame begins.
 		BuildFrameIndex += 1ull;
 
+		// The world frame starts before the view requests are collected: a feature lapses its
+		// per-frame state and submits the root requests the frame pass set is built from.
+		if (Scene != nullptr)
+		{
+			const EGameTimer* GameTimer = EMainManager::GetManagerSingleton()->GetGameTimer();
+			FWorldFrameContext Context;
+			Context.Scene		= Scene;
+			Context.Renderer	= this;
+			Context.FrameIndex	= BuildFrameIndex;
+			Context.DeltaTime	= ((GameTimer != nullptr) ? static_cast<FLOAT>(GameTimer->GetDeltaTime()) : 0.f);
+			Scene->GetWorldRenderManager().BeginWorldFrame(Context);
+		}
+
 		// The views a Pass or a render thread system asked for exist before the frame builds
 		// its view set, so a capture requested by a pass is collected, culled and recorded in
 		// the same frame.
 		CollectViewRequests();
 
-		InitViews();
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_VIEWS);
+			InitViews();
+		}
 
 		// The light lists are gathered after the views and before the frame's parameters are
 		// published, because the counts the gather produces are part of what UpdateGlobalParameters
 		// writes. They do not depend on any view: a light list is a global fact, and the per view
 		// shadow domains were already culled inside InitViews.
-		InitLights();
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_LIGHTS);
+			InitLights();
+		}
 	}
 	void RSceneRenderer::SubmitViewRequest(const FViewRequest& InRequest)
 	{
@@ -1064,15 +1084,6 @@ namespace PigeonEngine
 			UpdateGlobalParameters();
 		}
 
-		// The window renderer owns the world simulation. Every enabled body's image lapses
-		// here and the simulation pass re-establishes it while it prepares, so a frame
-		// without that pass - removed, or gated off - cannot draw the previous frame's
-		// surface. A paused body is exempt: its frozen image is the state its author keeps.
-		if ((IsWindowOutput() != FALSE) && (Scene != nullptr))
-		{
-			Scene->GetWaterSimulationSystem().BeginFrameBodies();
-		}
-
 		// Prepare: the world level passes first. Their state is what a view pass such as the
 		// water surface reads while it collects its items, so they cannot run after it.
 		PassStatePlan.Reset();
@@ -1080,13 +1091,27 @@ namespace PigeonEngine
 		WorldPassInstances.SetNum(0);
 		TArray<FPassViewInstance>& PassInstances = FramePassInstances;
 		{
-			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_FRAME);
-			BuildFramePassInstances(WorldPassInstances);
-			PrepareFramePasses(WorldPassInstances);
-			BuildPassInstances(PassInstances);
-			PreparePassInstances(PassInstances);
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_FRAME);
+			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_WORLD);
+				BuildFramePassInstances(WorldPassInstances);
+				PrepareFramePasses(WorldPassInstances);
+			}
+			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_BUILD_INSTANCES);
+				BuildPassInstances(PassInstances);
+			}
+			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_INSTANCES);
+				PreparePassInstances(PassInstances);
+			}
 			FrameData.EndPrepare();
 		}
+
+		// From here the frame records: stage sync and task streams, the tail passes and the
+		// packet assembly. The prepare above is measured separately, so this row is the actual
+		// serialization cost the render thread pays.
+		PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_RECORD);
 
 		// Record the shadow stage: its sync list carries the frame's GPU setup and the atlas
 		// transitions, then every recorder runs its share of the caster items.
@@ -1098,6 +1123,7 @@ namespace PigeonEngine
 				, [this](IRCommandList* InList) -> void
 				{
 					RecordStageSync(ERenderPassStageType::RENDER_PASS_STAGE_SHADOW, InList);
+					RecordWorldPassesAtStage(InList, ERenderPassStageType::RENDER_PASS_STAGE_SHADOW);
 				});
 		}
 
@@ -1110,6 +1136,7 @@ namespace PigeonEngine
 				, [this](IRCommandList* InList) -> void
 				{
 					RecordStageSync(ERenderPassStageType::RENDER_PASS_STAGE_BASE, InList);
+					RecordWorldPassesAtStage(InList, ERenderPassStageType::RENDER_PASS_STAGE_BASE);
 				});
 		}
 
@@ -1141,8 +1168,8 @@ namespace PigeonEngine
 			AllLists.Add(MainList);
 		}
 		{
-			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_SUBMIT);
-			RenderDevice->SubmitCommandLists(AllLists.GetData(), AllLists.Num<UINT32>());
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_SUBMIT_PACKET);
+			RenderDevice->AppendFrameCommandLists(AllLists.GetData(), AllLists.Num<UINT32>());
 		}
 
 		RecordScheduler.EndFrame();
@@ -1181,13 +1208,16 @@ namespace PigeonEngine
 		// and the profiler sums them by name for the frame.
 		PE_GPU_PROFILER_SCOPE(InContext.CommandList, GetPassDesc().PassName);
 		InContext.BeginRender();
-		InContext.ForEachWorkItem([&InContext](const FPassItem& InItem) -> void
 		{
-			if (InItem.WorkItem)
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_RECORD_ITEMS);
+			InContext.ForEachWorkItem([&InContext](const FPassItem& InItem) -> void
 			{
-				InItem.WorkItem->RecordPassItem(InContext, InItem);
-			}
-		});
+				if (InItem.WorkItem)
+				{
+					InItem.WorkItem->RecordPassItem(InContext, InItem);
+				}
+			});
+		}
 		InContext.EndRender();
 	}
 
@@ -1198,6 +1228,18 @@ namespace PigeonEngine
 	void FWaterSurfacePass::CollectItems(const FPassViewContext& InContext, const RViewWorkList& InViewList
 		, TArray<FPassItem>& OutItems) const
 	{
+		// The world output status is the pass level gate: off, paused without a frozen image,
+		// or not prepared yet collects nothing before any body is touched.
+		RScene* RenderScene = ((InContext.Renderer != nullptr) ? InContext.Renderer->GetRenderScene() : nullptr);
+		const FWorldOutputStatus Status = ((RenderScene != nullptr)
+			? RenderScene->GetWorldRenderManager().GetOutputStatus(GetWaterSimulationOutputKey())
+			: FWorldOutputStatus());
+		if (Status.bHasDrawableOutput == FALSE)
+		{
+			OutItems.SetNum(0);
+			return;
+		}
+
 		FRenderPass::CollectItems(InContext, InViewList, OutItems);
 
 		// The body's prepared state is the gate: an invalid body has no image this frame, while
@@ -1382,7 +1424,10 @@ namespace PigeonEngine
 			// The view's shadow views. Their depth pass runs in SHADOW, before this view's own
 			// base stage, and each one draws into its parent atlas tile through its external
 			// depth data.
-			BuildShadowInstances(*ViewProxy, OutInstances);
+			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_ENSURE_VIEW_DATA);
+				BuildShadowInstances(*ViewProxy, OutInstances);
+			}
 
 			BuildViewPassSet(*ViewProxy, ViewPasses);
 			if (ViewPasses.Num<UINT32>() == 0u)
@@ -1390,8 +1435,11 @@ namespace PigeonEngine
 				continue;
 			}
 			const EViewport& Viewport = ViewProxy->GetRenderViewport();
-			EnsureViewDataForPasses(*ViewProxy, ViewPasses
-				, Vector2Int(static_cast<INT32>(Viewport.Width), static_cast<INT32>(Viewport.Height)));
+			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_ENSURE_VIEW_DATA);
+				EnsureViewDataForPasses(*ViewProxy, ViewPasses
+					, Vector2Int(static_cast<INT32>(Viewport.Width), static_cast<INT32>(Viewport.Height)));
+			}
 			FRenderDataTable& ViewData = ViewProxy->GetViewDataTable();
 			for (UINT32 PassIndex = 0u; PassIndex < ViewPasses.Num<UINT32>(); PassIndex++)
 			{
@@ -1440,9 +1488,13 @@ namespace PigeonEngine
 			RViewWorkList* VisibleWorkList = Context.GetWorkListByKey(FVisibleWorkListId::GetKey());
 			if (VisibleWorkList != nullptr)
 			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_COLLECT);
 				Instance.Pass->CollectItems(Context, *VisibleWorkList, Instance.Items);
 			}
-			Instance.Pass->PrepareItems(FrameData, Instance.Items);
+			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_ITEMS);
+				Instance.Pass->PrepareItems(FrameData, Instance.Items);
+			}
 
 			// The view and global blocks are consumed by the engine tail as well as by the item
 			// draws. An empty view produces no item, so the block is ensured here against the
@@ -1451,6 +1503,7 @@ namespace PigeonEngine
 			const EShaderProgram* FallbackProgram = ((SceneLightingProgram) ? SceneLightingProgram : FullScreenProgram);
 			if ((RenderDevice) && (FallbackProgram))
 			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PREPARE_ENSURE_BLOCKS);
 				EnsureGlobalParameterBlock(RenderDevice, *FallbackProgram);
 				Instance.View->EnsureParameterBlock(RenderDevice, *FallbackProgram);
 			}
@@ -1467,6 +1520,7 @@ namespace PigeonEngine
 		PE_PROFILE_COUNTER(PROFILER_COUNTER_SHADOW_DRAW_CALLS, ShadowItemNum);
 		PE_PROFILE_COUNTER(PROFILER_COUNTER_BASE_DRAW_CALLS, BaseItemNum);
 		PE_PROFILE_COUNTER(PROFILER_COUNTER_SHADOW_VIEW_NUM, ShadowViewNum);
+		PE_PROFILE_COUNTER(PROFILER_COUNTER_PASS_INSTANCE_NUM, InOutInstances.Num<UINT32>());
 	}
 
 	void RSceneRenderer::BuildStageTasks(const TArray<FPassViewInstance>& InInstances, const ERenderPassStageType InStage
@@ -1668,6 +1722,33 @@ namespace PigeonEngine
 		FItemPass::Dispatch(InContext);
 	}
 
+	void RSceneRenderer::RecordWorldPassesAtStage(IRCommandList* InCommandList, const ERenderPassStageType InStage)
+	{
+		if ((InCommandList == nullptr) || (Scene == nullptr))
+		{
+			return;
+		}
+		// A world pass belongs to no view, so no view block is current while it records.
+		CurrentViewProxy = nullptr;
+		for (UINT32 Index = 0u, Num = WorldPassInstances.Num<UINT32>(); Index < Num; Index++)
+		{
+			const FFramePassInstance& WorldInstance = WorldPassInstances[Index];
+			if ((WorldInstance.Pass == nullptr) || (WorldInstance.Stage != InStage))
+			{
+				continue;
+			}
+			FPassViewContext PassContext;
+			PassContext.FrameData		= &FrameData;
+			PassContext.FrameSceneData	= &(FrameData.GetFrameDataTable());
+			PassContext.Renderer		= this;
+			PassContext.CommandList		= InCommandList;
+			PassContext.RecorderIndex	= 0u;
+			PassContext.FrameIndex		= FrameData.GetFrameIndex();
+			PassContext.StateCache.CommandList = InCommandList;
+			WorldInstance.Pass->Dispatch(PassContext);
+		}
+	}
+
 	void RSceneRenderer::RecordViewTailPasses(IRCommandList* InCommandList)
 	{
 		if ((!InCommandList) || (!Scene))
@@ -1705,30 +1786,8 @@ namespace PigeonEngine
 			; StageIndex < static_cast<UINT32>(ERenderPassStageType::RENDER_PASS_STAGE_COUNT); StageIndex++)
 		{
 			const ERenderPassStageType Stage = static_cast<ERenderPassStageType>(StageIndex);
-			if (Stage == ERenderPassStageType::RENDER_PASS_STAGE_SIMULATION)
-			{
-				// A world level stage: it runs once, between the passes whose stages bracket it,
-				// instead of once per view. It belongs to no view, so no view block is current.
-				CurrentViewProxy = nullptr;
-				for (UINT32 WorldIndex = 0u, WorldNum = WorldPassInstances.Num<UINT32>(); WorldIndex < WorldNum; WorldIndex++)
-				{
-					const FFramePassInstance& WorldInstance = WorldPassInstances[WorldIndex];
-					if ((WorldInstance.Pass == nullptr) || (WorldInstance.Stage != Stage))
-					{
-						continue;
-					}
-					FPassViewContext PassContext;
-					PassContext.FrameData		= &FrameData;
-					PassContext.FrameSceneData	= &(FrameData.GetFrameDataTable());
-					PassContext.Renderer		= this;
-					PassContext.CommandList		= InCommandList;
-					PassContext.RecorderIndex	= 0u;
-					PassContext.FrameIndex		= FrameData.GetFrameIndex();
-					PassContext.StateCache.CommandList = InCommandList;
-					WorldInstance.Pass->Dispatch(PassContext);
-				}
-				continue;
-			}
+			// World passes run once at their stage boundary, before that stage's view work.
+			RecordWorldPassesAtStage(InCommandList, Stage);
 			for (UINT32 ViewIndex = 0u, ViewNum = RenderViews.Num<UINT32>(); ViewIndex < ViewNum; ViewIndex++)
 			{
 				RViewProxy* ViewProxy = RenderViews[ViewIndex];
@@ -2623,10 +2682,27 @@ namespace PigeonEngine
 	// definition sits there because both callers share it.
 	static void SortViewWorkListByShaderInstance(RViewWorkList& InOutWorkList);
 
+	// The category mask every shadow view states. The filter cache learns the signature from the
+	// view itself, so this is only used where the shadow view description is built.
+	static UINT64 GetShadowViewPrimitiveCategoryMask() noexcept
+	{
+		return ~(static_cast<UINT64>(ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_DEBUG)
+			| static_cast<UINT64>(ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_COLLISION)
+			| static_cast<UINT64>(ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_EDITOR_ONLY));
+	}
+
+	// A view collects when it renders this frame and has at least one pass to record. The filter
+	// cache pre-registration and the collection loop share this rule so they cannot drift.
+	static BOOL32 DoesViewCollectThisFrame(const RViewProxy& InView) noexcept
+	{
+		return ((InView.ShouldRenderThisFrame() != FALSE) && (InView.GetEffectivePassMask() != 0ull)) ? TRUE : FALSE;
+	}
+
 	void RSceneRenderer::InitViews()
 	{
 		// Add, Update, Remove requires
 		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_VIEW_COMMANDS);
 			RCommand& AddCommands = Scene->GetAddCommandsForRender();
 			RCommand& UpdateCommands = Scene->GetUpdateCommandsForRender();
 			RCommand& RemoveCommands = Scene->GetRemoveCommandsForRender();
@@ -2657,11 +2733,19 @@ namespace PigeonEngine
 				StateIt->second->bBuiltThisFrame = FALSE;
 			}
 		}
-		// The frame's caster union, before the shadow views that consume it. The scene commands
-		// above are what make it this frame's set of proxies.
-		CollectSceneCasterBounds();
+		// The frame's world bounds and caster union, before the shadow views that consume them.
+		// The scene commands above are what make it this frame's set of proxies.
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_BOUND_CACHE);
+			RefreshWorldBoundCache();
+		}
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_CASTER_BOUNDS);
+			CollectSceneCasterBounds();
+		}
 		TArray<RViewProxy*> ViewProxies;
 		CollectRenderViews(ViewProxies);
+		PE_PROFILE_COUNTER(PROFILER_COUNTER_VIEW_NUM, ViewProxies.Num<UINT32>());
 		{
 			UINT32 FinalOutputOwnerNum = 0u;
 			UINT32 CaptureViewNum = 0u;
@@ -2731,6 +2815,22 @@ namespace PigeonEngine
 			}
 		}
 
+		// The filter cache is filled lazily by the views that actually collect this frame, so
+		// the frame only has to forget the previous one here. Registering a view states its bit
+		// but evaluates nothing; the first collection then builds the table once for all.
+		CollectFilterSignatures.SetNum(0);
+		PrimitiveCollectFilterMasks.SetNum(0);
+		bCollectFilterCacheDirty = FALSE;
+		for (INT32 ViewIndex = 0, ViewNum = ViewProxies.Num(); ViewIndex < ViewNum; ViewIndex++)
+		{
+			RViewProxy* ViewProxy = ViewProxies[ViewIndex];
+			if ((ViewProxy != nullptr) && (DoesViewCollectThisFrame(*ViewProxy) != FALSE))
+			{
+				// The bit is not needed here: registering is what pre-sizes the table.
+				(void)RegisterCollectFilterBit(*ViewProxy);
+			}
+		}
+
 		for (INT32 ViewIndex = 0, ViewNum = ViewProxies.Num(); ViewIndex < ViewNum; ViewIndex++)
 		{
 			RViewProxy* ViewProxy = ViewProxies[ViewIndex];
@@ -2743,32 +2843,37 @@ namespace PigeonEngine
 #endif
 			// A view that records nothing collects nothing: an idle capture view owns no list,
 			// and its shadow data is not rebuilt either.
-			const BOOL32 bRendersThisFrame = ((ViewProxy->ShouldRenderThisFrame() != FALSE) && (ViewProxy->GetEffectivePassMask() != 0ull)) ? TRUE : FALSE;
+			const BOOL32 bRendersThisFrame = DoesViewCollectThisFrame(*ViewProxy);
 			if (bRendersThisFrame != FALSE)
 			{
 				// This view's shadow views. Built before the view's own culling because a shadow view
 				// carries its own frustum and its own caster list, and before InitLights because the
 				// light lists carry the slot each light landed in.
 				{
+					PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_SHADOW_VIEWS);
 					InitShadowViews(ViewProxy);
 				}
 
 				// The view's own list. A view that runs no pass (an unconfigured secondary camera)
 				// would build a list nobody reads, so the pass mask decides instead of the view's
 				// role: any view that renders something collects once.
-				CollectViewWorkList(*ViewProxy, ViewProxy->GetVisibleWorkList());
-				// Opaque geometry is order independent, so the base pass list is grouped the same
-				// way a shadow view groups its casters: one material run costs one material bind,
-				// and on D3D12 the root / descriptor work then scales with the material count
-				// rather than with the draw count. The shadow path has always done this; the main
-				// view list was the one still arriving in scene order.
-				SortViewWorkListByShaderInstance(ViewProxy->GetVisibleWorkList());
+				{
+					PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_CULL);
+					CollectViewWorkList(*ViewProxy, ViewProxy->GetVisibleWorkList());
+					// Opaque geometry is order independent, so the base pass list is grouped the same
+					// way a shadow view groups its casters: one material run costs one material bind,
+					// and on D3D12 the root / descriptor work then scales with the material count
+					// rather than with the draw count. The shadow path has always done this; the main
+					// view list was the one still arriving in scene order.
+					SortViewWorkListByShaderInstance(ViewProxy->GetVisibleWorkList());
+				}
 			}
 
 			// Build this view's data table from the data its enabled passes read. It runs for an
 			// idle view too: its targets follow the view, so the frame it next renders into
 			// already has them.
 			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_ENSURE_DATA);
 				EnsureViewData(*ViewProxy);
 			}
 		}
@@ -2786,8 +2891,14 @@ namespace PigeonEngine
 		}
 		LightLists.ReserveStaging();
 
-		GatherDirectionalLights();
-		GatherLocalLights();
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_LIGHTS_DIR);
+			GatherDirectionalLights();
+		}
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_LIGHTS_LOCAL);
+			GatherLocalLights();
+		}
 
 		// The buffers travel with the counts that address them: a count is only meaningful
 		// together with the list it indexes, so the two are produced and published together.
@@ -3844,8 +3955,10 @@ namespace PigeonEngine
 	{
 		// Appends: the request collection walks the view passes and the world passes in one
 		// array, so both kinds declare their requests in the same pass.
-		if (WaterGroundCapturePassObject) OutPasses.Add(WaterGroundCapturePassObject.get());
-		if (WaterSimulationPassObject) OutPasses.Add(WaterSimulationPassObject.get());
+		if (Scene != nullptr)
+		{
+			Scene->GetWorldRenderManager().CollectPasses(OutPasses);
+		}
 	}
 	static BOOL32 FramePassWritesKey(const TArray<const FRenderPass*>& InPasses, const UINT32 InDataKey)
 	{
@@ -3891,7 +4004,9 @@ namespace PigeonEngine
 		const UINT32 DescIndex = FRenderDataRegistry::FindIndexByKey(InDataKey);
 		if (DescIndex == GRenderDataInvalidIndex)
 		{
-			return TRUE;
+			// A key no descriptor names is not declared external; it has no producer until the
+			// pass table declares one.
+			return FALSE;
 		}
 		return FRenderDataRegistry::GetDesc(DescIndex).bIsExternal;
 	}
@@ -3909,6 +4024,75 @@ namespace PigeonEngine
 		}
 		return ((InLeft.Type < InRight.Type) ? TRUE : FALSE);
 	}
+#if !(ENGINE_SHIPPING_MODE)
+	static EString GetPassDisplayName(const FRenderPassDesc& InPassDesc)
+	{
+		if (InPassDesc.PassName != nullptr)
+		{
+			return EString(InPassDesc.PassName);
+		}
+		return EString(PE_TEXT("<unnamed>"));
+	}
+
+	void RSceneRenderer::ValidateFrameDataGraph() const
+	{
+		static BOOL32 bValidated = FALSE;
+		if (bValidated != FALSE)
+		{
+			return;
+		}
+		bValidated = TRUE;
+
+		const UINT32 PassNum = FRenderPassRegistry::GetPassNum();
+		for (UINT32 ReaderIndex = 0u; ReaderIndex < PassNum; ReaderIndex++)
+		{
+			const FRenderPassDesc& Reader = FRenderPassRegistry::GetDesc(static_cast<ERenderPassType>(ReaderIndex));
+			for (UINT32 ReaderAccessIndex = 0u; ReaderAccessIndex < Reader.DataAccessNum; ReaderAccessIndex++)
+			{
+				const FRenderDataAccess& ReadAccess = Reader.DataAccesses[ReaderAccessIndex];
+				if ((ReadAccess.Scope != ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+					|| (ReadAccess.Access != ERenderDataAccessType::RENDER_DATA_ACCESS_READ))
+				{
+					continue;
+				}
+				if (IsFrameDataExternal(ReadAccess.DataKey) != FALSE)
+				{
+					continue;
+				}
+				const FRenderPassDesc* NewestWriter = nullptr;
+				for (UINT32 WriterIndex = 0u; WriterIndex < PassNum; WriterIndex++)
+				{
+					const FRenderPassDesc& Writer = FRenderPassRegistry::GetDesc(static_cast<ERenderPassType>(WriterIndex));
+					for (UINT32 WriterAccessIndex = 0u; WriterAccessIndex < Writer.DataAccessNum; WriterAccessIndex++)
+					{
+						const FRenderDataAccess& WriteAccess = Writer.DataAccesses[WriterAccessIndex];
+						if ((WriteAccess.Scope == ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME)
+							&& (WriteAccess.Access == ERenderDataAccessType::RENDER_DATA_ACCESS_WRITE)
+							&& (WriteAccess.DataKey == ReadAccess.DataKey)
+							&& ((NewestWriter == nullptr) || (FramePassSortsBefore(*NewestWriter, Writer) != FALSE)))
+						{
+							NewestWriter = &Writer;
+						}
+					}
+				}
+				if (NewestWriter == nullptr)
+				{
+					PE_LOG_ERROR(EString(PE_TEXT("[Renderer] Frame data key '")) + ToString(ReadAccess.DataKey)
+						+ EString(PE_TEXT("' is read by pass '")) + GetPassDisplayName(Reader)
+						+ EString(PE_TEXT("' but no pass declares its write.")));
+					continue;
+				}
+				if (FramePassSortsBefore(*NewestWriter, Reader) == FALSE)
+				{
+					PE_LOG_ERROR(EString(PE_TEXT("[Renderer] Frame data key '")) + ToString(ReadAccess.DataKey)
+						+ EString(PE_TEXT("' is written by pass '")) + GetPassDisplayName(*NewestWriter)
+						+ EString(PE_TEXT("' that does not sort before reader '")) + GetPassDisplayName(Reader)
+						+ EString(PE_TEXT("'.")));
+				}
+			}
+		}
+	}
+#endif	// !(ENGINE_SHIPPING_MODE)
 	void RSceneRenderer::BuildFramePassInstances(TArray<FFramePassInstance>& OutInstances)
 	{
 		OutInstances.SetNum(0);
@@ -3917,35 +4101,26 @@ namespace PigeonEngine
 			return;
 		}
 
-		FFrameRenderContext Context;
-		Context.Renderer	= this;
-		Context.Scene		= Scene;
-		Context.FrameIndex	= BuildFrameIndex;
-		Context.DeltaTime	= FrameData.GetFrameDeltaTime();
-
 		TArray<const FRenderPass*> FramePassObjects;
 		CollectFramePassObjects(FramePassObjects);
 		TArray<const FRenderPass*> FramePasses;
-		for (UINT32 PassIndex = 0u, PassNum = FramePassObjects.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
-		{
-			const FRenderPass* Pass = FramePassObjects[PassIndex];
-			if ((Pass != nullptr) && (Pass->ShouldRunFrame(Context) != FALSE))
-			{
-				FramePasses.Add(Pass);
-			}
-		}
+		Scene->GetWorldRenderManager().CollectRequestedPasses(FramePasses);
 
 		// One frame scope read, with the desc that declared it: the audit below compares the
 		// producer's place in the pass order against the reader's.
+#if !(ENGINE_SHIPPING_MODE)
 		struct FFrameReadAudit
 		{
 			UINT32					Key;
 			const FRenderPassDesc*	Reader;
 		};
+#endif	// !(ENGINE_SHIPPING_MODE)
 		// The frame reads every view pass set declares. A world level producer is pulled in when
 		// a read has no writer among the passes that already run.
 		TArray<UINT32> ViewFrameReads;
+#if !(ENGINE_SHIPPING_MODE)
 		TArray<FFrameReadAudit> ViewReadAudits;
+#endif	// !(ENGINE_SHIPPING_MODE)
 		{
 			TArray<RViewProxy*> ViewProxies;
 			CollectRenderViews(ViewProxies);
@@ -3971,7 +4146,9 @@ namespace PigeonEngine
 						{
 							ViewFrameReads.Add(Access.DataKey);
 						}
+#if !(ENGINE_SHIPPING_MODE)
 						ViewReadAudits.Add({ Access.DataKey, &PassDesc });
+#endif	// !(ENGINE_SHIPPING_MODE)
 					}
 					}
 				}
@@ -4021,11 +4198,10 @@ namespace PigeonEngine
 			}
 		}
 
-		// The frame read audit: a non external frame read needs a producing pass in this frame
-		// that sorts before the reading pass. A read with no producer can never be served, and
-		// a producer that runs with or after its reader hands over the previous frame's value;
-		// both are pass table defects rather than frame state that might still arrive, so each
-		// key is reported once per session.
+#if !(ENGINE_SHIPPING_MODE)
+		// The frame read audit: a producer that runs at or after its reader hands over the
+		// previous frame's value. A key with no declared writer is reported once when the pass
+		// table is validated; a declared producer gated out of this frame is frame state.
 		{
 			TArray<FFrameReadAudit> ReadAudits = ViewReadAudits;
 			for (UINT32 PassIndex = 0u, PassNum = FramePasses.Num<UINT32>(); PassIndex < PassNum; PassIndex++)
@@ -4083,11 +4259,9 @@ namespace PigeonEngine
 				}
 				if (NewestWriter == nullptr)
 				{
-					PE_LOG_ERROR(EString(PE_TEXT("[Renderer] Frame data key '")) + ToString(Read.Key)
-						+ EString(PE_TEXT("' is read by a pass but no frame pass produces it and it is not external.")));
-					ReportedKeys.Add(Read.Key);
+					continue;
 				}
-				else if (FramePassSortsBefore(*NewestWriter, *(Read.Reader)) == FALSE)
+				if (FramePassSortsBefore(*NewestWriter, *(Read.Reader)) == FALSE)
 				{
 					PE_LOG_ERROR(EString(PE_TEXT("[Renderer] Frame data key '")) + ToString(Read.Key)
 						+ EString(PE_TEXT("' is written by a pass that does not run before the pass reading it.")));
@@ -4095,6 +4269,7 @@ namespace PigeonEngine
 				}
 			}
 		}
+#endif	// !(ENGINE_SHIPPING_MODE)
 
 		std::sort(FramePasses.GetData(), FramePasses.GetData() + FramePasses.Num<UINT32>()
 			, [](const FRenderPass* InLeft, const FRenderPass* InRight) -> BOOL32
@@ -4485,6 +4660,85 @@ namespace PigeonEngine
 		}
 		return FALSE;
 	}
+	// One world bound per primitive for the whole frame, filled before the caster union and the
+	// view culls that read it.
+	void RSceneRenderer::RefreshWorldBoundCache()
+	{
+		if (!Scene)
+		{
+			WorldBoundCache.SetNum(0);
+			return;
+		}
+		const TArray<RPrimitiveSceneProxy*>& Primitives = Scene->GetPrimitives();
+		const UINT32 PrimitiveNum = Primitives.Num<UINT32>();
+		// The array is index-aligned with the primitive list the cull walks, so a view reads the
+		// bound by position instead of hashing a pointer. SetNum keeps the storage across frames
+		// when the primitive count is stable, so the usual frame does not reallocate here.
+		WorldBoundCache.SetNum(PrimitiveNum);
+		for (UINT32 PrimitiveIndex = 0u; PrimitiveIndex < PrimitiveNum; PrimitiveIndex++)
+		{
+			RPrimitiveSceneProxy* Primitive = Primitives[PrimitiveIndex];
+			FWorldBoundCacheEntry& Entry = WorldBoundCache[PrimitiveIndex];
+			Entry.bHasBound = FALSE;
+			if (Primitive)
+			{
+				Entry.bHasBound = Primitive->GetWorldBound(Entry.Min, Entry.Max);
+			}
+		}
+	}
+
+	FViewFilterMask RSceneRenderer::RegisterCollectFilterBit(const RViewProxy& InView)
+	{
+		const FViewFilterSignature Signature = MakeViewFilterSignature(InView);
+		for (UINT32 SignatureIndex = 0u, SignatureNum = CollectFilterSignatures.Num<UINT32>(); SignatureIndex < SignatureNum; SignatureIndex++)
+		{
+			if (CollectFilterSignatures[SignatureIndex] == Signature)
+			{
+				return (static_cast<FViewFilterMask>(1) << SignatureIndex);
+			}
+		}
+		if (CollectFilterSignatures.Num<UINT32>() >= COLLECT_FILTER_SIGNATURE_NUM_MAX)
+		{
+			// Past the mask width the view keeps collecting, just without the table.
+			return 0;
+		}
+		CollectFilterSignatures.Add(Signature);
+		bCollectFilterCacheDirty = TRUE;
+		return (static_cast<FViewFilterMask>(1) << (CollectFilterSignatures.Num<UINT32>() - 1u));
+	}
+
+	void RSceneRenderer::RefreshCollectFilterCache()
+	{
+		bCollectFilterCacheDirty = FALSE;
+		if (!Scene)
+		{
+			PrimitiveCollectFilterMasks.SetNum(0);
+			return;
+		}
+		const TArray<RPrimitiveSceneProxy*>& Primitives = Scene->GetPrimitives();
+		const UINT32 PrimitiveNum = Primitives.Num<UINT32>();
+		const UINT32 SignatureNum = CollectFilterSignatures.Num<UINT32>();
+		// Same storage rule as the bound cache: a stable primitive count reuses the array.
+		PrimitiveCollectFilterMasks.SetNum(PrimitiveNum);
+		for (UINT32 PrimitiveIndex = 0u; PrimitiveIndex < PrimitiveNum; PrimitiveIndex++)
+		{
+			FViewFilterMask FilterMask = 0;
+			RPrimitiveSceneProxy* Primitive = Primitives[PrimitiveIndex];
+			if ((Primitive != nullptr) && (SignatureNum > 0u))
+			{
+				for (UINT32 SignatureIndex = 0u; SignatureIndex < SignatureNum; SignatureIndex++)
+				{
+					if (FRenderFilterRegistry::ShouldCollect(CollectFilterSignatures[SignatureIndex]
+						, *Primitive, FrameData.GetFrameIndex()) != FALSE)
+					{
+						FilterMask |= (static_cast<FViewFilterMask>(1) << SignatureIndex);
+					}
+				}
+			}
+			PrimitiveCollectFilterMasks[PrimitiveIndex] = FilterMask;
+		}
+	}
+
 	/*
 	* Fills one view's visible work list.
 	*
@@ -4495,7 +4749,7 @@ namespace PigeonEngine
 	* silently disappears from the frame.
 	*/
 	void RSceneRenderer::CollectViewWorkList(const RViewProxy& InView, RViewWorkList& OutWorkList
-		, RViewWorkBounds* OutBounds) const
+		, RViewWorkBounds* OutBounds)
 	{
 		if (!Scene)
 		{
@@ -4516,17 +4770,29 @@ namespace PigeonEngine
 			}
 		}
 
+		// The view registers its own signature here; a new one invalidates the table until the
+		// rebuild below. The bit test then replaces the filter decision per view and primitive,
+		// while the frustum test still runs per view.
+		const FViewFilterMask ViewFilterBit = RegisterCollectFilterBit(InView);
+		if (bCollectFilterCacheDirty != FALSE)
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_FILTER_CACHE);
+			RefreshCollectFilterCache();
+		}
+
 		// The scene's primitives. Each one declares what it is and which view kinds and passes
 		// may use it; the collection decision itself lives in CollectWorkItem.
 		const TArray<RPrimitiveSceneProxy*>& Primitives = Scene->GetPrimitives();
 		for (UINT32 PrimitiveIndex = 0u, PrimitiveNum = Primitives.Num<UINT32>(); PrimitiveIndex < PrimitiveNum; PrimitiveIndex++)
 		{
-			CollectWorkItem(InView, Primitives[PrimitiveIndex], OutWorkList, OutBounds, FrustumWorldMin, FrustumWorldMax);
+			CollectWorkItem(InView, Primitives[PrimitiveIndex], static_cast<INT32>(PrimitiveIndex), ViewFilterBit
+				, OutWorkList, OutBounds, FrustumWorldMin, FrustumWorldMax);
 		}
 
 		// The sky is a work item too, not a renderer special case. One environment is baked per
 		// frame and one draws, so the first valid sky light is the view's sky, and only a view
-		// that runs the sky pass collects it.
+		// that runs the sky pass collects it. It is not in the primitive cache, so the filter and
+		// the bound are answered directly.
 		if (InView.IsPassEnabled(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_SKY)) != FALSE)
 		{
 			RSceneProxyMapping<RSkyLightSceneProxy>& SkyLights = Scene->GetSkyLightProxies();
@@ -4535,7 +4801,8 @@ namespace PigeonEngine
 				RSkyLightSceneProxy* SkyLight = SkyLights.SceneProxies[SkyLightIndex];
 				if ((SkyLight != nullptr) && (SkyLight->IsRenderValid() != FALSE))
 				{
-					CollectWorkItem(InView, SkyLight, OutWorkList, OutBounds, FrustumWorldMin, FrustumWorldMax);
+					CollectWorkItem(InView, SkyLight, -1, ViewFilterBit
+						, OutWorkList, OutBounds, FrustumWorldMin, FrustumWorldMax);
 					break;
 				}
 			}
@@ -4543,6 +4810,7 @@ namespace PigeonEngine
 	}
 
 	void RSceneRenderer::CollectWorkItem(const RViewProxy& InView, RBaseSceneProxy* InWorkItem
+		, const INT32 InPrimitiveIndex, const FViewFilterMask InViewFilterBit
 		, RViewWorkList& OutList, RViewWorkBounds* OutBounds
 		, const Vector3& InFrustumWorldMin, const Vector3& InFrustumWorldMax) const
 	{
@@ -4550,20 +4818,46 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		// The view's kind, the view's masks, the item's declaration and the global policy are
-		// one decision, made in the central filter. The frustum test below is the only part the
-		// filter leaves to the caller.
-		FRenderFilterContext FilterContext;
-		FilterContext.View		= &InView;
-		FilterContext.WorkItem	= InWorkItem;
-		FilterContext.FrameIndex = FrameData.GetFrameIndex();
-		if (FRenderFilterRegistry::ShouldCollect(FilterContext) == FALSE)
+		// A primitive in the frame cache answers from the precomputed bit; the sky and any view
+		// whose signature the frame did not register answer through the live filter.
+		const BOOL32 bHasCachedFilter = ((InPrimitiveIndex >= 0)
+			&& (InViewFilterBit != 0)
+			&& (static_cast<UINT32>(InPrimitiveIndex) < PrimitiveCollectFilterMasks.Num<UINT32>())) ? TRUE : FALSE;
+		BOOL32 bCollected = FALSE;
+		if (bHasCachedFilter != FALSE)
+		{
+			bCollected = (((PrimitiveCollectFilterMasks[static_cast<UINT32>(InPrimitiveIndex)] & InViewFilterBit) != 0) ? TRUE : FALSE);
+		}
+		else
+		{
+			// The view's kind, the view's masks, the item's declaration and the global policy are
+			// one decision, made in the central filter. The frustum test below is the only part
+			// the filter leaves to the caller.
+			FRenderFilterContext FilterContext;
+			FilterContext.View		= &InView;
+			FilterContext.WorkItem	= InWorkItem;
+			FilterContext.FrameIndex = FrameData.GetFrameIndex();
+			bCollected = FRenderFilterRegistry::ShouldCollect(FilterContext);
+		}
+		if (bCollected == FALSE)
 		{
 			return;
 		}
 		Vector3 BoundMin;
 		Vector3 BoundMax;
-		const BOOL32 bHasBound = InWorkItem->GetWorldBound(BoundMin, BoundMax);
+		BOOL32 bHasBound = FALSE;
+		if ((InPrimitiveIndex >= 0) && (static_cast<UINT32>(InPrimitiveIndex) < WorldBoundCache.Num<UINT32>()))
+		{
+			const FWorldBoundCacheEntry& CachedBound = WorldBoundCache[static_cast<UINT32>(InPrimitiveIndex)];
+			bHasBound = CachedBound.bHasBound;
+			BoundMin = CachedBound.Min;
+			BoundMax = CachedBound.Max;
+		}
+		else
+		{
+			// A non primitive work item (the sky) is not in the frame cache.
+			bHasBound = InWorkItem->GetWorldBound(BoundMin, BoundMax);
+		}
 		if ((bHasBound != FALSE)
 			&& (InView.GetViewFrustum().IntersectsWorldAABB(BoundMin, BoundMax) == FALSE))
 		{
@@ -4613,7 +4907,19 @@ namespace PigeonEngine
 			}
 			Vector3 BoundMin;
 			Vector3 BoundMax;
-			if (Primitive->GetWorldBound(BoundMin, BoundMax) != FALSE)
+			BOOL32 bHasBound = FALSE;
+			if (PrimitiveIndex < WorldBoundCache.Num<UINT32>())
+			{
+				const FWorldBoundCacheEntry& CachedBound = WorldBoundCache[PrimitiveIndex];
+				bHasBound = CachedBound.bHasBound;
+				BoundMin = CachedBound.Min;
+				BoundMax = CachedBound.Max;
+			}
+			else
+			{
+				bHasBound = Primitive->GetWorldBound(BoundMin, BoundMax);
+			}
+			if (bHasBound != FALSE)
 			{
 				SceneCasterBounds += EBoundAABB(BoundMin, BoundMax, TRUE);
 			}
@@ -4911,6 +5217,7 @@ namespace PigeonEngine
 		TArray<FShadowViewBuild> Builds;
 		TArray<FShadowLightBlock> Blocks;
 		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_SHADOW_REQUESTS);
 			RSceneProxyMapping<RDirectionalLightSceneProxy>& DirectionalLights = Scene->GetDirectionalLightSceneProxies();
 			for (UINT32 LightIndex = 0u, LightNum = DirectionalLights.GetSceneProxyCount(); LightIndex < LightNum; LightIndex++)
 			{
@@ -4932,6 +5239,7 @@ namespace PigeonEngine
 		// the difference between the two.
 		UINT32 CappedLocalNum = 0u;
 		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_SHADOW_REQUESTS);
 			TArray<RLocalLightSceneProxy*> SpotCandidates;
 			TArray<RLocalLightSceneProxy*> PointCandidates;
 			SelectLocalShadowCandidates(*InViewProxy, SpotCandidates, PointCandidates);
@@ -5080,9 +5388,7 @@ namespace PigeonEngine
 				ShadowViewDescription.CullMode				= EViewCullModeType::VIEW_CULL_MODE_FRONT;
 				// A shadow view never collects debug, collision or editor only geometry, regardless
 				// of whether the editor currently draws those in a camera view.
-				ShadowViewDescription.PrimitiveCategoryMask	= ~(ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_DEBUG
-					| ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_COLLISION
-					| ERenderPrimitiveCategoryType::RENDER_PRIMITIVE_CATEGORY_EDITOR_ONLY);
+				ShadowViewDescription.PrimitiveCategoryMask	= GetShadowViewPrimitiveCategoryMask();
 				ShadowViewDescription.bUseShadows			= FALSE;
 				ShadowViewDescription.CaptureOutputMask		= 0u;
 				ShadowView->SetupShadowView(Build.Request.Kind, Build.LightProxy, NextSlot
@@ -5103,7 +5409,10 @@ namespace PigeonEngine
 					const BOOL32 bIsDirectionalCascade =
 						((Build.Request.Kind == EShadowViewKindType::SHADOW_VIEW_KIND_DIRECTIONAL_CASCADE) ? TRUE : FALSE);
 					RViewWorkBounds DrawnBounds;
-					CollectViewWorkList(*ShadowView, ShadowView->GetVisibleWorkList(), &DrawnBounds);
+					{
+						PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_SHADOW_CULL);
+						CollectViewWorkList(*ShadowView, ShadowView->GetVisibleWorkList(), &DrawnBounds);
+					}
 					if ((bIsDirectionalCascade != FALSE) && (DrawnBounds.Bounds.IsValid) && (DrawnBounds.bComplete))
 					{
 						// The conservative box reached every caster; the cull kept the ones that

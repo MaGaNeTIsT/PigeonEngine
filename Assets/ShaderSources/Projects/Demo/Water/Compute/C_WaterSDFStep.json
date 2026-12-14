@@ -1,0 +1,32 @@
+{
+	"Name": "WaterSDFStep",
+	"Template": "Projects/Demo/Water/Compute/WaterSDFStep.hlsl",
+	"ConstantBuffers": [
+		{
+			"Name": "WaterSDFParams",
+			"Slot": 0,
+			"Fields": [
+				{ "Name": "SDFResolutionX", "Format": "float", "Default": [256.0] },
+				{ "Name": "SDFResolutionZ", "Format": "float", "Default": [256.0] },
+				{ "Name": "SDFInverseResolutionX", "Format": "float", "Default": [0.00390625] },
+				{ "Name": "SDFInverseResolutionZ", "Format": "float", "Default": [0.00390625] }
+			]
+		},
+		{
+			"Name": "SDFStepParams",
+			"Slot": 1,
+			"Fields": [
+				{ "Name": "StepSize", "Format": "uint", "Default": [1] }
+			]
+		}
+	],
+	"Textures": [
+		{ "Name": "SDFStepTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearClamp", "Slot": 0 }
+	],
+	"RWTextures": [
+		{ "Name": "OutSDFStep", "Type": "2D", "Format": "float4", "Slot": 0 }
+	],
+	"Replaces": [
+		{ "Name": "COMPUTE_BODY", "Element": "#include \"Projects/Demo/Water/Compute/WaterSDFStep.hlsl\"" }
+	]
+}

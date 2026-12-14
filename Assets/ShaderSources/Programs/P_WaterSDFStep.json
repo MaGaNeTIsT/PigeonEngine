@@ -1,5 +1,5 @@
 {
-	"Name": "SWEModifierWhirlpool",
+	"Name": "WaterSDFStep",
 	"Stages": [
 		{
 			"Stage": "CS",
@@ -12,7 +12,7 @@
 			],
 			"Components": [
 				{ "Index": 0, "Type": "General", "Name": "EngineSystem", "Replace": "SYSTEM_MACROS", "JsonFile": "Components/C_EngineSystem.json" },
-				{ "Index": 1, "Type": "General", "Name": "SWEModifierWhirlpool", "Replace": "COMPUTE_BODY", "JsonFile": "Compute/Fluid/SWEModifierWhirlpool.json" }
+				{ "Index": 1, "Type": "General", "Name": "WaterSDFStep", "Replace": "COMPUTE_BODY", "JsonFile": "Projects/Demo/Water/Compute/C_WaterSDFStep.json" }
 			]
 		}
 	]

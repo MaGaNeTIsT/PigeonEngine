@@ -8,6 +8,9 @@
 #include <RenderProxy/RenderSingletonObject.h>
 #include <Navigation/NavigationManager.h>
 #include <Editor/Manager/EditorSettings.h>
+#include <Renderer/SceneRenderer.h>
+#include "EditorProfilerPanel.h"
+#include <Development/EditorLogManager.h>
 #include "../Main/MainManager.h"
 
 namespace PigeonEngine
@@ -29,6 +32,7 @@ namespace PigeonEngine
 
 	void EEditorGlobalPanel::Initialize()
 	{
+		bWaterEnabled = TRUE;
 	}
 
 	void EEditorGlobalPanel::ShutDown()
@@ -158,6 +162,37 @@ namespace PigeonEngine
 			}
 		}
 
+		ImGui::Separator();
+
+		RSceneRenderer* SceneRenderer = MainManager->GetSceneRenderer();
+		RScene* RenderScene = ((SceneRenderer != nullptr) ? SceneRenderer->GetRenderScene() : nullptr);
+
+		// The world level water switch: off stops the simulation, the ground capture and the
+		// surface draw. Each water body's own pause stays in its component detail.
+		bool bWaterEnabledForPanel = (bWaterEnabled != FALSE);
+		if (ImGui::Checkbox("Water Enabled", &bWaterEnabledForPanel))
+		{
+			bWaterEnabled = (bWaterEnabledForPanel ? TRUE : FALSE);
+			if (RenderScene != nullptr)
+			{
+				RenderScene->SetWaterEnabled(bWaterEnabled);
+			}
+		}
+
+		// A paused body keeps its last valid image drawable while this is on. Off closes the
+		// water output, so a paused body draws nothing; consumers read one status either way.
+		bool bWaterDrawPausedOutputForPanel = (bWaterDrawPausedOutput != FALSE);
+		if (ImGui::Checkbox("Draw Paused Water", &bWaterDrawPausedOutputForPanel))
+		{
+			bWaterDrawPausedOutput = (bWaterDrawPausedOutputForPanel ? TRUE : FALSE);
+			if (RenderScene != nullptr)
+			{
+				RenderScene->SetWaterDrawPausedOutput(bWaterDrawPausedOutput);
+			}
+		}
+
+		ImGui::Separator();
+
 		if (ImGui::Button("Apply") && ResolutionCount > 0)
 		{
 			EMainManager* Manager = EMainManager::GetManagerSingleton();
@@ -167,6 +202,28 @@ namespace PigeonEngine
 				Manager->ApplyResolution(Selected.Width, Selected.Height, bIsFullscreen);
 			}
 		}
+		ImGui::Separator();
+
+		// Profiler dump: one timestamped CSV per group under Build/Temp/Profilers, next to the
+		// run's logs. That directory is git ignored, so a dump never becomes part of the change set.
+		if (ImGui::Button("Dump Profiler CSVs"))
+		{
+			TArray<EString> DumpPaths;
+			if (EEditorProfilerPanel::GetManagerSingleton()->DumpToCsv(DumpPaths) != FALSE)
+			{
+				for (UINT32 PathIndex = 0u, PathNum = DumpPaths.Num<UINT32>(); PathIndex < PathNum; PathIndex++)
+				{
+					PE_LOG_LOG(EString(PE_TEXT("[Profiler] Dumped CSV: ")) + DumpPaths[PathIndex]);
+				}
+			}
+			else
+			{
+				PE_LOG_ERROR(PE_TEXT("[Profiler] CSV dump failed; the profiler is disabled or a file could not be written."));
+			}
+		}
+		ImGui::SameLine();
+		ImGui::TextDisabled("Build/Temp/Profilers");
+
 		ImGui::Separator();
 
 		// The controlled restart: the main loop tears the engine down and brings it back in

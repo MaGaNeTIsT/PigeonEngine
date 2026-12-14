@@ -33,10 +33,20 @@ namespace PigeonEngine
 		// normal editing. No effect on D3D11.
 		PE_CONSTEXPR_STATIC		BOOL32			ENGINE_RHI_ENABLE_DEBUG_LAYER										= FALSE;
 
+		// Replay lanes the RHI thread drives, counting the RHI thread itself. 0 = auto
+		// (hardware threads minus one, clamped to RHI_MAX_RECORD_THREAD_NUM). 1 makes every
+		// stream replay serially on the RHI thread. No effect on D3D11, which has no RHI thread.
+		PE_CONSTEXPR_STATIC		UINT32			ENGINE_RHI_RECORD_THREAD_NUM										= 0u;
+
 		// Per draw PIX / RenderDoc markers. Each marker is a BeginEvent/EndEvent pair around a
 		// draw, and a shadow pass emits one per caster per view - thousands per frame. The pass
 		// level markers are unaffected and stay on. Turn this on for a capture, not for play.
-		PE_CONSTEXPR_STATIC		BOOL32			ENGINE_RHI_ENABLE_DRAW_MARKERS										= TRUE;
+		PE_CONSTEXPR_STATIC		BOOL32			ENGINE_RHI_ENABLE_DRAW_MARKERS										= FALSE;
+
+		// Measures the D3D12 executor's packet walk against its dispatch: each stream is
+		// parsed once without issuing commands and then replayed, and the totals are logged at
+		// device shutdown. Development-only; the cost is one extra parse per stream.
+		PE_CONSTEXPR_STATIC		BOOL32			ENGINE_RHI_EXECUTOR_STATS											= FALSE;
 
 		PE_CONSTEXPR_STATIC		FLOAT			ENGINE_BOUND_MINIMUM												= 1.0f;
 		PE_CONSTEXPR_STATIC		FLOAT			ENGINE_BOUND_MINIMUM_HALF											= ENGINE_BOUND_MINIMUM * 0.5f;
@@ -62,6 +72,10 @@ namespace PigeonEngine
 		PE_CONSTEXPR_STATIC		UINT32			ENGINE_ANIMATION_NOTIFY_ASSET_NAME_LENGTH_MAX						= 256u;
 		PE_CONSTEXPR_STATIC		UINT32			ENGINE_ANIMATION_SLOT_NAME_LENGTH_MAX								= 128u;
 		PE_CONSTEXPR_STATIC		UINT32			ENGINE_ANIMATION_SLOT_GROUP_NAME_LENGTH_MAX							= 128u;
+
+		// The water simulation's modifier capacity. The CPU staging, the GPU record buffer and
+		// the shader's structured buffer all size themselves from this one constant.
+		PE_CONSTEXPR_STATIC		UINT32			ENGINE_WATER_MODIFIER_MAX											= 64u;
 
 		PE_CONSTEXPR_STATIC		FLOAT			ENGINE_VISIBLE_CULLING_DISTANCE										= 200000.f;
 		PE_CONSTEXPR_STATIC		FLOAT			ENGINE_CAMERA_FOV													= 60.f;

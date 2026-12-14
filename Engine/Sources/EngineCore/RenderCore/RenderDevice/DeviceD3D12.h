@@ -2,6 +2,7 @@
 
 #include <CoreMinimal.h>
 #include <d3d12.h>
+#include <d3d12sdklayers.h>
 #include <dxgi1_4.h>
 #pragma comment (lib, "d3d12.lib")
 #pragma comment (lib, "dxgi.lib")
@@ -10,7 +11,13 @@
 #include <RHI/RFormatTraits.h>
 #include <EngineCommon.h>
 #include <RHI/IRRHIDevice.h>
+#include <RHI/RHICommandStream.h>
+#include <RHI/RHIFrame.h>
+#include <RHI/RHIThread.h>
 #include <MultiThread/Atomic.h>
+#include <MultiThread/Mutex.h>
+#include <MultiThread/Event.h>
+#include <MultiThread/Thread.h>
 #include "D3D12Native.h"
 #include "CommandListD3D12.h"
 
@@ -68,7 +75,10 @@ namespace PigeonEngine
 		EDescriptorRetirePoolType	Pool				= EDescriptorRetirePoolType::DESCRIPTOR_RETIRE_POOL_RTV;
 		FDescriptorSlot				Slot;
 		UINT32						Index				= RHI_INVALID_DESCRIPTOR_INDEX;
-		UINT32						RetireFrameIndex	= 0u;
+		// The entry may be freed once this many packets have executed. A count rather than
+		// a slot: engine init uploads run before the first frame, so a slot index cannot
+		// tell whether the packet that names the descriptor has been replayed yet.
+		UINT64						RetirePacketCount	= 0ull;
 	};
 
 	// CPU-only descriptor heap split into fixed-size chunks. RTV, DSV and the persistent
@@ -397,7 +407,7 @@ namespace PigeonEngine
 		RDeviceD3D12* Device;
 	};
 
-	class RDeviceD3D12 : public EManagerBase, public IRRHIDevice
+	class RDeviceD3D12 : public EManagerBase, public IRRHIDevice, public IRRHIFrameExecutor
 	{
 	public:
 		// EManagerBase
@@ -416,12 +426,14 @@ namespace PigeonEngine
 		virtual BOOL8				SupportsRootConstants() const noexcept override { return TRUE; }
 
 		// IRRHIDevice - Frame fencing
-		virtual void				BeginFrame() noexcept override;
-		virtual void				EndFrame() noexcept override;
+		virtual void				AcquireFrameSlot() noexcept override;
+		virtual void				BeginFramePacket() noexcept override;
+		virtual void				EndFramePacket() noexcept override;
 		void				Present(UINT32 InSyncInterval) noexcept;
 		virtual BOOL8				ResizeSwapChain(UINT32 InWidth, UINT32 InHeight) noexcept override;
 		virtual IRRHISwapChain*		CreateSwapChainForWindow(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept override;
 		virtual void				WaitForGPUIdle() noexcept override;
+		virtual UINT64				GetCompletedFenceValue() const noexcept override;
 
 		// IRRHIDevice - Resource creation
 		virtual BOOL8				CreateTextureUAVView(IRRHITexture* InTexture, const RRHITextureUAVDesc& InDesc, IRRHITextureUAVView** OutView) noexcept override;
@@ -445,6 +457,8 @@ namespace PigeonEngine
 		virtual IRRHIResource*		GetBindlessResource(UINT32 InIndex) const noexcept override;
 
 		// IRRHIDevice - Upload
+		virtual void				BeginDeferredUploads() noexcept override;
+		virtual void				FlushDeferredUploads() noexcept override;
 		virtual void				UploadBuffer(IRRHIBuffer* InDest, const UINT8* InData, UINT64 InSize, UINT64 InDestOffset = 0) noexcept override;
 		virtual void				UploadTexture(IRRHITexture* InDest, const RRHISubresourceData* InSubresources, UINT32 InSubresourceCount, UINT32 InFirstSubresource = 0u) noexcept override;
 		virtual BOOL8				UpdateTextureRegion(IRRHITexture* InDest, const RRHITextureRegionUpdate& InRegion) noexcept override;
@@ -452,8 +466,15 @@ namespace PigeonEngine
 		// IRRHIDevice - Command lists
 		virtual UINT32				GetMaxRecordThreadNum() const noexcept override { return RHI_MAX_RECORD_THREAD_NUM; }
 		virtual IRCommandList*		AcquireCommandList(ERHIRecordScopeType InScope, UINT32 InScopeIndex = 0u) noexcept override;
-		virtual void				SubmitCommandList(IRCommandList* InCommandList) noexcept override;
-		virtual void				SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept override;
+		virtual void				AppendFrameCommandList(IRCommandList* InCommandList) noexcept override;
+		virtual void				AppendFrameCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept override;
+
+		// IRRHIFrameExecutor - calls arrive on the RHI thread
+		virtual void				ExecuteFramePacket(const FRHIFramePacket& InPacket) override;
+		virtual void				WaitFrameSlot(UINT32 InSlotIndex) override;
+		virtual void				ReleaseFrameSlot(UINT32 InSlotIndex) override;
+		virtual void				PresentFrame(UINT32 InBackBufferIndex) override;
+		virtual void				WaitForIdle() override;
 
 		// IRRHIDevice - Backbuffer access
 		IRRHITexture*		GetCurrentBackBuffer() const noexcept;
@@ -490,7 +511,7 @@ namespace PigeonEngine
 
 		// Descriptor lifetime. A resource records every descriptor it takes on its owner, and
 		// the owner is retired as a unit when the resource is destroyed. The physical slot is
-		// reused only after the frame that could still name it retired.
+		// reused only after every packet that could still name it has executed.
 		BOOL32				AllocateRTVSlot(FDescriptorSlot& OutSlot);
 		BOOL32				AllocateDSVSlot(FDescriptorSlot& OutSlot);
 		BOOL32				AllocatePersistentSRVUAVSlot(FDescriptorSlot& OutSlot);
@@ -499,6 +520,8 @@ namespace PigeonEngine
 		void				RetireDescriptor(EDescriptorRetirePoolType InPool, const FDescriptorSlot& InSlot, UINT32 InIndex);
 		void				ReleaseRetiredDescriptors();
 		void				ReleaseRetiredDescriptor(const FDescriptorRetireEntry& InEntry);
+		void				DrainDeferredDeleteQueue() noexcept;
+		UINT64				GetDeferredRetirePacketCount() const noexcept;
 		UINT32				AllocateUploadMemory(UINT64 InSize, UINT64 InAlignment, void** OutCPUAddress, D3D12_GPU_VIRTUAL_ADDRESS* OutGPUAddress);
 
 		// Per-frame descriptor regions. A resource set - the descriptors one draw binds -
@@ -528,9 +551,20 @@ namespace PigeonEngine
 		void				WriteNullShaderResourceView(UINT32 InHeapIndex);
 		void				WriteNullUnorderedAccessView(UINT32 InHeapIndex);
 
-		// Lazy-open the dedicated upload command list (separate from per-frame
-		// allocator). Auto-closed and submitted on EndFrame.
-		void				FlushPendingUploads();
+		// Prepares the slot's upload command list for the replay: creates it on first use and
+		// resets it afterwards. Runs on the RHI thread, after the slot's fence retired.
+		BOOL8				PrepareUploadList(UINT32 InSlotIndex);
+
+		// Replay lanes. Lane 0 is the RHI thread itself; the lanes below replay the other
+		// streams of one parallel batch. A batch is a stage's recorder streams that follow its
+		// sync stream; the sync stream has already been replayed when they start.
+		void				StartReplayLanes(UINT32 InLaneNum);
+		void				StopReplayLanes();
+		void				ReplayLaneEntry(UINT32 InLaneIndex);
+		PE_NODISCARD ID3D12CommandList* ReplayOneRecorder(IRCommandList* InRecorder);
+		void				ReplayParallelBatch(const TArray<IRCommandList*>& InRecorders, UINT32 InBegin
+			, UINT32 InCount, TArray<ID3D12CommandList*>& OutNativeLists);
+		void				AddNativeList(TArray<ID3D12CommandList*>& InOutLists, ID3D12CommandList* InList);
 
 		// Public translation helpers used by command list
 		static void			TranslateResourceStates(D3D12_RESOURCE_STATES& OutStates, UINT16 InStates) noexcept;
@@ -580,6 +614,11 @@ namespace PigeonEngine
 		void				CreateBackBufferViews();
 		void				ReleaseBackBufferViews();
 		void				WaitForFrameFence(UINT32 InFrameIndex);
+		// The bodies of the public entry points. They run where the device is already idle:
+		// on the RHI thread for a resize, and on whichever thread calls them once it stopped.
+		BOOL8				ResizeSwapChainInternal(UINT32 InWidth, UINT32 InHeight) noexcept;
+		void				WaitForGPUIdleInternal() noexcept;
+		IRRHISwapChain*		CreateSwapChainForWindowInternal(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept;
 		// Device loss detection. MarkDeviceLost runs once and logs the reason;
 		// CheckDeviceLost asks the API whether the device is already gone.
 		void				MarkDeviceLost(const CHAR* InContext, HRESULT InReason) noexcept;
@@ -649,7 +688,8 @@ namespace PigeonEngine
 		UINT32											SlotTableStridePerFrame = 0u;
 
 		// Frame resources (2 frames in flight)
-		static constexpr UINT32		FRAME_IN_FLIGHT						= 2u;
+		static constexpr UINT32		FRAME_IN_FLIGHT						= RCommonSettings::RENDER_FRAME_IN_FLIGHT;
+		static_assert(FRAME_IN_FLIGHT >= 2u, "D3D12 needs at least two frames in flight.");
 		// One list / allocator slot per list a frame records. Two lists can never share an
 		// allocator before the batch is submitted, so task recorders, every stage sync list and
 		// the engine tail each take an index of their own.
@@ -674,7 +714,7 @@ namespace PigeonEngine
 		// own heaps, and the persistent pools are staging descriptors for resources - their
 		// content is copied into a shader-visible slot when a draw binds them. Everything a
 		// resource takes is retired through DescriptorRetireQueue, so a slot is reused only
-		// after the frame that could still name it retired.
+		// after every packet that could still name it has executed.
 		FDescriptorChunkPool								RTVPool;
 		FDescriptorChunkPool								DSVPool;
 		FDescriptorChunkPool								PersistentSRVUAVStagingPool;
@@ -709,30 +749,125 @@ namespace PigeonEngine
 		HANDLE												FrameFenceEvent;
 		UINT32												CurrentFrameIndex;
 		UINT32												FrameInFlightCount;
+		// TRUE once this frame leased its slot. BeginFrame clears it; the first upload, list
+		// acquisition or the explicit post-resolve call takes the lease.
+		BOOL8												bFrameSlotAcquired;
+		// TRUE between BeginFrame and EndFrame. Engine init uploads run outside a frame: they
+		// must not consume a slot signal, because no packet exists yet to release it.
+		BOOL8												bFrameActive;
+		// The swap-chain buffer this frame's recording targets. The render thread records
+		// ahead of the GPU, so it cannot ask the swap chain: it advances this once per frame
+		// and the executor checks it against the real index when it presents.
+		UINT32												RecordingBackBufferIndex;
 		// Monotonically increasing fence counter. Each Submit / Flush bumps this
 		// and signals it on CommandQueue. FrameFenceValues[i] records the last
 		// signaled value while CurrentFrameIndex == i so BeginFrame can wait on
 		// the prior occupancy of this slot before reusing its allocator.
 		UINT64												GlobalFenceCounter;
 
-		// Command list pools, one per recorder. A recorder is the only thread that touches
-		// its own pool, so no lock is needed on the acquire path.
-		TArray<TUniquePtr<RCommandListD3D12>>				CommandListPool[MAX_RECORDERS];
-		TArray<RCommandListD3D12*>							CommandListFreeList[MAX_RECORDERS];
+		// The RHI thread replays, submits, waits the fence and presents. PendingFramePacket is
+		// the frame being recorded: AppendFrameCommandLists appends to it and EndFramePacket
+		// hands it over, which is what keeps one slot to exactly one packet per frame.
+		RRHIThread											RHIThread;
+		FRHIFramePacket										PendingFramePacket;
+		// Guards the deferred delete queue and the descriptor retire queue. The render thread
+		// pushes and drains at the slot lease; ExecutedPacketCount is what makes an entry
+		// eligible, because the lease alone does not prove the packet that names it ran.
+		EMutex												RetireMutex;
+		// Packets whose fence wait completed on the RHI thread. Incremented after
+		// WaitFrameSlot, before the slot is signaled free.
+		TAtomic<UINT64>										ExecutedPacketCount{ 0ull };
 
-		// Upload heap (ring buffer, reset per frame)
+		// Replay lanes: lane 0 is the RHI thread, the entries below are lanes 1..N-1. One
+		// batch is in flight at a time and only the RHI thread dispatches it.
+		struct FReplayLane
+		{
+			EThread				Thread;
+			EEvent				WakeEvent{ FALSE };
+			IRCommandList*		Recorder = nullptr;
+			ID3D12CommandList*	NativeCommandList = nullptr;
+		};
+		UINT32							ReplayLaneNum = 1u;
+		TArray<TUniquePtr<FReplayLane>>	ReplayLanes;
+		TAtomic<UINT32>					ReplayPendingNum{ 0u };
+		EEvent							ReplayDoneEvent{ FALSE };
+		TAtomic<BOOL8>					bStopReplayLanes{ FALSE };
+
+		// Recorded streams, one entry per (frame slot, recorder, stream index). A frame records
+		// several streams per recorder - one per stage - and their submit order is the order
+		// they were acquired, so each stream keeps its own native list while the allocator
+		// stays per (slot, recorder). The render thread writes the stream; the RHI side
+		// replays it later.
+		struct FCommandStreamSlot
+		{
+			TUniquePtr<RRHICommandStream>						Stream;
+			TUniquePtr<RCommandListD3D12>						Recorder;
+			// One allocator per stream, not per recorder: every stream keeps its native list
+			// open until the submit replays it, and D3D12 allows only one open list per
+			// allocator. The slot's fence wait is what makes them safe to reset together.
+			Microsoft::WRL::ComPtr<ID3D12CommandAllocator>		CommandAllocator;
+			Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>	NativeCommandList;
+		};
+		TArray<TUniquePtr<FCommandStreamSlot>>				CommandStreamPool[FRAME_IN_FLIGHT][MAX_RECORDERS];
+		// Streams handed out for the current occupancy of each (slot, recorder), reset when the
+		// slot starts. A higher index means a later stream of the same recorder in the frame.
+		UINT32												CommandStreamUsed[FRAME_IN_FLIGHT][MAX_RECORDERS];
+
+		// Upload heap. Split into one region per frame slot: the render thread writes slot N's
+		// region while the GPU may still read slot N-1's, so a single offset reset would
+		// overwrite data that is still in flight.
 		Microsoft::WRL::ComPtr<ID3D12Resource>				UploadHeap;
 		void*												UploadHeapBase;
 		UINT64												UploadHeapSize;
-		UINT64												UploadHeapOffset;
+		UINT64												UploadHeapSlotSize;
+		UINT64												UploadHeapOffset[FRAME_IN_FLIGHT];
+		// Highest offset reached in each slot's region; the shutdown line reports it so a
+		// frame-in-flight or payload change can be sized from the session's own numbers.
+		UINT64												UploadHeapHighWater[FRAME_IN_FLIGHT];
 
-		// Dedicated upload command list + allocator (NOT reusing per-frame
-		// allocator). Opened lazily by UploadBuffer / UploadTexture, flushed
-		// on FlushPendingUploads / EndFrame.
-		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>	UploadCommandList;
-		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>		UploadCommandAllocator;
-		BOOL8												bUploadCommandListOpen;
-		UINT64												LastUploadFenceValue;
+		// Upload commands are recorded into a stream like every other command. The submit
+		// replays this slot's stream into its own list before the frame's lists, which is the
+		// ordered equivalent of the old flush-before-submit.
+		RRHICommandStream									UploadStreams[FRAME_IN_FLIGHT];
+		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>	UploadCommandLists[FRAME_IN_FLIGHT];
+		Microsoft::WRL::ComPtr<ID3D12CommandAllocator>		UploadCommandAllocators[FRAME_IN_FLIGHT];
+
+		// Uploads recorded during the CPU-only resolve. The slot's upload region may still be
+		// read by the packet that last used it, so the payload is copied here and written to
+		// the region only after the slot lease.
+		struct FDeferredBufferUpload
+		{
+			IRRHIBuffer*	Dest		= nullptr;
+			UINT64			DestOffset	= 0ull;
+			TArray<UINT8>	Data;
+		};
+		struct FDeferredTextureSubresource
+		{
+			UINT32			RowPitch	= 0u;
+			UINT32			SlicePitch	= 0u;
+			UINT32			DataOffset	= 0u;
+			UINT32			DataSize	= 0u;
+		};
+		struct FDeferredTextureUpload
+		{
+			IRRHITexture*							Dest				= nullptr;
+			UINT32									FirstSubresource	= 0u;
+			TArray<FDeferredTextureSubresource>		Subresources;
+			TArray<UINT8>							Data;
+		};
+		struct FDeferredTextureRegionUpload
+		{
+			IRRHITexture*				Dest = nullptr;
+			RRHITextureRegionUpdate		Region;
+			TArray<UINT8>				Data;
+		};
+		TArray<FDeferredBufferUpload>						DeferredBufferUploads;
+		TArray<FDeferredTextureUpload>						DeferredTextureUploads;
+		TArray<FDeferredTextureRegionUpload>				DeferredTextureRegionUploads;
+		BOOL8												bDeferUploads = FALSE;
+
+		// Appends one transition to the current slot's upload stream.
+		void												AppendUploadBarrier(ID3D12Resource* InResource, D3D12_RESOURCE_STATES InBefore, D3D12_RESOURCE_STATES InAfter);
 
 		// Bindless virtual handle tables (full implementation in Phase 4)
 		TArray<IRRHIResource*>								BindlessSRVTable;
@@ -743,11 +878,12 @@ namespace PigeonEngine
 		// PSO cache
 		TMap<UINT64, RD3D12PipelineState*>					PipelineStateCache;
 
-		// Pending deletions (N+2 frame deferred)
+		// Pending deletions, held until the named packet count has executed. The count keeps
+		// init uploads alive through the first packet that replays them.
 		struct FDeferredDeleteEntry
 		{
 			IRRHIResource*		Resource;
-			UINT32				RetireFrameIndex;
+			UINT64				RetirePacketCount;
 		};
 		TArray<FDeferredDeleteEntry>						DeferredDeleteQueue;
 

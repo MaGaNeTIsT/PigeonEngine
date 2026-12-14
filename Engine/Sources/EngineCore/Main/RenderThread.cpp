@@ -64,6 +64,42 @@ namespace PigeonEngine
 		RenderDoneEvent.Reset();
 	}
 
+	void RRenderThread::RequestResize(UINT32 InWidth, UINT32 InHeight)
+	{
+		if ((InWidth == 0u) || (InHeight == 0u))
+		{
+			return;
+		}
+		EScopedLock Lock(ResizeMutex);
+		PendingResizeWidth = InWidth;
+		PendingResizeHeight = InHeight;
+		bResizePending = TRUE;
+	}
+
+	void RRenderThread::ApplyPendingResize()
+	{
+		UINT32 Width = 0u;
+		UINT32 Height = 0u;
+		{
+			EScopedLock Lock(ResizeMutex);
+			if (bResizePending == FALSE)
+			{
+				return;
+			}
+			Width = PendingResizeWidth;
+			Height = PendingResizeHeight;
+			bResizePending = FALSE;
+		}
+
+		// The device resize is a sync command on the RHI thread and returns once every
+		// earlier packet retired. The targets are rebuilt after it so they are created
+		// against the size the swap chain now has.
+		if ((SceneRenderer != nullptr) && (RenderDevice->ResizeSwapChain(Width, Height) != FALSE))
+		{
+			SceneRenderer->RebuildTargets(Width, Height);
+		}
+	}
+
 	void RRenderThread::SetAfterRenderCallback(const FAfterRenderCallback& InCallback)
 	{
 		AfterRenderCallback = InCallback;
@@ -99,60 +135,67 @@ namespace PigeonEngine
 				break;
 			}
 
+			// A resize is a frame boundary operation: the swap chain and the views'
+			// targets are rebuilt before BeginFramePacket captures the back buffer and the
+			// frame's slot. The game thread has already updated the viewport state it
+			// owns, so the rebuilt targets and the frame agree on the new size.
+			ApplyPendingResize();
+
+			// Starts the frame. The slot is leased later, explicitly once the resolve below
+			// finishes; uploads recorded until then are buffered instead of touching the
+			// slot's region.
+			RenderDevice->BeginFramePacket();
+			RenderDevice->BeginDeferredUploads();
+
 			// Render tier resources are created and destroyed here, before the scene
 			// commands run: a proxy added in the same frame then finds the resource its
-			// asset asked for already built. This runs before the RenderThread bracket
-			// below, so it has its own trace: the game thread waits for the frame's
-			// RenderDoneEvent and that wait would otherwise carry this cost unseen.
+			// asset asked for already built. This has its own trace because the game thread
+			// waits for the frame's RenderDoneEvent and that wait would otherwise carry the
+			// cost unseen.
 			{
 				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_RESOURCE_COMMANDS);
 				RRenderResourceManager::GetManagerSingleton()->DoCommands();
 			}
 
-			// Covers the rendered frame from command playback through Present:
-			// scene passes, the ImGui replay and the frame's submission. The
-			// guard lives to the end of the loop body.
+			// Covers the rendered frame from command recording through the packet handover:
+			// scene passes, the ImGui replay and the frame's submission. The guard lives to
+			// the end of the loop body.
 			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_THREAD);
-
-			// SceneRenderer drains FrontSlot commands, builds passes,
-			// records draws via the IRCommandList, and presents.
 			{
-				// The fence wait lives in here: with two frames in flight this blocks
-				// until the GPU has retired the frame from two frames ago, so a
-				// GPU-bound frame shows up as this scope and not as CPU work.
-				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_BEGIN_FRAME);
-				RenderDevice->BeginFrame();
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_NEW_FRAME);
+				SceneRenderer->InitNewFrame();
 			}
-			// Secondary renderers record into their own targets before the main scene does, in
-			// the same device frame, so the overlay the main pass submits this frame samples
-			// what they wrote this frame rather than the previous one.
+			// Secondary renderers record after the main resolve but before the main scene
+			// records, so the overlay the main pass submits this frame samples what they wrote
+			// this frame rather than the previous one. Keeping them after the resolve is what
+			// lets their first upload share the same deferred flush as the main frame.
 			if (PreSceneRenderCallback.IsValid())
 			{
 				PreSceneRenderCallback();
 			}
 			{
-				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_INIT_FRAME);
-				SceneRenderer->InitNewFrame();
+				// Everything above is CPU-only resolve. The uploads and the record pass need
+				// the slot, so the GPU backpressure wait is taken here and overlaps that
+				// resolve instead of sitting at the frame boundary.
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_ACQUIRE_SLOT);
+				RenderDevice->AcquireFrameSlot();
 			}
 			{
-				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_RECORD);
-				SceneRenderer->Render();
+				// The slot is leased: write the resolve-time uploads into its region now.
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_UPLOAD);
+				RenderDevice->FlushDeferredUploads();
 			}
+			SceneRenderer->Render();
 			if (AfterRenderCallback.IsValid())
 			{
 				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_AFTER);
 				AfterRenderCallback();
 			}
 			{
-				// Present may also block on the swap chain's frame latency; keeping it
-				// separate is what tells a fence wait from a present wait.
-				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_PRESENT);
-				IRRHIDeviceOutput* FrameOutput = RenderDevice->GetFrameOutput();
-				if (FrameOutput)
-				{
-					FrameOutput->Present();
-				}
-				RenderDevice->EndFrame();
+				// Submission, the fence wait and present run on the RHI thread now; EndFramePacket
+				// hands the frame packet over and advances the slot.
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_END_FRAME);
+				RenderDevice->EndFramePacket();
 			}
 
 			RenderDoneEvent.Signal();

@@ -1,5 +1,6 @@
 #include "DeviceD3D11.h"
 #include "PipelineStateD3D11.h"
+#include "CommandPacketsD3D11.h"
 #include "DXGIFormatTranslate.h"
 #include <RHI/RRHIBindlessManager.h>
 
@@ -776,14 +777,6 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		return TRUE;
-	}
-	void RDeviceD3D11::UploadBuffer(const Microsoft::WRL::ComPtr<ID3D11Buffer>& dstResource, const void* srcData, UINT32 srcRowPitch, UINT32 srcDepthPitch, UINT32 dstSubresource, const D3D11_BOX* dstBox)
-	{
-		ImmediateContext->UpdateSubresource(dstResource.Get(), dstSubresource, dstBox, srcData, srcRowPitch, srcDepthPitch);
-	}
-	void RDeviceD3D11::UploadResource(const Microsoft::WRL::ComPtr<ID3D11Texture2D>& dstResource, const void* srcData, UINT32 srcRowPitch, UINT32 srcDepthPitch, UINT32 dstSubresource, const D3D11_BOX* dstBox)
-	{
-		ImmediateContext->UpdateSubresource(dstResource.Get(), dstSubresource, dstBox, srcData, srcRowPitch, srcDepthPitch);
 	}
 	void RDeviceD3D11::Present(UINT32 InSyncInterval) noexcept
 	{
@@ -2016,6 +2009,16 @@ namespace PigeonEngine
 		this->RDeviceD3D11::Initialize();
 
 		FrameInFlightCount	= (InDesc.BackBufferCount > 0u) ? InDesc.BackBufferCount : 2u;
+		if (FrameInFlightCount < 2u)
+		{
+			// The render thread records the next frame while the RHI thread replays this one,
+			// so a single slot would let both touch the same staging and streams.
+			FrameInFlightCount = 2u;
+		}
+		if (FrameInFlightCount > D3D11_MAX_FRAME_IN_FLIGHT)
+		{
+			FrameInFlightCount = D3D11_MAX_FRAME_IN_FLIGHT;
+		}
 		CurrentFrameIndex	= 0u;
 
 		// Populate the engine-side backbuffer wrapper from the swapchain.
@@ -2035,17 +2038,40 @@ namespace PigeonEngine
 				BackBufferWrapper.BindFlags			= static_cast<UINT8>(RBindFlagType::BIND_RENDER_TARGET);
 			}
 		}
+
+		// The executor owns the immediate context from here on; the render thread only
+		// records commands, the RHI thread replays them.
+		ReplayExecutor.Begin(Device.Get());
+		RHIThread.Start(this, FrameInFlightCount);
 		return TRUE;
 	}
 
 	void RDeviceD3D11::Shutdown() noexcept
 	{
+		// The RHI thread drains queued frames and flushes before it stops, so the context is
+		// idle by the time the releases below run.
+		RHIThread.Stop();
 		WaitForGPUIdle();
+		// An aborted frame may still hold buffered uploads; their destinations are about to
+		// be released with the device.
+		bDeferUploads = FALSE;
+		DeferredBufferUploads.Empty();
+		DeferredTextureUploads.Empty();
+		DeferredTextureRegionUploads.Empty();
 		// The engine defaults are owned by the base class; D3D11 releases resources synchronously,
 		// so this simply deletes them while the GPU is idle.
 		ReleaseDefaultResources();
-		CommandListFreeList.Empty();
-		CommandListPool.Empty();		// TUniquePtr destructors release each command list
+		// The thread is gone and the context is flushed, so every queued packet has executed:
+		// whatever is left can go now.
+		DrainDeferredReleases(TRUE);
+		for (UINT32 SlotIndex = 0u; SlotIndex < D3D11_MAX_FRAME_IN_FLIGHT; SlotIndex++)
+		{
+			CommandStreamPool[SlotIndex].Empty();
+			CommandStreamUsed[SlotIndex] = 0u;
+			UploadStreams[SlotIndex].Reset();
+			UploadStaging[SlotIndex].Reset();
+			UploadStagingUsed[SlotIndex] = 0u;
+		}
 		BindlessSRVTable.Empty();
 		BindlessUAVTable.Empty();
 		BindlessSRVFreeIndices.Empty();
@@ -2063,30 +2089,86 @@ namespace PigeonEngine
 		this->ShutDown();
 	}
 
-	void RDeviceD3D11::BeginFrame() noexcept
+	void RDeviceD3D11::AcquireFrameSlot() noexcept
 	{
-		// D3D11 has no per-frame fence wait. It does have a default scissor rectangle, and
-		// after CreateRasterizerState enabled the scissor test that rectangle has to cover the
-		// frame: the context starts with an empty one, so a draw recorded before the first
-		// SetScissorRects (a pass that owns no view, for instance) would be clipped away.
-		// A view, a shadow tile and an ImGui command each replace it before their own draws.
-		if ((ImmediateContext) && (BackBufferWrapper.Width > 0u) && (BackBufferWrapper.Height > 0u))
+		if (bFrameSlotAcquired != FALSE)
 		{
-			D3D11_RECT FullRect = {};
-			FullRect.left	= 0;
-			FullRect.top	= 0;
-			FullRect.right	= static_cast<LONG>(BackBufferWrapper.Width);
-			FullRect.bottom	= static_cast<LONG>(BackBufferWrapper.Height);
-			ImmediateContext->RSSetScissorRects(1u, &FullRect);
+			return;
+		}
+
+		// Leases this slot from the RHI thread. D3D11 has no fence; the lease means the frame
+		// the RHI thread replayed from this slot is done, so its staging is free to reuse.
+		// Engine init uploads run outside a frame and must not consume a slot signal: no
+		// packet exists yet to release it.
+		if ((bFrameActive != FALSE) && (RHIThread.IsRunning() != FALSE))
+		{
+			RHIThread.AcquireFrameSlot(CurrentFrameIndex);
+		}
+		bFrameSlotAcquired = TRUE;
+
+		// Engine init uploads are recorded before the first frame and stay in the stream until
+		// the RHI thread replays them; only a drained slot starts its staging over.
+		if (UploadStreams[CurrentFrameIndex].IsEmpty() != FALSE)
+		{
+			UploadStagingUsed[CurrentFrameIndex] = 0u;
+		}
+		CommandStreamUsed[CurrentFrameIndex] = 0u;
+
+		// Objects destroyed before their in-flight packets ran can be released now.
+		if (bFrameActive != FALSE)
+		{
+			DrainDeferredReleases(FALSE);
 		}
 	}
 
-	void RDeviceD3D11::EndFrame() noexcept
+	void RDeviceD3D11::BeginFramePacket() noexcept
 	{
+		// The slot is leased later, by the first upload/list of the frame or by the explicit
+		// call after the render thread resolved it.
+		bFrameActive = TRUE;
+		bFrameSlotAcquired = FALSE;
+		PendingFramePacket = FRHIFramePacket();
+		PendingFramePacket.SlotIndex = CurrentFrameIndex;
+	}
+
+	void RDeviceD3D11::EndFramePacket() noexcept
+	{
+		if (bDeferUploads != FALSE)
+		{
+			FlushDeferredUploads();
+		}
+		if (RHIThread.IsRunning() != FALSE)
+		{
+			RHIThread.SubmitFrame(EMemory::Move(PendingFramePacket));
+		}
+		else if (ImmediateContext)
+		{
+			// No thread (teardown): run the frame here.
+			ExecuteFramePacket(PendingFramePacket);
+			PresentFrame(PendingFramePacket.BackBufferIndex);
+		}
+		PendingFramePacket = FRHIFramePacket();
+		bFrameActive = FALSE;
 		CurrentFrameIndex = (CurrentFrameIndex + 1u) % ((FrameInFlightCount > 0u) ? FrameInFlightCount : 1u);
 	}
 
 	BOOL8 RDeviceD3D11::ResizeSwapChain(UINT32 InWidth, UINT32 InHeight) noexcept
+	{
+		if (RHIThread.IsRunning() == FALSE)
+		{
+			return ResizeSwapChainInternal(InWidth, InHeight);
+		}
+
+		// The swap chain and the immediate context belong to the RHI thread while it runs.
+		BOOL8 bResult = FALSE;
+		RHIThread.RunSyncCommand([this, InWidth, InHeight, &bResult]() -> void
+		{
+			bResult = ResizeSwapChainInternal(InWidth, InHeight);
+		});
+		return bResult;
+	}
+
+	BOOL8 RDeviceD3D11::ResizeSwapChainInternal(UINT32 InWidth, UINT32 InHeight) noexcept
 	{
 		if (!SwapChain || !Device || !ImmediateContext || InWidth == 0u || InHeight == 0u)
 		{
@@ -2181,6 +2263,21 @@ namespace PigeonEngine
 	}
 
 	void RDeviceD3D11::WaitForGPUIdle() noexcept
+	{
+		if (RHIThread.IsRunning() == FALSE)
+		{
+			WaitForGPUIdleInternal();
+			return;
+		}
+
+		// The immediate context belongs to the RHI thread while it runs.
+		RHIThread.RunSyncCommand([this]() -> void
+		{
+			WaitForGPUIdleInternal();
+		});
+	}
+
+	void RDeviceD3D11::WaitForGPUIdleInternal() noexcept
 	{
 		if (ImmediateContext)
 		{
@@ -2283,6 +2380,21 @@ namespace PigeonEngine
 	};
 
 	IRRHISwapChain* RDeviceD3D11::CreateSwapChainForWindow(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept
+	{
+		if (RHIThread.IsRunning() == FALSE)
+		{
+			return CreateSwapChainForWindowInternal(InWindowHandle, InWidth, InHeight, InFormat);
+		}
+
+		IRRHISwapChain* Result = nullptr;
+		RHIThread.RunSyncCommand([this, InWindowHandle, InWidth, InHeight, InFormat, &Result]() -> void
+		{
+			Result = CreateSwapChainForWindowInternal(InWindowHandle, InWidth, InHeight, InFormat);
+		});
+		return Result;
+	}
+
+	IRRHISwapChain* RDeviceD3D11::CreateSwapChainForWindowInternal(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept
 	{
 		if ((!Device) || (!SwapChain) || (!InWindowHandle) || (InWidth == 0u) || (InHeight == 0u))
 		{
@@ -2675,15 +2787,35 @@ namespace PigeonEngine
 			return;
 		}
 
-		// The registry gives the virtual handle back before the object goes away, so an index that
-		// outlived its resource resolves to nothing instead of to whatever resource reuses the slot
-		// next. Nothing is handed to the API: this back-end's bindless slots are its own table.
-		RRHIBindlessManager::GetManagerSingleton()->ReleaseResource(InResource);
+		// The RHI thread may still have a queued packet that names this object: uploads are
+		// replayed from the command stream, so the object has to outlive every packet in
+		// flight. The bindless index waits with it, because handing it to a new resource
+		// before those packets ran would rename what they read.
+		FDeferredRelease Entry;
+		Entry.Resource = InResource;
+		Entry.RetirePacketCount = ExecutedPacketCount.Load() + static_cast<UINT64>((FrameInFlightCount > 0u) ? FrameInFlightCount : 1u);
+		{
+			EScopedLock Lock(DeferredReleasesMutex);
+			DeferredReleases.Add(Entry);
+		}
+	}
 
-		// Resource pointers handed out by Create* are heap-allocated; delete transitively releases
-		// the ComPtrs. D3D11 has no GPU-side latency to worry about here because all rendering is
-		// synchronous.
-		delete InResource;
+	void RDeviceD3D11::DrainDeferredReleases(const BOOL8 InForceAll)
+	{
+		const UINT64 ExecutedCount = ExecutedPacketCount.Load();
+		EScopedLock Lock(DeferredReleasesMutex);
+		// Backwards so removing the visited entry cannot skip the next one.
+		for (INT32 Index = static_cast<INT32>(DeferredReleases.Num()) - 1; Index >= 0; Index--)
+		{
+			FDeferredRelease& Entry = DeferredReleases[Index];
+			if ((InForceAll == FALSE) && (Entry.RetirePacketCount > ExecutedCount))
+			{
+				continue;
+			}
+			RRHIBindlessManager::GetManagerSingleton()->ReleaseResource(Entry.Resource);
+			delete (Entry.Resource);
+			DeferredReleases.RemoveAt(Index);
+		}
 	}
 
 	BOOL8 RDeviceD3D11::CreateTextureUAVView(IRRHITexture* InTexture, const RRHITextureUAVDesc& InDesc, IRRHITextureUAVView** OutView) noexcept
@@ -2844,37 +2976,95 @@ namespace PigeonEngine
 
 	// ----- Upload -----
 
+	void RDeviceD3D11::BeginDeferredUploads() noexcept
+	{
+		bDeferUploads = TRUE;
+	}
+
+	void RDeviceD3D11::FlushDeferredUploads() noexcept
+	{
+		bDeferUploads = FALSE;
+		if ((DeferredBufferUploads.IsEmpty() != FALSE) && (DeferredTextureUploads.IsEmpty() != FALSE)
+			&& (DeferredTextureRegionUploads.IsEmpty() != FALSE))
+		{
+			return;
+		}
+
+		AcquireFrameSlot();
+
+		for (UINT32 UploadIndex = 0u, UploadNum = DeferredBufferUploads.Num<UINT32>(); UploadIndex < UploadNum; UploadIndex++)
+		{
+			const FDeferredBufferUpload& Pending = DeferredBufferUploads[UploadIndex];
+			UploadBuffer(Pending.Dest, Pending.Data.GetData(), Pending.Data.Num<UINT64>(), Pending.DestOffset);
+		}
+		DeferredBufferUploads.Empty();
+
+		TArray<RRHISubresourceData> Subresources;
+		for (UINT32 UploadIndex = 0u, UploadNum = DeferredTextureUploads.Num<UINT32>(); UploadIndex < UploadNum; UploadIndex++)
+		{
+			const FDeferredTextureUpload& Pending = DeferredTextureUploads[UploadIndex];
+			const UINT32 SubresourceNum = Pending.Subresources.Num<UINT32>();
+			Subresources.SetNum(SubresourceNum);
+			for (UINT32 SubresourceIndex = 0u; SubresourceIndex < SubresourceNum; SubresourceIndex++)
+			{
+				const FDeferredTextureSubresource& Stored = Pending.Subresources[SubresourceIndex];
+				const UINT8* Data = ((Stored.DataSize > 0u) ? (Pending.Data.GetData() + Stored.DataOffset) : nullptr);
+				Subresources[SubresourceIndex] = RRHISubresourceData(Data, static_cast<UINT64>(Stored.DataSize), Stored.RowPitch, Stored.SlicePitch);
+			}
+			UploadTexture(Pending.Dest, Subresources.GetData(), SubresourceNum, Pending.FirstSubresource);
+		}
+		DeferredTextureUploads.Empty();
+
+		for (UINT32 UploadIndex = 0u, UploadNum = DeferredTextureRegionUploads.Num<UINT32>(); UploadIndex < UploadNum; UploadIndex++)
+		{
+			const FDeferredTextureRegionUpload& Pending = DeferredTextureRegionUploads[UploadIndex];
+			RRHITextureRegionUpdate Region = Pending.Region;
+			Region.Data = Pending.Data.GetData();
+			Region.DataSize = Pending.Data.Num<UINT64>();
+			UpdateTextureRegion(Pending.Dest, Region);
+		}
+		DeferredTextureRegionUploads.Empty();
+	}
+
 	void RDeviceD3D11::UploadBuffer(IRRHIBuffer* InDest, const UINT8* InData, UINT64 InSize, UINT64 InDestOffset) noexcept
 	{
 		if (!InDest || !InData || InSize == 0u)
 		{
 			return;
 		}
-		ID3D11Buffer* NativeBuffer = static_cast<IRD3D11Buffer*>(InDest)->GetD3D11Buffer();
-		if (!NativeBuffer)
+		if (bDeferUploads != FALSE)
+		{
+			if (InSize > static_cast<UINT64>(0xffffffffu))
+			{
+				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D11: deferred buffer upload exceeds the staging limit.")));
+				return;
+			}
+			FDeferredBufferUpload& Pending = DeferredBufferUploads.AddDefaultGetRef();
+			Pending.Dest = InDest;
+			Pending.DestOffset = InDestOffset;
+			Pending.Data.SetNum(static_cast<UINT32>(InSize));
+			memcpy(Pending.Data.GetData(), InData, static_cast<SIZE_T>(InSize));
+			return;
+		}
+		AcquireFrameSlot();
+		if (CurrentFrameIndex >= D3D11_MAX_FRAME_IN_FLIGHT)
 		{
 			return;
 		}
-		// D3D11 forbids a non-null pDstBox for shader-constant buffers
-		// (UpdateSubresource silently no-ops or warns, leaving the CB stale).
-		// When the caller requests a full-buffer write (offset 0, size matches
-		// the resource), pass nullptr so CBs and ordinary buffers both work.
+
+		// D3D11 forbids a non-null pDstBox for shader-constant buffers, so those always take
+		// the full-buffer form. A write that covers the whole buffer can too.
 		const UINT8 BindFlags = InDest->GetBindFlags();
 		const BOOL8 bIsConstantBuffer = !!(BindFlags & static_cast<UINT8>(RBindFlagType::BIND_CONSTANT_BUFFER));
 		const BOOL8 bFullUpdate = (InDestOffset == 0u) && (InSize == InDest->GetByteSize());
-		if (bIsConstantBuffer || bFullUpdate)
-		{
-			ImmediateContext->UpdateSubresource(NativeBuffer, 0u, nullptr, InData, 0u, 0u);
-			return;
-		}
-		D3D11_BOX Box;
-		Box.left	= static_cast<UINT>(InDestOffset);
-		Box.top		= 0u;
-		Box.front	= 0u;
-		Box.right	= static_cast<UINT>(InDestOffset + InSize);
-		Box.bottom	= 1u;
-		Box.back	= 1u;
-		ImmediateContext->UpdateSubresource(NativeBuffer, 0u, &Box, InData, 0u, 0u);
+
+		const UINT32 StagingOffset = StageUpload(InData, static_cast<UINT32>(InSize));
+		FRHID3D11UpdateBufferCommand& Command = UploadStreams[CurrentFrameIndex].Push<FRHID3D11UpdateBufferCommand>(static_cast<UINT16>(ERHID3D11CommandType::RHI_D3D11_COMMAND_UPDATE_BUFFER));
+		Command.Dest          = InDest;
+		Command.StagingOffset = StagingOffset;
+		Command.Size          = static_cast<UINT32>(InSize);
+		Command.DestOffset    = InDestOffset;
+		Command.bFullBuffer   = ((bIsConstantBuffer || bFullUpdate) ? TRUE : FALSE);
 	}
 
 	void RDeviceD3D11::UploadTexture(IRRHITexture* InDest, const RRHISubresourceData* InSubresources, UINT32 InSubresourceCount, UINT32 InFirstSubresource) noexcept
@@ -2883,15 +3073,55 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		ID3D11Resource* NativeResource = static_cast<IRD3D11Texture*>(InDest)->GetD3D11Resource();
-		if (!NativeResource)
+		if (bDeferUploads != FALSE)
+		{
+			FDeferredTextureUpload& Pending = DeferredTextureUploads.AddDefaultGetRef();
+			Pending.Dest = InDest;
+			Pending.FirstSubresource = InFirstSubresource;
+			Pending.Subresources.SetNum(InSubresourceCount);
+			for (UINT32 SubresourceIndex = 0u; SubresourceIndex < InSubresourceCount; SubresourceIndex++)
+			{
+				const RRHISubresourceData& Sub = InSubresources[SubresourceIndex];
+				FDeferredTextureSubresource& Stored = Pending.Subresources[SubresourceIndex];
+				Stored.RowPitch = Sub.RowPitch;
+				Stored.SlicePitch = Sub.SlicePitch;
+				if ((!Sub.Data) || (Sub.DataSize == 0u))
+				{
+					continue;
+				}
+				if ((Sub.DataSize > static_cast<UINT64>(0xffffffffu))
+					|| ((Pending.Data.Num<UINT64>() + Sub.DataSize) > static_cast<UINT64>(0xffffffffu)))
+				{
+					PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D11: deferred texture upload exceeds the staging limit.")));
+					continue;
+				}
+				Stored.DataOffset = Pending.Data.Num<UINT32>();
+				Stored.DataSize = static_cast<UINT32>(Sub.DataSize);
+				const UINT32 OldNum = Pending.Data.Num<UINT32>();
+				Pending.Data.SetNum(OldNum + Stored.DataSize);
+				memcpy(Pending.Data.GetData() + OldNum, Sub.Data, Stored.DataSize);
+			}
+			return;
+		}
+		AcquireFrameSlot();
+		if (CurrentFrameIndex >= D3D11_MAX_FRAME_IN_FLIGHT)
 		{
 			return;
 		}
 		for (UINT32 SubresourceIndex = 0u, SubresourceNum = InSubresourceCount; SubresourceIndex < SubresourceNum; SubresourceIndex++)
 		{
-			ImmediateContext->UpdateSubresource(NativeResource, InFirstSubresource + SubresourceIndex, nullptr,
-				InSubresources[SubresourceIndex].Data, InSubresources[SubresourceIndex].RowPitch, InSubresources[SubresourceIndex].SlicePitch);
+			const RRHISubresourceData& Sub = InSubresources[SubresourceIndex];
+			if ((!Sub.Data) || (Sub.DataSize == 0u))
+			{
+				continue;
+			}
+			const UINT32 StagingOffset = StageUpload(Sub.Data, static_cast<UINT32>(Sub.DataSize));
+			FRHID3D11UpdateTextureCommand& Command = UploadStreams[CurrentFrameIndex].Push<FRHID3D11UpdateTextureCommand>(static_cast<UINT16>(ERHID3D11CommandType::RHI_D3D11_COMMAND_UPDATE_TEXTURE));
+			Command.Dest          = InDest;
+			Command.StagingOffset = StagingOffset;
+			Command.Subresource   = InFirstSubresource + SubresourceIndex;
+			Command.RowPitch      = Sub.RowPitch;
+			Command.SlicePitch    = Sub.SlicePitch;
 		}
 	}
 
@@ -2909,8 +3139,32 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		ID3D11Resource* NativeResource = static_cast<IRD3D11Texture*>(InDest)->GetD3D11Resource();
-		if (!NativeResource)
+		if (bDeferUploads != FALSE)
+		{
+			UINT64 CopyBytes = InRegion.DataSize;
+			if (CopyBytes == 0ull)
+			{
+				CopyBytes = static_cast<UINT64>(InRegion.RowPitch) * static_cast<UINT64>(InRegion.Height) * static_cast<UINT64>(InRegion.Depth);
+			}
+			if (CopyBytes > static_cast<UINT64>(0xffffffffu))
+			{
+				PE_FAILED((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("D3D11: deferred texture region upload exceeds the staging limit.")));
+				return FALSE;
+			}
+			FDeferredTextureRegionUpload& Pending = DeferredTextureRegionUploads.AddDefaultGetRef();
+			Pending.Dest = InDest;
+			Pending.Region = InRegion;
+			Pending.Region.Data = nullptr;
+			Pending.Region.DataSize = 0ull;
+			Pending.Data.SetNum(static_cast<UINT32>(CopyBytes));
+			if (CopyBytes > 0ull)
+			{
+				memcpy(Pending.Data.GetData(), InRegion.Data, static_cast<SIZE_T>(CopyBytes));
+			}
+			return TRUE;
+		}
+		AcquireFrameSlot();
+		if (CurrentFrameIndex >= D3D11_MAX_FRAME_IN_FLIGHT)
 		{
 			return FALSE;
 		}
@@ -2945,11 +3199,22 @@ namespace PigeonEngine
 		DestinationBox.bottom = InRegion.DestinationY + InRegion.Height;
 		DestinationBox.back = InRegion.DestinationZ + InRegion.Depth;
 
-		// UpdateSubresource is a CPU side copy into a default usage resource: it needs no
-		// staging buffer and no GPU wait, and the rows the caller describes are exactly what
-		// the box reads.
-		ImmediateContext->UpdateSubresource(NativeResource, Subresource, &DestinationBox,
-			InRegion.Data, InRegion.RowPitch, InRegion.SlicePitch);
+		// UpdateSubresource is a CPU side copy into a default usage resource; the staged rows
+		// are exactly what the box reads. The patch is copied now because the caller reuses
+		// its buffer as soon as this returns.
+		UINT64 CopyBytes = InRegion.DataSize;
+		if (CopyBytes == 0ull)
+		{
+			CopyBytes = static_cast<UINT64>(InRegion.RowPitch) * static_cast<UINT64>(InRegion.Height) * static_cast<UINT64>(InRegion.Depth);
+		}
+		const UINT32 StagingOffset = StageUpload(InRegion.Data, static_cast<UINT32>(CopyBytes));
+		FRHID3D11UpdateTextureRegionCommand& Command = UploadStreams[CurrentFrameIndex].Push<FRHID3D11UpdateTextureRegionCommand>(static_cast<UINT16>(ERHID3D11CommandType::RHI_D3D11_COMMAND_UPDATE_TEXTURE_REGION));
+		Command.Dest          = InDest;
+		Command.StagingOffset = StagingOffset;
+		Command.Subresource   = Subresource;
+		Command.RowPitch      = InRegion.RowPitch;
+		Command.SlicePitch    = InRegion.SlicePitch;
+		Command.Box           = DestinationBox;
 		return TRUE;
 	}
 
@@ -2957,51 +3222,151 @@ namespace PigeonEngine
 
 	IRCommandList* RDeviceD3D11::AcquireCommandList(const ERHIRecordScopeType InScope, const UINT32 InScopeIndex)
 	{
-		// One immediate context serves every scope. The scope still decides the state policy the
-		// list records under, which is the part a single-list back-end can honour.
+		// The slot has to be leased before the pool below reads its per-slot state.
+		AcquireFrameSlot();
+
+		// The immediate context is one lane, so the scope index buys no extra list; every
+		// acquisition gets its own stream and all of them replay in submission order.
 		(void)InScopeIndex;
-		RCommandListD3D11* CommandList = nullptr;
-		if (CommandListFreeList.Num() > 0)
+		if (CurrentFrameIndex >= D3D11_MAX_FRAME_IN_FLIGHT)
 		{
-			CommandList = CommandListFreeList[CommandListFreeList.Num() - 1];
-			CommandListFreeList.Pop();
+			return nullptr;
 		}
-		else
+
+		const UINT32 SlotIndex = CurrentFrameIndex;
+		const UINT32 StreamIndex = CommandStreamUsed[SlotIndex];
+		CommandStreamUsed[SlotIndex] = StreamIndex + 1u;
+
+		TArray<TUniquePtr<FCommandStreamSlot>>& Pool = CommandStreamPool[SlotIndex];
+		while (Pool.Num<UINT32>() <= StreamIndex)
 		{
-			TUniquePtr<RCommandListD3D11> NewCommandList = EMemory::MakeUnique<RCommandListD3D11>(this, Device);
-			CommandList = NewCommandList.get();
-			CommandListPool.Add(EMemory::Move(NewCommandList));
+			TUniquePtr<FCommandStreamSlot> NewSlot = EMemory::MakeUnique<FCommandStreamSlot>();
+			NewSlot->Stream   = EMemory::MakeUnique<RRHICommandStream>();
+			NewSlot->Recorder = EMemory::MakeUnique<RCommandListD3D11>(this);
+			Pool.Add(EMemory::Move(NewSlot));
 		}
-		CommandList->Reset();
-		CommandList->SetRecordMode((InScope == ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER)
+
+		FCommandStreamSlot& CommandSlot = *Pool[StreamIndex];
+		CommandSlot.Stream->Reset();
+		CommandSlot.Recorder->SetCommandStream(EMemory::GetPtr(CommandSlot.Stream), 0u);
+		CommandSlot.Recorder->SetRecordMode((InScope == ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER)
 			? ERHIRecordModeType::RHI_RECORD_MODE_EXTERNAL : ERHIRecordModeType::RHI_RECORD_MODE_IMMEDIATE);
-		return CommandList;
+		return EMemory::GetPtr(CommandSlot.Recorder);
 	}
 
-	void RDeviceD3D11::SubmitCommandList(IRCommandList* InCommandList) noexcept
+	void RDeviceD3D11::AppendFrameCommandList(IRCommandList* InCommandList) noexcept
 	{
 		if (!InCommandList)
 		{
 			return;
 		}
-		// Immediate-mode wrapper on D3D11: every IRCommandList call has
-		// already executed on the shared immediate context, so submit
-		// just retires the command list back to the pool.
-		RCommandListD3D11* D3D11List = static_cast<RCommandListD3D11*>(InCommandList);
-		D3D11List->Close();
-		CommandListFreeList.Add(D3D11List);
+		IRCommandList* Lists[1] = { InCommandList };
+		AppendFrameCommandLists(Lists, 1u);
 	}
 
-	void RDeviceD3D11::SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept
+	void RDeviceD3D11::AppendFrameCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept
 	{
 		if (!InCommandLists)
 		{
 			return;
 		}
-		for (UINT32 i = 0u; i < InCount; i++)
+		for (UINT32 ListIndex = 0u; ListIndex < InCount; ListIndex++)
 		{
-			SubmitCommandList(InCommandLists[i]);
+			RCommandListD3D11* Recorder = static_cast<RCommandListD3D11*>(InCommandLists[ListIndex]);
+			Recorder->Close();
+			PendingFramePacket.Recorders.Add(static_cast<IRCommandList*>(Recorder));
 		}
+	}
+
+	// =========================================================================
+	// IRRHIFrameExecutor
+	// =========================================================================
+
+	UINT32 RDeviceD3D11::StageUpload(const void* InData, const UINT32 InSize)
+	{
+		if ((!InData) || (InSize == 0u) || (CurrentFrameIndex >= D3D11_MAX_FRAME_IN_FLIGHT))
+		{
+			return 0u;
+		}
+		const UINT32 SlotIndex = CurrentFrameIndex;
+		const UINT32 AlignedUsed = (UploadStagingUsed[SlotIndex] + 15u) & ~15u;
+		UploadStaging[SlotIndex].SetNum(AlignedUsed + InSize);
+		EMemory::Memcpy(UploadStaging[SlotIndex].GetData() + AlignedUsed, InData, InSize);
+		UploadStagingUsed[SlotIndex] = AlignedUsed + InSize;
+		return AlignedUsed;
+	}
+
+	void RDeviceD3D11::ExecuteFramePacket(const FRHIFramePacket& InPacket)
+	{
+		if ((!ImmediateContext) || (InPacket.SlotIndex >= D3D11_MAX_FRAME_IN_FLIGHT))
+		{
+			return;
+		}
+
+		// Default scissor: after CreateRasterizerState enabled the scissor test the context
+		// starts with an empty rectangle, so a draw recorded before the first SetScissorRects
+		// would be clipped away. Views, shadow tiles and ImGui commands each replace it.
+		if ((BackBufferWrapper.Width > 0u) && (BackBufferWrapper.Height > 0u))
+		{
+			D3D11_RECT FullRect = {};
+			FullRect.left	= 0;
+			FullRect.top	= 0;
+			FullRect.right	= static_cast<LONG>(BackBufferWrapper.Width);
+			FullRect.bottom	= static_cast<LONG>(BackBufferWrapper.Height);
+			ImmediateContext->RSSetScissorRects(1u, &FullRect);
+		}
+
+		// Uploads first, from this slot's staging memory.
+		ReplayExecutor.SetStaging(UploadStaging[InPacket.SlotIndex].GetData());
+		RRHICommandStream& UploadStream = UploadStreams[InPacket.SlotIndex];
+		if (UploadStream.IsEmpty() == FALSE)
+		{
+			ReplayExecutor.BeginStream();
+			ReplayExecutor.Execute(UploadStream);
+			ReplayExecutor.EndStream();
+			UploadStream.Reset();
+		}
+
+		for (UINT32 RecorderIndex = 0u; RecorderIndex < InPacket.Recorders.Num<UINT32>(); RecorderIndex++)
+		{
+			RCommandListD3D11* Recorder = static_cast<RCommandListD3D11*>(InPacket.Recorders[RecorderIndex]);
+			RRHICommandStream* Stream = Recorder->GetCommandStream();
+			if (!Stream)
+			{
+				continue;
+			}
+			ReplayExecutor.BeginStream();
+			ReplayExecutor.Execute(*Stream);
+			ReplayExecutor.EndStream();
+		}
+		ReplayExecutor.SetStaging(nullptr);
+
+		// One more packet has executed; the deferred release queue reads this to decide what
+		// can no longer be named.
+		ExecutedPacketCount.FetchAdd(1ull);
+	}
+
+	void RDeviceD3D11::WaitFrameSlot(const UINT32 InSlotIndex)
+	{
+		// D3D11 has no frame fence: the immediate context calls are submitted in order and
+		// Present is the only throttle.
+		(void)InSlotIndex;
+	}
+
+	void RDeviceD3D11::ReleaseFrameSlot(const UINT32 InSlotIndex)
+	{
+		(void)InSlotIndex;
+	}
+
+	void RDeviceD3D11::PresentFrame(const UINT32 InBackBufferIndex)
+	{
+		(void)InBackBufferIndex;
+		Present(0u);
+	}
+
+	void RDeviceD3D11::WaitForIdle()
+	{
+		WaitForGPUIdleInternal();
 	}
 
 	// ----- Frame output -----

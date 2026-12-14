@@ -68,6 +68,10 @@ namespace PigeonEngine
 		// full screen pass reads the view's depth and writes the distance along the view axis,
 		// which is what a thickness or a ground height is.
 		RENDER_PASS_TYPE_DEPTH_LINEAR,		// DepthLinear, full screen, R32_FLOAT
+		// Compute, world level: the water body's own signed distance field, generated on demand
+		// from the ground and the water surface. Appended last because a saved pass row
+		// addresses an enum value; its stage and order place it between ground and simulation.
+		RENDER_PASS_TYPE_WATER_SDF,			// WaterSDF, per body, world level
 		RENDER_PASS_TYPE_COUNT
 	};
 

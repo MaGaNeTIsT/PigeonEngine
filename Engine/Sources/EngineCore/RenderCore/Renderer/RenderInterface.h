@@ -64,6 +64,12 @@ namespace PigeonEngine
 		virtual void	AddPrimitive(PPrimitiveComponent* InComponent)					= 0;
 		virtual void	RemovePrimitive(PPrimitiveComponent* InComponent)				= 0;
 		virtual void	UpdatePrimitive(PPrimitiveComponent* InComponent)				= 0;
+
+		// The world level water switches. Enabled stops the whole stage - simulation, ground
+		// capture and the surface draw - while the body resources stay allocated. A paused
+		// body keeps its last valid image unless DrawPausedOutput is off; then it draws nothing.
+		virtual void	SetWaterDrawPausedOutput(BOOL32 InIsEnabled)					= 0;
+		virtual void	SetWaterEnabled(BOOL32 InIsEnabled)								= 0;
 	public:
 		RSceneInterface() {}
 		RSceneInterface(const RSceneInterface& Other) {}

@@ -16,15 +16,10 @@ namespace PigeonEngine
 	class FWaterSimulationPass final : public FRenderPass
 	{
 	public:
-		explicit FWaterSimulationPass(RSceneRenderer* InRenderer);
+		FWaterSimulationPass();
 	public:
-		virtual BOOL32	ShouldRunFrame(const FFrameRenderContext& InContext) const override;
 		virtual void	PrepareFrame(FFrameRenderData& InFrameData, const FFrameRenderContext& InContext) const override;
 		virtual void	Dispatch(FPassViewContext& InContext) const override;
-
-	private:
-		RSceneRenderer*	Renderer;
-
 	};
 
 }	// namespace PigeonEngine

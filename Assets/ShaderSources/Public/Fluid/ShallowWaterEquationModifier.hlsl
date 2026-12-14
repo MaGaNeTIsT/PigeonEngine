@@ -49,4 +49,24 @@ float2 FluxModifierTransform(
 	return Texcoord1;
 }
 
+// The inverse of FluxModifierTransform: a texel's simulation UV moved back into the
+// modifier's own frame. The unified modifier pass covers the whole simulation, so it has
+// no per modifier sub rectangle and takes the local UV from here instead.
+float2 FluxModifierLocalUV(
+	in float2	InTexcoord,
+	in float2	InModifierLocation,
+	in float2	InModifierScale,
+	in float2	InModifierForward,
+	in float2	InWorldLocation,
+	in float2	InWorldScale)
+{
+	float2 SimulationAspect = float2( InWorldScale.y / InWorldScale.x, 1 );
+	float2 Offset = (InTexcoord.xy - ((InModifierLocation.xy - InWorldLocation.xy) / InWorldScale.xy)) / SimulationAspect.xy;
+	Offset = float2(
+		(InModifierForward.x * Offset.x) + (InModifierForward.y * Offset.y),
+		(-InModifierForward.y * Offset.x) + (InModifierForward.x * Offset.y));
+	Offset = (Offset.xy * InWorldScale.xy * SimulationAspect.xy) / max(InModifierScale.xy, float2(1e-4f, 1e-4f));
+	return Offset.xy + 0.5;
+}
+
 #endif	//SHALLOW_WATER_EQUATION_MODIFIER_HLSL

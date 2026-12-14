@@ -10,11 +10,12 @@
 			],
 			"Components": [
 				{ "Index": 0, "Type": "General", "Name": "EngineSystem", "Replace": "SYSTEM_MACROS", "JsonFile": "Components/C_EngineSystem.json" },
-				{ "Index": 1, "Type": "General", "Name": "WaterBody", "Replace": "WATER_SYSTEM", "JsonFile": "Projects/Demo/Water/C_WaterBody.json" },
-				{ "Index": 2, "Type": "General", "Name": "DrawParams", "Replace": "DRAW_PARAMS", "JsonFile": "Components/C_DrawParams.json" },
-				{ "Index": 3, "Type": "General", "Name": "MaterialVertex", "Replace": "MATERIAL_FUNCTIONS", "JsonFile": "$MaterialVertex" },
-				{ "Index": 4, "Type": "VertexFactory", "Name": "VertexFactory", "Replace": "VF_VERTEX_FACTORY", "JsonFile": "Components/C_VertexFactory.json" },
-				{ "Index": 5, "Type": "General", "Name": "Programmable", "Replace": "PROGRAMMABLE", "JsonFile": "Surfaces/ProgrammableShaderTemplate.json" }
+				{ "Index": 1, "Type": "General", "Name": "WaterSimulation", "Replace": "WATER_RUNTIME", "JsonFile": "Projects/Demo/Water/C_WaterSimulation.json" },
+				{ "Index": 2, "Type": "General", "Name": "WaterShader", "Replace": "WATER_SHADER", "JsonFile": "Projects/Demo/Water/C_WaterShader.json" },
+				{ "Index": 3, "Type": "General", "Name": "DrawParams", "Replace": "DRAW_PARAMS", "JsonFile": "Components/C_DrawParams.json" },
+				{ "Index": 4, "Type": "General", "Name": "MaterialVertex", "Replace": "MATERIAL_FUNCTIONS", "JsonFile": "$MaterialVertex" },
+				{ "Index": 5, "Type": "VertexFactory", "Name": "VertexFactory", "Replace": "VF_VERTEX_FACTORY", "JsonFile": "Components/C_VertexFactory.json" },
+				{ "Index": 6, "Type": "General", "Name": "Programmable", "Replace": "PROGRAMMABLE", "JsonFile": "Surfaces/ProgrammableShaderTemplate.json" }
 			]
 		},
 		{
@@ -32,16 +33,18 @@
 			"Components": [
 				{ "Index": 0, "Type": "General", "Name": "EngineSystem", "Replace": "SYSTEM_MACROS", "JsonFile": "Components/C_EngineSystem.json" },
 				{ "Index": 1, "Type": "General", "Name": "MaterialSamplers", "Replace": "MATERIAL_SAMPLERS", "JsonFile": "$GeneratedComponents/C_MaterialSamplers.json" },
-				{ "Index": 2, "Type": "General", "Name": "WaterBody", "Replace": "WATER_SYSTEM", "JsonFile": "Projects/Demo/Water/C_WaterBody.json" },
-				{ "Index": 3, "Type": "General", "Name": "Domain", "Replace": "DOMAIN_FUNCTIONS", "JsonFile": "$Domain" },
-				{ "Index": 4, "Type": "General", "Name": "DrawParams", "Replace": "DRAW_PARAMS", "JsonFile": "Components/C_DrawParams.json" },
-				{ "Index": 5, "Type": "General", "Name": "Material", "Replace": "MATERIAL_FUNCTIONS", "JsonFile": "$Material" },
-				{ "Index": 6, "Type": "VertexFactory", "Name": "VertexFactory", "Replace": "VF_VERTEX_FACTORY", "JsonFile": "Components/C_VertexFactory.json" },
-				{ "Index": 7, "Type": "General", "Name": "Lighting", "Replace": "LIGHTING", "JsonFile": "Components/C_Lighting.json" },
-				{ "Index": 8, "Type": "General", "Name": "IndirectLighting", "Replace": "INDIRECT_LIGHTING", "JsonFile": "Components/C_IndirectLighting.json" },
-				{ "Index": 9, "Type": "General", "Name": "Programmable", "Replace": "PROGRAMMABLE", "JsonFile": "Surfaces/ProgrammableShaderTemplate.json" },
-				{ "Index": 10, "Type": "General", "Name": "Shadows", "Replace": "SHADOWS", "JsonFile": "Components/C_Shadows.json" }
+				{ "Index": 2, "Type": "General", "Name": "WaterSimulation", "Replace": "WATER_RUNTIME", "JsonFile": "Projects/Demo/Water/C_WaterSimulation.json" },
+				{ "Index": 3, "Type": "General", "Name": "WaterShader", "Replace": "WATER_SHADER", "JsonFile": "Projects/Demo/Water/C_WaterShader.json" },
+				{ "Index": 4, "Type": "General", "Name": "Domain", "Replace": "DOMAIN_FUNCTIONS", "JsonFile": "$Domain" },
+				{ "Index": 5, "Type": "General", "Name": "DrawParams", "Replace": "DRAW_PARAMS", "JsonFile": "Components/C_DrawParams.json" },
+				{ "Index": 6, "Type": "General", "Name": "Material", "Replace": "MATERIAL_FUNCTIONS", "JsonFile": "$Material" },
+				{ "Index": 7, "Type": "VertexFactory", "Name": "VertexFactory", "Replace": "VF_VERTEX_FACTORY", "JsonFile": "Components/C_VertexFactory.json" },
+				{ "Index": 8, "Type": "General", "Name": "Lighting", "Replace": "LIGHTING", "JsonFile": "Components/C_Lighting.json" },
+				{ "Index": 9, "Type": "General", "Name": "IndirectLighting", "Replace": "INDIRECT_LIGHTING", "JsonFile": "Components/C_IndirectLighting.json" },
+				{ "Index": 10, "Type": "General", "Name": "Programmable", "Replace": "PROGRAMMABLE", "JsonFile": "Surfaces/ProgrammableShaderTemplate.json" },
+				{ "Index": 11, "Type": "General", "Name": "Shadows", "Replace": "SHADOWS", "JsonFile": "Components/C_Shadows.json" }
 			]
+
 		}
 	]
 }

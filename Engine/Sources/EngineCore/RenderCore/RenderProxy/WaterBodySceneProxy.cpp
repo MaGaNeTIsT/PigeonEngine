@@ -24,6 +24,7 @@ namespace PigeonEngine
 		{ EName(PE_TEXT("WaterHeightWetTex")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_ONLY_ONE },
 		{ EName(PE_TEXT("WaterStateTex")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_ONLY_ONE },
 		{ EName(PE_TEXT("WaterGroundTex")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_ONLY_ONE },
+		{ EName(PE_TEXT("SDFTexture")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_ONLY_ONE },
 		{ EName(PE_TEXT("DepthLinearTex")), EShaderBindingClaimPolicyType::SHADER_BINDING_CLAIM_ONLY_ONE },
 	};
 	PE_REGISTER_SHADER_BINDING_CLAIMS(GWaterSurfaceBindingClaims, EName(SHADER_BINDING_SCOPE_WATER_SURFACE));
@@ -48,7 +49,8 @@ namespace PigeonEngine
 	RWaterBodySceneProxy::RWaterBodySceneProxy(const RWaterBodySceneProxy& InOther)
 		: RPrimitiveSceneProxy(InOther)
 		, Bound(InOther.Bound)
-		, WaterSurfaceParameters(InOther.WaterSurfaceParameters)
+		, WaterRuntimeParameters(InOther.WaterRuntimeParameters)
+		, WaterShaderParameters(InOther.WaterShaderParameters)
 	{
 		// The body and its geometry are per proxy runtime state; a copy starts empty and is
 		// rebuilt from the description the first time it is drawn.
@@ -64,7 +66,8 @@ namespace PigeonEngine
 		if (RenderDevice)
 		{
 			Geometry.Release(RenderDevice);
-			WaterSurfaceParameters.ReleaseRenderResources(RenderDevice);
+			WaterRuntimeParameters.ReleaseRenderResources(RenderDevice);
+			WaterShaderParameters.ReleaseRenderResources(RenderDevice);
 		}
 	}
 
@@ -93,7 +96,8 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		WaterSurfaceParameters.ReleaseRenderResources(RenderDevice);
+		WaterRuntimeParameters.ReleaseRenderResources(RenderDevice);
+		WaterShaderParameters.ReleaseRenderResources(RenderDevice);
 
 		const FRenderPassDesc& WaterPassDescription = FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_WATER_SURFACE);
 		if (WaterPassDescription.PassName == nullptr)
@@ -110,14 +114,15 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		if (WaterSurfaceParameters.EnsureInitialized(RenderDevice, *Program) == FALSE)
+		if ((WaterRuntimeParameters.EnsureInitialized(RenderDevice, *Program) == FALSE)
+			|| (WaterShaderParameters.EnsureInitialized(RenderDevice, *Program) == FALSE))
 		{
 			return;
 		}
-		// The runtime fields are this block's own; everything exposed inherits from the
-		// material instance through the parent chain.
-		WaterSurfaceParameters.GetParameters().SetParent(&(Instance->GetParameters()));
-		WaterSurfaceParameters.GetParameters().MarkDirty();
+		// The runtime block belongs to the body and inherits nothing. The optics block is the
+		// material's value layer, so it parents to the instance the proxy resolved.
+		WaterShaderParameters.GetParameters().SetParent(&(Instance->GetParameters()));
+		WaterShaderParameters.GetParameters().MarkDirty();
 	}
 
 	void RWaterBodySceneProxy::ApplyRuntimePayload(const FPrimitiveRenderSnapshot& InSnapshot)
@@ -153,14 +158,14 @@ namespace PigeonEngine
 			return;
 		}
 		IRRHIDevice* RenderDevice = InContext.FrameData->GetRenderDevice();
-		if ((!RenderDevice) || (WaterSurfaceParameters.IsInitialized() == FALSE))
+		if ((!RenderDevice) || (WaterRuntimeParameters.IsInitialized() == FALSE))
 		{
 			return;
 		}
 
 		const FWaterBodyDescription& Description = Body.GetDescription();
-		EShaderParameterSet& Parameters = WaterSurfaceParameters.GetParameters();
-		const EName BlockName(WATER_SURFACE_PARAM_BLOCK);
+		EShaderParameterSet& Parameters = WaterRuntimeParameters.GetParameters();
+		const EName BlockName(GWaterRuntimeParamBlock);
 		const FLOAT AreaLocation[2] = { Description.AreaLocationX, Description.AreaLocationZ };
 		const FLOAT AreaSize[2] = { EMath::Max(Description.AreaSizeX, 0.0001f), EMath::Max(Description.AreaSizeZ, 0.0001f) };
 		const FLOAT TexelSize[2] =
@@ -168,12 +173,22 @@ namespace PigeonEngine
 			1.f / static_cast<FLOAT>(EMath::Max(1u, Description.ResolutionX)),
 			1.f / static_cast<FLOAT>(EMath::Max(1u, Description.ResolutionZ))
 		};
+		const FLOAT WorldPixelSize = EMath::Max(AreaSize[0], 0.0001f) / static_cast<FLOAT>(EMath::Max(1u, Description.ResolutionX));
 		WriteShaderFloatArray(Parameters, BlockName, EName(PE_TEXT("WaterAreaLoc")), AreaLocation, 2u);
 		WriteShaderFloatArray(Parameters, BlockName, EName(PE_TEXT("WaterAreaSize")), AreaSize, 2u);
 		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterReferenceY")), Description.ReferenceY);
 		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterTime")), Body.GetSimulationTime());
 		WriteShaderFloatArray(Parameters, BlockName, EName(PE_TEXT("WaterTexelSize")), TexelSize, 2u);
+		// The CFL debug view needs the step and the gravity the simulation actually ran with.
+		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterSimulationDeltaTime")), Body.GetTimeStep());
+		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterGravity")), Body.GetSimulationGravity());
 		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterHeightScale")), Description.WaterHeightScale);
+		// The height/wetline texture stores both channels relative to the domain bottom.
+		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterWetHeightOffset")), Description.ReferenceY - Description.GroundDepthMax);
+		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterWorldPixelSize")), WorldPixelSize);
+		// The grid is generated at the proxy's local Y=0, so the vertex displacement is measured
+		// from the actor's world Y, not from the reference plane the body offsets from it.
+		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterGridBaseY")), GetWorldLocation().y);
 		// The pause flag belongs to the simulation. The surface keeps drawing the last image, and
 		// this field only scales the height displacement, so it stays at one while drawing.
 		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterEnable")), 1.f);
@@ -188,14 +203,29 @@ namespace PigeonEngine
 				&& (InContext.GetTexture<FDepthLinearTag>() != nullptr)) ? TRUE : FALSE;
 		}
 		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterRefractionValid")), ((bRefractionValid != FALSE) ? 1.f : 0.f));
-		WaterSurfaceParameters.Upload(RenderDevice);
+		// The SDF is generated by the water feature and sampled by the shoreline; the flag is
+		// this body's valid state, so an absent or failed field falls back to the wetline path.
+		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterSDFValid")), ((Body.IsSDFValid() != FALSE) ? 1.f : 0.f));
+		WriteShaderScalar(Parameters, BlockName, EName(PE_TEXT("WaterSDFBeachWave")), ((Description.bSDFBeachWaveEnabled != FALSE) ? 1.f : 0.f));
+		const FLOAT SDFPosition[2] = { Description.AreaLocationX, Description.AreaLocationZ };
+		const FLOAT SDFSize[2] = { AreaSize[0], AreaSize[1] };
+		WriteShaderFloatArray(Parameters, BlockName, EName(PE_TEXT("SDFPosition")), SDFPosition, 2u);
+		WriteShaderFloatArray(Parameters, BlockName, EName(PE_TEXT("SDFSize")), SDFSize, 2u);
+		WaterRuntimeParameters.Upload(RenderDevice);
+		// The optics block inherits from the material instance, so its upload is what picks up
+		// an editor change on that instance.
+		if (WaterShaderParameters.IsInitialized() != FALSE)
+		{
+			WaterShaderParameters.Upload(RenderDevice);
+		}
 	}
 
 	void RWaterBodySceneProxy::RecordPassItem(FPassViewContext& InContext, const FPassItem& InItem) const
 	{
 		// The base record path draws even when BindPassResources refuses. Skip here when the
 		// image or the runtime block is missing, so the draw cannot sample a stale texture.
-		if ((Body.IsSimulationValid() == FALSE) || (WaterSurfaceParameters.IsInitialized() == FALSE))
+		if ((Body.IsSimulationValid() == FALSE) || (WaterRuntimeParameters.IsInitialized() == FALSE)
+			|| (WaterShaderParameters.IsInitialized() == FALSE))
 		{
 			return;
 		}
@@ -317,6 +347,17 @@ namespace PigeonEngine
 		Overrides.SetTexture(EName(), EName(PE_TEXT("WaterHeightWetTex")), Body.GetHeightWetTexture());
 		Overrides.SetTexture(EName(), EName(PE_TEXT("WaterStateTex")), Body.GetStateTexture());
 		Overrides.SetTexture(EName(), EName(PE_TEXT("WaterGroundTex")), Body.GetGroundTexture());
+		// A body without a generated field binds its ground as the placeholder; the shader only
+		// samples it when WaterSDFValid is set, which the same body never reports.
+		IRRHITexture* SDFTexture = Body.GetSDFTexture();
+		if (SDFTexture == nullptr)
+		{
+			SDFTexture = Body.GetGroundTexture();
+		}
+		if (SDFTexture != nullptr)
+		{
+			Overrides.SetTexture(EName(), EName(PE_TEXT("SDFTexture")), SDFTexture);
+		}
 		IRRHITexture* LinearDepth = InContext.GetTexture<FDepthLinearTag>();
 		if (LinearDepth != nullptr)
 		{
@@ -329,7 +370,8 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		WaterSurfaceParameters.Bind(InCommandList, *InData.Program);
+		WaterRuntimeParameters.Bind(InCommandList, *InData.Program);
+		WaterShaderParameters.Bind(InCommandList, *InData.Program);
 		InContext.Renderer->BindWaterIndirectLightingParameters(InCommandList, *InData.Program);
 		bWaterResourcesBound = TRUE;
 		return TRUE;

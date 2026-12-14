@@ -6,7 +6,7 @@ namespace PigeonEngine
 {
 
 	/*
-	* The water system's frame level markers. The data lives on the body; the frame table
+	* The water system's frame level marker. The data lives on the body; the frame table
 	* only records that the producing stage ran.
 	*/
 
@@ -16,13 +16,7 @@ namespace PigeonEngine
 	};
 	using FWaterGroundReadyId = TRenderDataId<FWaterGroundReadyTag>;
 
-	struct FWaterSimulationReadyTag
-	{
-		static constexpr const CHAR* Name = PE_TEXT("Water/SimulationReady");
-	};
-	using FWaterSimulationReadyId = TRenderDataId<FWaterSimulationReadyTag>;
-
-	// Registers both markers. Called by the renderer before the first frame; idempotent.
+	// Registers the ground marker. Called by the renderer before the first frame; idempotent.
 	void	RegisterWaterRenderData();
 
 }	// namespace PigeonEngine

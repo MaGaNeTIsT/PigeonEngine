@@ -8,7 +8,8 @@
 #include "Public/Lighting/ShaderIndirectLighting.hlsl"
 
 {SYSTEM_MACROS}
-{WATER_SYSTEM}
+{WATER_RUNTIME}
+{WATER_SHADER}
 {VF_VARYING_STRUCT}
 {DRAW_PARAMS}
 {VF_VERTEX_FACTORY}

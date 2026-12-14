@@ -1,0 +1,29 @@
+{
+	"Name": "WaterSDFSeed",
+	"Template": "Projects/Demo/Water/Compute/WaterSDFSeed.hlsl",
+	"ConstantBuffers": [
+		{
+			"Name": "WaterSDFParams",
+			"Slot": 0,
+			"Fields": [
+				{ "Name": "SDFResolutionX", "Format": "float", "Default": [256.0] },
+				{ "Name": "SDFResolutionZ", "Format": "float", "Default": [256.0] },
+				{ "Name": "SDFInverseResolutionX", "Format": "float", "Default": [0.00390625] },
+				{ "Name": "SDFInverseResolutionZ", "Format": "float", "Default": [0.00390625] },
+				{ "Name": "ReferenceY", "Format": "float", "Default": [0.0] },
+				{ "Name": "OutlineStateWetHeightOffset", "Format": "float", "Default": [0.0] },
+				{ "Name": "SDFThreshold", "Format": "float", "Default": [0.5] }
+			]
+		}
+	],
+	"Textures": [
+		{ "Name": "GroundTex", "Type": "2D", "Format": "float", "SamplerName": "SamplerLinearClamp", "Slot": 0 },
+		{ "Name": "SDFWaterHeightWetTex", "Type": "2D", "Format": "float2", "SamplerName": "SamplerLinearClamp", "Slot": 1 }
+	],
+	"RWTextures": [
+		{ "Name": "OutSDFSeed", "Type": "2D", "Format": "float4", "Slot": 0 }
+	],
+	"Replaces": [
+		{ "Name": "COMPUTE_BODY", "Element": "#include \"Projects/Demo/Water/Compute/WaterSDFSeed.hlsl\"" }
+	]
+}

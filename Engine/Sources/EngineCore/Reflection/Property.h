@@ -419,10 +419,15 @@ namespace PigeonEngine
 	{
 		using T = std::remove_cv_t<std::remove_reference_t<TValue>>;
 		const EPropertyValueType Type = GetPropertyValueType<T>();
+		// The type test folds to a constant for every built in value type, so MSVC reports
+		// C4127 here for each instantiation; the code base builds with /WX, so suppress it.
+#pragma warning(push)
+#pragma warning(disable: 4127)
 		if ((Type == EPropertyValueType::CUSTOM) && (GetPropertyStructHash<T>() != 0u))
 		{
 			return EPropertyValueType::STRUCT;
 		}
+#pragma warning(pop)
 		return Type;
 	}
 

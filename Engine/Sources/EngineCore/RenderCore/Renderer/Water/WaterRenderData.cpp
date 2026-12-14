@@ -19,12 +19,6 @@ namespace PigeonEngine
 		GroundReadyDesc.Provider	= EName(GRenderDataProviderMarker);
 		GroundReadyDesc.Scope		= ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME;
 		FRenderDataRegistry::RegisterData(GroundReadyDesc);
-
-		FRenderDataDesc SimulationReadyDesc;
-		SimulationReadyDesc.Path		= FWaterSimulationReadyTag::Name;
-		SimulationReadyDesc.Provider	= EName(GRenderDataProviderMarker);
-		SimulationReadyDesc.Scope		= ERenderDataScopeType::RENDER_DATA_SCOPE_FRAME;
-		FRenderDataRegistry::RegisterData(SimulationReadyDesc);
 	}
 
 }	// namespace PigeonEngine

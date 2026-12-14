@@ -16,22 +16,20 @@
 				{ "Name": "AreaSizeZ", "Format": "float", "Default": [1.0] },
 				{ "Name": "SimulationDeltaTime", "Format": "float", "Default": [0.0] },
 				{ "Name": "CaptureY", "Format": "float", "Default": [0.0] },
-				{ "Name": "ModifierCount", "Format": "uint", "Default": [0] },
-				{ "Name": "VelocityClamp", "Format": "float", "Default": [1000.0], "Exposure": true },
-				{ "Name": "MinWater", "Format": "float", "Default": [0.0001], "Exposure": true },
-				{ "Name": "FoamFadeSpeed", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FoamShallowDepth", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FoamShallowGenerate", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FoamWaveGenerate", "Format": "float", "Default": [0.0], "Exposure": true },
-				{ "Name": "FluidTransportMax", "Format": "float", "Default": [1.0], "Exposure": true },
-				{ "Name": "FoamAdvection", "Format": "float", "Default": [1.0], "Exposure": true }
+				{ "Name": "ModifierTileCount", "Format": "uint", "Default": [0] },
+				{ "Name": "VelocityClamp", "Format": "float", "Default": [1000.0] },
+				{ "Name": "FoamFadeSpeed", "Format": "float", "Default": [0.001] },
+				{ "Name": "FoamShallowDepth", "Format": "float", "Default": [400.0] },
+				{ "Name": "FoamShallowGenerate", "Format": "float", "Default": [0.1] },
+				{ "Name": "FoamWaveGenerate", "Format": "float", "Default": [0.0] },
+				{ "Name": "FluidTransportMax", "Format": "float", "Default": [500.0] },
+				{ "Name": "FoamAdvection", "Format": "float", "Default": [1.0] }
 			]
 		}
 	],
 	"Textures": [
 		{ "Name": "VelocityHeightFoamTex", "Type": "2D", "Format": "float4", "SamplerName": "SamplerLinearClamp", "Slot": 0 },
-		{ "Name": "GroundTex", "Type": "2D", "Format": "float", "SamplerName": "SamplerLinearClamp", "Slot": 1 },
-		{ "Name": "WaterMask", "Type": "2D", "Format": "float", "SamplerName": "SamplerLinearClamp", "Slot": 2 }
+		{ "Name": "GroundTex", "Type": "2D", "Format": "float", "SamplerName": "SamplerLinearClamp", "Slot": 1 }
 	],
 	"RWTextures": [
 		{ "Name": "OutVelocityHeightFoamTex", "Type": "2D", "Format": "float4", "Slot": 0 }
@@ -46,7 +44,19 @@
 				{ "Name": "CenterAndSize", "Format": "float4" },
 				{ "Name": "VelocityAndRate", "Format": "float4" },
 				{ "Name": "Shape", "Format": "float4" },
-				{ "Name": "Swirl", "Format": "float4" }
+				{ "Name": "Swirl", "Format": "float4" },
+				{ "Name": "Rect", "Format": "float4" }
+			]
+		},
+		{
+			"Name": "ModifierTiles",
+			"Type": "StructuredBuffer",
+			"Slot": 1,
+			"Struct": [
+				{ "Name": "TileX", "Format": "uint" },
+				{ "Name": "TileZ", "Format": "uint" },
+				{ "Name": "MaskLow", "Format": "uint" },
+				{ "Name": "MaskHigh", "Format": "uint" }
 			]
 		}
 	],

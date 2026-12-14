@@ -9,6 +9,8 @@
 #include <Base/Timer/Timer.h>
 #include <Development/GPUProfiler.h>
 #include <Development/EditorLogManager.h>
+#include <IO/FileHelper.h>
+#include <Config/EngineConfig.h>
 #include <PigeonBase/Object/Actor.h>
 #include <PigeonBase/Object/Component/SceneComponent.h>
 #include <PigeonBase/Object/World/World.h>
@@ -125,6 +127,96 @@ namespace PigeonEngine
 		CpuRootNodes.Empty();
 		GpuRows.Empty();
 		bRowsValid = FALSE;
+	}
+
+#if ENGINE_ENABLE_PROFILER
+	static EString JoinCsvFields(const EString* InFields, const UINT32 InFieldNum)
+	{
+		EString Line;
+		for (UINT32 FieldIndex = 0u; FieldIndex < InFieldNum; FieldIndex++)
+		{
+			if (FieldIndex > 0u)
+			{
+				Line += EString(PE_TEXT(","));
+			}
+			Line += InFields[FieldIndex];
+		}
+		return Line;
+	}
+#endif
+
+	BOOL8 EEditorProfilerPanel::DumpToCsv(TArray<EString>& OutPaths)
+	{
+#if !ENGINE_ENABLE_PROFILER
+		OutPaths.Empty();
+		return FALSE;
+#else
+		// The dump is the current state, not the cached table a paused panel shows.
+		RefreshRows();
+
+		// Build/Temp is ignored by git; deriving the directory from the log path keeps the dump
+		// next to the run's logs even when the build directory is not the default one.
+		EString ProfilerDir(EBaseSettings::EDITOR_LOGS_PATH);
+		ProfilerDir = ProfilerDir.Replace(EString(PE_TEXT("Logs")), EString(PE_TEXT("Profilers")));
+
+		EString TimeStamp = EngineSystemTime::Now().AsString();
+		TimeStamp = TimeStamp.Replace(EString(PE_TEXT(":")), EString(PE_TEXT("-")));
+		TimeStamp = TimeStamp.Replace(EString(PE_TEXT(" ")), EString(PE_TEXT("_")));
+		const EString BasePath = ProfilerDir + EString(PE_TEXT("Profiler_")) + TimeStamp;
+
+		EString CpuCsv(PE_TEXT("Name,AverageMs,LastMs,MinMs,MaxMs,Samples\n"));
+		for (UINT32 RowIndex = 0u, RowNum = CpuRows.Num<UINT32>(); RowIndex < RowNum; RowIndex++)
+		{
+			const EProfilerTableRow& Row = CpuRows[RowIndex];
+			EString Fields[6];
+			Fields[0] = EString(PE_TEXT("\"")) + Row.Name.ToString() + EString(PE_TEXT("\""));
+			Fields[1] = ToString(Row.Stat.AverageSeconds * 1000.0);
+			Fields[2] = ToString(Row.Stat.LastSeconds * 1000.0);
+			Fields[3] = ToString(Row.Stat.MinSeconds * 1000.0);
+			Fields[4] = ToString(Row.Stat.MaxSeconds * 1000.0);
+			Fields[5] = ToString(Row.Stat.SampleCount);
+			CpuCsv += JoinCsvFields(Fields, 6u) + EString(PE_TEXT("\n"));
+		}
+
+		EString GpuCsv(PE_TEXT("Name,AverageMs,LastMs,MinMs,MaxMs,Samples,SharePercent\n"));
+		for (UINT32 RowIndex = 0u, RowNum = GpuRows.Num<UINT32>(); RowIndex < RowNum; RowIndex++)
+		{
+			const EProfilerTableRow& Row = GpuRows[RowIndex];
+			EString Fields[7];
+			Fields[0] = EString(PE_TEXT("\"")) + Row.Name.ToString() + EString(PE_TEXT("\""));
+			Fields[1] = ToString(Row.Stat.AverageSeconds * 1000.0);
+			Fields[2] = ToString(Row.Stat.LastSeconds * 1000.0);
+			Fields[3] = ToString(Row.Stat.MinSeconds * 1000.0);
+			Fields[4] = ToString(Row.Stat.MaxSeconds * 1000.0);
+			Fields[5] = ToString(Row.Stat.SampleCount);
+			Fields[6] = ((Row.bHasShare != FALSE) ? ToString(Row.ShareRatio * 100.0) : EString());
+			GpuCsv += JoinCsvFields(Fields, 7u) + EString(PE_TEXT("\n"));
+		}
+
+		EString CountersCsv(PE_TEXT("Name,AverageValue,LastValue,MinValue,MaxValue,Samples\n"));
+		for (UINT32 RowIndex = 0u, RowNum = CounterRows.Num<UINT32>(); RowIndex < RowNum; RowIndex++)
+		{
+			const TPair<EName, EProfileCounterStat>& Pair = CounterRows[RowIndex];
+			EString Fields[6];
+			Fields[0] = EString(PE_TEXT("\"")) + Pair.first.ToString() + EString(PE_TEXT("\""));
+			Fields[1] = ToString(Pair.second.AverageValue);
+			Fields[2] = ToString(Pair.second.LastValue);
+			Fields[3] = ToString(Pair.second.MinValue);
+			Fields[4] = ToString(Pair.second.MaxValue);
+			Fields[5] = ToString(Pair.second.SampleCount);
+			CountersCsv += JoinCsvFields(Fields, 6u) + EString(PE_TEXT("\n"));
+		}
+
+		OutPaths.Empty();
+		OutPaths.Add(BasePath + EString(PE_TEXT("_CPUThread.csv")));
+		OutPaths.Add(BasePath + EString(PE_TEXT("_GPU.csv")));
+		OutPaths.Add(BasePath + EString(PE_TEXT("_Counters.csv")));
+
+		const BOOL8 bCpuSaved = EFileHelper::SaveStringToFile(OutPaths[0], CpuCsv, TRUE);
+		const BOOL8 bGpuSaved = EFileHelper::SaveStringToFile(OutPaths[1], GpuCsv, TRUE);
+		const BOOL8 bCountersSaved = EFileHelper::SaveStringToFile(OutPaths[2], CountersCsv, TRUE);
+		return ((bCpuSaved != FALSE) && (bGpuSaved != FALSE) && (bCountersSaved != FALSE)) ? TRUE : FALSE;
+#endif
 	}
 
 	void EEditorProfilerPanel::StartPerformanceBenchmark()

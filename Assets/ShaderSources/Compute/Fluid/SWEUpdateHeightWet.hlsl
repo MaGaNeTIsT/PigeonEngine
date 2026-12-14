@@ -63,6 +63,10 @@
 #include "Public/Fluid/ShallowWaterEquationCommon.hlsl"
 #include "Public/Fluid/ShallowWaterEquationOutline.hlsl"
 
+// The shared library carries the flux and foam helpers, which reference the transport,
+// evaporation and foam fields even though this pass only calls the outline path. The
+// component declares them so the library still parses; they are not read here.
+
 [numthreads(SHADER_THREAD_GROUP_X, SHADER_THREAD_GROUP_Y, 1)]
 void CSMain(uint3 InDispatchThreadID : SV_DispatchThreadID)
 {
@@ -112,10 +116,15 @@ void CSMain(uint3 InDispatchThreadID : SV_DispatchThreadID)
 	Border = lerp(Border, PrevHeightWetAvg.x, (OutlineNoWaterBlend));
 
 	float Water = max(lerp(CurrentSH, OutlineHeightAvg, (OutlineSurfaceSmoothing)), lerp(OutlineGroundMax, PrevCenterHeightWet.x - (OutlineThickness), 0.9));
-	Water = lerp(CurrentSH, Water, saturate(OutlineWaterMin / 0.03)) + (CurrentF * (OutlineFoamThickness) + (OutlineFluidThickness));
+	Water = lerp(CurrentSH, Water, saturate((OutlineMinWater) / 0.03)) + (CurrentF * (OutlineFoamThickness) + (OutlineFluidThickness));
 
 	// max(PrevCenterHeightWet.y, lerp(PrevCenterHeightWet.y, PrevHeightWetAvg.y, OutlineDryingBlur))
-	float Wet = PrevCenterHeightWet.y - max((OutlineDryingSpeed), saturate((OutlineWaterMin - (OutlineDryingOffset)) * 1000.0));
+	// The wetline falls at the derived drying rate, which is a height per second and therefore
+	// multiplied by the step. The ramp only adds to it when the authored offset leaves water
+	// under the threshold.
+	const float DryingRate = max( (OutlineDryingSpeed)
+		, saturate(((OutlineMinWater) - (OutlineDryingOffset)) * 1000.0) * (OutlineDryingRampSpeed) );
+	float Wet = PrevCenterHeightWet.y - DryingRate * (SimulationDeltaTime);
 
 	float Height = lerp(Border, Water, saturate(CurrentV / (OutlineBorderBlend)));
 	float2 HeightWet = float2(Height, max(min(OutlineGroundMax + (OutlineWetnessLimit), Wet), Height));

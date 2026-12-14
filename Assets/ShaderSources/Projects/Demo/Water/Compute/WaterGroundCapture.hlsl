@@ -22,7 +22,9 @@ void CSMain(uint3 InDispatchThreadID : SV_DispatchThreadID)
 	ViewPosition /= max(abs(ViewPosition.w), 1e-6f) * sign(ViewPosition.w + 1e-9f);
 
 	const float GroundY = CaptureCameraY - ViewPosition.z;
-	const float Relative = clamp(ReferenceY - GroundY, 0.0f, GroundDepthMax);
+	// A pixel the capture never covered sits on the far plane. Reading it as the deepest ground
+	// would drop the water to GroundDepthMax while the scene is still loading.
+	const float Relative = (DeviceZ >= 1.0f) ? 0.0f : clamp(ReferenceY - GroundY, 0.0f, GroundDepthMax);
 	// The capture view's local up is world +Z, so its top row is the domain's maximum Z.
 	// The simulation and the surface use v = (worldZ - areaLocationZ) / areaSizeZ, so the
 	// rows are stored reversed to keep the ground image in the simulation's UV frame.

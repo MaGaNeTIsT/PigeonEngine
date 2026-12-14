@@ -10,7 +10,13 @@
 #include <EngineCommon.h>
 #include <RHI/IRRHIDevice.h>
 #include <RHI/RFormatTraits.h>
+#include <RHI/RHICommandStream.h>
+#include <RHI/RHIFrame.h>
+#include <RHI/RHIThread.h>
+#include <MultiThread/Atomic.h>
+#include <MultiThread/Mutex.h>
 #include "CommandListD3D11.h"
+#include "CommandExecutorD3D11.h"
 #include "D3D11Native.h"
 
 namespace PigeonEngine
@@ -224,7 +230,7 @@ namespace PigeonEngine
 		virtual ID3D11SamplerState* GetD3D11SamplerState() const noexcept override { return SamplerState.Get(); }
 	};
 
-	class RDeviceD3D11 : public EManagerBase, public IRRHIDevice
+	class RDeviceD3D11 : public EManagerBase, public IRRHIDevice, public IRRHIFrameExecutor
 	{
 	public:
 		void			SetInitializeData(HWND hWnd, const Vector2Int& bufferSize, UINT32 bufferDepth = 24u, UINT32 frameNum = 60u, BOOL32 windowed = TRUE);
@@ -239,8 +245,6 @@ namespace PigeonEngine
 		BOOL32	CreateTextureCube(RRHITextureD3D11& output, const RTextureDesc& textureDesc, const RSubresourceDataDesc* subData = nullptr);
 	public:
 		BOOL32	CreateBuffer(Microsoft::WRL::ComPtr<ID3D11Buffer>& buffer, const RBufferDesc& bufferDesc, const RSubresourceDataDesc* subData = nullptr);
-		void	UploadBuffer(const Microsoft::WRL::ComPtr<ID3D11Buffer>& dstResource, const void* srcData, UINT32 srcRowPitch = 0u, UINT32 srcDepthPitch = 0u, UINT32 dstSubresource = 0u, const D3D11_BOX* dstBox = nullptr);
-		void	UploadResource(const Microsoft::WRL::ComPtr<ID3D11Texture2D>& dstResource, const void* srcData, UINT32 srcRowPitch, UINT32 srcDepthPitch, UINT32 dstSubresource = 0u, const D3D11_BOX* dstBox = nullptr);
 	public:
 		void	SetDefaultDepthStencilState();
 		void	SetDepthStencilState(const Microsoft::WRL::ComPtr<ID3D11DepthStencilState>& dss, const UINT32& stencilRef = 0x0u);
@@ -360,12 +364,15 @@ namespace PigeonEngine
 		// D3D11 has no root constant space: a block the shader marks 'RootConstant' is bound
 		// as a plain constant buffer on this back-end.
 		virtual BOOL8           SupportsRootConstants() const noexcept override { return FALSE; }
-		virtual void            BeginFrame() noexcept override;
-		virtual void            EndFrame() noexcept override;
+		virtual void            AcquireFrameSlot() noexcept override;
+		virtual void            BeginFramePacket() noexcept override;
+		virtual void            EndFramePacket() noexcept override;
 		void                    Present(UINT32 InSyncInterval) noexcept;
 		virtual BOOL8           ResizeSwapChain(UINT32 InWidth, UINT32 InHeight) noexcept override;
 		virtual IRRHISwapChain* CreateSwapChainForWindow(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept override;
 		virtual void            WaitForGPUIdle() noexcept override;
+		// D3D11 has no frame fence; the immediate context is synchronous.
+		virtual UINT64          GetCompletedFenceValue() const noexcept override { return 0ull; }
 
 		// Resource creation
 		virtual BOOL8 CreateBuffer(const RBufferDesc& InDesc, const RRHISubresourceData& InInitialData, IRRHIBuffer** OutBuffer) noexcept override;
@@ -390,6 +397,8 @@ namespace PigeonEngine
 		virtual IRRHIResource* GetBindlessResource(UINT32 InIndex) const noexcept override;
 
 		// Upload
+		virtual void BeginDeferredUploads() noexcept override;
+		virtual void FlushDeferredUploads() noexcept override;
 		virtual void UploadBuffer(IRRHIBuffer* InDest, const UINT8* InData, UINT64 InSize, UINT64 InDestOffset = 0u) noexcept override;
 		virtual void UploadTexture(IRRHITexture* InDest, const RRHISubresourceData* InSubresources, UINT32 InSubresourceCount, UINT32 InFirstSubresource = 0u) noexcept override;
 		virtual BOOL8 UpdateTextureRegion(IRRHITexture* InDest, const RRHITextureRegionUpdate& InRegion) noexcept override;
@@ -398,8 +407,15 @@ namespace PigeonEngine
 		// D3D11 records on one immediate context, so every scope folds onto the same list.
 		virtual UINT32          GetMaxRecordThreadNum() const noexcept override { return 1u; }
 		virtual IRCommandList*  AcquireCommandList(ERHIRecordScopeType InScope, UINT32 InScopeIndex = 0u) override;
-		virtual void            SubmitCommandList(IRCommandList* InCommandList) noexcept override;
-		virtual void            SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept override;
+		virtual void            AppendFrameCommandList(IRCommandList* InCommandList) noexcept override;
+		virtual void            AppendFrameCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept override;
+
+		// IRRHIFrameExecutor - calls arrive on the RHI thread
+		virtual void            ExecuteFramePacket(const FRHIFramePacket& InPacket) override;
+		virtual void            WaitFrameSlot(UINT32 InSlotIndex) override;
+		virtual void            ReleaseFrameSlot(UINT32 InSlotIndex) override;
+		virtual void            PresentFrame(UINT32 InBackBufferIndex) override;
+		virtual void            WaitForIdle() override;
 
 		// Backbuffer access
 		IRRHITexture*           GetCurrentBackBuffer() const noexcept;
@@ -419,6 +435,16 @@ namespace PigeonEngine
 		Microsoft::WRL::ComPtr<ID3D11DeviceContext>		GetRenderDeviceContext() const { return ImmediateContext; }
 		Microsoft::WRL::ComPtr<ID3D11Device>			GetRenderDevice() const { return Device; }
 	private:
+		// The frame-domain arrays are fixed at the maximum slice count the device can be asked
+		// for; FrameInFlightCount stays the runtime bound.
+		static constexpr UINT32 D3D11_MAX_FRAME_IN_FLIGHT = 8u;
+		BOOL8					ResizeSwapChainInternal(UINT32 InWidth, UINT32 InHeight) noexcept;
+		void					WaitForGPUIdleInternal() noexcept;
+		IRRHISwapChain*			CreateSwapChainForWindowInternal(HWND InWindowHandle, UINT32 InWidth, UINT32 InHeight, RFormatType InFormat) noexcept;
+		// Copies bytes into the current slot's staging area and answers their offset.
+		UINT32					StageUpload(const void* InData, UINT32 InSize);
+
+	private:
 		Microsoft::WRL::ComPtr<ID3D11RenderTargetView>	RenderTargetView;
 		Microsoft::WRL::ComPtr<ID3D11DepthStencilView>	DepthStencilView;
 		Microsoft::WRL::ComPtr<ID3D11Texture2D>			DepthTexture;
@@ -432,8 +458,57 @@ namespace PigeonEngine
 		// New IRRHIDevice state (Pascal names, no m_ prefix per current style)
 		RRHITextureD3D11								BackBufferWrapper;
 		RD3D11DeviceOutput								FrameOutput{ this };
-		TArray<TUniquePtr<RCommandListD3D11>>			CommandListPool;
-		TArray<RCommandListD3D11*>						CommandListFreeList;
+
+		// Frame handover. D3D11 replays on one lane: the immediate context is not
+		// free-threaded, so the parallel replay lanes do not exist here.
+		RRHIThread										RHIThread;
+		FRHIFramePacket									PendingFramePacket;
+		RCommandExecutorD3D11							ReplayExecutor;
+		struct FCommandStreamSlot
+		{
+			TUniquePtr<RRHICommandStream>	Stream;
+			TUniquePtr<RCommandListD3D11>	Recorder;
+		};
+		TArray<TUniquePtr<FCommandStreamSlot>>			CommandStreamPool[D3D11_MAX_FRAME_IN_FLIGHT];
+		UINT32											CommandStreamUsed[D3D11_MAX_FRAME_IN_FLIGHT];
+		// Upload commands: payloads are staged per slot and the packet is replayed from that
+		// memory, so the caller's buffer is free the moment the upload call returns.
+		RRHICommandStream								UploadStreams[D3D11_MAX_FRAME_IN_FLIGHT];
+		TArray<UINT8>									UploadStaging[D3D11_MAX_FRAME_IN_FLIGHT];
+		UINT32											UploadStagingUsed[D3D11_MAX_FRAME_IN_FLIGHT];
+		// Uploads recorded during the CPU-only resolve stay here until the slot lease says
+		// the per-slot staging is free; the caller's payload is copied on the way in.
+		struct FDeferredBufferUpload
+		{
+			IRRHIBuffer*	Dest		= nullptr;
+			UINT64			DestOffset	= 0ull;
+			TArray<UINT8>	Data;
+		};
+		struct FDeferredTextureSubresource
+		{
+			UINT32			RowPitch	= 0u;
+			UINT32			SlicePitch	= 0u;
+			UINT32			DataOffset	= 0u;
+			UINT32			DataSize	= 0u;
+		};
+		struct FDeferredTextureUpload
+		{
+			IRRHITexture*							Dest				= nullptr;
+			UINT32									FirstSubresource	= 0u;
+			TArray<FDeferredTextureSubresource>		Subresources;
+			TArray<UINT8>							Data;
+		};
+		struct FDeferredTextureRegionUpload
+		{
+			IRRHITexture*				Dest = nullptr;
+			RRHITextureRegionUpdate		Region;
+			TArray<UINT8>				Data;
+		};
+		TArray<FDeferredBufferUpload>					DeferredBufferUploads;
+		TArray<FDeferredTextureUpload>					DeferredTextureUploads;
+		TArray<FDeferredTextureRegionUpload>			DeferredTextureRegionUploads;
+		BOOL8											bDeferUploads = FALSE;
+
 		TArray<IRRHIResource*>							BindlessSRVTable;
 		TArray<IRRHIResource*>							BindlessUAVTable;
 		TArray<UINT32>									BindlessSRVFreeIndices;
@@ -447,6 +522,25 @@ namespace PigeonEngine
 		TMap<UINT64, RD3D11RootSignature*>				RootSignatureCache;
 		UINT32											CurrentFrameIndex;
 		UINT32											FrameInFlightCount;
+		// TRUE once this frame leased its slot. BeginFrame clears it; the first upload, list
+		// acquisition or the explicit post-resolve call takes the lease.
+		BOOL8											bFrameSlotAcquired = FALSE;
+		// TRUE between BeginFrame and EndFrame. Engine init uploads run outside a frame: they
+		// must not consume a slot signal, because no packet exists yet to release it.
+		BOOL8											bFrameActive = FALSE;
+
+		// Objects whose release has to wait for the packets that may still name them. The
+		// count is the RHI thread's executed-packet total: an object destroyed now can be
+		// named by every packet already queued, so it is released once that many have run.
+		struct FDeferredRelease
+		{
+			IRRHIResource*	Resource = nullptr;
+			UINT64			RetirePacketCount = 0ull;
+		};
+		TArray<FDeferredRelease>						DeferredReleases;
+		EMutex											DeferredReleasesMutex;
+		TAtomic<UINT64>									ExecutedPacketCount{ 0ull };
+		void											DrainDeferredReleases(BOOL8 InForceAll);
 	private:
 		RDeviceD3D11()
 			: Device(nullptr), ImmediateContext(nullptr), SwapChain(nullptr), DepthTexture(nullptr)

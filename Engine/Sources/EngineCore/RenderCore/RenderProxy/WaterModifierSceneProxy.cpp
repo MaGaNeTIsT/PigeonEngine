@@ -22,9 +22,11 @@ namespace PigeonEngine
 			&& (InLeft.WorldLocation.z == InRight.WorldLocation.z)) ? TRUE : FALSE;
 		const BOOL32 bSameSize = ((InLeft.Size.x == InRight.Size.x) && (InLeft.Size.y == InRight.Size.y)) ? TRUE : FALSE;
 		const BOOL32 bSameVelocity = ((InLeft.Velocity.x == InRight.Velocity.x) && (InLeft.Velocity.y == InRight.Velocity.y)) ? TRUE : FALSE;
-		return (((InLeft.Type == InRight.Type) && (bSameLocation != FALSE) && (bSameSize != FALSE)
+		return (((InLeft.Type == InRight.Type) && (InLeft.Mode == InRight.Mode)
+			&& (bSameLocation != FALSE) && (bSameSize != FALSE)
 			&& (InLeft.BoundHeight == InRight.BoundHeight) && (bSameVelocity != FALSE)
-			&& (InLeft.VolumeRate == InRight.VolumeRate) && (InLeft.TargetHeight == InRight.TargetHeight)
+			&& (InLeft.Volume == InRight.Volume) && (InLeft.VolumeRate == InRight.VolumeRate)
+			&& (InLeft.TargetSurfaceY == InRight.TargetSurfaceY)
 			&& (InLeft.Radius == InRight.Radius) && (InLeft.Hardness == InRight.Hardness)
 			&& (InLeft.Intensity == InRight.Intensity) && (InLeft.ForwardAngle == InRight.ForwardAngle)
 			&& (InLeft.Radial == InRight.Radial) && (InLeft.Suction == InRight.Suction)
@@ -128,7 +130,10 @@ namespace PigeonEngine
 		{
 			RemainingDuration = 0.f;
 		}
-		Revision++;
+		// The GPU record's remaining duration is not read by the modifier shader, and the
+		// effective list is rebuilt when the source expires (its count changes). Bumping the
+		// revision here would re-upload the modifier buffer and rebuild the tile list every
+		// frame for a value nothing consumes.
 	}
 
 	BOOL32 RWaterModifierSceneProxy::IsExpired() const

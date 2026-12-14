@@ -18,6 +18,10 @@ namespace PigeonEngine
 	private:
 		INT32	SelectedResolutionIndex	= 0;
 		BOOL32	bIsFullscreen			= FALSE;
+		// The world level water switch; the per body pause stays on the water body component.
+		BOOL32	bWaterEnabled			= TRUE;
+		// TRUE draws a paused body's last valid image; FALSE closes the water output.
+		BOOL32	bWaterDrawPausedOutput	= TRUE;
 	};
 #endif
 };

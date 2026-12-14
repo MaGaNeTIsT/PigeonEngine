@@ -87,6 +87,30 @@ namespace PigeonEngine
 	};
 
 	/*
+	* The view fields the collect rules read. Two views with the same triple collect the same
+	* primitives before the frustum test, so the renderer evaluates the filter once per
+	* primitive and signature. A rule that reads another view field must add it here.
+	*/
+	struct FViewFilterSignature
+	{
+		EViewKindType	ViewKind				= EViewKindType::VIEW_KIND_CAMERA;
+		UINT64			PrimitiveCategoryMask	= 0ull;
+		UINT64			FilterFlags				= 0ull;
+		PE_NODISCARD BOOL32	operator==(const FViewFilterSignature& InOther) const noexcept
+		{
+			return ((ViewKind == InOther.ViewKind)
+				&& (PrimitiveCategoryMask == InOther.PrimitiveCategoryMask)
+				&& (FilterFlags == InOther.FilterFlags)) ? TRUE : FALSE;
+		}
+	};
+
+	PE_NODISCARD FViewFilterSignature MakeViewFilterSignature(const RViewProxy& InView) noexcept;
+
+	// One bit per registered signature. The renderer aggregates a frame's collect decisions
+	// into this mask; its width is how many distinct view signatures a frame can track.
+	using FViewFilterMask = UINT64;
+
+	/*
 	* Which faces a view renders.
 	*
 	* It belongs to the view rather than to a pass because one view runs several passes and all
@@ -116,6 +140,9 @@ namespace PigeonEngine
 	struct FRenderFilterContext
 	{
 		const RViewProxy*			View		= nullptr;
+		// What the collect rules read: filled from View by ShouldCollect and ShouldDraw, or from
+		// a registered signature when no view exists (the frame wide cache).
+		FViewFilterSignature		ViewSignature;
 		const FRenderPassDesc*		PassDesc	= nullptr;
 		const RBaseSceneProxy*		WorkItem	= nullptr;
 		UINT64						FrameIndex	= 0ull;
@@ -147,6 +174,10 @@ namespace PigeonEngine
 		// View x Primitive. The caller runs the frustum test afterwards; this answers only
 		// the category and policy questions.
 		PE_NODISCARD static BOOL32	ShouldCollect(const FRenderFilterContext& InContext);
+		// Signature x Primitive. The same decision without a live view: the renderer evaluates
+		// each distinct signature once per frame and the views that state it share the result.
+		PE_NODISCARD static BOOL32	ShouldCollect(const FViewFilterSignature& InSignature
+			, const RBaseSceneProxy& InWorkItem, const UINT64 InFrameIndex);
 		// Pass x View x Primitive. The pass object calls this while it collects its items.
 		PE_NODISCARD static BOOL32	ShouldDraw(const FRenderFilterContext& InContext);
 	private:

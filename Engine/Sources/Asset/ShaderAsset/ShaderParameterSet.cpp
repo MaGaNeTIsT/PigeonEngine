@@ -59,6 +59,13 @@ namespace PigeonEngine
 		return SetFloatComponents(&InValue, 1u);
 	}
 
+	FLOAT EShaderParameterValue::GetFloatValue() const noexcept
+	{
+		FLOAT Value = 0.f;
+		::memcpy_s(&Value, sizeof(FLOAT), RawValue, sizeof(FLOAT));
+		return Value;
+	}
+
 	BOOL32 EShaderParameterValue::SetIntComponents(const INT32* InValues, const UINT32 InNum)
 	{
 		if ((!InValues) || (InNum == 0u) || (InNum > SHADER_PARAMETER_VALUE_SCALAR_MAX))

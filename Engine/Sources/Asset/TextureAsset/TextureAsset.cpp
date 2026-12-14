@@ -1219,6 +1219,9 @@ namespace PigeonEngine
 			TempInitData.Data       = InResource->ByteCode;
 			TempInitData.RowPitch   = InResource->ResourceProperties.Width * InResource->ResourceProperties.PixelByteCount;
 			TempInitData.SlicePitch = InResource->ResourceProperties.Width * InResource->ResourceProperties.PixelByteCount * InResource->ResourceProperties.Height;
+			// A 2D texture has one slice, so the payload is exactly one slice pitch. The size
+			// is stated because a deferred upload copies the payload out of the caller's buffer.
+			TempInitData.DataSize   = TempInitData.SlicePitch;
 		}
 		// The texture's colour space is the SRV's, never the resource's: the stored bytes stay as
 		// they are, the render layer creates a typeless resource plus an sRGB or linear view, and

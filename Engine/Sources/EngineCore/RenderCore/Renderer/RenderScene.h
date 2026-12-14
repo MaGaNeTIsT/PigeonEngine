@@ -4,7 +4,8 @@
 #include <Base/RegisterBase.h>
 #include "RenderInterface.h"
 #include <RenderOctree.h>
-#include <Renderer/Water/RWaterSimulationSystem.h>
+#include <Renderer/World/WorldRenderManager.h>
+#include <Renderer/Water/WaterSimulationSystem.h>
 
 namespace PigeonEngine
 {
@@ -162,6 +163,8 @@ namespace PigeonEngine
 		virtual void	AddPrimitive(PPrimitiveComponent* InComponent) override;
 		virtual void	UpdatePrimitive(PPrimitiveComponent* InComponent) override;
 		virtual void	RemovePrimitive(PPrimitiveComponent* InComponent) override;
+		virtual void	SetWaterEnabled(BOOL32 InIsEnabled) override;
+		virtual void	SetWaterDrawPausedOutput(BOOL32 InIsEnabled) override;
 	public:
 		// The generic primitive path. A primitive is registered by the identity its snapshot
 		// carries, built on the render thread from that snapshot, and found by the same
@@ -208,6 +211,9 @@ namespace PigeonEngine
 
 		RSceneProxyMapping<RViewProxy>&							GetViewProxies();
 		const RSceneProxyMapping<RViewProxy>&					GetViewProxies() const;
+		// The world level pass registry and feature set. RenderThread only.
+		PE_NODISCARD RWorldRenderManager&						GetWorldRenderManager() { return WorldRenderManager; }
+		PE_NODISCARD const RWorldRenderManager&					GetWorldRenderManager() const { return WorldRenderManager; }
 		// The world level water manager: body and modifier registries plus the bound
 		// association. RenderThread only.
 		PE_NODISCARD RWaterSimulationSystem&					GetWaterSimulationSystem() { return WaterSimulationSystem; }
@@ -236,6 +242,7 @@ namespace PigeonEngine
 		TArray<RPrimitiveSceneProxy*>					Primitives;
 	protected:
 		RSceneProxyMapping<RViewProxy>					ViewProxies;
+		RWorldRenderManager								WorldRenderManager;
 		RWaterSimulationSystem							WaterSimulationSystem;
 		RSceneProxyMapping<RSkyLightSceneProxy>			SkyLightProxies;
 		RSceneProxyMapping<RDirectionalLightSceneProxy>	DirectionalLightSceneProxies;
@@ -300,6 +307,8 @@ namespace PigeonEngine
 		virtual void	AddPrimitive(PPrimitiveComponent* InComponent) override {}
 		virtual void	RemovePrimitive(PPrimitiveComponent* InComponent) override {}
 		virtual void	UpdatePrimitive(PPrimitiveComponent* InComponent) override {}
+		virtual void	SetWaterEnabled(BOOL32 InIsEnabled) override {}
+		virtual void	SetWaterDrawPausedOutput(BOOL32 InIsEnabled) override {}
 	public:
 		RSceneNull() {}
 		RSceneNull(const RSceneNull& Other) {}

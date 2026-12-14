@@ -23,9 +23,9 @@
 // The semantic adjustment this makes is explicit: the legacy added its height
 // delta to an absolute height texture and clamped that height to SurfaceHeight.
 // The packed state stores a depth, so the same delta is applied to state.z and
-// clamped to WaveSurfaceHeight, which is the maximum depth this pass may add.
-// CaptureY keeps the legacy fill gate: when the reference plane is above zero,
-// the delta is faded by how far the current depth is below that level.
+// clamped to the depth WaveMaxSurfaceY allows over the local ground. CaptureY
+// keeps the legacy fill gate: the delta is faded by how far the current surface
+// is below the reference plane.
 //
 // The engine world is left handed with X right, Z forward and Y up. The
 // simulation plane is world XZ and the height axis is world Y, so the texture V
@@ -93,15 +93,19 @@ void CSMain(uint3 InDispatchThreadID : SV_DispatchThreadID)
 
 	float4 State = PE_LOAD_TEX2D( VelocityHeightFoamTex, int3( Coord, 0 ) );
 
-	// Depth write. The state stores depth along world Y; the legacy wrote an
-	// absolute height, so the delta is the same and the clamp is a depth clamp.
+	// Depth write. The state stores depth along world Y. The fill gate compares the current
+	// surface with the reference plane, and the upper clamp is the authored maximum surface
+	// height over this ground; neither is a depth comparison.
+	const float GroundValue = PE_SAMPLE_TEX2D_LEVEL( GroundTex, SamplerLinearClamp, Texcoord, 0 ).r;
+	const float GroundY = (CaptureY) - GroundValue;
+	const float SurfaceY = GroundY + State.z;
 	float DepthDelta = WaveDepthDelta * (SimulationDeltaTime);
 	if ((CaptureY) > 0.f)
 	{
-		float FillBlend = saturate( ((CaptureY) - State.z) / max( (CaptureY), 0.0001f ) );
+		const float FillBlend = saturate( ((CaptureY) - SurfaceY) / max( (CaptureY), 0.0001f ) );
 		DepthDelta *= FillBlend;
 	}
-	State.z = clamp( State.z + DepthDelta, 0.f, (WaveSurfaceHeight) );
+	State.z = clamp( State.z + DepthDelta, 0.f, max( 0.f, (WaveMaxSurfaceY) - GroundY ) );
 
 	// Velocity write: state.xy is (velocityX, velocityZ).
 	State.xy += WaveVelocity * (SimulationDeltaTime);

@@ -65,6 +65,9 @@ namespace PigeonEngine
 	// The part of GameThread spent waiting for the previous render frame. A child by name, so
 	// the panel nests it under GameThread without a second grouping declaration.
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_GAME_WAIT_RENDER	= PE_TEXT("GameThread.WaitRender");
+	// Editor work placed after WaitForRenderIdle. The render frame it would overlap has not been
+	// kicked yet, so this time is serialized into the frame rather than hidden under the wait.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_GAME_EDITOR_POST_WAIT	= PE_TEXT("GameThread.EditorPostWait");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_THREAD	= PE_TEXT("RenderThread");
 	// Render-thread work that runs before the RenderThread bracket opens: the resource
 	// commands the game thread queued. The game thread waits for it through RenderDoneEvent,
@@ -121,20 +124,60 @@ namespace PigeonEngine
 	// Render-thread sub-brackets. The whole-thread row above says how long the frame took;
 	// these say where it went. They are separate rows rather than nested children because the
 	// profiler records each scope as an independent trace.
-	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_BEGIN_FRAME	= PE_TEXT("RenderThread.BeginFrame");
-	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_FRAME	= PE_TEXT("RenderThread.InitFrame");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_ACQUIRE_SLOT	= PE_TEXT("RenderThread.AcquireSlot");
+	// The buffered resolve-time uploads written after the slot lease.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_UPLOAD		= PE_TEXT("RenderThread.Upload");
+	// Frame boundary: view requests, view culling/shadow views, light lists. Separate from
+	// PrepareFrame below, which resolves the pass instances after the slot is known.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_NEW_FRAME	= PE_TEXT("RenderThread.InitNewFrame");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_VIEWS		= PE_TEXT("RenderThread.InitNewFrame.Views");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_VIEW_COMMANDS = PE_TEXT("RenderThread.InitNewFrame.Views.Commands");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_CASTER_BOUNDS = PE_TEXT("RenderThread.InitNewFrame.Views.CasterBounds");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_BOUND_CACHE	= PE_TEXT("RenderThread.InitNewFrame.Views.BoundCache");
+	// Builds the per primitive collect filter table when a view contributes a signature the
+	// table does not hold yet. Samples per build, not per frame.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_FILTER_CACHE	= PE_TEXT("RenderThread.InitNewFrame.Views.FilterCache");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_SHADOW_VIEWS	= PE_TEXT("RenderThread.InitNewFrame.Views.ShadowViews");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_SHADOW_REQUESTS = PE_TEXT("RenderThread.InitNewFrame.Views.ShadowViews.Requests");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_SHADOW_CULL	= PE_TEXT("RenderThread.InitNewFrame.Views.ShadowViews.Cull");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_CULL			= PE_TEXT("RenderThread.InitNewFrame.Views.Cull");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_ENSURE_DATA	= PE_TEXT("RenderThread.InitNewFrame.Views.EnsureData");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_LIGHTS		= PE_TEXT("RenderThread.InitNewFrame.Lights");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_LIGHTS_DIR	= PE_TEXT("RenderThread.InitNewFrame.Lights.Directional");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_INIT_LIGHTS_LOCAL	= PE_TEXT("RenderThread.InitNewFrame.Lights.Local");
+	// The world/frame pass instances and their items. This is the CPU Resolve half of Render.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PREPARE_FRAME		= PE_TEXT("RenderThread.PrepareFrame");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PREPARE_WORLD		= PE_TEXT("RenderThread.PrepareFrame.WorldPasses");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PREPARE_BUILD_INSTANCES = PE_TEXT("RenderThread.PrepareFrame.BuildPassInstances");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PREPARE_INSTANCES	= PE_TEXT("RenderThread.PrepareFrame.PreparePassInstances");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PREPARE_COLLECT	= PE_TEXT("RenderThread.PrepareFrame.CollectItems");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PREPARE_ITEMS		= PE_TEXT("RenderThread.PrepareFrame.PrepareItems");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PREPARE_ENSURE_BLOCKS = PE_TEXT("RenderThread.PrepareFrame.EnsureBlocks");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PREPARE_ENSURE_VIEW_DATA = PE_TEXT("RenderThread.PrepareFrame.EnsureViewData");
+	// Actual recording: task streams, tail passes and packet assembly.
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_RECORD		= PE_TEXT("RenderThread.Record");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_RECORD_STAGE_SYNC = PE_TEXT("RenderThread.Record.StageSync");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_RECORD_STAGE_TASKS = PE_TEXT("RenderThread.Record.StageTasks");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_RECORD_ITEMS	= PE_TEXT("RenderThread.Record.Items");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_AFTER			= PE_TEXT("RenderThread.AfterRender");
-	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_PRESENT		= PE_TEXT("RenderThread.Present");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_SETUP			= PE_TEXT("RenderThread.Setup");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_SHADOWS		= PE_TEXT("RenderThread.ShadowViews");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_BASE_PASS		= PE_TEXT("RenderThread.BasePass");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_FINAL_OUTPUT	= PE_TEXT("RenderThread.FinalOutput");
-	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_IMGUI			= PE_TEXT("RenderThread.ImGui");
-	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_SUBMIT		= PE_TEXT("RenderThread.Submit");
-	// One recorder thread's share of a stage. All workers share the name, so the panel shows
-	// the aggregate of the pool; the per-recorder split is visible in the task counters.
-	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_RECORD_WORKER	= PE_TEXT("RenderThread.Record.Worker");
+	// Assembling the frame packet: closing the recorders and appending them. The real
+	// submission is RHIThread.Submit.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_SUBMIT_PACKET	= PE_TEXT("RenderThread.SubmitPacket");
+	// EndFramePacket hands the frame packet to the RHI thread; presentation and the fence wait
+	// that used to live here are on that thread now.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RENDER_END_FRAME		= PE_TEXT("RenderThread.EndFrame");
+
+	// RHI-thread sub-brackets. The thread owns submission, the frame fence and present, so
+	// these are where a GPU-bound frame shows up after the move.
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RHI_THREAD			= PE_TEXT("RHIThread");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RHI_EXECUTE			= PE_TEXT("RHIThread.Execute");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RHI_SUBMIT			= PE_TEXT("RHIThread.Submit");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RHI_FENCE			= PE_TEXT("RHIThread.Fence");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_SCOPE_RHI_PRESENT			= PE_TEXT("RHIThread.Present");
 
 	// Per-frame counters. Counts rather than timings: the first question about a slow render
 	// thread is how much work it was asked to record, and a shadow pass multiplies that number
@@ -152,6 +195,8 @@ namespace PigeonEngine
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIM_PALETTE_REBUILDS	= PE_TEXT("AnimPaletteRebuilds");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIM_PALETTE_COMPACT_CHARACTERS	= PE_TEXT("AnimPaletteCompactCharacters");
 	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_ANIM_PALETTE_DENSE_CHARACTERS	= PE_TEXT("AnimPaletteDenseCharacters");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_VIEW_NUM			= PE_TEXT("ViewNum");
+	PE_CONSTEXPR_STATIC const CHAR*	PROFILER_COUNTER_PASS_INSTANCE_NUM	= PE_TEXT("PassInstanceNum");
 
 	// -----------------------------------------------------------------------
 	// Snapshot result types returned by the EProfiler query API

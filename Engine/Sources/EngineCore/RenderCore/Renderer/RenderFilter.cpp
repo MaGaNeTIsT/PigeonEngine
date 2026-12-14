@@ -26,13 +26,13 @@ namespace PigeonEngine
 			// An item that states no kind is visible to every view kind its category rules allow.
 			return TRUE;
 		}
-		const UINT64 KindBit = (1ull << static_cast<UINT64>(InContext.View->GetViewKind()));
+		const UINT64 KindBit = (1ull << static_cast<UINT64>(InContext.ViewSignature.ViewKind));
 		return (((KindMask & KindBit) != 0ull) ? TRUE : FALSE);
 	}
 
 	static BOOL32 RuleViewCategoryMask(const FRenderFilterContext& InContext)
 	{
-		const UINT64 ViewMask = InContext.View->GetPrimitiveCategoryMask();
+		const UINT64 ViewMask = InContext.ViewSignature.PrimitiveCategoryMask;
 		if (ViewMask == 0ull)
 		{
 			// A view that states no mask accepts every category. This is the default for a
@@ -44,7 +44,7 @@ namespace PigeonEngine
 
 	static BOOL32 RuleShadowCaster(const FRenderFilterContext& InContext)
 	{
-		if (InContext.View->GetViewKind() != EViewKindType::VIEW_KIND_SHADOW)
+		if (InContext.ViewSignature.ViewKind != EViewKindType::VIEW_KIND_SHADOW)
 		{
 			return TRUE;
 		}
@@ -60,7 +60,7 @@ namespace PigeonEngine
 		{
 			return TRUE;
 		}
-		if ((InContext.View->GetFilterFlags() & EViewFilterFlagType::VIEW_FILTER_FLAG_HIDE_DEBUG) != 0ull)
+		if ((InContext.ViewSignature.FilterFlags & EViewFilterFlagType::VIEW_FILTER_FLAG_HIDE_DEBUG) != 0ull)
 		{
 			return FALSE;
 		}
@@ -77,7 +77,7 @@ namespace PigeonEngine
 		{
 			return TRUE;
 		}
-		return (((InContext.View->GetFilterFlags() & EViewFilterFlagType::VIEW_FILTER_FLAG_EDITOR) != 0ull) ? TRUE : FALSE);
+		return (((InContext.ViewSignature.FilterFlags & EViewFilterFlagType::VIEW_FILTER_FLAG_EDITOR) != 0ull) ? TRUE : FALSE);
 	}
 
 	/*
@@ -95,7 +95,7 @@ namespace PigeonEngine
 		return (((PassMask & InContext.WorkItem->GetQualification().CategoryMask) != 0ull) ? TRUE : FALSE);
 	}
 
-	static const FRenderFilterRule BuiltinRules[] =
+	static const FRenderFilterRule GBuiltinRules[] =
 	{
 		{ ERenderFilterScopeType::RENDER_FILTER_SCOPE_COLLECT,	&RuleWorkItemCollectable },
 		{ ERenderFilterScopeType::RENDER_FILTER_SCOPE_COLLECT,	&RuleWorkItemViewKind },
@@ -108,15 +108,38 @@ namespace PigeonEngine
 		{ ERenderFilterScopeType::RENDER_FILTER_SCOPE_DRAW,		&RuleEditorOnly }
 	};
 
+	FViewFilterSignature MakeViewFilterSignature(const RViewProxy& InView) noexcept
+	{
+		FViewFilterSignature Signature;
+		Signature.ViewKind				= InView.GetViewKind();
+		Signature.PrimitiveCategoryMask	= InView.GetPrimitiveCategoryMask();
+		Signature.FilterFlags			= InView.GetFilterFlags();
+		return Signature;
+	}
+
 	BOOL32 FRenderFilterRegistry::ShouldCollect(const FRenderFilterContext& InContext)
 	{
 		if ((!InContext.View) || (!InContext.WorkItem))
 		{
 			return FALSE;
 		}
+		// The collect rules read the signature, so a live view is reduced to it once here rather
+		// than every rule asking the view for one field.
+		FRenderFilterContext EffectiveContext = InContext;
+		EffectiveContext.ViewSignature = MakeViewFilterSignature(*InContext.View);
 		// The item's own declaration runs first: a body that declares itself non-collectable is
 		// not asked a policy question afterwards.
-		return EvaluateRules(ERenderFilterScopeType::RENDER_FILTER_SCOPE_COLLECT, InContext);
+		return EvaluateRules(ERenderFilterScopeType::RENDER_FILTER_SCOPE_COLLECT, EffectiveContext);
+	}
+
+	BOOL32 FRenderFilterRegistry::ShouldCollect(const FViewFilterSignature& InSignature
+		, const RBaseSceneProxy& InWorkItem, const UINT64 InFrameIndex)
+	{
+		FRenderFilterContext Context;
+		Context.ViewSignature	= InSignature;
+		Context.WorkItem		= &InWorkItem;
+		Context.FrameIndex		= InFrameIndex;
+		return EvaluateRules(ERenderFilterScopeType::RENDER_FILTER_SCOPE_COLLECT, Context);
 	}
 
 	BOOL32 FRenderFilterRegistry::ShouldDraw(const FRenderFilterContext& InContext)
@@ -135,14 +158,16 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		return EvaluateRules(ERenderFilterScopeType::RENDER_FILTER_SCOPE_DRAW, InContext);
+		FRenderFilterContext EffectiveContext = InContext;
+		EffectiveContext.ViewSignature = MakeViewFilterSignature(*InContext.View);
+		return EvaluateRules(ERenderFilterScopeType::RENDER_FILTER_SCOPE_DRAW, EffectiveContext);
 	}
 
 	BOOL32 FRenderFilterRegistry::EvaluateRules(const ERenderFilterScopeType InScope, const FRenderFilterContext& InContext)
 	{
-		for (UINT32 RuleIndex = 0u, RuleNum = static_cast<UINT32>(sizeof(BuiltinRules) / sizeof(BuiltinRules[0])); RuleIndex < RuleNum; RuleIndex++)
+		for (UINT32 RuleIndex = 0u, RuleNum = static_cast<UINT32>(sizeof(GBuiltinRules) / sizeof(GBuiltinRules[0])); RuleIndex < RuleNum; RuleIndex++)
 		{
-			const FRenderFilterRule& Rule = BuiltinRules[RuleIndex];
+			const FRenderFilterRule& Rule = GBuiltinRules[RuleIndex];
 			if (Rule.Scope != InScope)
 			{
 				continue;

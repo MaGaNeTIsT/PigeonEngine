@@ -17,11 +17,15 @@ namespace PigeonEngine
 
 	public:
 		void	SetModifierType(EWaterModifierType InType);
+		void	SetMode(EWaterModifierModeType InMode);
 		void	SetSize(FLOAT InSizeX, FLOAT InSizeZ);
 		void	SetBoundHeight(FLOAT InHeight);
 		void	SetVelocity(FLOAT InVelocityX, FLOAT InVelocityZ);
+		void	SetVolume(FLOAT InVolume);
 		void	SetVolumeRate(FLOAT InRate);
-		void	SetTargetHeight(FLOAT InHeight);
+		// The target surface in world Y. A modifier never authors a depth: a raised ground
+		// then takes volume away instead of lifting the water with it.
+		void	SetTargetSurfaceY(FLOAT InSurfaceY);
 		void	SetRadius(FLOAT InRadius);
 		void	SetHardness(FLOAT InHardness);
 		void	SetIntensity(FLOAT InIntensity);
@@ -30,6 +34,9 @@ namespace PigeonEngine
 		void	SetSuction(FLOAT InSuction);
 		void	SetDuration(FLOAT InDuration);
 		void	SetEnabled(BOOL32 InIsEnabled);
+		// Seeds the footprint and the two speeds a whirlpool needs to read as a small drain
+		// surrounded by a visible swirl. A type switch and the detail panel both call it.
+		void	ApplyWhirlpoolPreset();
 
 		PE_NODISCARD const FWaterModifierDescription&	GetDescription() const noexcept { return Description; }
 		void											SetDescription(const FWaterModifierDescription& InDescription);
@@ -40,6 +47,11 @@ namespace PigeonEngine
 		virtual void			CreateRenderState() override;
 		virtual void			DestroyRenderState() override;
 		virtual void			SendUpdateRenderState() override;
+
+#if ENGINE_EDITOR_ONLY
+	public:
+		virtual void	GenerateComponentDetail() override;
+#endif
 
 	private:
 		FWaterModifierDescription	Description;

@@ -38,17 +38,16 @@ namespace PigeonEngine
 			&& (InView.ViewInfo.FarDist == GetGroundCaptureFarDistance(InBody))) ? TRUE : FALSE);
 	}
 
-	FWaterGroundCapturePass::FWaterGroundCapturePass(RSceneRenderer* InRenderer)
+	FWaterGroundCapturePass::FWaterGroundCapturePass()
 		: FRenderPass(FRenderPassRegistry::GetDesc(ERenderPassType::RENDER_PASS_TYPE_WATER_GROUND_CAPTURE))
-		, Renderer(InRenderer)
 	{
-		PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FWaterGroundCapturePass: a pass needs its renderer.")), (Renderer != nullptr));
 	}
 
 	void FWaterGroundCapturePass::DeclareViewRequests(const FViewRequestContext& InContext, TArray<FViewRequest>& OutRequests) const
 	{
-		if ((InContext.Scene == nullptr) || (Renderer == nullptr))
+		if ((InContext.Scene == nullptr) || (InContext.Renderer == nullptr))
 		{
+			PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FWaterGroundCapturePass: the request has no scene or renderer.")), ((InContext.Scene != nullptr) && (InContext.Renderer != nullptr)));
 			return;
 		}
 		RWaterSimulationSystem& Water = InContext.Scene->GetWaterSimulationSystem();
@@ -58,6 +57,16 @@ namespace PigeonEngine
 			OldKeys.Add(It->second);
 		}
 		CaptureRequestKeys.Empty();
+		if (Water.IsWaterEnabled() == FALSE)
+		{
+			// The water switch is off, so no ground capture is consumed this frame. Release
+			// the views the previous frames asked for.
+			for (UINT32 Index = 0u, Num = OldKeys.Num<UINT32>(); Index < Num; Index++)
+			{
+				InContext.Renderer->ReleaseViewRequest(OldKeys[Index]);
+			}
+			return;
+		}
 
 		TArray<UINT64> LiveKeys;
 		const TArray<RWaterBodySceneProxy*>& Bodies = Water.GetBodies();
@@ -114,7 +123,7 @@ namespace PigeonEngine
 		{
 			if (LiveKeys.Contains(OldKeys[Index]) == FALSE)
 			{
-				Renderer->ReleaseViewRequest(OldKeys[Index]);
+				InContext.Renderer->ReleaseViewRequest(OldKeys[Index]);
 			}
 		}
 	}
@@ -124,6 +133,7 @@ namespace PigeonEngine
 		PendingCaptures.SetNum(0);
 		if (InContext.Scene == nullptr)
 		{
+			PE_CHECK((ENGINE_RENDER_CORE_ERROR), (PE_TEXT("FWaterGroundCapturePass: the frame has no scene.")), (InContext.Scene != nullptr));
 			return;
 		}
 		IRRHIDevice* RenderDevice = InFrameData.GetRenderDevice();

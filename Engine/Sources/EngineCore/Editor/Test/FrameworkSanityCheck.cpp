@@ -1577,7 +1577,7 @@ namespace PigeonEngine
 		Body->SetAreaSize(2000.f, 1500.f);
 		Body->SetResolution(128u, 64u);
 		Body->SetSurfaceTessellation(32u);
-		Body->SetInitialDepth(42.f);
+		Body->SetInitialSurfaceOffset(-42.f);
 		Body->SetReferenceYOffset(7.f);
 		Body->SetEnabled(TRUE);
 		Body->SetGroundType(EWaterGroundType::WATER_GROUND_CAPTURED);
@@ -1601,7 +1601,7 @@ namespace PigeonEngine
 		Modifier->SetBoundHeight(456.f);
 		Modifier->SetVelocity(1.5f, 2.5f);
 		Modifier->SetVolumeRate(17.f);
-		Modifier->SetTargetHeight(23.f);
+		Modifier->SetTargetSurfaceY(23.f);
 		Modifier->SetRadius(0.75f);
 		Modifier->SetHardness(0.6f);
 		Modifier->SetIntensity(1.4f);
@@ -1632,7 +1632,7 @@ namespace PigeonEngine
 				(EMath::Abs(LoadedBody->GetAreaSize().y - 1500.f) <= 1.0e-4f) &&
 				(LoadedBody->GetResolution().x == 128) && (LoadedBody->GetResolution().y == 64) &&
 				(LoadedBody->GetSurfaceTessellation() == 32u) &&
-				(EMath::Abs(LoadedBody->GetInitialDepth() - 42.f) <= 1.0e-4f) &&
+				(EMath::Abs(LoadedBody->GetInitialSurfaceOffset() + 42.f) <= 1.0e-4f) &&
 				(EMath::Abs(LoadedBody->GetReferenceYOffset() - 7.f) <= 1.0e-4f) &&
 				(LoadedBody->GetEnabled() != FALSE) &&
 				(LoadedBody->GetGroundType() == EWaterGroundType::WATER_GROUND_CAPTURED) &&
@@ -1655,7 +1655,7 @@ namespace PigeonEngine
 				(EMath::Abs(Description.Velocity.x - 1.5f) <= 1.0e-4f) &&
 				(EMath::Abs(Description.Velocity.y - 2.5f) <= 1.0e-4f) &&
 				(EMath::Abs(Description.VolumeRate - 17.f) <= 1.0e-4f) &&
-				(EMath::Abs(Description.TargetHeight - 23.f) <= 1.0e-4f) &&
+				(EMath::Abs(Description.TargetSurfaceY - 23.f) <= 1.0e-4f) &&
 				(EMath::Abs(Description.Radius - 0.75f) <= 1.0e-4f) &&
 				(EMath::Abs(Description.Hardness - 0.6f) <= 1.0e-4f) &&
 				(EMath::Abs(Description.Intensity - 1.4f) <= 1.0e-4f) &&

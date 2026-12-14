@@ -29,6 +29,10 @@ namespace PigeonEngine
 		RFullScreenTriangle(const RFullScreenTriangle& Other);
 		~RFullScreenTriangle();
 		RFullScreenTriangle& operator=(const RFullScreenTriangle& Other);
+
+		// The vertex/index buffers are process-wide because every renderer draws the same
+		// triangle. The last renderer releases them before the device goes away.
+		static void	ReleaseSharedBuffers(IRRHIDevice* InDevice) noexcept;
 	};
 
 #if ENGINE_EDITOR_ONLY
@@ -52,6 +56,7 @@ namespace PigeonEngine
 		const EBoundAABB&		GetBound() const;
 		const RRHIBufferResource&	GetPrimitiveVertexBuffer() const;
 		const RRHIBufferResource&	GetPrimitiveIndexBuffer() const;
+		void					ReleaseGPU(IRRHIDevice* InDevice) noexcept;
 	private:
 		BOOL32				UseShortIndex;
 		UINT32				IndexCount;

@@ -2,8 +2,8 @@
 
 #include <CoreMinimal.h>
 #include "PrimitiveSceneProxy.h"
-#include <Renderer/Water/RWaterBody.h>
-#include <Renderer/Water/RWaterSurfaceGeometry.h>
+#include <Renderer/Water/WaterBody.h>
+#include <Renderer/Water/WaterSurfaceGeometry.h>
 #include <Shader/ShaderEngineParameters.h>
 
 namespace PigeonEngine
@@ -50,7 +50,10 @@ namespace PigeonEngine
 		RWaterBody				Body;
 		mutable RWaterSurfaceGeometry	Geometry;
 		FWaterBodyBound			Bound;
-		mutable RShaderParameterBlock	WaterSurfaceParameters{ EName(WATER_SURFACE_PARAM_BLOCK) };
+		// The runtime values the body owns and the optics the material instance owns are two
+		// blocks: only the second one inherits from the instance's parameter set.
+		mutable RShaderParameterBlock	WaterRuntimeParameters{ EName(GWaterRuntimeParamBlock) };
+		mutable RShaderParameterBlock	WaterShaderParameters{ EName(GWaterShaderParamBlock) };
 		mutable BOOL32			bWaterResourcesBound = FALSE;
 
 		RENDER_PROXY_CLASS_BODY(RWaterBodySceneProxy)

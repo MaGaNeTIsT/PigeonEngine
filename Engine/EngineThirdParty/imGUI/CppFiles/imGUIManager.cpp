@@ -1461,7 +1461,7 @@ namespace PigeonEngine
 
 		EGPUProfiler::GetManagerSingleton()->SetPassRecordingEnabled(TRUE);
 
-		Device->SubmitCommandList(Cmd);
+		Device->AppendFrameCommandList(Cmd);
 		EMainManager::GetManagerSingleton()->SetActiveCommandList(nullptr);
 	}
 

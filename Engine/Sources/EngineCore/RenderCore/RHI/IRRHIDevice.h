@@ -47,15 +47,16 @@ namespace PigeonEngine
 	* Pure-virtual rendering device. Implemented by RDeviceD3D11 and
 	* RDeviceD3D12; selected at startup via EEngineSettings::GraphicsAPI.
 	*
-	* Threading model (see plan Section3):
-	*   - Initialize / Shutdown / ResizeSwapChain / Present run on the
-	*     RenderThread (main thread for D3D11 backend during transition).
-	*   - BeginFrame / EndFrame frame the render-side of the lockstep
-	*     handshake; they are called once per frame from the RenderThread.
-	*   - AcquireCommandList / SubmitCommandList are thread-safe and may
-	*     be called from worker recording threads.
-	*   - Resource creation (CreateBuffer / CreateTexture / ...) is
-	*     thread-safe; back-ends serialize internally if needed.
+	* Threading model:
+	*   - Initialize / Shutdown / ResizeSwapChain run on the RenderThread; the
+	*     back-end's native submission path (replay, submit, fence, present) is
+	*     owned by the RHI thread and is never called from here.
+	*   - BeginFramePacket / EndFramePacket frame the render-side packet
+	*     lifecycle; they are called once per frame from the RenderThread.
+	*   - AcquireCommandList / AppendFrameCommandList are recording operations
+	*     and may be called from the recording threads the device hands lists to.
+	*   - Resource creation (CreateBuffer / CreateTexture / ...) is thread-safe;
+	*     back-ends serialize internally if needed.
 	*
 	* Bindless model:
 	*   - SRV / UAV access is via UINT32 indices into a global descriptor
@@ -102,14 +103,20 @@ namespace PigeonEngine
 		virtual BOOL8			SupportsRootConstants() const noexcept						= 0;
 
 		// ---------- Frame fencing ----------
-		// Wait for the GPU to be done with frame (Current - FRAME_IN_FLIGHT)
-		// before recording new commands; reset per-frame command allocators.
-		virtual void		BeginFrame() noexcept											= 0;
+		// Leases this frame's slot from the RHI thread. The call returns once the packet that
+		// last used the slot retired, which is what makes the slot's allocators, descriptor
+		// arena and upload region safe to reset. The render thread calls this after its
+		// CPU-only resolve so the GPU backpressure wait overlaps the next frame's preparation.
+		virtual void		AcquireFrameSlot() noexcept										= 0;
 
-		// Submit any pending work, signal the frame fence, advance the
-		// current frame index. Present is called separately so the caller
-		// can choose VSync interval.
-		virtual void		EndFrame() noexcept												= 0;
+		// Starts a frame packet: forgets the previous packet and marks the slot unleased. The
+		// lease itself is taken lazily by the first upload or command list of the frame.
+		virtual void		BeginFramePacket() noexcept										= 0;
+
+		// Hands the packet to the RHI thread, advances the slot and the back-buffer
+		// prediction. Submission, the fence wait and present happen on the RHI thread; this
+		// call does not block on the GPU.
+		virtual void		EndFramePacket() noexcept										= 0;
 
 		virtual void		Present(UINT32 InSyncInterval) noexcept							= 0;
 		virtual BOOL8		ResizeSwapChain(UINT32 InWidth, UINT32 InHeight) noexcept		= 0;
@@ -123,6 +130,11 @@ namespace PigeonEngine
 		// Block on GPU until everything submitted so far has retired.
 		// Use sparingly (shutdown, resize, hot-reload).
 		virtual void		WaitForGPUIdle() noexcept										= 0;
+
+		// The last fence value the GPU completed, or 0 for a back-end without a frame fence.
+		// The RHI thread owns the signal; a reader on another thread polls this to decide
+		// whether a readback that frame wrote is safe to map.
+		virtual UINT64		GetCompletedFenceValue() const noexcept							= 0;
 
 		// ---------- Resource creation ----------
 		virtual BOOL8		CreateBuffer(const RBufferDesc& InDesc, const RRHISubresourceData& InInitialData, IRRHIBuffer** OutBuffer) noexcept																			= 0;
@@ -206,6 +218,13 @@ namespace PigeonEngine
 		virtual IRRHIResource*		GetBindlessResource(UINT32 InIndex) const noexcept		= 0;
 
 		// ---------- Data upload (CPU -> GPU) ----------
+		// Starts buffering uploads instead of writing them into the frame's slot region. The
+		// render thread turns this on before its CPU-only resolve and calls
+		// FlushDeferredUploads after AcquireFrameSlot; uploads outside a frame stay immediate.
+		virtual void				BeginDeferredUploads() noexcept																											= 0;
+		// Writes every buffered upload into the leased slot's upload region and returns to
+		// the immediate path. Call after AcquireFrameSlot.
+		virtual void				FlushDeferredUploads() noexcept																											= 0;
 		// Routes through a back-end-managed upload heap / staging buffer.
 		virtual void				UploadBuffer(IRRHIBuffer* InDest, const UINT8* InData, UINT64 InSize, UINT64 InDestOffset = 0) noexcept													= 0;
 		virtual void				UploadTexture(IRRHITexture* InDest, const RRHISubresourceData* InSubresources, UINT32 InSubresourceCount, UINT32 InFirstSubresource = 0u) noexcept		= 0;
@@ -223,14 +242,15 @@ namespace PigeonEngine
 		virtual BOOL8				UpdateTextureRegion(IRRHITexture* InDest, const RRHITextureRegionUpdate& InRegion) noexcept													= 0;
 
 		// ---------- Command lists ----------
-		// Acquired lists are returned to the device's pool when submitted. The scope states why
-		// the list is being acquired; the back-end picks the physical list and the record mode
-		// from it. InScopeIndex distinguishes parallel workers, and the stage whose sync list is
-		// wanted. A back-end with a single list folds every scope onto it.
+		// Acquired lists are recorders; appending one closes it and places it in the frame
+		// packet in submit order. The scope states why the list is being acquired; the
+		// back-end picks the physical list and the record mode from it. InScopeIndex
+		// distinguishes parallel workers, and the stage whose sync list is wanted. A
+		// back-end with a single list folds every scope onto it.
 		virtual UINT32				GetMaxRecordThreadNum() const noexcept = 0;
 		virtual IRCommandList*		AcquireCommandList(ERHIRecordScopeType InScope, UINT32 InScopeIndex = 0u) = 0;
-		virtual void				SubmitCommandList(IRCommandList* InCommandList) noexcept								= 0;
-		virtual void				SubmitCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept		= 0;
+		virtual void				AppendFrameCommandList(IRCommandList* InCommandList) noexcept								= 0;
+		virtual void				AppendFrameCommandLists(IRCommandList* const* InCommandLists, UINT32 InCount) noexcept		= 0;
 
 		// ---------- Frame output ----------
 		// The surface this device presents to. The renderer and the present path read the

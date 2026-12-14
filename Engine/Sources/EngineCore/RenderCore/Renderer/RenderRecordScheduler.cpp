@@ -39,42 +39,14 @@ namespace PigeonEngine
 				RecorderNum = ((DeviceRecorderNum > 0u) ? DeviceRecorderNum : 1u);
 			}
 		}
-
-		bStopRequested.Store(FALSE);
-		WorkerStates.SetNum(RecorderNum - 1u);
-		for (UINT32 WorkerIndex = 0u, WorkerNum = WorkerStates.Num<UINT32>(); WorkerIndex < WorkerNum; WorkerIndex++)
-		{
-			WorkerStates[WorkerIndex] = EMemory::MakeUnique<FRecorderState>();
-			WorkerStates[WorkerIndex]->RecorderIndex = WorkerIndex + 1u;
-			FRecorderState* State = WorkerStates[WorkerIndex].get();
-			State->Thread.Start([this, State]() -> void
-			{
-				WorkerEntry(State->RecorderIndex);
-			});
-		}
 	}
 
 	void FRenderRecordScheduler::Shutdown()
 	{
-		bStopRequested.Store(TRUE);
-		for (UINT32 WorkerIndex = 0u, WorkerNum = WorkerStates.Num<UINT32>(); WorkerIndex < WorkerNum; WorkerIndex++)
-		{
-			if (WorkerStates[WorkerIndex])
-			{
-				WorkerStates[WorkerIndex]->WakeEvent.Signal();
-			}
-		}
-		for (UINT32 WorkerIndex = 0u, WorkerNum = WorkerStates.Num<UINT32>(); WorkerIndex < WorkerNum; WorkerIndex++)
-		{
-			if (WorkerStates[WorkerIndex])
-			{
-				WorkerStates[WorkerIndex]->Thread.Join();
-			}
-		}
-		WorkerStates.SetNum(0);
-		bStopRequested.Store(FALSE);
 		RecorderNum = 1u;
 		Device = nullptr;
+		FrameData = nullptr;
+		RecordedLists.SetNum(0);
 	}
 
 	void FRenderRecordScheduler::BeginFrame(FFrameRenderData& InFrameData)
@@ -98,13 +70,13 @@ namespace PigeonEngine
 			return;
 		}
 
-		// The sync list owns the stage's transitions and clears. It is submitted before every
-		// task list of the stage, so a worker list can assume the state it was planned for.
-		// The scope states that intent; the back-end decides which list and mode that is.
+		// The sync stream owns the stage's transitions and clears. It is replayed before every
+		// task stream of the stage, so a task stream can assume the state it was planned for.
 		IRCommandList* SyncList = Device->AcquireCommandList(ERHIRecordScopeType::RHI_RECORD_SCOPE_STAGE_SYNC
 			, static_cast<UINT32>(InStage));
 		if (SyncList)
 		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_RECORD_STAGE_SYNC);
 			if (InRecordSync)
 			{
 				InRecordSync(SyncList);
@@ -113,128 +85,54 @@ namespace PigeonEngine
 			RecordedLists.Add(SyncList);
 		}
 
+		const UINT32 TaskNum = InTasks.Num<UINT32>();
+		if (TaskNum == 0u)
+		{
+			return;
+		}
+		PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_RECORD_STAGE_TASKS);
+		const CHAR* StageName = GetRenderPassStageName(InStage);
+
+		// Contiguous ranges keep each recorder's state cache useful: a run of tasks from one
+		// pass instance stays on the same stream, so consecutive items still share bindings.
+		const UINT32 ChunkNum = (TaskNum + RecorderNum - 1u) / RecorderNum;
 		for (UINT32 RecorderIndex = 0u; RecorderIndex < RecorderNum; RecorderIndex++)
 		{
-			// The worker scope already selected the external record policy; a caller never
-			// chooses a mode.
-			StageLists[RecorderIndex] = Device->AcquireCommandList(ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER, RecorderIndex);
-		}
-
-		CurrentTasks = &InTasks;
-		// Set before the workers wake: each of them wraps its own list in this stage's event.
-		CurrentStageName = ((InTasks.Num<UINT32>() > 0u) ? GetRenderPassStageName(InStage) : nullptr);
-		NextTaskIndex.Store(0u);
-		PendingWorkerNum.Store(WorkerStates.Num<UINT32>());
-		StageDoneEvent.Reset();
-
-		for (UINT32 WorkerIndex = 0u, WorkerNum = WorkerStates.Num<UINT32>(); WorkerIndex < WorkerNum; WorkerIndex++)
-		{
-			if (WorkerStates[WorkerIndex])
-			{
-				WorkerStates[WorkerIndex]->WakeEvent.Signal();
-			}
-		}
-
-		FPassViewContext MainContext;
-		MainContext.CommandList	= StageLists[0];
-		MainContext.RecorderIndex	= 0u;
-		MainContext.FrameIndex		= FrameData->GetFrameIndex();
-		MainContext.FrameData		= FrameData;
-		if (MainContext.CommandList)
-		{
-			if (CurrentStageName != nullptr)
-			{
-				MainContext.CommandList->BeginGPUEvent(EString(CurrentStageName));
-			}
-			for (;;)
-			{
-				const UINT32 TaskIndex = NextTaskIndex.FetchAdd(1u);
-				if (TaskIndex >= InTasks.Num<UINT32>())
-				{
-					break;
-				}
-				RecordOneTask(MainContext, InTasks[TaskIndex]);
-			}
-			if (CurrentStageName != nullptr)
-			{
-				MainContext.CommandList->EndGPUEvent();
-			}
-			MainContext.CommandList->Close();
-		}
-
-		if (WorkerStates.Num<UINT32>() > 0u)
-		{
-			StageDoneEvent.Wait();
-		}
-
-		for (UINT32 RecorderIndex = 0u; RecorderIndex < RecorderNum; RecorderIndex++)
-		{
-			if (StageLists[RecorderIndex])
-			{
-				RecordedLists.Add(StageLists[RecorderIndex]);
-				StageLists[RecorderIndex] = nullptr;
-			}
-		}
-		CurrentTasks = nullptr;
-		CurrentStageName = nullptr;
-	}
-
-	void FRenderRecordScheduler::WorkerEntry(const UINT32 InRecorderIndex)
-	{
-		FPassViewContext Context;
-		Context.RecorderIndex = InRecorderIndex;
-
-		for (;;)
-		{
-			FRecorderState* State = WorkerStates[InRecorderIndex - 1u].get();
-			if (!State)
+			const UINT32 TaskBegin = RecorderIndex * ChunkNum;
+			if (TaskBegin >= TaskNum)
 			{
 				break;
 			}
-			State->WakeEvent.WaitAndReset();
-			if (bStopRequested.Load() != FALSE)
-			{
-				break;
-			}
-			if ((!FrameData) || (!CurrentTasks))
+			const UINT32 TaskEnd = EMath::Min(TaskBegin + ChunkNum, TaskNum);
+
+			// The worker scope selects the external record policy; a caller never chooses a mode.
+			IRCommandList* List = Device->AcquireCommandList(ERHIRecordScopeType::RHI_RECORD_SCOPE_WORKER, RecorderIndex);
+			if (!List)
 			{
 				continue;
 			}
 
-			PE_PROFILE_SCOPE(PROFILER_SCOPE_RENDER_RECORD_WORKER);
-			IRCommandList* List = StageLists[InRecorderIndex];
-			Context.CommandList	= List;
-			Context.FrameIndex	= FrameData->GetFrameIndex();
-			Context.FrameData	= FrameData;
-			Context.Instance	= nullptr;
-			Context.StateCache	= FPrimitiveDrawStateCache();
-			if (List)
-			{
-				Context.StateCache.CommandList = List;
-				if (CurrentStageName != nullptr)
-				{
-					List->BeginGPUEvent(EString(CurrentStageName));
-				}
-				for (;;)
-				{
-					const UINT32 TaskIndex = NextTaskIndex.FetchAdd(1u);
-					if (TaskIndex >= CurrentTasks->Num<UINT32>())
-					{
-						break;
-					}
-					RecordOneTask(Context, (*CurrentTasks)[TaskIndex]);
-				}
-				if (CurrentStageName != nullptr)
-				{
-					List->EndGPUEvent();
-				}
-				List->Close();
-			}
+			FPassViewContext Context;
+			Context.CommandList		= List;
+			Context.RecorderIndex	= RecorderIndex;
+			Context.FrameIndex		= FrameData->GetFrameIndex();
+			Context.FrameData		= FrameData;
+			Context.StateCache.CommandList = List;
 
-			if (PendingWorkerNum.FetchSub(1u) == 1u)
+			if (StageName != nullptr)
 			{
-				StageDoneEvent.Signal();
+				List->BeginGPUEvent(EString(StageName));
 			}
+			for (UINT32 TaskIndex = TaskBegin; TaskIndex < TaskEnd; TaskIndex++)
+			{
+				RecordOneTask(Context, InTasks[TaskIndex]);
+			}
+			if (StageName != nullptr)
+			{
+				List->EndGPUEvent();
+			}
+			List->Close();
+			RecordedLists.Add(List);
 		}
 	}
 
@@ -256,7 +154,7 @@ namespace PigeonEngine
 			InOutContext.StateCache = FPrimitiveDrawStateCache();
 			InOutContext.StateCache.CommandList = InOutContext.CommandList;
 		}
-		// The range belongs to the task rather than to the instance: two recorders share one
+		// The range belongs to the task rather than to the instance: several tasks share one
 		// instance's items, so the pass reads the slice this dispatch is responsible for.
 		InOutContext.WorkItems		= &(InTask.Instance->Items);
 		InOutContext.WorkItemBegin	= InTask.ItemBegin;

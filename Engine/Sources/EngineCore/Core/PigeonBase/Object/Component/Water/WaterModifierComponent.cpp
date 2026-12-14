@@ -3,6 +3,9 @@
 #include <PigeonBase/Object/World/World.h>
 #include <Reflection/Property.h>
 #include <Renderer/RenderInterface.h>
+#if ENGINE_EDITOR_ONLY
+#include <imgui.h>
+#endif
 
 namespace PigeonEngine
 {
@@ -14,6 +17,10 @@ namespace PigeonEngine
 		AddClassEnumPropertyAccessors<PWaterModifierComponent, EWaterModifierType>(ClassHash, PE_TEXT("ModifierType"),
 			[](const PWaterModifierComponent* Component) -> EWaterModifierType { return Component->GetDescription().Type; },
 			[](PWaterModifierComponent* Component, const EWaterModifierType& Value) -> void { Component->SetModifierType(Value); },
+			EditFlags);
+		AddClassEnumPropertyAccessors<PWaterModifierComponent, EWaterModifierModeType>(ClassHash, PE_TEXT("Mode"),
+			[](const PWaterModifierComponent* Component) -> EWaterModifierModeType { return Component->GetDescription().Mode; },
+			[](PWaterModifierComponent* Component, const EWaterModifierModeType& Value) -> void { Component->SetMode(Value); },
 			EditFlags);
 		AddClassPropertyAccessors<PWaterModifierComponent, Vector2>(ClassHash, PE_TEXT("Size"),
 			[](const PWaterModifierComponent* Component) -> Vector2 { return Component->GetDescription().Size; },
@@ -31,9 +38,13 @@ namespace PigeonEngine
 			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().VolumeRate; },
 			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetVolumeRate(Value); },
 			EditFlags);
-		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("TargetHeight"),
-			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().TargetHeight; },
-			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetTargetHeight(Value); },
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("Volume"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().Volume; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetVolume(Value); },
+			EditFlags);
+		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("TargetSurfaceY"),
+			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().TargetSurfaceY; },
+			[](PWaterModifierComponent* Component, const FLOAT& Value) -> void { Component->SetTargetSurfaceY(Value); },
 			EditFlags);
 		AddClassPropertyAccessors<PWaterModifierComponent, FLOAT>(ClassHash, PE_TEXT("Radius"),
 			[](const PWaterModifierComponent* Component) -> FLOAT { return Component->GetDescription().Radius; },
@@ -92,7 +103,44 @@ namespace PigeonEngine
 
 	void PWaterModifierComponent::SetModifierType(const EWaterModifierType InType)
 	{
+		const BOOL32 bWasWhirlpool = (Description.Type == EWaterModifierType::WATER_MODIFIER_WHIRLPOOL) ? TRUE : FALSE;
 		Description.Type = InType;
+		// A fresh whirlpool starts from the preset; one that already carries authored Radial or
+		// Suction values keeps them.
+		if ((InType == EWaterModifierType::WATER_MODIFIER_WHIRLPOOL) && (bWasWhirlpool == FALSE)
+			&& (Description.Radial == 0.f) && (Description.Suction == 0.f))
+		{
+			ApplyWhirlpoolPreset();
+		}
+		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
+	}
+
+	void PWaterModifierComponent::ApplyWhirlpoolPreset()
+	{
+		// 400 cm footprint: the pump reaches the inner 50 cm, the swirl peaks at 100 cm and
+		// fades at 200 cm. Intensity 2 makes the ring's weight reach one instead of half, so
+		// the vortex reads across the full band instead of a thin circle.
+		Description.Size			= Vector2(400.f, 400.f);
+		Description.BoundHeight		= 600.f;
+		Description.Radius			= 1.f;
+		Description.Hardness		= 1.f;
+		Description.Intensity		= 2.f;
+		Description.Radial			= 250.f;
+		Description.Suction			= -150.f;
+		Description.ForwardAngle	= 0.f;
+		Description.Velocity		= Vector2(0.f, 0.f);
+		Description.Volume			= 0.f;
+		Description.VolumeRate		= 0.f;
+		Description.TargetSurfaceY	= 0.f;
+		Description.Mode			= EWaterModifierModeType::WATER_MODIFIER_MODE_ADD;
+		Description.Duration		= -1.f;
+		Description.bEnable			= TRUE;
+		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
+	}
+
+	void PWaterModifierComponent::SetMode(const EWaterModifierModeType InMode)
+	{
+		Description.Mode = InMode;
 		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
 	}
 
@@ -114,15 +162,21 @@ namespace PigeonEngine
 		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
 	}
 
+	void PWaterModifierComponent::SetVolume(const FLOAT InVolume)
+	{
+		Description.Volume = InVolume;
+		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
+	}
+
 	void PWaterModifierComponent::SetVolumeRate(const FLOAT InRate)
 	{
 		Description.VolumeRate = InRate;
 		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
 	}
 
-	void PWaterModifierComponent::SetTargetHeight(const FLOAT InHeight)
+	void PWaterModifierComponent::SetTargetSurfaceY(const FLOAT InSurfaceY)
 	{
-		Description.TargetHeight = InHeight;
+		Description.TargetSurfaceY = InSurfaceY;
 		MarkRenderChannelsDirty(PRIMITIVE_UPDATE_VALUES);
 	}
 
@@ -233,5 +287,118 @@ namespace PigeonEngine
 		}
 		PPrimitiveComponent::SendUpdateRenderState();
 	}
+
+#if ENGINE_EDITOR_ONLY
+	void PWaterModifierComponent::GenerateComponentDetail()
+	{
+		PPrimitiveComponent::GenerateComponentDetail();
+
+		if (!ImGui::TreeNodeEx("Water Modifier"))
+		{
+			return;
+		}
+
+		const BOOL32 bIsWhirlpool = (Description.Type == EWaterModifierType::WATER_MODIFIER_WHIRLPOOL) ? TRUE : FALSE;
+		INT32 TypeIndex = ((bIsWhirlpool != FALSE) ? 1 : 0);
+		if (ImGui::Combo("Type", &TypeIndex, "Standard\0Whirlpool\0"))
+		{
+			SetModifierType((TypeIndex == 0) ? EWaterModifierType::WATER_MODIFIER_STANDARD : EWaterModifierType::WATER_MODIFIER_WHIRLPOOL);
+		}
+
+		bool bEnabled = (Description.bEnable != FALSE);
+		if (ImGui::Checkbox("Enabled", &bEnabled))
+		{
+			SetEnabled((bEnabled ? TRUE : FALSE));
+		}
+
+		if (bIsWhirlpool == FALSE)
+		{
+			INT32 ModeIndex = static_cast<INT32>(Description.Mode);
+			if (ImGui::Combo("Mode", &ModeIndex, "Add\0Set\0Adjust\0Min\0Max\0"))
+			{
+				SetMode(static_cast<EWaterModifierModeType>(ModeIndex));
+			}
+
+			FLOAT TempVolume = Description.Volume;
+			if (ImGui::DragFloat("Volume", &TempVolume, 0.5f, 0.f, 10000.f, "%.1f cm"))
+			{
+				SetVolume(TempVolume);
+			}
+			FLOAT TempVolumeRate = Description.VolumeRate;
+			if (ImGui::DragFloat("Volume rate", &TempVolumeRate, 1.f, 0.f, 10000.f, "%.1f cm/s"))
+			{
+				SetVolumeRate(TempVolumeRate);
+			}
+			FLOAT TempTargetSurfaceY = Description.TargetSurfaceY;
+			if (ImGui::DragFloat("Target surface Y", &TempTargetSurfaceY, 0.5f, -10000.f, 10000.f, "%.1f cm"))
+			{
+				SetTargetSurfaceY(TempTargetSurfaceY);
+			}
+		}
+
+		FLOAT TempSize[2] = { Description.Size.x, Description.Size.y };
+		if (ImGui::DragFloat2("Size XZ", TempSize, 1.f, 0.0001f, 100000.f, "%.1f cm"))
+		{
+			SetSize(TempSize[0], TempSize[1]);
+		}
+		FLOAT TempBoundHeight = Description.BoundHeight;
+		if (ImGui::DragFloat("Bound height", &TempBoundHeight, 1.f, 0.0001f, 100000.f, "%.1f cm"))
+		{
+			SetBoundHeight(TempBoundHeight);
+		}
+		FLOAT TempVelocity[2] = { Description.Velocity.x, Description.Velocity.y };
+		if (ImGui::DragFloat2("Velocity XZ", TempVelocity, 1.f, -10000.f, 10000.f, "%.1f cm/s"))
+		{
+			SetVelocity(TempVelocity[0], TempVelocity[1]);
+		}
+		FLOAT TempRadius = Description.Radius;
+		if (ImGui::SliderFloat("Radius", &TempRadius, 0.f, 1.f))
+		{
+			SetRadius(TempRadius);
+		}
+		FLOAT TempHardness = Description.Hardness;
+		if (ImGui::DragFloat("Hardness", &TempHardness, 0.01f, 0.0001f, 100.f, "%.3f"))
+		{
+			SetHardness(TempHardness);
+		}
+		FLOAT TempIntensity = Description.Intensity;
+		if (ImGui::DragFloat("Intensity", &TempIntensity, 0.01f, 0.f, 10.f, "%.3f"))
+		{
+			SetIntensity(TempIntensity);
+		}
+		FLOAT TempForwardAngle = Description.ForwardAngle;
+		if (ImGui::DragFloat("Forward angle", &TempForwardAngle, 0.5f, -180.f, 180.f, "%.1f deg"))
+		{
+			SetForwardAngle(TempForwardAngle);
+		}
+		// Radial and Suction are world speeds in cm/s, the same unit as Velocity; the old -10..10
+		// range left an authored whirlpool about two orders of magnitude too slow to see.
+		FLOAT TempRadial = Description.Radial;
+		if (ImGui::DragFloat("Radial", &TempRadial, 1.f, -500.f, 500.f, "%.1f cm/s"))
+		{
+			SetRadial(TempRadial);
+		}
+		FLOAT TempSuction = Description.Suction;
+		if (ImGui::DragFloat("Suction", &TempSuction, 1.f, -500.f, 500.f, "%.1f cm/s"))
+		{
+			SetSuction(TempSuction);
+		}
+		ImGui::TextDisabled("Radial is the swirl speed; Suction is the radial pump (positive pulls in).");
+		if (bIsWhirlpool != FALSE)
+		{
+			if (ImGui::Button("Whirlpool preset"))
+			{
+				ApplyWhirlpoolPreset();
+			}
+		}
+		FLOAT TempDuration = Description.Duration;
+		if (ImGui::DragFloat("Duration", &TempDuration, 0.1f, -1.f, 1000.f, "%.2f s"))
+		{
+			SetDuration(TempDuration);
+		}
+		ImGui::TextDisabled("A negative duration is a permanent source.");
+		ImGui::TreePop();
+	}
+#endif
 
 }	// namespace PigeonEngine

@@ -14,8 +14,8 @@
 //   OutState.xy  plane velocity, world X and world Z; initialized to zero
 //   OutState.z   water volume/depth along world Y
 //   OutState.w   foam; initialized to zero
-//   OutHeightWet.r  surface height in world Y
-//   OutHeightWet.g  wetness
+//   OutHeightWet.r  surface height in world Y, relative to the domain bottom
+//   OutHeightWet.g  wetline height in world Y, relative to the domain bottom
 //
 // GroundTex stores referenceY - groundWorldY, so the ground's world Y is
 // CaptureY - GroundValue.
@@ -37,9 +37,20 @@ void CSMain(uint3 InDispatchThreadID : SV_DispatchThreadID)
 	float GroundValue = PE_SAMPLE_TEX2D_LEVEL( GroundTex, SamplerLinearClamp, Texcoord, 0 ).r;
 	float GroundY = (CaptureY) - GroundValue;
 
-	float InitialVolume = max( 0.f, (InitialDepth) );
-	OutState[ Coord ] = float4( 0.f, 0.f, InitialVolume, 0.f );
-	OutHeightWet[ Coord ] = float2( GroundY + InitialVolume, ((InitialVolume > 0.f) ? 1.f : 0.f) );
+	// At rest the body has one surface height: ReferenceY plus InitialSurfaceOffset. The ground
+	// takes its depth away from that plane, so a submerged bump is shallower rather than higher.
+	// Filling a uniform depth instead would raise the surface over every bump, and the surface
+	// step it leaves drives the momentum term.
+	const float InitialSurfaceY = (CaptureY) + (InitialSurfaceOffset);
+	const float Volume = max( 0.f, InitialSurfaceY - GroundY );
+	const float SurfaceY = GroundY + Volume;
+	// A dry cell's wetline sits on the ground, not at the surface plane.
+	const float WetLineY = ((Volume > 0.f) ? SurfaceY : GroundY);
+	OutState[ Coord ] = float4( 0.f, 0.f, Volume, 0.f );
+	// The height texture stores both channels relative to the domain's bottom, which keeps the
+	// values bounded when the body sits far from the world origin.
+	OutHeightWet[ Coord ] = float2( SurfaceY - (OutlineStateWetHeightOffset)
+		, WetLineY - (OutlineStateWetHeightOffset) );
 }
 
 #endif	//SWE_INITIALIZE_HLSL

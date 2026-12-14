@@ -3,6 +3,7 @@
 #include <CoreMinimal.h>
 #include <d3d12.h>
 #include <RHI/IRCommandList.h>
+#include <RHI/RHICommandStream.h>
 
 namespace PigeonEngine
 {
@@ -10,14 +11,14 @@ namespace PigeonEngine
 class RDeviceD3D12;
 
 /*
-* IRCommandList implementation for the D3D12 back-end.
+* IRCommandList implementation for the D3D12 back-end, record side.
 *
-* Wraps a native ID3D12GraphicsCommandList. Acquired from
-* RDeviceD3D12::AcquireCommandList and returned via SubmitCommandList.
-* The device owns per-frame ID3D12CommandAllocators; Reset() uses the
-* allocator for the current frame index.
+* Holds no native command list. Every call decides what the back-end has to do and appends
+* the result to a command stream; RCommandExecutorD3D12 replays that stream on the RHI
+* thread. The separated recorder is what lets the render thread keep recording while the
+* GPU still executes an earlier frame.
 *
-* Descriptor binding model (Phase 3):
+* Descriptor binding model:
 *   - CBVs are root descriptors (SetGraphicsRootConstantBufferView).
 *   - SRV/UAV/Sampler use descriptor tables copied from the global
 *     CBV_SRV_UAV heap. SetShaderResourceView copies one descriptor
@@ -26,8 +27,10 @@ class RDeviceD3D12;
 *     contents are not versioned, so every set gets its own descriptors out
 *     of the frame's arena: two draws sharing a slot would both read the last
 *     resource written into it (see EnsureResourceSet).
-*   - In Phase 4 these slot-based helpers become virtualised bindless
-*     indices and the shaders switch to SM 6.6 ResourceDescriptorHeap.
+*
+* Descriptor writes are device level immediate operations (CopyDescriptorsSimple,
+* CreateShaderResourceView), not command list commands, so they happen here on the render
+* thread and never cross into the replay path.
 */
 class RCommandListD3D12 final : public IRCommandList
 {
@@ -38,10 +41,14 @@ public:
 	RCommandListD3D12(const RCommandListD3D12&) = delete;
 	RCommandListD3D12& operator=(const RCommandListD3D12&) = delete;
 
-	// Called by RDeviceD3D12 when reusing from pool. InRecorderIndex selects the arena slice
-	// this list allocates descriptors from; it is fixed for the list's lifetime.
-	void SetNativeList(Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> InList,
-		Microsoft::WRL::ComPtr<ID3D12CommandAllocator> InAllocator, UINT32 InRecorderIndex);
+	// Called by RDeviceD3D12 when leasing the recorder. InRecorderIndex selects the arena
+	// slice this stream allocates descriptors from; it is fixed for the recording.
+	void SetCommandStream(RRHICommandStream* InStream, UINT32 InRecorderIndex);
+
+	// The native list this recording will be replayed into. Owned by the device's stream pool;
+	// the recorder only holds the borrowed pointer so the submit path can close it.
+	void SetNativeCommandList(ID3D12GraphicsCommandList* InCommandList) noexcept { NativeCommandList = InCommandList; }
+	PE_NODISCARD ID3D12GraphicsCommandList* GetNativeCommandList() const noexcept { return NativeCommandList; }
 
 	// IRCommandList lifecycle
 	virtual void Reset() override;
@@ -52,6 +59,7 @@ public:
 	void SetRecordMode(ERHIRecordModeType InMode);
 	PE_NODISCARD ERHIRecordModeType GetRecordMode() const noexcept { return RecordMode; }
 	PE_NODISCARD UINT32 GetRecorderIndex() const noexcept { return RecorderIndex; }
+	PE_NODISCARD RRHICommandStream* GetCommandStream() const noexcept { return CommandStream; }
 
 	// IRCommandList render passes
 	virtual void BeginRenderPass(const RRHIRenderPassDesc& InDesc) override;
@@ -112,12 +120,9 @@ public:
 	virtual void BeginDebugMarker(const EString& InName) override;
 	virtual void EndDebugMarker() override;
 
-	// IRCommandList GPU timestamp (Phase P.d - stubbed in P.c)
+	// IRCommandList GPU timestamp
 	virtual void WriteTimestamp(RRHITimestampHeap* InHeap, UINT32 InSlot) override;
 	virtual void ResolveTimestampHeap(RRHITimestampHeap* InHeap, UINT32 InBeginSlot, UINT32 InCount) override;
-
-	// Native access
-	Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> GetNativeCommandList() const { return CommandList; }
 
 private:
 	// What one shader stage's root signature binding currently is. D3D12 keeps the graphics
@@ -129,9 +134,8 @@ private:
 		RRHIPipelineLayoutInfo	LayoutInfo{};
 	};
 
-	// Binds a layout's descriptor tables on one stage and records where the slot bindings
-	// have to write. Called whenever a root signature is (re)bound, because switching
-	// signatures drops that stage's descriptor table bindings.
+	// Appends one root table binding per table the layout declares, pointing at the live
+	// set's table bases.
 	void											BindLayoutTables(const RRHIPipelineLayoutInfo& InLayoutInfo, BOOL8 InIsCompute);
 
 	// Root index bound of a stage's bound signature. Nothing bound means no valid root index:
@@ -171,14 +175,14 @@ private:
 	void											ValidateBoundTargetFormats(IRRHIPipelineState* InPipelineState) const;
 
 	RDeviceD3D12*									OwnerDevice;
-	Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>	CommandList;
-	Microsoft::WRL::ComPtr<ID3D12CommandAllocator>	CommandAllocator;
-	// Descriptor arena slice and state policy this list was leased with. Both are fixed for
-	// its lifetime; the device sets them in SetNativeList.
+	RRHICommandStream*								CommandStream;
+	ID3D12GraphicsCommandList*						NativeCommandList;
+	// Descriptor arena slice and state policy this recording was leased with. Both are fixed
+	// for its lifetime; the device sets them in SetCommandStream.
 	UINT32											RecorderIndex;
 	ERHIRecordModeType								RecordMode;
 	// Per stage, see RBoundSignature. Nothing is bound when a recording starts: the first
-	// SetPipelineState binds the signature its program carries (see SetNativeList).
+	// SetPipelineState binds the signature its program carries.
 	RBoundSignature									GraphicsSignature;
 	RBoundSignature									ComputeSignature;
 	// Descriptor offsets the slot bindings write into. The region is shared by both stages,
@@ -188,7 +192,7 @@ private:
 	UINT32											CurrentUAVTableBase;
 	UINT32											CurrentSamplerTableBase;
 	// The live resource set: where the next set comes from, how wide the live one is, and
-	// whether a draw already read it. SetNativeList settles the arena from the device's per
+	// whether a draw already read it. SetCommandStream settles the arena from the device's per
 	// frame offsets; everything else is settled as the frame records.
 	UINT32											SetArenaNext;
 	UINT32											SetArenaEnd;
@@ -197,28 +201,24 @@ private:
 	BOOL8											bResourceSetLive;
 	BOOL8											bResourceSetSealed;
 	BOOL8											bSetArenaWrapped;
-	// TRUE once the region above is known, which SetNativeList settles from the device's
+	// TRUE once the region above is known, which SetCommandStream settles from the device's
 	// per frame offsets. A descriptor write only needs that; a root write needs a bound
 	// signature on top, because a signature switch drops the roots (see HasBoundPipeline).
 	BOOL8											bTableRegionKnown;
 	D3D12_PRIMITIVE_TOPOLOGY						CurrentPrimitiveTopology;
-	// Phase 2: tracks whether the most recent SetPipelineState landed a real
-	// D3D12 PSO (vs a stub created by CreateGraphicsPipelineState in Phase 1
-	// transition). DrawIndexed / Draw skip silently when FALSE so the proxy
-	// migration can keep recording bindings without producing D3D12 errors.
+	// TRUE when the most recent SetPipelineState landed a real D3D12 PSO. DrawIndexed / Draw
+	// skip silently when FALSE.
 	BOOL8											HasBoundPipeline;
 	// The state SetPipelineState most recently applied, or null. A caller that is about to set
 	// the same state again can skip it; a manual topology change clears this because the state's
 	// own topology is no longer what the input assembler runs with.
 	IRRHIPipelineState*								BoundPipelineState;
-	// TRUE once BeginRenderPass opened a pass event on this list (a profiler record or a debug
-	// marker). EndRenderPass only closes the event when its matching begin opened one; a pass
-	// with a null PassName (a parallel worker list) must not pop another pass's record.
+	// TRUE once BeginRenderPass opened a pass event on this recording (a profiler record or a
+	// debug marker). EndRenderPass only closes the event when its matching begin opened one.
 	BOOL8											bPassEventOpen;
 	// The view formats of the targets the live pass bound, as the textures declare them (see
 	// IRRHITexture::GetViewFormat). SetPipelineState compares them against the state's declared
-	// formats; a texture that reports FORMAT_UNKNOWN is skipped, because a back-end that does not
-	// track a view format cannot be checked rather than guessed at.
+	// formats; a texture that reports FORMAT_UNKNOWN is skipped.
 	RFormatType										BoundRenderTargetFormats[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT];
 	UINT32											BoundRenderTargetCount;
 	RFormatType										BoundDepthStencilFormat;

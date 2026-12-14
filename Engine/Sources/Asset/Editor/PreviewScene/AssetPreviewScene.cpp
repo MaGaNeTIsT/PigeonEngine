@@ -124,6 +124,11 @@ namespace PigeonEngine
 			PreviewRenderer->SetManageDebugWireframe(FALSE);
 			PreviewRenderer->SetRenderDebugWireframe(FALSE);
 			PreviewRenderer->Initialize();
+			RScene* PreviewRenderScene = PreviewRenderer->GetRenderScene();
+			if (PreviewRenderScene != nullptr)
+			{
+				PreviewRenderScene->Init();
+			}
 			m_PreviewRenderer = PreviewRenderer;
 		}
 		if (!m_PreviewWorld)
@@ -160,6 +165,11 @@ namespace PigeonEngine
 		if (m_PreviewRenderer)
 		{
 			m_PreviewRenderer->InitNewFrame();
+			RScene* PreviewRenderScene = m_PreviewRenderer->GetRenderScene();
+			if (PreviewRenderScene != nullptr)
+			{
+				PreviewRenderScene->Uninit();
+			}
 			m_PreviewRenderer->ShutDown();
 			delete m_PreviewRenderer;
 			m_PreviewRenderer = nullptr;

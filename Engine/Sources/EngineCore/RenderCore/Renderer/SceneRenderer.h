@@ -10,6 +10,7 @@
 #include <RenderProxy/RenderSingletonObject.h>
 #include <RenderProxy/LightSceneProxy.h>
 #include <Renderer/RenderData.h>
+#include <Renderer/RenderFilter.h>
 #include <Renderer/RenderPass.h>
 #include <Renderer/RenderRecordScheduler.h>
 #include <Renderer/ViewRequest.h>
@@ -29,8 +30,6 @@ namespace PigeonEngine
 	class IRCommandList;
 	class FItemPass;
 	class FWaterSurfacePass;
-	class FWaterGroundCapturePass;
-	class FWaterSimulationPass;
 	class FDirectionalShadowMaskPass;
 	class FLightingPass;
 	class FForwardPass;
@@ -237,6 +236,11 @@ namespace PigeonEngine
 		// Prepare: the world level passes this frame runs. They are built after the view pass
 		// sets so a frame read from a view pass can pull a producer in.
 		void			BuildFramePassInstances(TArray<FFramePassInstance>& OutInstances);
+#if !(ENGINE_SHIPPING_MODE)
+		// One time pass table validation: every frame read declares a writer that sorts before
+		// it. A key no pass declares is an authoring defect, not frame state.
+		void			ValidateFrameDataGraph() const;
+#endif	// !(ENGINE_SHIPPING_MODE)
 		// Prepare: ensure the frame data table and run every frame pass's PrepareFrame.
 		void			PrepareFramePasses(TArray<FFramePassInstance>& InOutInstances);
 		// The pass objects that run on the world level path.
@@ -248,6 +252,9 @@ namespace PigeonEngine
 		// Record: the stage sync list. It owns transitions, clears, the frame's GPU profiler
 		// bracket on the first stage, and the engine's per frame GPU setup on the same list.
 		void			RecordStageSync(ERenderPassStageType InStage, IRCommandList* InCommandList);
+		// Record: the world passes registered at one stage, once per frame, on that stage's
+		// command list before the stage's view work.
+		void			RecordWorldPassesAtStage(IRCommandList* InCommandList, const ERenderPassStageType InStage);
 		// Record: the per view shading tail that runs after every item pass, in pass order:
 		// sky, shadow mask, lighting, forward, the scene colour copy and the translucent pass.
 		// A renderer that owns only an offscreen view (the asset preview) records this and its
@@ -455,12 +462,36 @@ namespace PigeonEngine
 		* the union incomplete, because a fit built from it could clip that primitive.
 		*/
 		void			CollectViewWorkList(const RViewProxy& InView, RViewWorkList& OutWorkList
-			, RViewWorkBounds* OutBounds = nullptr) const;
+			, RViewWorkBounds* OutBounds = nullptr);
 		// One work item's collection decision: the filter, the frustum test and the bounds
 		// union. Both the scene's primitives and the sky go through this one function.
+		// InPrimitiveIndex is the item's position in Scene::GetPrimitives(), or a negative value
+		// for a work item outside that array (the sky). The cached bound and the cached filter
+		// bit are only read for an array primitive; the other path evaluates both directly.
 		void			CollectWorkItem(const RViewProxy& InView, RBaseSceneProxy* InWorkItem
+			, const INT32 InPrimitiveIndex, const FViewFilterMask InViewFilterBit
 			, RViewWorkList& OutList, RViewWorkBounds* OutBounds
 			, const Vector3& InFrustumWorldMin, const Vector3& InFrustumWorldMax) const;
+		// World bounds are view independent, so every primitive is asked once per frame and the
+		// views - shadow cascades included - read the cached box instead. The array is indexed
+		// like Scene::GetPrimitives(), so a view's cull pays an array read rather than a map
+		// lookup per primitive.
+		struct FWorldBoundCacheEntry
+		{
+			Vector3	Min;
+			Vector3	Max;
+			BOOL32	bHasBound	= FALSE;
+		};
+		void			RefreshWorldBoundCache();
+		// The mask width is also the frame's signature limit; FViewFilterMask states the width.
+		PE_CONSTEXPR_STATIC const UINT32 COLLECT_FILTER_SIGNATURE_NUM_MAX = static_cast<UINT32>(sizeof(FViewFilterMask) * 8u);
+		/*
+		* One bit per registered view signature, indexed like the primitive array. A view's
+		* collection is a bit test; the frustum test stays per view. Signatures are discovered
+		* from the views as they collect, so nothing here names a view kind.
+		*/
+		PE_NODISCARD FViewFilterMask	RegisterCollectFilterBit(const RViewProxy& InView);
+		void			RefreshCollectFilterCache();
 		/*
 		* Computes the world space union of every primitive this frame can draw as a caster, and
 		* whether that union covers all of them. A directional cascade's conservative box uses it
@@ -521,8 +552,6 @@ namespace PigeonEngine
 		TUniquePtr<FItemPass>		BasePassObject;
 		TUniquePtr<FItemPass>		DepthPassObject;
 		TUniquePtr<FWaterSurfacePass>	WaterSurfacePassObject;
-		TUniquePtr<FWaterGroundCapturePass>	WaterGroundCapturePassObject;
-		TUniquePtr<FWaterSimulationPass>	WaterSimulationPassObject;
 		TUniquePtr<FItemPass>		SkyPassObject;
 		TUniquePtr<FDirectionalShadowMaskPass>	ShadowMaskPassObject;
 		TUniquePtr<FLightingPass>	LightingPassObject;
@@ -613,6 +642,18 @@ namespace PigeonEngine
 		// the frame, not about one light.
 		EBoundAABB					SceneCasterBounds;
 		BOOL32						bSceneCasterBoundsComplete = TRUE;
+		// Rebuilt once per frame in InitViews, before the caster union and every view cull.
+		// Indexed like Scene::GetPrimitives().
+		TArray<FWorldBoundCacheEntry>	WorldBoundCache;
+		// One entry per distinct (kind, category mask, filter flags) triple this frame collects.
+		// PrimitiveCollectFilterMasks is indexed like Scene::GetPrimitives(); bit i is set when
+		// that primitive passes signature i. A view beyond the mask width evaluates the filter
+		// per item instead, which keeps an unexpected view kind correct rather than fast.
+		TArray<FViewFilterSignature>	CollectFilterSignatures;
+		TArray<FViewFilterMask>			PrimitiveCollectFilterMasks;
+		// TRUE when a signature was registered after the masks were built. The next collection
+		// rebuilds them, so the cache learns signatures from the views that actually collect.
+		BOOL32							bCollectFilterCacheDirty = FALSE;
 	protected:
 		// The environment's diffuse representation: nine SH radiance coefficients the bake writes
 		// with a compute dispatch and the lighting pass reads as irradiance. One buffer for the
