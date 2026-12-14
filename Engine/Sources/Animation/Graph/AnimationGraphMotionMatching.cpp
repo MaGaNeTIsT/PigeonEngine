@@ -110,9 +110,9 @@ namespace PigeonEngine
 		ValidationIssues.Empty();
 		Inertialization.Reset();
 		bInertializationEnabled = FALSE;
-		bFootPlacementEnabled = FALSE;
-		PelvisBoneIndex = -1;
-		PelvisOffsetSmoothed = 0.0f;
+		FootPlacement.bFootPlacementEnabled = FALSE;
+		FootPlacement.PelvisBoneIndex = -1;
+		FootPlacement.PelvisOffsetSmoothed = 0.0f;
 		bHasLastSampledPose = FALSE;
 		LastSampledPose.SetNum(0);
 		SampledPoseVelocity.SetNum(0);
@@ -171,22 +171,22 @@ namespace PigeonEngine
 			PE_LOG_WARN(EString("[MotionMatching] database '") + Database->Name
 				+ EString("' ") + Issue.Field + EString(": ") + Issue.Message);
 		}
-		bFootLockEnabled = Database->bFootLockEnabled;
-		FootLockWeightSetting = Database->FootLockWeight;
-		FootLockBlendSeconds = Database->FootLockBlendSeconds;
+		FootPlacement.bFootLockEnabled = Database->bFootLockEnabled;
+		FootPlacement.FootLockWeightSetting = Database->FootLockWeight;
+		FootPlacement.FootLockBlendSeconds = Database->FootLockBlendSeconds;
 		bInertializationEnabled = Database->bInertializationEnabled;
-		bFootPlacementEnabled = Database->bFootPlacementEnabled;
+		FootPlacement.bFootPlacementEnabled = Database->bFootPlacementEnabled;
 		FootGroundTraceDistance = Database->FootGroundTraceDistance;
-		FootGroundMaxStep = Database->FootGroundMaxStep;
-		FootPlacementMaxPelvisOffset = Database->FootPlacementMaxPelvisOffset;
-		FootRollWeight = Database->FootRollWeight;
-		PelvisOffsetSmoothed = 0.0f;
-		PelvisBoneIndex = -1;
-		if (bFootPlacementEnabled != FALSE)
+		FootPlacement.FootGroundMaxStep = Database->FootGroundMaxStep;
+		FootPlacement.FootPlacementMaxPelvisOffset = Database->FootPlacementMaxPelvisOffset;
+		FootPlacement.FootRollWeight = Database->FootRollWeight;
+		FootPlacement.PelvisOffsetSmoothed = 0.0f;
+		FootPlacement.PelvisBoneIndex = -1;
+		if (FootPlacement.bFootPlacementEnabled != FALSE)
 		{
 			const USHORT* PelvisBone = Skeleton->GetBoneMapping().FindValueAsPtr(Database->PelvisBone);
-			PelvisBoneIndex = (PelvisBone ? static_cast<INT32>(*PelvisBone) : -1);
-			if (PelvisBoneIndex < 0)
+			FootPlacement.PelvisBoneIndex = (PelvisBone ? static_cast<INT32>(*PelvisBone) : -1);
+			if (FootPlacement.PelvisBoneIndex < 0)
 			{
 				PE_LOG_WARN(EString("[MotionMatching] foot placement pelvis bone is missing: ")
 					+ Database->PelvisBone);
@@ -199,9 +199,9 @@ namespace PigeonEngine
 		}
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
-			FootLockUpperBone[FootIndex] = -1;
-			FootLockLowerBone[FootIndex] = -1;
-			FootLockEndBone[FootIndex] = -1;
+			FootPlacement.FootLockUpperBone[FootIndex] = -1;
+			FootPlacement.FootLockLowerBone[FootIndex] = -1;
+			FootPlacement.FootLockEndBone[FootIndex] = -1;
 			INT32 EndBoneIndex = -1;
 			if (FootIndex < Database->FootLockBones.Num())
 			{
@@ -213,13 +213,13 @@ namespace PigeonEngine
 			{
 				EndBoneIndex = FootBoneIndices[FootIndex];
 			}
-			if (!ResolveFootLockChain(*Skeleton, EndBoneIndex, FootLockUpperBone[FootIndex]
-				, FootLockLowerBone[FootIndex], FootLockEndBone[FootIndex]))
+			if (!ResolveFootLockChain(*Skeleton, EndBoneIndex, FootPlacement.FootLockUpperBone[FootIndex]
+				, FootPlacement.FootLockLowerBone[FootIndex], FootPlacement.FootLockEndBone[FootIndex]))
 			{
-				FootLockUpperBone[FootIndex] = -1;
-				FootLockLowerBone[FootIndex] = -1;
-				FootLockEndBone[FootIndex] = -1;
-				if (bFootLockEnabled != FALSE)
+				FootPlacement.FootLockUpperBone[FootIndex] = -1;
+				FootPlacement.FootLockLowerBone[FootIndex] = -1;
+				FootPlacement.FootLockEndBone[FootIndex] = -1;
+				if (FootPlacement.bFootLockEnabled != FALSE)
 				{
 					PE_LOG_WARN(EString("[MotionMatching] foot lock chain is invalid for foot ")
 						+ EString::FromInt(static_cast<UINT32>(FootIndex)));
@@ -236,12 +236,12 @@ namespace PigeonEngine
 		}
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
-			FootRollBoneUpAxis[FootIndex] = Vector3::YVector();
-			if (FootLockEndBone[FootIndex] >= 0)
+			FootPlacement.FootRollBoneUpAxis[FootIndex] = Vector3::YVector();
+			if (FootPlacement.FootLockEndBone[FootIndex] >= 0)
 			{
 				const Quaternion BindRotation = EAnimPoseMath::GetBoneComponentRotation(*Skeleton, BindPose
-					, FootLockEndBone[FootIndex]);
-				FootRollBoneUpAxis[FootIndex] = Vector3::Normalize(QuaternionTransformVector(
+					, FootPlacement.FootLockEndBone[FootIndex]);
+				FootPlacement.FootRollBoneUpAxis[FootIndex] = Vector3::Normalize(QuaternionTransformVector(
 					Quaternion::Inverse(BindRotation), Database->FootContactUpAxis));
 			}
 		}
@@ -363,7 +363,7 @@ namespace PigeonEngine
 		// The baked foot features are expressed in the frame's facing space. Rotate the current
 		// root-relative feet by the inverse pelvis/root heading so the query uses the same space.
 		Quaternion HeadingInverse = Quaternion::Identity();
-		const INT32 HeadingBoneIndex = ((PelvisBoneIndex >= 0) ? PelvisBoneIndex : RootBoneIndex);
+		const INT32 HeadingBoneIndex = ((FootPlacement.PelvisBoneIndex >= 0) ? FootPlacement.PelvisBoneIndex : RootBoneIndex);
 		if ((CurrentPose.bValid != FALSE) && (HeadingBoneIndex >= 0) && (Skeleton))
 		{
 			if ((BoneContainer) && (BoneContainer->IsValid()))
@@ -543,13 +543,13 @@ namespace PigeonEngine
 				+ EString(" contactCost=") + EString::FromFloat(Result.ContactCost)
 				+ EString(" footPos=") + EString::FromFloat(Result.FootPositionCost)
 				+ EString(" footVel=") + EString::FromFloat(Result.FootVelocityCost)
-				+ EString(" lock=") + EString::FromFloat(FootLocks[0].Weight)
-				+ EString("/") + EString::FromFloat(FootLocks[1].Weight)
-				+ EString(" lockErr=") + EString::FromFloat(FootLockTargetErrors[0])
-				+ EString("/") + EString::FromFloat(FootLockTargetErrors[1])
+				+ EString(" lock=") + EString::FromFloat(FootPlacement.FootLocks[0].Weight)
+				+ EString("/") + EString::FromFloat(FootPlacement.FootLocks[1].Weight)
+				+ EString(" lockErr=") + EString::FromFloat(FootPlacement.FootLockTargetErrors[0])
+				+ EString("/") + EString::FromFloat(FootPlacement.FootLockTargetErrors[1])
 				+ EString(" ground=") + EString::FromFloat(GroundLeft)
 				+ EString("/") + EString::FromFloat(GroundRight)
-				+ EString(" pelvis=") + EString::FromFloat(PelvisOffsetSmoothed)
+				+ EString(" pelvis=") + EString::FromFloat(FootPlacement.PelvisOffsetSmoothed)
 				+ EString(" top") + TopText);
 		}
 		if (Result.bFound == FALSE)
@@ -1027,19 +1027,39 @@ namespace PigeonEngine
 		{
 			return EMath::Clamp(ExternalContext->MotionMatchingFootLockWeightOverride, 0.0f, 1.0f);
 		}
-		return EMath::Clamp(FootLockWeightSetting, 0.0f, 1.0f);
+		return EMath::Clamp(FootPlacement.FootLockWeightSetting, 0.0f, 1.0f);
 	}
 
 	void FAnimNode_GraphMotionMatching::ResetFootLockState()
 	{
-		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
-		{
-			FootLocks[FootIndex] = FMotionMatchingFootLockState();
-			FootLockTargetErrors[FootIndex] = 0.0f;
-		}
+		FootPlacement.Reset();
 		LastLockedFootPositions.Empty();
 		bHasLastLockedFootPositions = FALSE;
-		PelvisOffsetSmoothed = 0.0f;
+	}
+
+	void FAnimNode_GraphMotionMatching::UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 bInHistoryValid)
+	{
+		FFootPlacementContext Context;
+		Context.Pose = &CurrentPose;
+		Context.Skeleton = Skeleton;
+		Context.BoneContainer = BoneContainer;
+		Context.Database = Database;
+		Context.External = ExternalContext;
+		Context.FootBoneIndices = FootBoneIndices;
+		Context.LastFootContactMask = LastFootContactMask;
+		FootPlacement.UpdateLocks(Context, InDeltaSeconds, bInHistoryValid, ResolveFootLockWeightSetting());
+	}
+
+	void FAnimNode_GraphMotionMatching::ApplyFootLocksToPose()
+	{
+		FFootPlacementContext Context;
+		Context.Pose = &CurrentPose;
+		Context.Skeleton = Skeleton;
+		Context.BoneContainer = BoneContainer;
+		Context.Database = Database;
+		Context.External = ExternalContext;
+		Context.FootBoneIndices = FootBoneIndices;
+		FootPlacement.ApplyToPose(Context);
 	}
 
 	void FAnimNode_GraphMotionMatching::ResetFootTracking()
@@ -1056,304 +1076,6 @@ namespace PigeonEngine
 		LastPoseFootPositions.Empty();
 		bHasMinPoseFootHeights = FALSE;
 		ResetFootLockState();
-	}
-
-	void FAnimNode_GraphMotionMatching::UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 bInHistoryValid)
-	{
-		const FLOAT RequestedWeight = ResolveFootLockWeightSetting();
-		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
-		{
-			FMotionMatchingFootLockState& Lock = FootLocks[FootIndex];
-			if (bInHistoryValid == FALSE)
-			{
-				// Contact is reported for both feet on the first frame after any history reset
-				// (there is no previous pose to measure motion against). Do not latch a target
-				// from that synthetic contact; wait for a real contact edge next frame.
-				Lock = FMotionMatchingFootLockState();
-				FootLockTargetErrors[FootIndex] = 0.0f;
-				continue;
-			}
-			const BOOL32 bContact = ((LastFootContactMask & static_cast<UINT8>(1u << FootIndex)) != 0u)
-				? TRUE : FALSE;
-			BOOL32 bChainValid = ((FootLockUpperBone[FootIndex] >= 0)
-				&& (FootLockLowerBone[FootIndex] >= 0) && (FootLockEndBone[FootIndex] >= 0)) ? TRUE : FALSE;
-			if ((bChainValid != FALSE) && (BoneContainer) && (BoneContainer->IsValid()))
-			{
-				bChainValid = (((BoneContainer->GetCompactBoneIndex(FootLockUpperBone[FootIndex]) >= 0)
-					&& (BoneContainer->GetCompactBoneIndex(FootLockLowerBone[FootIndex]) >= 0)
-					&& (BoneContainer->GetCompactBoneIndex(FootLockEndBone[FootIndex]) >= 0)
-					&& ((FootBoneIndices[FootIndex] < 0)
-						|| (BoneContainer->GetCompactBoneIndex(FootBoneIndices[FootIndex]) >= 0)))
-					? TRUE : FALSE);
-			}
-			if ((bFootLockEnabled == FALSE) || (bChainValid == FALSE))
-			{
-				Lock = FMotionMatchingFootLockState();
-				FootLockTargetErrors[FootIndex] = 0.0f;
-				continue;
-			}
-			const BOOL32 bRisingEdge = ((bContact != FALSE) && (Lock.bWasContact == FALSE)) ? TRUE : FALSE;
-			if (bRisingEdge != FALSE)
-			{
-				// Rising contact edge: latch the contact bone (ball) and blend the lock in.
-				Lock.bActive = TRUE;
-				if (FootBoneIndices[FootIndex] >= 0)
-				{
-					Lock.TargetBall = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-				}
-				else
-				{
-					Lock.TargetBall = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
-				}
-				Lock.TargetEnd = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
-				Lock.bGroundValid = FALSE;
-				if ((ExternalContext != nullptr) && (ExternalContext->FootGround[FootIndex].bValid != FALSE))
-				{
-					const Vector3 UpAxis = Database->FootContactUpAxis;
-					const FLOAT BallHeight = Vector3::Dot(Lock.TargetBall, UpAxis);
-					const FLOAT GroundHeight = Vector3::Dot(ExternalContext->FootGround[FootIndex].Position, UpAxis);
-					FLOAT PlacedHeight = BallHeight;
-					if (ResolveFootGroundHeight(BallHeight, GroundHeight, FootGroundMaxStep, PlacedHeight))
-					{
-						const FLOAT HeightDelta = PlacedHeight - BallHeight;
-						Lock.TargetBall += UpAxis * HeightDelta;
-						Lock.TargetEnd += UpAxis * HeightDelta;
-						Lock.bGroundValid = TRUE;
-						Lock.GroundNormal = ExternalContext->FootGround[FootIndex].Normal;
-					}
-				}
-			}
-				else if ((bContact == FALSE) && (Lock.bActive != FALSE))
-				{
-					// The authored foot is lifting, but the lock target must keep following root
-					// motion while its weight fades; freezing it in component space would drag
-					// the foot backward through the world during the blend-out.
-					AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
-					if (FootBoneIndices[FootIndex] >= 0)
-					{
-						const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-						const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
-						Lock.TargetEnd = Lock.TargetBall - (Ball - Foot);
-					}
-					else
-					{
-						Lock.TargetEnd = Lock.TargetBall;
-					}
-				}
-				else if ((bContact != FALSE) && (Lock.bActive != FALSE))
-				{
-					AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
-					Lock.bGroundValid = FALSE;
-				if ((ExternalContext != nullptr) && (ExternalContext->FootGround[FootIndex].bValid != FALSE))
-				{
-					const Vector3 UpAxis = Database->FootContactUpAxis;
-					const FLOAT TargetHeight = Vector3::Dot(Lock.TargetBall, UpAxis);
-					const FLOAT GroundHeight = Vector3::Dot(ExternalContext->FootGround[FootIndex].Position, UpAxis);
-					FLOAT PlacedHeight = TargetHeight;
-					if (ResolveFootGroundHeight(TargetHeight, GroundHeight, FootGroundMaxStep, PlacedHeight))
-					{
-						Lock.TargetBall += UpAxis * (PlacedHeight - TargetHeight);
-						Lock.bGroundValid = TRUE;
-						Lock.GroundNormal = ExternalContext->FootGround[FootIndex].Normal;
-					}
-				}
-				// The ball rotates slightly around the ankle with the authored foot pose. Subtract
-				// the current offset so the IK target keeps the contact point planted, not the ankle.
-				if (FootBoneIndices[FootIndex] >= 0)
-				{
-					const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-					const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
-					Lock.TargetEnd = Lock.TargetBall - (Ball - Foot);
-				}
-				else
-				{
-					Lock.TargetEnd = Lock.TargetBall;
-				}
-			}
-			Lock.bWasContact = bContact;
-			if (Lock.bActive == FALSE)
-			{
-				Lock.Weight = 0.0f;
-				continue;
-			}
-			const FLOAT TargetWeight = ((bContact != FALSE) ? RequestedWeight : 0.0f);
-			if (FootLockBlendSeconds <= 1.0e-4f)
-			{
-				Lock.Weight = TargetWeight;
-			}
-			else
-			{
-				const FLOAT Step = InDeltaSeconds / FootLockBlendSeconds;
-				Lock.Weight += EMath::Clamp(TargetWeight - Lock.Weight, -Step, Step);
-			}
-			if ((bContact == FALSE) && (Lock.Weight <= 1.0e-4f))
-			{
-				Lock = FMotionMatchingFootLockState();
-				FootLockTargetErrors[FootIndex] = 0.0f;
-			}
-		}
-		if ((bFootPlacementEnabled != FALSE) && (Database != nullptr))
-		{
-			const Vector3 UpAxis = Database->FootContactUpAxis;
-			FLOAT DesiredOffset = 0.0f;
-			INT32 ContactCount = 0;
-			for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
-			{
-				const FMotionMatchingFootLockState& Lock = FootLocks[FootIndex];
-				if ((Lock.bActive != FALSE) && (Lock.bGroundValid != FALSE) && (Lock.Weight > 1.0e-4f)
-					&& (FootBoneIndices[FootIndex] >= 0))
-				{
-					const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-					DesiredOffset += Vector3::Dot(Lock.TargetBall - Ball, UpAxis);
-					ContactCount += 1;
-				}
-			}
-			if (ContactCount > 0)
-			{
-				DesiredOffset /= static_cast<FLOAT>(ContactCount);
-				DesiredOffset = ResolveFootPlacementPelvisOffset(DesiredOffset
-					, FootPlacementMaxPelvisOffset);
-			}
-			else
-			{
-				DesiredOffset = 0.0f;
-			}
-			PelvisOffsetSmoothed += (DesiredOffset - PelvisOffsetSmoothed)
-				* EMath::Clamp(InDeltaSeconds * 10.0f, 0.0f, 1.0f);
-		}
-		else
-		{
-			PelvisOffsetSmoothed = 0.0f;
-		}
-	}
-
-	void FAnimNode_GraphMotionMatching::ApplyFootLocksToPose()
-	{
-		if ((Skeleton == nullptr) || (CurrentPose.bValid == FALSE))
-		{
-			return;
-		}
-		FAnimEvaluateContext Context;
-		Context.Skeleton = Skeleton;
-		Context.BoneContainer = BoneContainer;
-		if ((bFootPlacementEnabled != FALSE) && (Database != nullptr) && (PelvisBoneIndex >= 0)
-			&& (EMath::Abs(PelvisOffsetSmoothed) > 1.0e-4f))
-		{
-			const INT32 PelvisLocal = ResolveCompactBoneIndex(PelvisBoneIndex);
-			if ((PelvisLocal >= 0) && (PelvisLocal < CurrentPose.LocalTransforms.Num()))
-			{
-				const Vector3 ComponentDelta = Database->FootContactUpAxis * PelvisOffsetSmoothed;
-				Matrix4x4 ParentMatrix = Matrix4x4::Identity();
-				if ((BoneContainer) && (BoneContainer->IsValid()))
-				{
-					const INT32 ParentLocal = BoneContainer->GetCompactParentIndex(PelvisLocal);
-					if (ParentLocal >= 0)
-					{
-						ParentMatrix = EAnimPoseMath::GetBoneComponentMatrix(*BoneContainer
-							, CurrentPose.LocalTransforms, ParentLocal);
-					}
-				}
-				else
-				{
-					const SHORT Parent = Skeleton->GetBonePart()[PelvisBoneIndex].Parent;
-					if (Parent >= 0)
-					{
-						ParentMatrix = EAnimPoseMath::GetBoneComponentMatrix(*Skeleton
-							, CurrentPose.LocalTransforms, static_cast<INT32>(Parent));
-					}
-				}
-				// A zero-scale or otherwise singular parent would make XMMatrixInverse produce
-				// NaN and poison the whole pose; fall back to an identity mapping.
-				Vector4 Determinant = Vector4::Zero();
-				const Matrix4x4 ParentInverse = InverseMatrix4x4(ParentMatrix, &Determinant);
-				const BOOL32 bParentInvertible = ((EMath::IsFinite(Determinant.x))
-					&& (EMath::Abs(Determinant.x) > 1.0e-8f)) ? TRUE : FALSE;
-				const Vector4 LocalDelta = Matrix4x4TransformVector(
-					(bParentInvertible != FALSE) ? ParentInverse : Matrix4x4::Identity()
-					, Vector4(ComponentDelta.x, ComponentDelta.y, ComponentDelta.z, 0.0f));
-				CurrentPose.LocalTransforms[PelvisLocal].Position += Vector3(LocalDelta.x
-					, LocalDelta.y, LocalDelta.z);
-			}
-		}
-		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
-		{
-			const FMotionMatchingFootLockState& Lock = FootLocks[FootIndex];
-			if ((Lock.Weight <= 1.0e-4f) || (FootLockUpperBone[FootIndex] < 0)
-				|| (FootLockLowerBone[FootIndex] < 0) || (FootLockEndBone[FootIndex] < 0))
-			{
-				continue;
-			}
-			FTwoBoneIKSettings Settings;
-			Settings.UpperBoneIndex = FootLockUpperBone[FootIndex];
-			Settings.LowerBoneIndex = FootLockLowerBone[FootIndex];
-			Settings.EndBoneIndex = FootLockEndBone[FootIndex];
-			Settings.TargetLocation = Lock.TargetEnd;
-			// The current knee is a stable bend-plane hint for a foot that is already near its
-			// animated position; the solver projects it perpendicular to the target direction.
-			Settings.PoleLocation = GetPoseBonePosition(CurrentPose, FootLockLowerBone[FootIndex]);
-			Settings.bUsePole = TRUE;
-			BOOL32 bSolved = ApplyTwoBoneIKToPose(Context, Settings, Lock.Weight, CurrentPose);
-			// Align the ankle before the ball-offset solve: the second pass then sees the rolled
-			// foot and can keep the contact point planted.
-			if ((bSolved != FALSE) && (FootRollWeight > 1.0e-4f) && (Lock.bGroundValid != FALSE))
-			{
-				const INT32 EndLocal = ResolveCompactBoneIndex(FootLockEndBone[FootIndex]);
-				if ((EndLocal >= 0) && (EndLocal < CurrentPose.LocalTransforms.Num()))
-				{
-					Quaternion ComponentRotation = Quaternion::Identity();
-					if ((BoneContainer) && (BoneContainer->IsValid()))
-					{
-						ComponentRotation = EAnimPoseMath::GetBoneComponentRotation(*BoneContainer
-							, CurrentPose.LocalTransforms, EndLocal);
-					}
-					else
-					{
-						ComponentRotation = EAnimPoseMath::GetBoneComponentRotation(*Skeleton
-							, CurrentPose.LocalTransforms, FootLockEndBone[FootIndex]);
-					}
-					const Vector3 CurrentUp = QuaternionTransformVector(ComponentRotation
-						, FootRollBoneUpAxis[FootIndex]);
-					constexpr FLOAT MaxRollRadians = 0.5235988f; // 30 degrees
-					const Quaternion Delta = ResolveFootRollDelta(CurrentUp, Lock.GroundNormal
-						, MaxRollRadians);
-					const Vector3 Pivot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
-					Quaternion RolledLocal = Quaternion::Identity();
-					if ((BoneContainer) && (BoneContainer->IsValid()))
-					{
-						RolledLocal = EAnimPoseMath::ApplyComponentDeltaToLocal(*BoneContainer
-							, CurrentPose.LocalTransforms, EndLocal, Pivot, Delta);
-					}
-					else
-					{
-						RolledLocal = EAnimPoseMath::ApplyComponentDeltaToLocal(*Skeleton
-							, CurrentPose.LocalTransforms, FootLockEndBone[FootIndex], Pivot, Delta);
-					}
-					const FLOAT RollWeight = FootRollWeight * Lock.Weight;
-					const Quaternion Original = CurrentPose.LocalTransforms[EndLocal].Rotation;
-					CurrentPose.LocalTransforms[EndLocal].Rotation = Quaternion::Normalize(
-						Quaternion::SLerp(Original, RolledLocal, RollWeight));
-				}
-			}
-			// Rotating the ankle changes the ball offset; one more solve keeps the contact point
-			// (ball) closer to the latched target instead of only the ankle.
-			if ((bSolved != FALSE) && (FootBoneIndices[FootIndex] >= 0))
-			{
-				const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-				const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
-				Settings.TargetLocation = Lock.TargetBall - (Ball - Foot);
-				Settings.PoleLocation = GetPoseBonePosition(CurrentPose, FootLockLowerBone[FootIndex]);
-				Settings.bUsePole = TRUE;
-			Settings.bUsePole = TRUE;
-				bSolved = ApplyTwoBoneIKToPose(Context, Settings, Lock.Weight, CurrentPose);
-			}
-			if (bSolved != FALSE)
-			{
-				const INT32 ContactBone = ((FootBoneIndices[FootIndex] >= 0)
-					? FootBoneIndices[FootIndex] : FootLockEndBone[FootIndex]);
-				FootLockTargetErrors[FootIndex] = Vector3::Distance(
-					GetPoseBonePosition(CurrentPose, ContactBone), Lock.TargetBall);
-			}
-		}
 	}
 
 	void FAnimNode_GraphMotionMatching::UpdateFootSlideMetric(FLOAT InDeltaSeconds)
@@ -1774,7 +1496,7 @@ namespace PigeonEngine
 
 	BOOL32 FAnimNode_GraphMotionMatching::WantsFootGroundSamples() const
 	{
-		return ((bFootPlacementEnabled != FALSE)
+		return ((FootPlacement.bFootPlacementEnabled != FALSE)
 			&& ((FootBoneIndices[0] >= 0) || (FootBoneIndices[1] >= 0))) ? TRUE : FALSE;
 	}
 
@@ -1823,20 +1545,20 @@ namespace PigeonEngine
 		OutSnapshot.CurrentFootContactSeconds[1] = FootContactSeconds[1];
 		OutSnapshot.LeftFootSlideSpeed = FootSlideSpeeds[0];
 		OutSnapshot.RightFootSlideSpeed = FootSlideSpeeds[1];
-		OutSnapshot.bFootLockEnabled = bFootLockEnabled;
+		OutSnapshot.bFootLockEnabled = FootPlacement.bFootLockEnabled;
 		OutSnapshot.bFootLockOverridden = ((ExternalContext != nullptr)
 			&& (ExternalContext->MotionMatchingFootLockWeightOverride >= 0.0f)) ? TRUE : FALSE;
 		OutSnapshot.FootLockWeightSetting = ResolveFootLockWeightSetting();
-		OutSnapshot.FootLockWeight[0] = FootLocks[0].Weight;
-		OutSnapshot.FootLockWeight[1] = FootLocks[1].Weight;
-		OutSnapshot.FootLockTargetError[0] = FootLockTargetErrors[0];
-		OutSnapshot.FootLockTargetError[1] = FootLockTargetErrors[1];
+		OutSnapshot.FootLockWeight[0] = FootPlacement.FootLocks[0].Weight;
+		OutSnapshot.FootLockWeight[1] = FootPlacement.FootLocks[1].Weight;
+		OutSnapshot.FootLockTargetError[0] = FootPlacement.FootLockTargetErrors[0];
+		OutSnapshot.FootLockTargetError[1] = FootPlacement.FootLockTargetErrors[1];
 		OutSnapshot.bInertializationEnabled = bInertializationEnabled;
 		OutSnapshot.bInertializationActive = Inertialization.IsActive();
 		OutSnapshot.InertializationAlpha = Inertialization.GetAlpha();
-		OutSnapshot.bFootPlacementEnabled = bFootPlacementEnabled;
-		OutSnapshot.FootPlacementPelvisOffset = PelvisOffsetSmoothed;
-		OutSnapshot.FootRollWeightSetting = FootRollWeight;
+		OutSnapshot.bFootPlacementEnabled = FootPlacement.bFootPlacementEnabled;
+		OutSnapshot.FootPlacementPelvisOffset = FootPlacement.PelvisOffsetSmoothed;
+		OutSnapshot.FootRollWeightSetting = FootPlacement.FootRollWeight;
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
 			if (ExternalContext != nullptr)

@@ -7,6 +7,7 @@
 #include <Animation/MotionMatching/MotionDatabase.h>
 #include <Animation/MotionMatching/MotionDatabaseBake.h>
 #include <Animation/Runtime/AnimationClipPlayer.h>
+#include <Animation/IK/AnimationFootPlacement.h>
 
 namespace PigeonEngine
 {
@@ -114,8 +115,8 @@ namespace PigeonEngine
 		BOOL32		bInertializationEnabled = FALSE;
 		BOOL32		bInertializationActive = FALSE;
 		FLOAT		InertializationAlpha = 1.0f;
-		BOOL32		bFootPlacementEnabled = FALSE;
 		FAnimFootGroundSample	FootGround[2];
+		BOOL32		bFootPlacementEnabled = FALSE;
 		FLOAT		FootPlacementPelvisOffset = 0.0f;
 		FLOAT		FootRollWeightSetting = 0.0f;
 		// Weights used by the latest search (recipe values or the live override).
@@ -151,20 +152,6 @@ namespace PigeonEngine
 
 	// Foot lock chain: the end bone is an ankle, lower is its parent (calf), upper the
 	// grandparent (thigh). Returns FALSE for a broken chain.
-	struct FMotionMatchingFootLockState
-	{
-	public:
-		BOOL32	bActive = FALSE;
-		BOOL32	bWasContact = FALSE;
-		FLOAT	Weight = 0.0f;
-		// Locked contact-bone position in component space, already compensated for root motion.
-		Vector3	TargetBall = Vector3::Zero();
-		// Desired ankle position for this frame (TargetBall minus the current ball->foot offset).
-		Vector3	TargetEnd = Vector3::Zero();
-		BOOL32	bGroundValid = FALSE;
-		Vector3	GroundNormal = Vector3::YVector();
-	};
-
 	// Cross-clip hysteresis: a different clip must beat the current clip's best frame by a
 	// margin before the node switches. Without it, tiny cost noise re-selects Idle/Walk every
 	// search and restarts the crossfade. A finished one-shot bypasses the margin so it can hand
@@ -297,14 +284,7 @@ namespace PigeonEngine
 		FLOAT							FootSlideSpeeds[2] = { 0.0f, 0.0f };
 		// Foot lock v1 state. Chains are skeleton indices; the applied rotation is written into
 		// CurrentPose after contact detection, so Evaluate consumes a locked pose.
-		FMotionMatchingFootLockState	FootLocks[2];
-		INT32							FootLockUpperBone[2] = { -1, -1 };
-		INT32							FootLockLowerBone[2] = { -1, -1 };
-		INT32							FootLockEndBone[2] = { -1, -1 };
-		BOOL32							bFootLockEnabled = FALSE;
-		FLOAT							FootLockWeightSetting = 0.0f;
-		FLOAT							FootLockBlendSeconds = 0.0f;
-		FLOAT							FootLockTargetErrors[2] = { 0.0f, 0.0f };
+		FFootPlacementSolver			FootPlacement;
 		TArray<Vector3>					LastLockedFootPositions;
 		BOOL32							bHasLastLockedFootPositions = FALSE;
 		// Inertialization v2a: source snapshot + one-pose linear/angular velocity for clip switches.
@@ -317,14 +297,7 @@ namespace PigeonEngine
 		BOOL32							bHasLastSampledPose = FALSE;
 		TArray<INT32>					InertializationExcludedBones;
 		// Foot placement v2 configuration and smoothed pelvis correction.
-		BOOL32							bFootPlacementEnabled = FALSE;
 		FLOAT							FootGroundTraceDistance = 100.0f;
-		FLOAT							FootGroundMaxStep = 15.0f;
-		FLOAT							FootPlacementMaxPelvisOffset = 25.0f;
-		FLOAT							FootRollWeight = 0.0f;
-		INT32							PelvisBoneIndex = -1;
-		FLOAT							PelvisOffsetSmoothed = 0.0f;
-		Vector3							FootRollBoneUpAxis[2] = { Vector3::YVector(), Vector3::YVector() };
 		TArray<FMotionDatabaseValidationIssue>	ValidationIssues;
 		INT32							RootBoneIndex = -1;
 		INT32							FootBoneIndices[2] = { -1, -1 };
