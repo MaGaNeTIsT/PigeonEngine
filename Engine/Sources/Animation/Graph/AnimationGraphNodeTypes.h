@@ -34,6 +34,40 @@ namespace PigeonEngine
 		EAnimationClipPlayer	SourcePlayer;
 	};
 
+	// Multi-input blend node. Legacy two-input crossfade, N-input normalized weights and the
+	// per-branch inertial transition all live here; inputs are graph pose slots.
+	class FAnimNode_GraphBlendList final : public FAnimNode_GraphBase
+	{
+	public:
+		virtual BOOL32 Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
+			, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
+			, const ESkeletonAnimation* InNodeAnimation = nullptr
+			, const FBoneContainer* InBoneContainer = nullptr) override;
+		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
+		virtual void Update(const FAnimUpdateContext& InContext) override;
+		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual void Stop() override;
+		virtual void SetPositionSeconds(FLOAT InPositionSeconds) override;
+		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
+
+	private:
+		void ResetBlendListTransition();
+		PE_NODISCARD BOOL32 IsLegacyBlendList() const;
+		BOOL32 ResolveBlendListWeights(TArray<FLOAT>& OutWeights) const;
+		BOOL32 BlendBlendListInputs(const TArray<FAnimPose>& InPoses
+			, const TArray<FLOAT>& InWeights, FAnimPose& OutPose
+			, BOOL32 bPreserveSingleRootMotion) const;
+
+	private:
+		TArray<INT32>			InputWeightParameterIndices;
+		FAnimMultiPoseInertializationBlend BlendListMultiInertia;
+		TArray<FAnimInertializationSource> PendingBlendListSources;
+		TArray<TArray<EBoneTransform>> LastBlendListInputTransforms;
+		TArray<INT32>			BlendListExcludedBonesScratch;
+		FLOAT					LastBlendListUpdateDelta = 0.0f;
+		TArray<FLOAT>			LastBlendListWeights;
+	};
+
 	// Blend-space source node: owns the sample players and forwards the graph lifecycle.
 	class FAnimNode_GraphBlendSpace final : public FAnimNode_GraphBase
 	{

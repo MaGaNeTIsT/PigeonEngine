@@ -737,6 +737,9 @@ namespace PigeonEngine
 			case EAnimGraphNodeType::BlendSpace:
 				NewNode = EMemory::MakeUnique<FAnimNode_GraphBlendSpace>();
 				break;
+			case EAnimGraphNodeType::BlendList:
+				NewNode = EMemory::MakeUnique<FAnimNode_GraphBlendList>();
+				break;
 			case EAnimGraphNodeType::AimOffset:
 				NewNode = EMemory::MakeUnique<FAnimNode_GraphAimOffset>();
 				break;
