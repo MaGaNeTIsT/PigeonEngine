@@ -293,7 +293,7 @@ namespace PigeonEngine
 			{
 				ImGui::SameLine();
 				FLOAT RightWidth = Layout.RightWidth;
-				if (FEditorSplitter::Vertical("##blend_space_right_split", RightWidth, 240.0f, 180.0f
+				if (FEditorSplitter::VerticalInverted("##blend_space_right_split", RightWidth, 240.0f, 180.0f
 					, Layout.TotalWidth, Layout.ContentHeight
 					, Defaults.RightRatio * Layout.TotalWidth) != FALSE)
 				{

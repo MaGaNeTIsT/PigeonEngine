@@ -434,7 +434,7 @@ namespace PigeonEngine
 			{
 				ImGui::SameLine();
 				FLOAT RightWidth = InLayout.RightWidth;
-				if (FEditorSplitter::Vertical("##clip_right_split", RightWidth, 240.0f, 180.0f
+				if (FEditorSplitter::VerticalInverted("##clip_right_split", RightWidth, 240.0f, 180.0f
 					, InLayout.TotalWidth, InLayout.ContentHeight
 					, Defaults.RightRatio * InLayout.TotalWidth) != FALSE)
 				{

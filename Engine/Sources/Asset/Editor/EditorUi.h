@@ -158,6 +158,26 @@ namespace PigeonEngine
 		* Vertical drag handle between two side-by-side areas. The caller owns the first
 		* width and passes the total height so the handle spans the whole row.
 		*/
+		/*
+		* Shared vertical drag math. The first-pane variant grows with the mouse; the
+		* second-pane variant must shrink as the mouse moves right because the pane sits after
+		* the center area.
+		*/
+		static FLOAT ResolveVerticalWidth(FLOAT InCurrentWidth, FLOAT InMouseDeltaX
+			, BOOL32 bInSecondPane, FLOAT InMinFirstWidth, FLOAT InMinSecondWidth
+			, FLOAT InTotalWidth)
+		{
+			if (bInSecondPane != FALSE)
+			{
+				const FLOAT MaxSecond = EMath::Max(InMinSecondWidth
+					, InTotalWidth - InMinFirstWidth - GetVerticalCost());
+				return EMath::Clamp(InCurrentWidth - InMouseDeltaX, InMinSecondWidth, MaxSecond);
+			}
+			const FLOAT MaxFirst = EMath::Max(InMinFirstWidth
+				, InTotalWidth - InMinSecondWidth - GetVerticalCost());
+			return EMath::Clamp(InCurrentWidth + InMouseDeltaX, InMinFirstWidth, MaxFirst);
+		}
+
 		static BOOL32 Vertical(const CHAR* InId, FLOAT& InOutFirstWidth
 			, FLOAT InMinFirstWidth, FLOAT InMinSecondWidth, FLOAT InTotalWidth, FLOAT InHeight
 			, FLOAT InDefaultFirstWidth = -1.0f)
@@ -193,13 +213,64 @@ namespace PigeonEngine
 				, ImVec2(CenterX + 3.0f, Min.y + (Max.y - Min.y) * 0.58f), Color, 1.0f);
 			if (bActive != FALSE)
 			{
-				const FLOAT MaxFirst = EMath::Max(InMinFirstWidth
-					, InTotalWidth - InMinSecondWidth - GetVerticalCost());
-				const FLOAT NewWidth = EMath::Clamp(InOutFirstWidth + ImGui::GetIO().MouseDelta.x
-					, InMinFirstWidth, MaxFirst);
+				const FLOAT NewWidth = ResolveVerticalWidth(InOutFirstWidth
+					, ImGui::GetIO().MouseDelta.x, FALSE, InMinFirstWidth, InMinSecondWidth
+					, InTotalWidth);
 				if (NewWidth != InOutFirstWidth)
 				{
 					InOutFirstWidth = NewWidth;
+					return TRUE;
+				}
+			}
+			return FALSE;
+		}
+
+		/*
+		* Vertical handle that owns the second (right) pane width. Moving the mouse right must
+		* shrink that pane, so the drag delta is inverted; this is the right-edge counterpart of
+		* HorizontalInverted.
+		*/
+		static BOOL32 VerticalInverted(const CHAR* InId, FLOAT& InOutSecondWidth
+			, FLOAT InMinSecondWidth, FLOAT InMinFirstWidth, FLOAT InTotalWidth, FLOAT InHeight
+			, FLOAT InDefaultSecondWidth = -1.0f)
+		{
+			ImGui::Button(InId, ImVec2(Thickness, EMath::Max(InHeight, 60.0f)));
+			const BOOL32 bHovered = ImGui::IsItemHovered();
+			const BOOL32 bActive = ImGui::IsItemActive();
+			if ((bHovered != FALSE) || (bActive != FALSE))
+			{
+				ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+			}
+			if ((bHovered != FALSE) && (InDefaultSecondWidth >= 0.0f)
+				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != false))
+			{
+				const FLOAT MaxSecond = EMath::Max(InMinSecondWidth
+					, InTotalWidth - InMinFirstWidth - GetVerticalCost());
+				const FLOAT NewWidth = EMath::Clamp(InDefaultSecondWidth, InMinSecondWidth, MaxSecond);
+				if (NewWidth != InOutSecondWidth)
+				{
+					InOutSecondWidth = NewWidth;
+					return TRUE;
+				}
+			}
+			const ImVec2 Min = ImGui::GetItemRectMin();
+			const ImVec2 Max = ImGui::GetItemRectMax();
+			const ImU32 Color = (bActive != FALSE)
+				? IM_COL32(245, 210, 90, 255) : ((bHovered != FALSE)
+					? IM_COL32(180, 185, 200, 255) : IM_COL32(70, 72, 80, 255));
+			const FLOAT CenterX = (Min.x + Max.x) * 0.5f;
+			ImGui::GetWindowDrawList()->AddLine(ImVec2(CenterX, Min.y)
+				, ImVec2(CenterX, Max.y), Color, 2.0f);
+			ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(CenterX - 3.0f, Min.y + (Max.y - Min.y) * 0.42f)
+				, ImVec2(CenterX + 3.0f, Min.y + (Max.y - Min.y) * 0.58f), Color, 1.0f);
+			if (bActive != FALSE)
+			{
+				const FLOAT NewWidth = ResolveVerticalWidth(InOutSecondWidth
+					, ImGui::GetIO().MouseDelta.x, TRUE, InMinFirstWidth, InMinSecondWidth
+					, InTotalWidth);
+				if (NewWidth != InOutSecondWidth)
+				{
+					InOutSecondWidth = NewWidth;
 					return TRUE;
 				}
 			}

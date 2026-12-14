@@ -1,4 +1,5 @@
 #include <Editor/Test/AnimationSanityCheck.h>
+#include <Editor/EditorUi.h>
 
 #if ENGINE_EDITOR_ONLY
 
@@ -4263,6 +4264,25 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			return TRUE;
+		}
+
+		BOOL32 CheckAnimationEditorSplitterDirection()
+		{
+			const FLOAT Cost = FEditorSplitter::GetVerticalCost();
+			const FLOAT Total = 1000.0f;
+			// First/left pane grows with a rightward drag.
+			const FLOAT FirstGrown = FEditorSplitter::ResolveVerticalWidth(300.0f, 50.0f, FALSE
+				, 180.0f, 240.0f, Total);
+			// Second/right pane must shrink with a rightward drag, growing the preview.
+			const FLOAT SecondShrunk = FEditorSplitter::ResolveVerticalWidth(300.0f, 50.0f, TRUE
+				, 180.0f, 240.0f, Total);
+			const FLOAT SecondClamped = FEditorSplitter::ResolveVerticalWidth(240.0f, 500.0f, TRUE
+				, 180.0f, 240.0f, Total);
+			const FLOAT FirstClamped = FEditorSplitter::ResolveVerticalWidth(Total - 240.0f - Cost
+				, 500.0f, FALSE, 180.0f, 240.0f, Total);
+			return ((FirstGrown > 300.0f) && (SecondShrunk < 300.0f)
+				&& (EMath::Abs(SecondClamped - 240.0f) <= 1.0e-3f)
+				&& (FirstClamped <= Total - 240.0f - Cost + 1.0e-3f)) ? TRUE : FALSE;
 		}
 
 		BOOL32 CheckSkinningInverseTranspose()
@@ -13275,6 +13295,13 @@ namespace PigeonEngine
 		const BOOL32 bSkeletalPaletteFallback = CheckSkeletalPaletteFallback();
 		ReportSanityResult(EString(PE_TEXT("animation skeletal palette fallback")), bSkeletalPaletteFallback);
 		if (!bSkeletalPaletteFallback)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bEditorSplitter = CheckAnimationEditorSplitterDirection();
+		ReportSanityResult(EString(PE_TEXT("animation editor splitter direction")), bEditorSplitter);
+		if (!bEditorSplitter)
 		{
 			InOutFailedCount += 1u;
 		}

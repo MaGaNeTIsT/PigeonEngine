@@ -625,7 +625,7 @@ namespace PigeonEngine
 			{
 				ImGui::SameLine();
 				FLOAT RightWidth = Layout.RightWidth;
-				if (FEditorSplitter::Vertical("##anim_graph_right_split", RightWidth, 280.0f, 180.0f
+				if (FEditorSplitter::VerticalInverted("##anim_graph_right_split", RightWidth, 280.0f, 180.0f
 					, Layout.TotalWidth, Layout.ContentHeight
 					, Defaults.RightRatio * Layout.TotalWidth) != FALSE)
 				{
