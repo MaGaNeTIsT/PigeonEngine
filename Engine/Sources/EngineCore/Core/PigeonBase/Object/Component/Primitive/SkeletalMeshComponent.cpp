@@ -1,6 +1,7 @@
 #include "SkeletalMeshComponent.h"
 #include "../../../../../../../EngineThirdParty/JoltPhysics/Headers/PhysicsManager.h"
 #include <Animation/Runtime/AnimInstance.h>
+#include <Animation/Runtime/AnimationEvaluationScheduler.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <AnimationBlendSpaceAsset/AnimationBlendSpaceAsset.h>
 #include <AnimGraphAsset/AnimGraphAsset.h>
@@ -446,6 +447,7 @@ namespace PigeonEngine
 
 	PSkeletalMeshComponent::~PSkeletalMeshComponent()
 	{
+		WaitForAnimationEvaluation();
 		// The proxy belongs to the render scene and is deleted by the remove command, so the
 		// component never holds a pointer to it. The animation instance is owned here.
 		if (AnimInstance)
@@ -490,6 +492,10 @@ namespace PigeonEngine
 	}
 	BOOL32 PSkeletalMeshComponent::BuildRenderSnapshot(FPrimitiveRenderSnapshot& OutSnapshot) const
 	{
+		if (bParallelEvaluationPending != FALSE)
+		{
+			WaitForAnimationEvaluation();
+		}
 		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_SNAPSHOT);
 
 		if (!PMeshComponent::BuildRenderSnapshot(OutSnapshot))
@@ -1654,6 +1660,7 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 
 	void PSkeletalMeshComponent::RemovedFromScene()
 	{
+		WaitForAnimationEvaluation();
 		// Do this before the base clears the world pointer the unregister needs.
 		UnregisterAnimationTick();
 		PSceneComponent::RemovedFromScene();
@@ -1667,6 +1674,10 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		if (!AnimInstance)
 		{
 			return;
+		}
+		if (bParallelEvaluationPending != FALSE)
+		{
+			WaitForAnimationEvaluation();
 		}
 		FLOAT DistanceSquared = -1.0f;
 		if ((AnimationLODDistance > 0.0f) || (RuntimeBoneLODDistances.Num() > 0))
@@ -1759,6 +1770,41 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		{
 			PreviousAnimationPose = CurrentAnimationPose;
 		}
+		if ((FAnimationEvaluationScheduler::Get().IsEnabled() != FALSE)
+			&& (bParallelEvaluationPending == FALSE))
+		{
+			FAnimAdvanceResult ParallelAdvance;
+			if (!AnimInstance->Advance(StepDelta, ParallelAdvance))
+			{
+				return;
+			}
+			const ESkeleton* Skeleton = nullptr;
+			if (AnimInstance->GetProxy().Binding.IsValid())
+			{
+				Skeleton = AnimInstance->GetProxy().Binding.GetSkeleton();
+			}
+			else if (SkeletonAsset)
+			{
+				Skeleton = SkeletonAsset->GetStoragedResource();
+			}
+			bParallelEvaluationPending = TRUE;
+			bParallelInterpolation = bInterpolateAnimationUpdates;
+			bParallelHadHistory = bHadHistory;
+			if (FAnimationEvaluationScheduler::Get().Submit(AnimInstance, Skeleton, ParallelAdvance
+				, &BoneMemoryPool, &PSkeletalMeshComponent::ParallelAnimationCommitCallback, this))
+			{
+				return;
+			}
+			bParallelEvaluationPending = FALSE;
+			FAnimRootMotionDelta RootMotionDelta;
+			if (AnimInstance->EvaluatePose(ParallelAdvance, Skeleton, BoneMemoryPool, RootMotionDelta))
+			{
+				AnimInstance->CommitSideEffects(ParallelAdvance, RootMotionDelta);
+				bParallelEvaluationPending = TRUE;
+				FinishParallelAnimationEvaluation(AnimInstance, ParallelAdvance, RootMotionDelta, TRUE);
+			}
+			return;
+		}
 		if (AnimInstance->Update(StepDelta))
 		{
 			AnimatedCharacterNumCounter.FetchAdd(1u);
@@ -1777,6 +1823,50 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 				MarkBoneMemoryPoolDirty();
 			}
 		}
+	}
+
+	void PSkeletalMeshComponent::ParallelAnimationCommitCallback(void* InContext
+		, EAnimInstance* InInstance, const FAnimAdvanceResult& InAdvance
+		, const FAnimRootMotionDelta& InRootMotion, BOOL32 bEvaluated)
+	{
+		PSkeletalMeshComponent* Component = static_cast<PSkeletalMeshComponent*>(InContext);
+		if (Component)
+		{
+			Component->FinishParallelAnimationEvaluation(InInstance, InAdvance, InRootMotion, bEvaluated);
+		}
+	}
+
+	void PSkeletalMeshComponent::FinishParallelAnimationEvaluation(EAnimInstance* InInstance
+		, const FAnimAdvanceResult& InAdvance, const FAnimRootMotionDelta& InRootMotion, BOOL32 bEvaluated)
+	{
+		if (bEvaluated != FALSE)
+		{
+			if (InInstance)
+			{
+				InInstance->CommitSideEffects(InAdvance, InRootMotion);
+			}
+			AnimatedCharacterNumCounter.FetchAdd(1u);
+			if (bParallelInterpolation != FALSE)
+			{
+				const BOOL32 bCaptureCompatible = CaptureAnimationPoseSnapshot();
+				if ((bParallelHadHistory == FALSE) || (bCaptureCompatible == FALSE))
+				{
+					PreviousAnimationPose = CurrentAnimationPose;
+				}
+				bHasAnimationPoseHistory = TRUE;
+				ApplyInterpolatedAnimationPose(0.0f);
+			}
+			else
+			{
+				MarkBoneMemoryPoolDirty();
+			}
+		}
+		bParallelEvaluationPending = FALSE;
+	}
+
+	void PSkeletalMeshComponent::WaitForAnimationEvaluation() const
+	{
+		FAnimationEvaluationScheduler::Get().WaitAll();
 	}
 
 	BOOL32 PSkeletalMeshComponent::CaptureAnimationPoseSnapshot()
@@ -2239,6 +2329,7 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 
 	void PSkeletalMeshComponent::TickRenderImpl()
 	{
+		WaitForAnimationEvaluation();
 		if (IsRenderStateDirty())
 		{
 			SendUpdateRenderState();
@@ -2285,6 +2376,7 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	}
 	void PSkeletalMeshComponent::SendUpdateRenderState()
 	{
+		WaitForAnimationEvaluation();
 		if (ShouldRender() && IsRenderStateDirty())
 		{
 			if (PWorld* World = this->GetWorld())

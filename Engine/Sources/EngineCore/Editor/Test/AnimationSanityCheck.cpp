@@ -17,6 +17,7 @@
 #include <Animation/Graph/AnimationGraphStateMachine.h>
 #include <Animation/Graph/AnimationGraphRetarget.h>
 #include <Animation/Runtime/AnimationMontage.h>
+#include <Animation/Runtime/AnimationEvaluationScheduler.h>
 #include <Animation/Core/AnimationParameters.h>
 #include <Animation/Core/AnimationPose.h>
 #include <AnimationMontageAsset/AnimationMontageAsset.h>
@@ -13383,6 +13384,119 @@ namespace PigeonEngine
 			Manager.Clear();
 			return TRUE;
 		}
+
+		BOOL32 CheckAnimProxyWorkerParity()
+		{
+			struct FCommitContext
+			{
+				EAnimInstance* Instance = nullptr;
+				BOOL32 bCommitted = FALSE;
+			};
+			struct FCommitCallback
+			{
+				static void Run(void* InContext, EAnimInstance* InInstance
+					, const FAnimAdvanceResult& InAdvance, const FAnimRootMotionDelta& InRootMotion, BOOL32 bEvaluated)
+				{
+					FCommitContext* Context = static_cast<FCommitContext*>(InContext);
+					if ((Context) && (bEvaluated != FALSE) && (InInstance))
+					{
+						InInstance->CommitSideEffects(InAdvance, InRootMotion);
+						Context->bCommitted = TRUE;
+					}
+				}
+			};
+			struct FSchedulerGuard
+			{
+				~FSchedulerGuard()
+				{
+					FAnimationEvaluationScheduler::Get().SetEnabled(FALSE);
+				}
+			};
+
+			ESkeletonAsset SkeletonAssetA(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityRootMotionSkeleton")));
+			ESkeletonAsset SkeletonAssetB(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityRootMotionSkeleton")));
+			ESkeletonAnimationAsset AnimationAssetA(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionAnim"))
+				, EString(PE_TEXT("SanityRootMotionAnim")));
+			ESkeletonAnimationAsset AnimationAssetB(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionAnim"))
+				, EString(PE_TEXT("SanityRootMotionAnim")));
+			PSkeletalMeshComponent SyncComponent;
+			PSkeletalMeshComponent WorkerComponent;
+			EAnimInstance* SyncInstance = nullptr;
+			EAnimInstance* WorkerInstance = nullptr;
+			if ((!BuildPelvisRootMotionComponent(SyncComponent, SyncInstance, SkeletonAssetA, AnimationAssetA, 100.0f))
+				|| (!BuildPelvisRootMotionComponent(WorkerComponent, WorkerInstance, SkeletonAssetB, AnimationAssetB, 100.0f)))
+			{
+				return FALSE;
+			}
+			if ((!SyncInstance->Play(INT32(0), TRUE)) || (!WorkerInstance->Play(INT32(0), TRUE)))
+			{
+				return FALSE;
+			}
+			FSchedulerGuard Guard;
+			FAnimationEvaluationScheduler::Get().SetEnabled(TRUE);
+			const ESkeleton* Skeleton = WorkerInstance->GetProxy().Binding.GetSkeleton();
+			if (!Skeleton)
+			{
+				return FALSE;
+			}
+			for (INT32 Step = 0; Step < 60; Step++)
+			{
+				const BOOL32 bSync = SyncInstance->Update(0.05f);
+				FAnimAdvanceResult Advance;
+				const BOOL32 bAdvance = WorkerInstance->Advance(0.05f, Advance);
+				if (bSync != bAdvance)
+				{
+					return FALSE;
+				}
+				if (bAdvance != FALSE)
+				{
+					FCommitContext Context;
+					Context.Instance = WorkerInstance;
+					if (!FAnimationEvaluationScheduler::Get().Submit(WorkerInstance, Skeleton, Advance
+						, &WorkerComponent.GetBoneMemoryPool(), &FCommitCallback::Run, &Context))
+					{
+						return FALSE;
+					}
+					FAnimationEvaluationScheduler::Get().WaitAll();
+					if (Context.bCommitted == FALSE)
+					{
+						return FALSE;
+					}
+				}
+				const TArray<EBoneTransform>& SyncPose
+					= SyncComponent.GetBoneMemoryPool().GetBoneRelativeTransforms();
+				const TArray<EBoneTransform>& WorkerPose
+					= WorkerComponent.GetBoneMemoryPool().GetBoneRelativeTransforms();
+				if ((SyncPose.Num() != WorkerPose.Num()) || (SyncPose.Num() <= 0))
+				{
+					return FALSE;
+				}
+				for (INT32 BoneIndex = 0; BoneIndex < SyncPose.Num(); BoneIndex++)
+				{
+					const EBoneTransform& A = SyncPose[BoneIndex];
+					const EBoneTransform& B = WorkerPose[BoneIndex];
+					const FLOAT RotationDot = EMath::Abs((A.Rotation.x * B.Rotation.x)
+						+ (A.Rotation.y * B.Rotation.y) + (A.Rotation.z * B.Rotation.z)
+						+ (A.Rotation.w * B.Rotation.w));
+					if ((IsVectorNearlyEqual(A.Position, B.Position, 1.0e-3f) == FALSE)
+						|| (IsVectorNearlyEqual(A.Scaling, B.Scaling, 1.0e-3f) == FALSE)
+						|| (RotationDot < 0.9999f))
+					{
+						return FALSE;
+					}
+				}
+				if (IsVectorNearlyEqual(SyncComponent.GetTransform().GetLocation_Local()
+					, WorkerComponent.GetTransform().GetLocation_Local(), 1.0e-3f) == FALSE)
+				{
+					return FALSE;
+				}
+			}
+			SyncComponent.StopAnimation();
+			WorkerComponent.StopAnimation();
+			return TRUE;
+		}
 	}
 
 	void EAnimationSanityCheck::RunAllChecks(PWorld* InWorld, UINT32& InOutFailedCount)
@@ -13544,6 +13658,13 @@ namespace PigeonEngine
 		const BOOL32 bAssetLeaseLifetime = CheckAnimationAssetLeaseLifetime();
 		ReportSanityResult(EString(PE_TEXT("animation asset lease lifetime")), bAssetLeaseLifetime);
 		if (!bAssetLeaseLifetime)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bWorkerParity = CheckAnimProxyWorkerParity();
+		ReportSanityResult(EString(PE_TEXT("animation proxy worker parity")), bWorkerParity);
+		if (!bWorkerParity)
 		{
 			InOutFailedCount += 1u;
 		}

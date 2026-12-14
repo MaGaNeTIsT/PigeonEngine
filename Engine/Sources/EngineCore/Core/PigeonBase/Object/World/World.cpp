@@ -15,6 +15,8 @@
 
 
 
+#include <Animation/Runtime/AnimationEvaluationScheduler.h>
+
 namespace PigeonEngine
 {
 	namespace
@@ -98,6 +100,8 @@ namespace PigeonEngine
 			PE_PROFILE_SCOPE(PROFILER_SCOPE_WORLD_ANIMATION_SCHEDULER);
 			TickScheduler.Tick(ETickDomain::ANIMATION, deltaTime);
 		}
+		// Parallel animation workers must finish and commit before the second render-tree pass.
+		FAnimationEvaluationScheduler::Get().WaitAll();
 		TickRenderTree();
 		PE_PROFILE_COUNTER(PROFILER_COUNTER_WORLD_ACTOR_NUM, GetActorCount());
 		PE_PROFILE_COUNTER(PROFILER_COUNTER_WORLD_COMPONENT_NUM, GetComponentCount());

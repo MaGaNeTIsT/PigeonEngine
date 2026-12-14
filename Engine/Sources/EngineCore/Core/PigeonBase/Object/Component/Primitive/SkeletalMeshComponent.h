@@ -25,6 +25,8 @@ namespace PigeonEngine
 	class EAnimMontageInstance;
 	class PWorld;
 	struct FAnimPose;
+	struct FAnimAdvanceResult;
+	struct FAnimRootMotionDelta;
 	struct FMotionMatchingIntent;
 	enum EAnimationLoopMode : UINT8;
 
@@ -417,6 +419,9 @@ namespace PigeonEngine
 		BOOL32                          bAnimationUpdatePending = TRUE;
 		BOOL32                          bInterpolateAnimationUpdates = TRUE;
 		BOOL32                          bHasAnimationPoseHistory = FALSE;
+		BOOL32                          bParallelEvaluationPending = FALSE;
+		BOOL32                          bParallelInterpolation = FALSE;
+		BOOL32                          bParallelHadHistory = FALSE;
 		BOOL32                          bAnimationPoseHistoryCompact = FALSE;
 		UINT32                          AnimationPoseContainerVersion = 0u;
 		INT32                           AnimationPoseBoneNum = 0;
@@ -453,6 +458,13 @@ namespace PigeonEngine
 		virtual void BeginAddedToScene(PWorld* World) override;
 		virtual void RemovedFromScene() override;
 		virtual void HandleAnimationTick(FLOAT deltaTime) override;
+		// Parallel evaluation handshake: the worker only builds the pose; completion commits
+		// side effects and writes snapshots on the game thread.
+		static void ParallelAnimationCommitCallback(void* InContext, EAnimInstance* InInstance
+			, const FAnimAdvanceResult& InAdvance, const FAnimRootMotionDelta& InRootMotion, BOOL32 bEvaluated);
+		void FinishParallelAnimationEvaluation(EAnimInstance* InInstance
+			, const FAnimAdvanceResult& InAdvance, const FAnimRootMotionDelta& InRootMotion, BOOL32 bEvaluated);
+		void WaitForAnimationEvaluation() const;
 
 		// Render proxy functions START
 	public:
