@@ -17,6 +17,7 @@
 #include <Animation/Graph/AnimationGraphTwoBoneIK.h>
 #include <Animation/Runtime/AnimationInstanceProxy.h>
 #include <Animation/Runtime/AnimAssetHolderTracker.h>
+#include <Animation/Runtime/AnimNotifyDispatcher.h>
 #include <Animation/Graph/AnimationGraphRuntime.h>
 #include <Animation/MotionMatching/AnimationTrajectory.h>
 
@@ -572,13 +573,8 @@ namespace PigeonEngine
 		INT32							AimOffsetChainLength = 2;
 		TArray<INT32>					AimOffsetChain;
 		TArray<FLOAT>					AimOffsetChainWeights;
-		// Base-clip state windows. Each montage layer owns its own list on its instance.
-		TArray<FActiveAnimNotifyState>	ActiveBaseNotifyStates;
-		// State windows owned by the outgoing base clip while an inertial transition is active.
-		// The frozen player keeps ticking them; instant events are not replayed.
-		TArray<FActiveAnimNotifyState>	PreviousBaseNotifyStates;
-		// Active notify states for graph node players, keyed by the player the runtime owns.
-		TMap<const EAnimationClipPlayer*, TArray<FActiveAnimNotifyState>> GraphNotifyStates;
+		// Base-clip state windows; the dispatcher owns the containers and dispatch helpers.
+		FAnimNotifyDispatcher			NotifyDispatcher;
 		// Per-frame scratch: EvaluatePose fills the root motion delta and CommitSideEffects
 		// consumes it. A member rather than a local so the evaluation path does not allocate
 		// every frame.
