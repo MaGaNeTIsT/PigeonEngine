@@ -19,6 +19,7 @@
 #include <Animation/Runtime/AnimAssetHolderTracker.h>
 #include <Animation/Runtime/AnimNotifyDispatcher.h>
 #include <Animation/Runtime/AnimRootMotionController.h>
+#include <Animation/Runtime/AnimMontageController.h>
 #include <Animation/Graph/AnimationGraphRuntime.h>
 #include <Animation/MotionMatching/AnimationTrajectory.h>
 
@@ -512,7 +513,7 @@ namespace PigeonEngine
 		FAnimNode_AimOffset				AimOffsetNode;
 		FAnimNode_ExternalPose			ExternalPoseNode;
 		FAnimGraphRuntime				AnimGraphRuntime;
-		FAnimMontageStack				MontageStack;
+		FAnimMontageController		MontageController;
 		FAnimGraphExternalContext		GraphExternalContext;
 		// Stable storage the external context points at for RetargetPose nodes. The version
 		// changes whenever Set/ClearRetargetSourcePose is called.

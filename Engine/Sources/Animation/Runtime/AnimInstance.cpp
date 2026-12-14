@@ -76,10 +76,10 @@ namespace PigeonEngine
 		AimOffsetNode.SetPoseIndex(AimPoseIndex);
 		AimOffsetNode.SetInputPoseIndex(CurrentPoseIndex);
 		ExternalPoseNode.SetPoseIndex(ExternalPoseIndex);
-		GraphExternalContext.MontageStack = &MontageStack;
+		GraphExternalContext.MontageStack = &MontageController.Stack;
 		GraphExternalContext.RetargetSourcePose.LocalTransforms = &GraphRetargetSourcePose.LocalTransforms;
 		GraphExternalContext.RetargetSourcePose.Curves = &GraphRetargetSourcePose.Curves;
-		MontageSlotNode.SetStack(&MontageStack);
+		MontageSlotNode.SetStack(&MontageController.Stack);
 		MontageSlotNode.SetAdvanceStack(FALSE);
 		MontageSlotNode.SetPoseIndex(MontageSlotPoseIndex);
 		MontageSlotNode.SetInputPoseIndex(CurrentPoseIndex);
@@ -2361,7 +2361,7 @@ namespace PigeonEngine
 		BlendSpaceNode.SetEnabled(bBlendSpaceActive);
 		// Montage clocks are global to the instance, not to the fixed Slot node: graph Slot
 		// nodes and inactive graph states still need them advanced exactly once per frame.
-		MontageStack.Update(InDeltaSeconds);
+		MontageController.Stack.Update(InDeltaSeconds);
 		Proxy.Graph.Update(UpdateContext);
 
 		OutAdvance.bShouldEvaluate = TRUE;
@@ -2773,7 +2773,7 @@ namespace PigeonEngine
 	void EAnimInstance::RefreshAnimationAssetHolders()
 	{
 		AssetHolderTracker.Refresh((AnimationAsset ? AnimationAsset->GetStoragedResource() : nullptr)
-			, BlendSpaceAnimationAssets, MontageStack);
+			, BlendSpaceAnimationAssets, MontageController.Stack);
 	}
 
 	void EAnimInstance::SortMontagesByLayerPriority()
