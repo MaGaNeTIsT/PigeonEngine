@@ -110,15 +110,15 @@ namespace PigeonEngine
 
 	private:
 		PE_NODISCARD BOOL32 IsSampleUsable(INT32 InSampleIndex) const;
-		void ComputeWeights();
+		void ComputeWeights() const;
 		void BuildTriangulation();
-		PE_NODISCARD BOOL32 ComputeTriangulationWeights(FLOAT InX, FLOAT InY);
+		PE_NODISCARD BOOL32 ComputeTriangulationWeights(FLOAT InX, FLOAT InY) const;
 		// Outside the convex hull, project onto the nearest boundary edge and interpolate
 		// along it so crossing the hull edge does not snap to the global IDW fallback.
-		PE_NODISCARD BOOL32 ComputeBoundaryEdgeWeights(FLOAT InX, FLOAT InY);
+		PE_NODISCARD BOOL32 ComputeBoundaryEdgeWeights(FLOAT InX, FLOAT InY) const;
 		void ResetTriangulation();
 		void SynchronizePhases();
-		void SamplePlayers();
+		void SamplePlayers() const;
 		void BlendSamples(const FBoneContainer* InContainer, FAnimPose& OutPose) const;
 		void ResetInertialization();
 		void RebuildInertializationExcludedBones();
@@ -128,8 +128,8 @@ namespace PigeonEngine
 		const ESkeleton*				Skeleton = nullptr;
 		const FBoneContainer*			BoneContainer = nullptr;
 		TArray<FRuntimeSample>			RuntimeSamples;
-		TArray<FAnimPose>				SamplePoses;
-		TArray<FLOAT>					Weights;
+		mutable TArray<FAnimPose>		SamplePoses;
+		mutable TArray<FLOAT>			Weights;
 		TArray<FBlendSpaceTriangle>		Triangles;
 		// Convex-hull boundary edges, cached with the triangulation instead of rebuilt every
 		// outside query.
@@ -138,17 +138,17 @@ namespace PigeonEngine
 		// Built once at SetBlendSpace; the per-frame sync path only reads them.
 		TArray<EName>					SyncCurveNames;
 		TArray<TArray<FLOAT>>			SampleSyncMarkers;
-		BOOL32							bWeightsDirty = TRUE;
+		mutable BOOL32					bWeightsDirty = TRUE;
 		FLOAT							SampleX = 0.0f;
 		FLOAT							SampleY = 0.0f;
 		FLOAT							PlayRate = 1.0f;
 		EAnimationLoopMode				LoopMode = ANIMATION_LOOP_REPEAT;
 		BOOL32							bSyncPhases = TRUE;
 		INT32							BoneLODDepth = 0;
-		FAnimInertializationBlend		Inertialization;
-		TArray<FLOAT>					LastWeights;
+		mutable FAnimInertializationBlend Inertialization;
+		mutable TArray<FLOAT>			LastWeights;
 		TArray<INT32>					InertializationExcludedBones;
-		const FAnimPose*				PreviousOutputPose = nullptr;
+		mutable const FAnimPose*		PreviousOutputPose = nullptr;
 		BOOL32							bInertializationEnabled = FALSE;
 		FLOAT							InertializationBlendTime = 0.0f;
 	};

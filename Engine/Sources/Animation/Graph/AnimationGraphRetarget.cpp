@@ -130,7 +130,7 @@ namespace PigeonEngine
 		return Retargeter.Build(*SourceSkeleton, *TargetSkeleton, *InRetarget, OutError);
 	}
 
-	void FAnimNode_GraphRetarget::SampleAndRetarget()
+	void FAnimNode_GraphRetarget::SampleAndRetarget() const
 	{
 		if ((!SourceSkeleton) || (!TargetSkeleton) || (!Clip))
 		{
@@ -146,7 +146,7 @@ namespace PigeonEngine
 		RetargetScratchPose();
 	}
 
-	void FAnimNode_GraphRetarget::RetargetScratchPose()
+	void FAnimNode_GraphRetarget::RetargetScratchPose() const
 	{
 		if ((!SourceSkeleton) || (!TargetSkeleton) || (!SourceScratch.bValid)
 			|| (!Retargeter.IsValid()))
@@ -170,7 +170,7 @@ namespace PigeonEngine
 		RetargetedPose.bValid = TRUE;
 	}
 
-	void FAnimNode_GraphRetarget::UpdateSourcePoseInput()
+	void FAnimNode_GraphRetarget::UpdateSourcePoseInput() const
 	{
 		if (!ExternalContext)
 		{
@@ -230,7 +230,6 @@ namespace PigeonEngine
 	{
 		if (bPoseInput != FALSE)
 		{
-			UpdateSourcePoseInput();
 			return;
 		}
 		if ((!Clip) || (!SourcePlayer.IsPlaying()))
@@ -238,11 +237,18 @@ namespace PigeonEngine
 			return;
 		}
 		SourcePlayer.Advance(InContext.DeltaSeconds);
-		SampleAndRetarget();
 	}
 
 	void FAnimNode_GraphRetarget::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
 	{
+		if (bPoseInput != FALSE)
+		{
+			UpdateSourcePoseInput();
+		}
+		else if (Clip)
+		{
+			SampleAndRetarget();
+		}
 		if (RetargetedPose.bValid != FALSE)
 		{
 			const FBoneContainer* Container = InContext.BoneContainer;

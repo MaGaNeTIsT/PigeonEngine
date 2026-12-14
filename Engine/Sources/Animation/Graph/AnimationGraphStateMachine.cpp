@@ -226,18 +226,21 @@ namespace PigeonEngine
 			return Instance->Update(*Playback, InDeltaSeconds);
 		}
 
+		LastAdvanceDeltaSeconds = InDeltaSeconds;
 		const BOOL32 bRestarted = (bRestartPending ? RestartCurrentState() : FALSE);
 		bRestartPending = FALSE;
-		FAnimPose InertializationSource;
-		TArray<EBoneTransform> InertializationVelocity;
-		TArray<Vector3> InertializationAngularVelocity;
+		InertializationSourceScratch = FAnimPose();
+		InertializationVelocityScratch.Empty();
+		InertializationAngularVelocityScratch.Empty();
 		if ((bInertializationEnabled != FALSE) && (bCurrentPoseValid != FALSE))
 		{
-			InertializationSource.CopyFrom(CurrentPose);
-			InertializationVelocity = CurrentPoseVelocity;
-			InertializationAngularVelocity = CurrentPoseAngularVelocity;
+			InertializationSourceScratch.CopyFrom(CurrentPose);
+			InertializationVelocityScratch = CurrentPoseVelocity;
+			InertializationAngularVelocityScratch = CurrentPoseAngularVelocity;
 		}
 		const BOOL32 bTransitioned = Instance->Update(*this, InDeltaSeconds);
+		bTransitionedThisAdvance = bTransitioned;
+		bRestartedThisAdvance = bRestarted;
 
 		if ((!bPaused) && (!bStopped))
 		{
@@ -265,64 +268,8 @@ namespace PigeonEngine
 			bPreviousPoseValid = FALSE;
 			ResetInertialization();
 		}
-		else
-		{
-			SampleStateSource(CurrentStateIndex, CurrentPose);
-			bCurrentPoseValid = ((CurrentPose.bValid) ? TRUE : FALSE);
-			if ((bInertializationEnabled != FALSE) && (bCurrentPoseValid != FALSE)
-				&& ((bTransitioned != FALSE) || (bRestarted != FALSE))
-				&& (InertializationSource.bValid != FALSE) && (CrossFadeDuration > 1.0e-5f))
-			{
-				Inertialization.Begin(InertializationSource, CurrentPose, InertializationVelocity
-					, CrossFadeDuration, &InertializationExcludedBones
-					, &InertializationAngularVelocity);
-				if (Inertialization.IsActive() != FALSE)
-				{
-					// The snapshot owns the outgoing pose; stop the live previous state and its
-					// notify weight so only the targeted state continues.
-					PreviousStateIndex = -1;
-					CrossFadeRemaining = 0.0f;
-					CrossFadeWeight = 1.0f;
-					bPreviousPoseValid = FALSE;
-					bHasLastCurrentPose = FALSE;
-				}
-			}
-			if (Inertialization.IsActive() != FALSE)
-			{
-				Inertialization.Apply(CurrentPose, InertializedPoseScratch);
-				CurrentPose.CopyFrom(InertializedPoseScratch);
-			}
-			if ((PreviousStateIndex >= 0) && (CrossFadeRemaining > 0.0f))
-			{
-				SampleStateSource(PreviousStateIndex, PreviousPose);
-				bPreviousPoseValid = ((PreviousPose.bValid) ? TRUE : FALSE);
-			}
-			else
-			{
-				bPreviousPoseValid = FALSE;
-			}
-			if (bInertializationEnabled != FALSE)
-			{
-				if ((bHasLastCurrentPose != FALSE) && (InDeltaSeconds > 1.0e-5f)
-					&& (LastCurrentPose.Num() == CurrentPose.LocalTransforms.Num()))
-				{
-					EAnimPoseMath::ComputePoseVelocity(LastCurrentPose, CurrentPose.LocalTransforms
-						, InDeltaSeconds, CurrentPoseVelocity, CurrentPoseAngularVelocity);
-				}
-				else
-				{
-					CurrentPoseVelocity.SetNum(0);
-					CurrentPoseAngularVelocity.SetNum(0);
-				}
-				LastCurrentPose.SetNum(CurrentPose.LocalTransforms.Num());
-				for (INT32 BoneIndex = 0; BoneIndex < CurrentPose.LocalTransforms.Num(); BoneIndex++)
-				{
-					LastCurrentPose[BoneIndex] = CurrentPose.LocalTransforms[BoneIndex];
-				}
-				bHasLastCurrentPose = TRUE;
-				Inertialization.Advance(InDeltaSeconds);
-			}
-		}
+		// Per-state sampling, inertia and pose blending moved to const Evaluate. Clocks and
+		// transition decisions remain here on the game thread.
 		return ((bTransitioned) || (bRestarted)) ? TRUE : FALSE;
 	}
 
@@ -673,7 +620,84 @@ namespace PigeonEngine
 			// Controller mode; the pose comes from the sequence/blend nodes the machine drives.
 			return;
 		}
-		if ((!bCurrentPoseValid) || (bStopped))
+		if (bStopped)
+		{
+			if (InContext.Skeleton)
+			{
+				if (InContext.BoneContainer)
+				{
+					OutPose.ResetToDefault(*InContext.Skeleton, *InContext.BoneContainer);
+				}
+				else
+				{
+					OutPose.ResetToDefault(*InContext.Skeleton);
+				}
+			}
+			else
+			{
+				OutPose.Reset(0);
+			}
+			return;
+		}
+
+		SampleStateSource(CurrentStateIndex, CurrentPose);
+		bCurrentPoseValid = ((CurrentPose.bValid) ? TRUE : FALSE);
+		if ((bInertializationEnabled != FALSE) && (bCurrentPoseValid != FALSE)
+			&& ((bTransitionedThisAdvance != FALSE) || (bRestartedThisAdvance != FALSE))
+			&& (InertializationSourceScratch.bValid != FALSE) && (CrossFadeDuration > 1.0e-5f))
+		{
+			Inertialization.Begin(InertializationSourceScratch, CurrentPose, InertializationVelocityScratch
+				, CrossFadeDuration, &InertializationExcludedBones
+				, &InertializationAngularVelocityScratch);
+			if (Inertialization.IsActive() != FALSE)
+			{
+				// The snapshot owns the outgoing pose; stop the live previous state and its
+				// notify weight so only the targeted state continues.
+				PreviousStateIndex = -1;
+				CrossFadeRemaining = 0.0f;
+				CrossFadeWeight = 1.0f;
+				bPreviousPoseValid = FALSE;
+				bHasLastCurrentPose = FALSE;
+			}
+		}
+		if (Inertialization.IsActive() != FALSE)
+		{
+			Inertialization.Apply(CurrentPose, InertializedPoseScratch);
+			CurrentPose.CopyFrom(InertializedPoseScratch);
+		}
+		if ((PreviousStateIndex >= 0) && (CrossFadeRemaining > 0.0f))
+		{
+			SampleStateSource(PreviousStateIndex, PreviousPose);
+			bPreviousPoseValid = ((PreviousPose.bValid) ? TRUE : FALSE);
+		}
+		else
+		{
+			bPreviousPoseValid = FALSE;
+		}
+		if (bInertializationEnabled != FALSE)
+		{
+			if ((bHasLastCurrentPose != FALSE) && (LastAdvanceDeltaSeconds > 1.0e-5f)
+				&& (LastCurrentPose.Num() == CurrentPose.LocalTransforms.Num()))
+			{
+				EAnimPoseMath::ComputePoseVelocity(LastCurrentPose, CurrentPose.LocalTransforms
+					, LastAdvanceDeltaSeconds, CurrentPoseVelocity, CurrentPoseAngularVelocity);
+			}
+			else
+			{
+				CurrentPoseVelocity.SetNum(0);
+				CurrentPoseAngularVelocity.SetNum(0);
+			}
+			LastCurrentPose.SetNum(CurrentPose.LocalTransforms.Num());
+			for (INT32 BoneIndex = 0; BoneIndex < CurrentPose.LocalTransforms.Num(); BoneIndex++)
+			{
+				LastCurrentPose[BoneIndex] = CurrentPose.LocalTransforms[BoneIndex];
+			}
+			bHasLastCurrentPose = TRUE;
+			Inertialization.Advance(LastAdvanceDeltaSeconds);
+		}
+		bTransitionedThisAdvance = FALSE;
+		bRestartedThisAdvance = FALSE;
+		if (!bCurrentPoseValid)
 		{
 			if (InContext.Skeleton)
 			{
@@ -1138,7 +1162,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_StateMachine::SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose)
+	void FAnimNode_StateMachine::SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose) const
 	{
 		OutPose.Reset(0);
 		const FStateRuntime* Runtime = GetRuntime(InStateIndex);

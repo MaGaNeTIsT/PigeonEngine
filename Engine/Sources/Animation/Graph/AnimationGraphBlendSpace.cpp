@@ -494,6 +494,8 @@ namespace PigeonEngine
 			return;
 		}
 
+		// Clocks, weights and phase alignment stay on the game thread; sample resampling and
+		// pose building run in const Evaluate.
 		Inertialization.Advance(InContext.DeltaSeconds);
 		if (bWeightsDirty != FALSE)
 		{
@@ -508,8 +510,22 @@ namespace PigeonEngine
 			}
 		}
 		SynchronizePhases();
-		SamplePlayers();
+	}
 
+	void FAnimNode_BlendSpace::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
+	{
+		const FBoneContainer* Container = ((InContext.BoneContainer) && (InContext.BoneContainer->IsValid())
+			? InContext.BoneContainer : BoneContainer);
+		if ((Container) && (!Container->IsValid()))
+		{
+			Container = nullptr;
+		}
+		if ((!BlendSpace) || (!Skeleton))
+		{
+			OutPose.Reset(0);
+			return;
+		}
+		SamplePlayers();
 		if ((bInertializationEnabled != FALSE) && (PreviousOutputPose)
 			&& (PreviousOutputPose->bValid != FALSE) && (PreviousOutputPose->LocalTransforms.Num() > 0)
 			&& (LastWeights.Num() == Weights.Num()) && (InertializationBlendTime > 0.0f))
@@ -523,7 +539,7 @@ namespace PigeonEngine
 			if (WeightDelta > GBlendSpaceInertiaWeightDelta)
 			{
 				FAnimPose TargetPose;
-				BlendSamples(BoneContainer, TargetPose);
+				BlendSamples(Container, TargetPose);
 				if ((TargetPose.bValid != FALSE) && (TargetPose.LocalTransforms.Num() > 0))
 				{
 					Inertialization.Begin(*PreviousOutputPose, TargetPose, TArray<EBoneTransform>()
@@ -531,23 +547,12 @@ namespace PigeonEngine
 				}
 			}
 		}
-		// TArray copy assignment frees the old buffer; keep the capacity for the next frame.
 		LastWeights.SetNum(Weights.Num());
 		for (INT32 WeightIndex = 0; WeightIndex < Weights.Num(); WeightIndex++)
 		{
 			LastWeights[WeightIndex] = Weights[WeightIndex];
 		}
 		PreviousOutputPose = nullptr;
-	}
-
-	void FAnimNode_BlendSpace::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
-	{
-		const FBoneContainer* Container = ((InContext.BoneContainer) && (InContext.BoneContainer->IsValid())
-			? InContext.BoneContainer : BoneContainer);
-		if ((Container) && (!Container->IsValid()))
-		{
-			Container = nullptr;
-		}
 		if (Inertialization.IsActive())
 		{
 			// Only a transition needs the target pose as a separate buffer.
@@ -852,7 +857,7 @@ namespace PigeonEngine
 		}
 	}
 
-	BOOL32 FAnimNode_BlendSpace::ComputeTriangulationWeights(FLOAT InX, FLOAT InY)
+	BOOL32 FAnimNode_BlendSpace::ComputeTriangulationWeights(FLOAT InX, FLOAT InY) const
 	{
 		for (INT32 TriangleIndex = 0; TriangleIndex < Triangles.Num(); TriangleIndex++)
 		{
@@ -898,7 +903,7 @@ namespace PigeonEngine
 		return FALSE;
 	}
 
-	void FAnimNode_BlendSpace::ComputeWeights()
+	void FAnimNode_BlendSpace::ComputeWeights() const
 	{
 		for (INT32 SampleIndex = 0; SampleIndex < Weights.Num(); SampleIndex++)
 		{
@@ -1041,7 +1046,7 @@ namespace PigeonEngine
 		}
 	}
 
-	BOOL32 FAnimNode_BlendSpace::ComputeBoundaryEdgeWeights(FLOAT InX, FLOAT InY)
+	BOOL32 FAnimNode_BlendSpace::ComputeBoundaryEdgeWeights(FLOAT InX, FLOAT InY) const
 	{
 		if ((!BlendSpace) || (Triangles.Num() <= 0) || (Weights.Num() <= 0))
 		{
@@ -1292,7 +1297,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_BlendSpace::SamplePlayers()
+	void FAnimNode_BlendSpace::SamplePlayers() const
 	{
 		if (!Skeleton)
 		{

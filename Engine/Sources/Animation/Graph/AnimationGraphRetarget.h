@@ -37,9 +37,9 @@ namespace PigeonEngine
 		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
 
 	private:
-		void SampleAndRetarget();
-		void RetargetScratchPose();
-		void UpdateSourcePoseInput();
+		void SampleAndRetarget() const;
+		void RetargetScratchPose() const;
+		void UpdateSourcePoseInput() const;
 
 	private:
 		const ESkeleton*		SourceSkeleton = nullptr;
@@ -49,12 +49,12 @@ namespace PigeonEngine
 		ESkeletonBinding		SourceBinding;
 		EAnimationClipPlayer	SourcePlayer;
 		FAnimRetargeter			Retargeter;
-		FAnimPose				SourceScratch;
-		FAnimPose				RetargetedPose;
+		mutable FAnimPose		SourceScratch;
+		mutable FAnimPose		RetargetedPose;
 		const FAnimGraphExternalContext*	ExternalContext = nullptr;
 		BOOL32					bPoseInput = FALSE;
-		BOOL32					bWarnedSourcePoseMismatch = FALSE;
-		UINT32					ConsumedSourcePoseVersion = 0xFFFFFFFFu;
+		mutable BOOL32			bWarnedSourcePoseMismatch = FALSE;
+		mutable UINT32			ConsumedSourcePoseVersion = 0xFFFFFFFFu;
 	};
 
 }

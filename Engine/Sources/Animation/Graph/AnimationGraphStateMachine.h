@@ -121,7 +121,7 @@ namespace PigeonEngine
 			, FStateRuntime& InOutRuntime);
 		void ClearStateRuntimes();
 		void AdvanceStateSource(INT32 InStateIndex, FLOAT InDeltaSeconds);
-		void SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose);
+		void SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose) const;
 		void BlendPose(const FAnimPose& InFrom, const FAnimPose& InTo, FLOAT InWeight, FAnimPose& OutPose) const;
 		void ResetInertialization();
 		void RebuildInertializationExcludedBones();
@@ -149,26 +149,34 @@ namespace PigeonEngine
 		TArray<TUniquePtr<FStateRuntime>> StateRuntimes;
 
 		INT32					CurrentStateIndex = -1;
-		INT32					PreviousStateIndex = -1;
+		mutable INT32			PreviousStateIndex = -1;
 		FLOAT					CrossFadeDuration = 0.0f;
-		FLOAT					CrossFadeRemaining = 0.0f;
-		FLOAT					CrossFadeWeight = 1.0f;
+		mutable FLOAT			CrossFadeRemaining = 0.0f;
+		mutable FLOAT			CrossFadeWeight = 1.0f;
 		BOOL32					bPaused = FALSE;
 		BOOL32					bStopped = FALSE;
 		BOOL32					bRestartPending = FALSE;
 
-		FAnimPose				CurrentPose;
-		FAnimPose				PreviousPose;
-		FAnimPose				InertializedPoseScratch;
-		BOOL32					bCurrentPoseValid = FALSE;
-		BOOL32					bPreviousPoseValid = FALSE;
+		FAnimPose				InertializationSourceScratch;
+		TArray<EBoneTransform>	InertializationVelocityScratch;
+		TArray<Vector3>			InertializationAngularVelocityScratch;
+		FLOAT					LastAdvanceDeltaSeconds = 0.0f;
+		mutable BOOL32			bTransitionedThisAdvance = FALSE;
+		mutable BOOL32			bRestartedThisAdvance = FALSE;
+		// Pose sampling, blending and inertia run in const Evaluate; these buffers are the
+		// per-instance mutable evaluation scratch it writes.
+		mutable FAnimPose		CurrentPose;
+		mutable FAnimPose		PreviousPose;
+		mutable FAnimPose		InertializedPoseScratch;
+		mutable BOOL32			bCurrentPoseValid = FALSE;
+		mutable BOOL32			bPreviousPoseValid = FALSE;
 		// Inertialization v2a for per-state graph transitions.
 		BOOL32					bInertializationEnabled = FALSE;
-		FAnimInertializationBlend	Inertialization;
-		TArray<EBoneTransform>	LastCurrentPose;
-		TArray<EBoneTransform>	CurrentPoseVelocity;
-		TArray<Vector3>			CurrentPoseAngularVelocity;
-		BOOL32					bHasLastCurrentPose = FALSE;
+		mutable FAnimInertializationBlend	Inertialization;
+		mutable TArray<EBoneTransform>	LastCurrentPose;
+		mutable TArray<EBoneTransform>	CurrentPoseVelocity;
+		mutable TArray<Vector3>			CurrentPoseAngularVelocity;
+		mutable BOOL32			bHasLastCurrentPose = FALSE;
 		TArray<INT32>			InertializationExcludedBones;
 	};
 
