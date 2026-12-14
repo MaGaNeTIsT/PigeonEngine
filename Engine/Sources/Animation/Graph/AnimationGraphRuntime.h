@@ -38,38 +38,36 @@ namespace PigeonEngine
 	class EAnimMotionDatabase;
 
 	/*
-	* One compiled node of a data-driven graph.
-	*
-	* The asset node carries the authored fields; this object owns the per-instance state
-	* (players, compiled mask, blend-space node, aim settings) and implements the same
-	* Update/Evaluate contract as the fixed nodes. InputPoseIndices are the graph pose slots
-	* of the node's inputs, filled after the compiler has ordered all nodes.
+	* Compatibility facade for the compiled graph node API used by direct tests and preview
+	* code. Configure selects the typed node implementation; all behavior lives there.
 	*/
-	class FAnimNode_Graph : public FAnimNode_GraphBase
+	class FAnimNode_Graph final : public FAnimNode
 	{
 	public:
-		// InNodeAnimation overrides the animation asset the node's clip names resolve
-		// against; null keeps the graph's shared binding.
+		FAnimNode_Graph();
+		virtual ~FAnimNode_Graph() override;
 		BOOL32 Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
 			, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
 			, const ESkeletonAnimation* InNodeAnimation = nullptr
-			, const FBoneContainer* InBoneContainer = nullptr) override;
+			, const FBoneContainer* InBoneContainer = nullptr);
 		BOOL32 BindBlendSpace(const EAnimBlendSpace* InBlendSpace
-			, const TArray<const ESkeletonAnimation*>& InSampleAnimations) override;
-		virtual void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices) override;
+			, const TArray<const ESkeletonAnimation*>& InSampleAnimations);
+		void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices);
+		void SetInputNodes(const TArray<FAnimNode*>& InInputNodes);
+		virtual void ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode) override;
 		void SetBoneLODDepth(INT32 InDepth) override;
 		void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
-
 		void Pause() override;
 		void Resume() override;
 		void Stop() override;
 		void SetPlayRate(FLOAT InPlayRate) override;
 		void SetPositionSeconds(FLOAT InPositionSeconds) override;
 		PE_NODISCARD BOOL32 IsPlaying() const override;
-		// Playing players whose clip notifies should be dispatched this frame.
 		void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
 		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
 		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
+		virtual const EAnimGraphNode* GetAuthoredNode() const override;
+		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual BOOL32 SupportsPhaseSync() const override;
@@ -78,44 +76,10 @@ namespace PigeonEngine
 		virtual void SetNormalizedPhase(FLOAT InPhase) override;
 
 	private:
-		void UpdateLayerScratch();
-		void UpdateAdditiveScratch();
-		PE_NODISCARD BOOL32 IsLegacyBlendList() const;
-		BOOL32 ResolveBlendListWeights(TArray<FLOAT>& OutWeights) const;
-		void ResetBlendListTransition();
-		// Weighted N-way pose/curve blend shared by normal Evaluate and the inertia target.
-		// A single dominant input can keep its root motion; multi-input blends zero it.
-		BOOL32 BlendBlendListInputs(const TArray<FAnimPose>& InPoses
-			, const TArray<FLOAT>& InWeights, FAnimPose& OutPose, BOOL32 bPreserveSingleRootMotion) const;
+		void SyncImplementationPoseIndex();
 
 	private:
-		EAnimationClipPlayer	SourcePlayer;
-		EAnimationClipPlayer	ReferencePlayer;
-		TArray<FLOAT>			BoneWeights;
-		FAnimNode_BlendSpace	BlendSpaceNode;
-		FAnimNode_AimOffset		AimNode;
-		// BlendList inertial transition. Update snapshots each contributing branch from the
-		// graph's previous pose pool; Evaluate applies the per-input offsets.
-		FAnimMultiPoseInertializationBlend BlendListMultiInertia;
-		TArray<FAnimInertializationSource> PendingBlendListSources;
-		// Previous frame's input transforms, used to derive per-branch velocity at the frame a
-		// weight change starts. Parallel to InputPoseIndices.
-		TArray<TArray<EBoneTransform>> LastBlendListInputTransforms;
-		TArray<INT32>			BlendListExcludedBonesScratch;
-		FLOAT					LastBlendListUpdateDelta = 0.0f;
-		TArray<FLOAT>			LastBlendListWeights;
-		// Layer source / additive delta, sampled on the game thread in Update so Evaluate only
-		// combines poses.
-		FAnimPose				ScratchPose;
-		FAnimPose				ReferencePose;
-
-		// BlendList N-input mode only; parallel to Node->InputWeightParameters.
-		TArray<INT32>			InputWeightParameterIndices;
-		INT32					SampleXParameterIndex = -1;
-		INT32					SampleYParameterIndex = -1;
-		INT32					YawParameterIndex = -1;
-		INT32					PitchParameterIndex = -1;
-		EString					CacheName;
+		TUniquePtr<FAnimNode_GraphBase> Impl;
 	};
 
 	/*

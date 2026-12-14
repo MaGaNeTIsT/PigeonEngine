@@ -757,8 +757,8 @@ namespace PigeonEngine
 				NewNode = EMemory::MakeUnique<FAnimNode_GraphCachedPose>();
 				break;
 			default:
-				NewNode = EMemory::MakeUnique<FAnimNode_Graph>();
-				break;
+				OutError = EString("AnimGraph node type is not supported by the generic node factory: ") + RuntimeNode.Name;
+				return FALSE;
 			}
 			if (!NewNode)
 			{
