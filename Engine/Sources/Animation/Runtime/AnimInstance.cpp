@@ -13,7 +13,7 @@
 #include <PigeonBase/Object/World/World.h>
 #include <PigeonBase/Object/Component/Primitive/SkeletalMeshComponent.h>
 #include <SkeletonAsset/SkeletonAsset.h>
-#include "../../../EngineThirdParty/JoltPhysics/Headers/PhysicsManager.h"
+#include <Animation/Runtime/AnimWorldQuery.h>
 
 namespace PigeonEngine
 {
@@ -219,6 +219,11 @@ namespace PigeonEngine
 		AimOffsetNode.SetSettings(FAimOffsetSettings(), 1.0f);
 		CurrentClipIndex = -1;
 		bPoseDirty = ((AnimationAsset != nullptr) ? TRUE : FALSE);
+	}
+
+	void EAnimInstance::SetWorldQuery(const IAnimWorldQuery* InQuery)
+	{
+		WorldQuery = InQuery;
 	}
 
 	PSkeletalMeshComponent* EAnimInstance::GetSkeletalMeshComponent() const
@@ -1763,8 +1768,10 @@ namespace PigeonEngine
 			&& (Pool.HasValidCompactPose(Proxy.BoneContainer.GetVersion(), Proxy.BoneContainer.GetBoneNum())))
 			? TRUE : FALSE;
 
-		FPhysicsBroadPhaseLayerFilter BroadPhaseFilter(BroadPhaseLayers::NON_MOVING);
-		FPhysicsQueryLayerFilter LayerFilter(Layers::NON_MOVING);
+		if (!WorldQuery)
+		{
+			return;
+		}
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
 			const INT32 FootBone = Node->GetFootBoneIndex(FootIndex);
@@ -1800,15 +1807,14 @@ namespace PigeonEngine
 			const Vector3 LocalFoot(Bone._41, Bone._42, Bone._43);
 			const Vector3 WorldFoot = Matrix4x4TransformPosition(WorldMatrix, LocalFoot);
 			const Vector3 RayOrigin = WorldFoot + WorldUp * (TraceDistance * 0.5f);
-			FRayCastHit Hit;
-			if (!FPhysicsManager::RaycastSingle(RayOrigin, -WorldUp, TraceDistance, Hit
-				, BroadPhaseFilter, LayerFilter))
+			FAnimWorldRayHit Hit;
+			if ((!WorldQuery->RaycastGround(RayOrigin, -WorldUp, TraceDistance, Hit)) || (Hit.bHit == FALSE))
 			{
 				continue;
 			}
-			const Vector3 LocalHit = Matrix4x4TransformPosition(WorldToLocal, Hit.HitPosition);
+			const Vector3 LocalHit = Matrix4x4TransformPosition(WorldToLocal, Hit.Position);
 			const Vector4 LocalNormal4 = Matrix4x4TransformVector(WorldToLocal
-				, Vector4(Hit.HitNormal.x, Hit.HitNormal.y, Hit.HitNormal.z, 0.0f));
+				, Vector4(Hit.Normal.x, Hit.Normal.y, Hit.Normal.z, 0.0f));
 			const Vector3 LocalNormal = Vector3::Normalize(Vector3(LocalNormal4.x, LocalNormal4.y, LocalNormal4.z));
 			if (LocalNormal.Length() <= 1.0e-4f)
 			{

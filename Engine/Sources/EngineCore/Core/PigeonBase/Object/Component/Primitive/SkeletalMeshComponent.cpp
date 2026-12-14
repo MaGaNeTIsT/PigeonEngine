@@ -1,4 +1,5 @@
 #include "SkeletalMeshComponent.h"
+#include "../../../../../../../EngineThirdParty/JoltPhysics/Headers/PhysicsManager.h"
 #include <Animation/Runtime/AnimInstance.h>
 #include <AnimationAsset/AnimationAsset.h>
 #include <AnimationBlendSpaceAsset/AnimationBlendSpaceAsset.h>
@@ -422,8 +423,27 @@ namespace PigeonEngine
 		// its Update from TickRenderImpl.
 		AnimInstance = new EAnimInstance();
 		AnimInstance->SetSkeletalMeshComponent(this);
+		AnimInstance->SetWorldQuery(this);
 		RebuildBoneLODTables();
 	}
+	BOOL32 PSkeletalMeshComponent::RaycastGround(const Vector3& InOrigin
+		, const Vector3& InDirection, FLOAT InMaxDistance, FAnimWorldRayHit& OutHit) const
+	{
+		OutHit = FAnimWorldRayHit();
+		FPhysicsBroadPhaseLayerFilter BroadPhaseFilter(BroadPhaseLayers::NON_MOVING);
+		FPhysicsQueryLayerFilter LayerFilter(Layers::NON_MOVING);
+		FRayCastHit Hit;
+		if (!FPhysicsManager::RaycastSingle(InOrigin, InDirection, InMaxDistance, Hit
+			, BroadPhaseFilter, LayerFilter))
+		{
+			return FALSE;
+		}
+		OutHit.bHit = TRUE;
+		OutHit.Position = Hit.HitPosition;
+		OutHit.Normal = Hit.HitNormal;
+		return TRUE;
+	}
+
 	PSkeletalMeshComponent::~PSkeletalMeshComponent()
 	{
 		// The proxy belongs to the render scene and is deleted by the remove command, so the

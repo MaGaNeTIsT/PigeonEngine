@@ -23,6 +23,7 @@ namespace PigeonEngine
 {
 
 	class PSkeletalMeshComponent;
+	class IAnimWorldQuery;
 	class ESkeleton;
 	class ESkeletonBoneMemoryPool;
 	class ESkeletonAnimationAsset;
@@ -68,6 +69,8 @@ namespace PigeonEngine
 
 		void SetSkeletalMeshComponent(PSkeletalMeshComponent* InComponent);
 		PE_NODISCARD PSkeletalMeshComponent* GetSkeletalMeshComponent() const;
+		// Optional physics-backed queries used by foot placement. The component injects itself.
+		void SetWorldQuery(const IAnimWorldQuery* InQuery);
 
 		/*
 		* Stores the asset and binds it against the component's current skeleton. Returns
@@ -471,6 +474,7 @@ namespace PigeonEngine
 
 	private:
 		PSkeletalMeshComponent*			Component = nullptr;
+		const IAnimWorldQuery*			WorldQuery = nullptr;
 		const ESkeletonAnimationAsset*	AnimationAsset = nullptr;
 		// Catalog tracking for automatic base-clip rebind. Empty when the asset is transient or
 		// was not handed out by the manager.

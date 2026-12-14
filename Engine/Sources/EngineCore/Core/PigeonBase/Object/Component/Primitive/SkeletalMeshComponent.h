@@ -4,6 +4,7 @@
 #include "MeshComponent.h"
 #include <Animation/Core/AnimationBoneLOD.h>
 #include <Animation/Runtime/AnimationNotify.h>
+#include <Animation/Runtime/AnimWorldQuery.h>
 #include <Animation/Core/AnimationTypes.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 
@@ -46,12 +47,16 @@ namespace PigeonEngine
 	* what is left here is the mesh and skeleton handles, the bone pool the animation writes
 	* into, and the reporting that turns those into a snapshot.
 	*/
-	class PSkeletalMeshComponent : public PMeshComponent
+	class PSkeletalMeshComponent : public PMeshComponent, public IAnimWorldQuery
 	{
 
 		CLASS_VIRTUAL_NOCOPY_BODY(PSkeletalMeshComponent)
 
 	public:
+		// IAnimWorldQuery: ground raycast for motion-matching foot placement.
+		PE_NODISCARD virtual BOOL32 RaycastGround(const Vector3& InOrigin
+			, const Vector3& InDirection, FLOAT InMaxDistance, FAnimWorldRayHit& OutHit) const override;
+
 		const ESkinnedMeshAsset*        GetMeshAsset() const;
 		const ESkeletonAsset*           GetSkeletonAsset() const;
 		// File/UI names: the loaded asset's name, or the last requested name while the
