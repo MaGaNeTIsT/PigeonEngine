@@ -533,6 +533,18 @@ namespace PigeonEngine
 
 	namespace
 	{
+		PE_NODISCARD BOOL32 AreCurvesStrictlySorted(const TArray<FAnimCurveValue>& InCurves)
+		{
+			for (INT32 CurveIndex = 1; CurveIndex < InCurves.Num(); CurveIndex++)
+			{
+				if (!(InCurves[CurveIndex - 1].Name < InCurves[CurveIndex].Name))
+				{
+					return FALSE;
+				}
+			}
+			return TRUE;
+		}
+
 		PE_NODISCARD INT32 FindCurveIndex(const TArray<FAnimCurveValue>& InCurves, const EName& InName)
 		{
 			for (INT32 CurveIndex = 0; CurveIndex < InCurves.Num(); CurveIndex++)
@@ -543,6 +555,49 @@ namespace PigeonEngine
 				}
 			}
 			return -1;
+		}
+
+		PE_NODISCARD INT32 FindCurveIndexSorted(const TArray<FAnimCurveValue>& InCurves, const EName& InName)
+		{
+			INT32 Low = 0;
+			INT32 High = InCurves.Num() - 1;
+			while (Low <= High)
+			{
+				const INT32 Mid = (Low + High) / 2;
+				const EName& MidName = InCurves[Mid].Name;
+				if (MidName == InName)
+				{
+					return Mid;
+				}
+				if (MidName < InName)
+				{
+					Low = Mid + 1;
+				}
+				else
+				{
+					High = Mid - 1;
+				}
+			}
+			return -1;
+		}
+
+		PE_NODISCARD INT32 FindCurveInsertIndexSorted(const TArray<FAnimCurveValue>& InCurves, const EName& InName)
+		{
+			INT32 Low = 0;
+			INT32 High = InCurves.Num();
+			while (Low < High)
+			{
+				const INT32 Mid = (Low + High) / 2;
+				if (InCurves[Mid].Name < InName)
+				{
+					Low = Mid + 1;
+				}
+				else
+				{
+					High = Mid;
+				}
+			}
+			return Low;
 		}
 
 		// TArray::operator= frees and reallocates; curves are blended every frame, so copy into
@@ -585,7 +640,8 @@ namespace PigeonEngine
 	{
 		FLOAT FindValue(const TArray<FAnimCurveValue>& InCurves, const EName& InName, FLOAT InDefault)
 		{
-			const INT32 CurveIndex = FindCurveIndex(InCurves, InName);
+			const INT32 CurveIndex = (AreCurvesStrictlySorted(InCurves) != FALSE)
+				? FindCurveIndexSorted(InCurves, InName) : FindCurveIndex(InCurves, InName);
 			return ((CurveIndex >= 0) ? InCurves[CurveIndex].Value : InDefault);
 		}
 
@@ -646,6 +702,40 @@ namespace PigeonEngine
 				return;
 			}
 
+			if ((AreCurvesStrictlySorted(InA) != FALSE) && (AreCurvesStrictlySorted(InB) != FALSE))
+			{
+				Out.SetNum(0);
+				Out.Reserve(InA.Num() + InB.Num());
+				INT32 IndexA = 0;
+				INT32 IndexB = 0;
+				while ((IndexA < InA.Num()) || (IndexB < InB.Num()))
+				{
+					if ((IndexB >= InB.Num())
+						|| ((IndexA < InA.Num()) && (InA[IndexA].Name < InB[IndexB].Name)))
+					{
+						FAnimCurveValue Value = InA[IndexA];
+						Value.Value *= (1.0f - Weight);
+						Out.Add(Value);
+						IndexA++;
+					}
+					else if ((IndexA >= InA.Num()) || (InB[IndexB].Name < InA[IndexA].Name))
+					{
+						FAnimCurveValue Value = InB[IndexB];
+						Value.Value *= Weight;
+						Out.Add(Value);
+						IndexB++;
+					}
+					else
+					{
+						FAnimCurveValue Value = InA[IndexA];
+						Value.Value = (InA[IndexA].Value * (1.0f - Weight)) + (InB[IndexB].Value * Weight);
+						Out.Add(Value);
+						IndexA++;
+						IndexB++;
+					}
+				}
+				return;
+			}
 			Out.SetNum(InA.Num());
 			for (INT32 CurveIndex = 0; CurveIndex < InA.Num(); CurveIndex++)
 			{
@@ -658,6 +748,83 @@ namespace PigeonEngine
 		void Accumulate(TArray<FAnimCurveValue>& InOut, const TArray<FAnimCurveValue>& In
 			, FLOAT InScale)
 		{
+			if ((&InOut != &In) && (AreCurvesStrictlySorted(InOut) != FALSE)
+				&& (AreCurvesStrictlySorted(In) != FALSE))
+			{
+				const INT32 OutNum = InOut.Num();
+				INT32 ExtraCount = 0;
+				{
+					INT32 IndexOut = 0;
+					INT32 IndexIn = 0;
+					while (IndexIn < In.Num())
+					{
+						if ((IndexOut < OutNum) && (InOut[IndexOut].Name < In[IndexIn].Name))
+						{
+							IndexOut++;
+						}
+						else if ((IndexOut < OutNum) && (InOut[IndexOut].Name == In[IndexIn].Name))
+						{
+							IndexOut++;
+							IndexIn++;
+						}
+						else
+						{
+							ExtraCount++;
+							IndexIn++;
+						}
+					}
+				}
+				if (ExtraCount <= 0)
+				{
+					for (INT32 CurveIndex = 0; CurveIndex < In.Num(); CurveIndex++)
+					{
+						const INT32 ExistingIndex = FindCurveIndexSorted(InOut, In[CurveIndex].Name);
+						if (ExistingIndex >= 0)
+						{
+							InOut[ExistingIndex].Value += In[CurveIndex].Value * InScale;
+						}
+					}
+					return;
+				}
+				const INT32 NewNum = OutNum + ExtraCount;
+				InOut.SetNum(NewNum);
+				INT32 IndexOut = OutNum - 1;
+				INT32 IndexIn = In.Num() - 1;
+				INT32 WriteIndex = NewNum - 1;
+				while (IndexIn >= 0)
+				{
+					if ((IndexOut >= 0) && (In[IndexIn].Name < InOut[IndexOut].Name))
+					{
+						InOut[WriteIndex] = InOut[IndexOut];
+						IndexOut--;
+						WriteIndex--;
+					}
+					else if ((IndexOut >= 0) && (InOut[IndexOut].Name == In[IndexIn].Name))
+					{
+						FAnimCurveValue Merged = InOut[IndexOut];
+						Merged.Value += In[IndexIn].Value * InScale;
+						InOut[WriteIndex] = Merged;
+						IndexOut--;
+						IndexIn--;
+						WriteIndex--;
+					}
+					else
+					{
+						FAnimCurveValue Added = In[IndexIn];
+						Added.Value *= InScale;
+						InOut[WriteIndex] = Added;
+						IndexIn--;
+						WriteIndex--;
+					}
+				}
+				while (IndexOut >= 0)
+				{
+					InOut[WriteIndex] = InOut[IndexOut];
+					IndexOut--;
+					WriteIndex--;
+				}
+				return;
+			}
 			for (INT32 CurveIndex = 0; CurveIndex < In.Num(); CurveIndex++)
 			{
 				const FAnimCurveValue& Curve = In[CurveIndex];
@@ -676,6 +843,27 @@ namespace PigeonEngine
 
 		void SetValue(TArray<FAnimCurveValue>& InOut, const EName& InName, FLOAT InValue)
 		{
+			const BOOL32 bSorted = AreCurvesStrictlySorted(InOut);
+			if (bSorted != FALSE)
+			{
+				const INT32 ExistingIndex = FindCurveIndexSorted(InOut, InName);
+				if (ExistingIndex >= 0)
+				{
+					InOut[ExistingIndex].Value = InValue;
+					return;
+				}
+				const INT32 InsertIndex = FindCurveInsertIndexSorted(InOut, InName);
+				FAnimCurveValue Value;
+				Value.Name = InName;
+				Value.Value = InValue;
+				InOut.Add(Value);
+				for (INT32 MoveIndex = InOut.Num() - 1; MoveIndex > InsertIndex; MoveIndex--)
+				{
+					InOut[MoveIndex] = InOut[MoveIndex - 1];
+				}
+				InOut[InsertIndex] = Value;
+				return;
+			}
 			for (INT32 CurveIndex = 0; CurveIndex < InOut.Num(); CurveIndex++)
 			{
 				if (InOut[CurveIndex].Name == InName)

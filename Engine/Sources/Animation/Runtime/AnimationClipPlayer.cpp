@@ -342,10 +342,8 @@ namespace PigeonEngine
 		for (INT32 CurveIndex = 0; CurveIndex < Clip->FloatCurves.Num(); CurveIndex++)
 		{
 			const EFloatAnimationCurve& Curve = Clip->FloatCurves[CurveIndex];
-			FAnimCurveValue Value;
-			Value.Name = Curve.Name;
-			Value.Value = SampleFloatCurve(Curve.Keys, KeyTime);
-			InOutPose.Curves.Add(Value);
+			EAnimCurveMath::SetValue(InOutPose.Curves, Curve.Name
+				, SampleFloatCurve(Curve.Keys, KeyTime));
 		}
 		return ((bBonesEvaluated) || (InOutPose.Curves.Num() > 0)) ? TRUE : FALSE;
 	}
@@ -392,10 +390,8 @@ namespace PigeonEngine
 		for (INT32 CurveIndex = 0; CurveIndex < Clip->FloatCurves.Num(); CurveIndex++)
 		{
 			const EFloatAnimationCurve& Curve = Clip->FloatCurves[CurveIndex];
-			FAnimCurveValue Value;
-			Value.Name = Curve.Name;
-			Value.Value = SampleFloatCurve(Curve.Keys, KeyTime);
-			InOutPose.Curves.Add(Value);
+			EAnimCurveMath::SetValue(InOutPose.Curves, Curve.Name
+				, SampleFloatCurve(Curve.Keys, KeyTime));
 		}
 		return ((Clip->AnimationCurves.Num() > 0) || (InOutPose.Curves.Num() > 0)) ? TRUE : FALSE;
 	}
