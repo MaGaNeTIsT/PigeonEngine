@@ -53,9 +53,9 @@ namespace PigeonEngine
 		BOOL32 Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
 			, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
 			, const ESkeletonAnimation* InNodeAnimation = nullptr
-			, const FBoneContainer* InBoneContainer = nullptr);
+			, const FBoneContainer* InBoneContainer = nullptr) override;
 		BOOL32 BindBlendSpace(const EAnimBlendSpace* InBlendSpace
-			, const TArray<const ESkeletonAnimation*>& InSampleAnimations);
+			, const TArray<const ESkeletonAnimation*>& InSampleAnimations) override;
 		virtual void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices) override;
 		void SetBoneLODDepth(INT32 InDepth) override;
 		void SetBoneContainer(const FBoneContainer* InBoneContainer) override;

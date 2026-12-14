@@ -1,4 +1,5 @@
 #include <Animation/Graph/AnimationGraphRuntime.h>
+#include <Animation/Graph/AnimationGraphNodeTypes.h>
 
 #include <Animation/Graph/AnimationGraphRetarget.h>
 #include <Animation/Graph/AnimationGraphSlot.h>
@@ -727,7 +728,26 @@ namespace PigeonEngine
 			OwnedAssetNodes.Add(static_cast<TUniquePtr<EAnimGraphNode>&&>(OwnedNode));
 			const EAnimGraphNode* Node = OwnedAssetNodes[OwnedAssetNodes.Num() - 1].get();
 
-			TUniquePtr<FAnimNode_Graph> NewNode = EMemory::MakeUnique<FAnimNode_Graph>();
+			TUniquePtr<FAnimNode_GraphBase> NewNode;
+			switch (RuntimeNode.Type)
+			{
+			case EAnimGraphNodeType::BlendSpace:
+				NewNode = EMemory::MakeUnique<FAnimNode_GraphBlendSpace>();
+				break;
+			case EAnimGraphNodeType::AimOffset:
+				NewNode = EMemory::MakeUnique<FAnimNode_GraphAimOffset>();
+				break;
+			case EAnimGraphNodeType::Output:
+				NewNode = EMemory::MakeUnique<FAnimNode_GraphOutput>();
+				break;
+			case EAnimGraphNodeType::CachedPoseSave:
+			case EAnimGraphNodeType::CachedPoseRestore:
+				NewNode = EMemory::MakeUnique<FAnimNode_GraphCachedPose>();
+				break;
+			default:
+				NewNode = EMemory::MakeUnique<FAnimNode_Graph>();
+				break;
+			}
 			if (!NewNode)
 			{
 				OutError = EString("Could not allocate an AnimGraph node.");
@@ -892,7 +912,7 @@ namespace PigeonEngine
 
 			OutNodePoseIndices[PlanIndex] = PoseIndex;
 			Graph.AddNode(NewNode.get());
-			TUniquePtr<FAnimNode> BaseNode = static_cast<TUniquePtr<FAnimNode_Graph>&&>(NewNode);
+			TUniquePtr<FAnimNode> BaseNode = static_cast<TUniquePtr<FAnimNode_GraphBase>&&>(NewNode);
 			Nodes.Add(static_cast<TUniquePtr<FAnimNode>&&>(BaseNode));
 		}
 

@@ -8,7 +8,7 @@ namespace PigeonEngine
 {
 
 	class ESkeleton;
-	class ESkeletonAnimation;
+	class EAnimBlendSpace;
 	struct EAnimGraphNode;
 
 	/*
@@ -16,9 +16,18 @@ namespace PigeonEngine
 	* players/masks/counters their behavior needs. The base owns authored-node access, pose
 	* input wiring and the parameter/clip helpers every graph node shares.
 	*/
+	class ESkeletonAnimation;
+
 	class FAnimNode_GraphBase : public FAnimNode
 	{
 	public:
+		virtual BOOL32 Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton
+			, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
+			, const ESkeletonAnimation* InNodeAnimation = nullptr
+			, const FBoneContainer* InBoneContainer = nullptr) = 0;
+		// Only BlendSpace graph nodes bind an external blend-space asset.
+		virtual BOOL32 BindBlendSpace(const EAnimBlendSpace* InBlendSpace
+			, const TArray<const ESkeletonAnimation*>& InSampleAnimations) { (void)InBlendSpace; (void)InSampleAnimations; return FALSE; }
 		virtual void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices);
 		void SetInputNodes(const TArray<FAnimNode*>& InInputNodes);
 		virtual void ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode) override;
