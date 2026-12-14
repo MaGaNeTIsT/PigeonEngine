@@ -20,10 +20,10 @@ namespace PigeonEngine
 		// Registers the built-in providers and the standard view data. Idempotent.
 		static void	Initialize();
 
-		static PE_NODISCARD UINT32					FindIndexByKey(const UINT32 InKey);
-		static PE_NODISCARD const FRenderDataDesc&	GetDesc(const UINT32 InIndex);
-		static PE_NODISCARD const IRenderDataProvider*	FindProvider(const EName& InName);
-		static PE_NODISCARD UINT32					GetDataNum();
+		PE_NODISCARD static UINT32					FindIndexByKey(const UINT32 InKey);
+		PE_NODISCARD static const FRenderDataDesc&	GetDesc(const UINT32 InIndex);
+		PE_NODISCARD static const IRenderDataProvider*	FindProvider(const EName& InName);
+		PE_NODISCARD static UINT32					GetDataNum();
 
 	public:
 		// Registration is public because the standard data set lives in its own translation

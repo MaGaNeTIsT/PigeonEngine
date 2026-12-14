@@ -15,17 +15,17 @@ namespace PigeonEngine
 
 #define SMART_PTR_GET(__PtrType) \
 	template<typename _Ty>\
-	static PE_FORCEINLINE PE_NODISCARD TRemoveExtentType<_Ty>* GetPtr(__PtrType<_Ty>&& _In)\
+	PE_NODISCARD static PE_FORCEINLINE TRemoveExtentType<_Ty>* GetPtr(__PtrType<_Ty>&& _In)\
 	{\
 		return (_In.get());\
 	}\
 	template<typename _Ty>\
-	static PE_FORCEINLINE PE_NODISCARD TRemoveExtentType<_Ty>* GetPtr(__PtrType<_Ty>& _In)\
+	PE_NODISCARD static PE_FORCEINLINE TRemoveExtentType<_Ty>* GetPtr(__PtrType<_Ty>& _In)\
 	{\
 		return (_In.get());\
 	}\
 	template<typename _Ty>\
-	static PE_FORCEINLINE PE_NODISCARD const TRemoveExtentType<_Ty>* GetPtr(const __PtrType<_Ty>& _In)\
+	PE_NODISCARD static PE_FORCEINLINE const TRemoveExtentType<_Ty>* GetPtr(const __PtrType<_Ty>& _In)\
 	{\
 		return (_In.get());\
 	}\
@@ -109,7 +109,7 @@ namespace PigeonEngine
 	class EMemory final
 	{
 	public:
-		static PE_FORCEINLINE PE_NODISCARD void* Allocate(size_t _InSize)
+		PE_NODISCARD static PE_FORCEINLINE void* Allocate(size_t _InSize)
 		{
 			return std::malloc(_InSize);
 		}
@@ -139,37 +139,37 @@ namespace PigeonEngine
 		}
 	public:
 		template <typename _Ty>
-		static PE_FORCEINLINE PE_NODISCARD PE_CONSTEXPR TRemoveRefType<_Ty>&& Move(_Ty&& _In) noexcept
+		PE_NODISCARD static PE_FORCEINLINE PE_CONSTEXPR TRemoveRefType<_Ty>&& Move(_Ty&& _In) noexcept
 		{
 			return std::move<_Ty>(std::forward<_Ty>(_In));
 		}
 
 		template <typename _Ty>
-		static PE_FORCEINLINE PE_NODISCARD PE_CONSTEXPR _Ty&& Forward(TRemoveRefType<_Ty>& _In) noexcept
+		PE_NODISCARD static PE_FORCEINLINE PE_CONSTEXPR _Ty&& Forward(TRemoveRefType<_Ty>& _In) noexcept
 		{
 			return std::forward<_Ty>(_In);
 		}
 
 		template <typename _Ty>
-		static PE_FORCEINLINE PE_NODISCARD PE_CONSTEXPR _Ty&& Forward(TRemoveRefType<_Ty>&& _In) noexcept
+		PE_NODISCARD static PE_FORCEINLINE PE_CONSTEXPR _Ty&& Forward(TRemoveRefType<_Ty>&& _In) noexcept
 		{
 			return std::forward<_Ty>(_In);
 		}
 
 		template <typename _Ty, typename... _TArguments>
-		static PE_NODISCARD PE_FORCEINLINE TUniquePtr<_Ty> MakeUnique(_TArguments&&... _InArgs)
+		PE_NODISCARD static PE_FORCEINLINE TUniquePtr<_Ty> MakeUnique(_TArguments&&... _InArgs)
 		{
 			return std::make_unique<_Ty, _TArguments...>(std::forward<_TArguments>(_InArgs)...);
 		}
 
 		template <typename _Ty, typename _TSizeType = UINT32, TEnableIfType<TIsIntegral<_TSizeType>::value, _TSizeType> = 0>
-		static PE_NODISCARD PE_FORCEINLINE TUniquePtr<_Ty> MakeUnique(const _TSizeType _InSize)
+		PE_NODISCARD static PE_FORCEINLINE TUniquePtr<_Ty> MakeUnique(const _TSizeType _InSize)
 		{
 			return std::make_unique<_Ty>(static_cast<size_t>(_InSize));
 		}
 
 		template <typename _Ty, typename... _TArguments>
-		static PE_FORCEINLINE PE_NODISCARD TSharedPtr<_Ty> MakeShared(_TArguments&&... _InArgs)
+		PE_NODISCARD static PE_FORCEINLINE TSharedPtr<_Ty> MakeShared(_TArguments&&... _InArgs)
 		{
 			return std::make_shared<_Ty, _TArguments...>(std::forward<_TArguments>(_InArgs)...);
 		}
@@ -230,7 +230,7 @@ namespace PigeonEngine
 
 	// New Array
 	template<typename _Ty>
-	PE_FORCEINLINE PE_NODISCARD _Ty* NewArray(size_t _InCount)
+	PE_NODISCARD PE_FORCEINLINE _Ty* NewArray(size_t _InCount)
 	{
 		if (_InCount == 0) return nullptr;
 
@@ -421,16 +421,16 @@ namespace PigeonEngine
 				Other.Release();
 			}
 		}
-		PE_INLINE PE_NODISCARD void* Data()
+		PE_NODISCARD PE_INLINE void* Data()
 		{
 			return ((void*)(EMemory::GetPtr(HeapPtr)));
 		}
-		PE_INLINE PE_NODISCARD const void* Data() const
+		PE_NODISCARD PE_INLINE const void* Data() const
 		{
 			return ((const void*)(EMemory::GetPtr(HeapPtr)));
 		}
 		template<typename _TResultType = _TSizeType, TEnableIfType<TIsIntegral<_TResultType>::value, _TResultType> = 0>
-		PE_INLINE PE_NODISCARD _TResultType Size() const
+		PE_NODISCARD PE_INLINE _TResultType Size() const
 		{
 			if PE_CONSTEXPR(TIsSame<_TResultType, _TSizeType>::value)
 			{
@@ -603,16 +603,16 @@ namespace PigeonEngine
 				Heap.Move(EMemory::Forward<TAllocatorBase<TObjectType, _TOtherSizeType, _OtherAllocateStepSize>::THeapType>(Other.Heap));
 			}
 		}
-		PE_INLINE PE_NODISCARD TObjectType* HeapData()
+		PE_NODISCARD PE_INLINE TObjectType* HeapData()
 		{
 			return ((TObjectType*)(Heap.Data()));
 		}
-		PE_INLINE PE_NODISCARD const TObjectType* HeapData() const
+		PE_NODISCARD PE_INLINE const TObjectType* HeapData() const
 		{
 			return ((const TObjectType*)(Heap.Data()));
 		}
 		template<typename _TResultType = _TSizeType, TEnableIfType<TIsIntegral<_TResultType>::value, _TResultType> = 0>
-		PE_INLINE PE_NODISCARD _TResultType HeapSize() const
+		PE_NODISCARD PE_INLINE _TResultType HeapSize() const
 		{
 			return (Heap.Size<_TResultType>());
 		}
