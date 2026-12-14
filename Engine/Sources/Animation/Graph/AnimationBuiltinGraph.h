@@ -58,7 +58,7 @@ namespace PigeonEngine
 			, const ESkeleton* InSkeleton, const ESkeletonBinding* InBinding
 			, FAnimParameterBlock* InParameters, const FBoneContainer* InBoneContainer
 			, FAnimMontageStack* InMontageStack, const FAnimGraphExternalContext* InExternalContext);
-		FAnimPose* Evaluate(const FAnimEvaluateContext& InContext, const FAnimPose& InBasePose);
+		FAnimPose* Evaluate(const FAnimEvaluateContext& InContext, const FAnimPose& InBasePose) const;
 		void Reset();
 		PE_NODISCARD BOOL32 IsReady() const;
 
@@ -78,7 +78,7 @@ namespace PigeonEngine
 		EAnimGraphNode					IKConfig;
 		EAnimGraphNode					OutputConfig;
 
-		FAnimGraphInstance				Graph;
+		mutable FAnimGraphInstance		Graph;
 		FAnimNode_ExternalPose			SourceNode;
 		FAnimNode_GraphLayer			LayerNode;
 		FAnimNode_GraphAdditive			AdditiveNode;

@@ -31,8 +31,8 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	void FAnimRootMotionController::Compute(EAnimInstance& InAnimInstance, FAnimPose& InOutPose
-		, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta)
+	void FAnimRootMotionController::Compute(const EAnimInstance& InAnimInstance, FAnimPose& InOutPose
+		, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta) const
 	{
 		OutDelta = FAnimRootMotionDelta();
 		if ((!bEnabled) || (InDeltaSeconds <= 0.0f))

@@ -261,7 +261,7 @@ namespace PigeonEngine
 		void SetBoneContainer(const FBoneContainer* InBoneContainer);
 
 		void Update(FLOAT InDeltaSeconds);
-		PE_NODISCARD const FAnimPose* Evaluate(const FBoneContainer* InBoneContainer);
+		PE_NODISCARD const FAnimPose* Evaluate(const FBoneContainer* InBoneContainer) const;
 		PE_NODISCARD BOOL32 IsBuilt() const;
 		PE_NODISCARD BOOL32 IsPlaying() const;
 		PE_NODISCARD BOOL32 UsesSlotNode() const;
@@ -270,7 +270,7 @@ namespace PigeonEngine
 		PE_NODISCARD FAnimNode_GraphMotionMatching* GetFirstMotionMatchingNode() const;
 		// Applies compiled curve bindings from a just-evaluated pose. Parameters reach the
 		// nodes on the next Update, so this is a one-frame curve→parameter loop.
-		void ApplyCurveParameters(const FAnimPose& InPose);
+		void ApplyCurveParameters(const FAnimPose& InPose) const;
 
 		void Pause();
 		void Resume();
@@ -320,7 +320,7 @@ namespace PigeonEngine
 		TArray<TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>>> MotionDatabaseAssetLeases;
 		TArray<TUniquePtr<TAssetLease<ESkeletonAsset, ESkeletonAssetManager>>> SkeletonAssetLeases;
 		TArray<TUniquePtr<FAnimationAssetLease>> AnimationAssetLeases;
-		FAnimGraphInstance			Graph;
+		mutable FAnimGraphInstance	Graph;
 		TArray<TUniquePtr<FAnimNode>> Nodes;
 		// Runtime copies of child graph nodes whose parameter names/cache keys are remapped.
 		TArray<TUniquePtr<EAnimGraphNode>> OwnedAssetNodes;
@@ -339,7 +339,7 @@ namespace PigeonEngine
 		TArray<const EMotionDatabaseAsset*> MotionDatabaseAssets;
 		// Flattened curve bindings; ParameterIndex is already resolved in the root block.
 		TArray<EAnimGraphCurveBinding> CompiledCurveBindings;
-		TMap<EString, FAnimPose> PoseCache;
+		mutable TMap<EString, FAnimPose> PoseCache;
 		// Notify queries run on the game thread and reuse these buffers instead of allocating
 		// a map/list per call.
 		mutable TArray<FLOAT> NotifyPoseWeightsScratch;

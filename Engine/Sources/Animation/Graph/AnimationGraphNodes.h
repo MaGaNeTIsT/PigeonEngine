@@ -71,11 +71,12 @@ namespace PigeonEngine
 	class FAnimNode_ExternalPose : public FAnimNode
 	{
 	public:
-		void SetExternalPose(const FAnimPose* InPose);
+		// The pointer is per-frame evaluation scratch, so a const pose builder may update it.
+		void SetExternalPose(const FAnimPose* InPose) const;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 
 	private:
-		const FAnimPose* ExternalPose = nullptr;
+		mutable const FAnimPose* ExternalPose = nullptr;
 	};
 
 	/*

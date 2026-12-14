@@ -2033,11 +2033,12 @@ namespace PigeonEngine
 			Skeleton = (SkeletonAsset ? SkeletonAsset->GetStoragedResource() : nullptr);
 		}
 
-		if (!EvaluatePose(AdvanceResult, Skeleton, Component->GetBoneMemoryPool()))
+		FAnimRootMotionDelta RootMotionDelta;
+		if (!EvaluatePose(AdvanceResult, Skeleton, Component->GetBoneMemoryPool(), RootMotionDelta))
 		{
 			return FALSE;
 		}
-		CommitSideEffects(AdvanceResult, RootMotionController.PendingRootMotion);
+		CommitSideEffects(AdvanceResult, RootMotionDelta);
 		return TRUE;
 	}
 
@@ -2172,21 +2173,17 @@ namespace PigeonEngine
 		}
 		OutAdvance.bBaseClipInertializing = bBaseClipInertializingThisFrame;
 
-		// Node clocks (montage layers today) advance on the game thread before the pose stage.
-		// EvaluatePose only evaluates, which keeps its worker-safe contract.
-		FAnimUpdateContext UpdateContext;
-		UpdateContext.DeltaSeconds = InDeltaSeconds;
-		UpdateContext.CrossFadeWeight = OutAdvance.CrossFadeWeight;
-		UpdateContext.bCrossFading = bCrossFadingThisFrame;
-		// The slot must update even on the frame a montage was just installed; EvaluatePose
-		// later decides whether its output is consumed. The blend space samples in Update so
-		// Evaluate only combines cached poses.
-		MontageSlotNode.SetEnabled(TRUE);
-		BlendSpaceNode.SetEnabled(bBlendSpaceActive);
-		// Montage clocks are global to the instance, not to the fixed Slot node: graph Slot
-		// nodes and inactive graph states still need them advanced exactly once per frame.
-		MontageController.Advance(InDeltaSeconds);
-		Proxy.Graph.Update(UpdateContext);
+		OutAdvance.bShouldEvaluate = TRUE;
+		OutAdvance.bAdvancing = bAdvancing;
+		OutAdvance.bPreviousAdvancing = bPreviousAdvancing;
+		OutAdvance.bCrossFading = bCrossFadingThisFrame;
+		OutAdvance.bBlendSpaceActive = bBlendSpaceActive;
+		OutAdvance.bAnimGraphActive = bAnimGraphActive;
+		OutAdvance.bAnimationLayerActive = bLayerActive;
+		OutAdvance.bAdditiveLayerActive = bAdditiveActive;
+		OutAdvance.bAimOffsetActive = bAimActive;
+		OutAdvance.bMontageActive = bMontageActive;
+		OutAdvance.bMontageTransitionPending = bMontageTransitionPending;
 
 		const BOOL32 bBuiltinGraphUsable = ((bBuiltinGraphEnabled) && (bAnimGraphActive == FALSE)
 			&& (Proxy.Binding.IsValid()) && (Proxy.BoneContainer.IsValid())) ? TRUE : FALSE;
@@ -2219,64 +2216,29 @@ namespace PigeonEngine
 				, &MontageController.Stack, &GraphExternalContext);
 		}
 
-		OutAdvance.bShouldEvaluate = TRUE;
-		OutAdvance.bAdvancing = bAdvancing;
-		OutAdvance.bPreviousAdvancing = bPreviousAdvancing;
-		OutAdvance.bCrossFading = bCrossFadingThisFrame;
-		OutAdvance.bBlendSpaceActive = bBlendSpaceActive;
-		OutAdvance.bAnimGraphActive = bAnimGraphActive;
-		OutAdvance.bAnimationLayerActive = bLayerActive;
-		OutAdvance.bAdditiveLayerActive = bAdditiveActive;
-		OutAdvance.bAimOffsetActive = bAimActive;
-		OutAdvance.bMontageActive = bMontageActive;
-		OutAdvance.bMontageTransitionPending = bMontageTransitionPending;
+		// Fixed/built-in node wiring is game-thread data; EvaluatePose only evaluates it.
+		PreparePoseGraphWiring(OutAdvance);
+
+		// Node clocks (montage layers today) advance on the game thread before the pose stage.
+		// EvaluatePose only evaluates, which keeps its worker-safe contract.
+		FAnimUpdateContext UpdateContext;
+		UpdateContext.DeltaSeconds = InDeltaSeconds;
+		UpdateContext.CrossFadeWeight = OutAdvance.CrossFadeWeight;
+		UpdateContext.bCrossFading = bCrossFadingThisFrame;
+		// Montage clocks are global to the instance, not to the fixed Slot node: graph Slot
+		// nodes and inactive graph states still need them advanced exactly once per frame.
+		MontageController.Advance(InDeltaSeconds);
+		Proxy.Graph.Update(UpdateContext);
 		return TRUE;
 	}
 
-	BOOL32 EAnimInstance::EvaluatePose(const FAnimAdvanceResult& InAdvance, const ESkeleton* InSkeleton, ESkeletonBoneMemoryPool& InOutBonePool)
+	void EAnimInstance::PreparePoseGraphWiring(const FAnimAdvanceResult& InAdvance)
 	{
-		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_POSE);
-
-		if (!InAdvance.bShouldEvaluate)
-		{
-			return FALSE;
-		}
-
-		if (InAdvance.bDefaultPoseOnly)
-		{
-			// The default-pose path produced no root sample; never carry a previous frame's
-			// delta into CommitSideEffects.
-			RootMotionController.PendingRootMotion = FAnimRootMotionDelta();
-			if (InOutBonePool.IsValid())
-			{
-				InOutBonePool.InvalidateCompactPose();
-				ApplyDefaultPose(InSkeleton, InOutBonePool.GetBoneRelativeTransforms());
-				InOutBonePool.RecursionToRootTransforms();
-			}
-			return TRUE;
-		}
-
-		// A data-driven graph evaluates into its own pose pool; the bridge copies that pose
-		// into the fixed graph so Slot/IK/root motion keep their existing path.
 		const BOOL32 bGraphBase = InAdvance.bAnimGraphActive;
 		const BOOL32 bBuiltinGraph = InAdvance.bBuiltinGraphActive;
-		if (bGraphBase)
-		{
-			const FAnimPose* GraphPose = AnimGraphRuntime.Evaluate(&Proxy.BoneContainer);
-			ExternalPoseNode.SetExternalPose(GraphPose);
-		}
-		else
-		{
-			ExternalPoseNode.SetExternalPose(nullptr);
-		}
-		ExternalPoseNode.SetEnabled(bGraphBase);
-
-		// The graph produces the base pose. Sequence players reset their buffer to the bind
-		// pose, so bones without a curve keep their default transform instead of whatever the
-		// previous clip left there.
 		const BOOL32 bBlendSpaceBase = ((InAdvance.bBlendSpaceActive) && (!bGraphBase)) ? TRUE : FALSE;
-		const BOOL32 bBaseInertializing = ((InAdvance.bBaseClipInertializing)
-			&& (!bBlendSpaceBase) && (!bGraphBase)) ? TRUE : FALSE;
+		const BOOL32 bBaseInertializing = ((InAdvance.bBaseClipInertializing) && (!bBlendSpaceBase)
+			&& (!bGraphBase)) ? TRUE : FALSE;
 		CurrentClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase));
 		PreviousClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase)
 			&& (InAdvance.bCrossFading) && (!bBaseInertializing));
@@ -2285,6 +2247,11 @@ namespace PigeonEngine
 		CrossFadeNode.SetWeight(InAdvance.CrossFadeWeight);
 		InertializedBaseNode.SetEnabled(bBaseInertializing);
 		BlendSpaceNode.SetEnabled(bBlendSpaceBase);
+		ExternalPoseNode.SetEnabled(bGraphBase);
+		if (bGraphBase == FALSE)
+		{
+			ExternalPoseNode.SetExternalPose(nullptr);
+		}
 		const INT32 BasePoseIndex = (bGraphBase
 			? ExternalPoseIndex
 			: (bBlendSpaceBase
@@ -2293,10 +2260,6 @@ namespace PigeonEngine
 					? InertializedBasePoseIndex
 					: (InAdvance.bCrossFading ? BlendPoseIndex : CurrentPoseIndex))));
 
-		// Base -> absolute layer -> additive layer -> procedural aim -> montage slot. Each
-		// disabled stage passes its input index through, so the graph only evaluates active
-		// nodes and the downstream input never points at a stale pose slot. The data-driven
-		// graph owns all four stages, so they are bypassed while it is bound.
 		INT32 PreSlotPoseIndex = BasePoseIndex;
 		const BOOL32 bLayer = ((InAdvance.bAnimationLayerActive) && (!bGraphBase)
 			&& (!bBuiltinGraph)) ? TRUE : FALSE;
@@ -2328,17 +2291,53 @@ namespace PigeonEngine
 		}
 
 		const BOOL32 bGraphSlot = ((bGraphBase) && (AnimGraphRuntime.UsesSlotNode())) ? TRUE : FALSE;
-		const BOOL32 bGraphIK = ((bGraphBase) && (AnimGraphRuntime.UsesIKNode())) ? TRUE : FALSE;
 		const BOOL32 bHasMontages = ((bGraphSlot == FALSE) && (!bBuiltinGraph)
 			&& (MontageSlotNode.HasMontages())) ? TRUE : FALSE;
 		MontageSlotNode.SetEnabled(bHasMontages);
 		MontageSlotNode.SetInputPoseIndex(PreSlotPoseIndex);
 		const INT32 PreIKPoseIndex = (bHasMontages ? MontageSlotPoseIndex : PreSlotPoseIndex);
+		const BOOL32 bGraphIK = ((bGraphBase) && (AnimGraphRuntime.UsesIKNode())) ? TRUE : FALSE;
 		const BOOL32 bTwoBoneIK = ((bGraphIK == FALSE) && (!bBuiltinGraph)
 			&& (TwoBoneIKNode.IsEnabled()) && (TwoBoneIKNode.HasValidSettings())) ? TRUE : FALSE;
 		TwoBoneIKNode.SetInputPoseIndex(PreIKPoseIndex);
 		OutputNode.SetInputPoseIndex((bBuiltinGraph) ? BasePoseIndex
 			: (bTwoBoneIK ? IKPoseIndex : PreIKPoseIndex));
+	}
+
+	BOOL32 EAnimInstance::EvaluatePose(const FAnimAdvanceResult& InAdvance, const ESkeleton* InSkeleton
+		, ESkeletonBoneMemoryPool& InOutBonePool, FAnimRootMotionDelta& OutRootMotionDelta) const
+	{
+		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_POSE);
+
+		OutRootMotionDelta = FAnimRootMotionDelta();
+		if (!InAdvance.bShouldEvaluate)
+		{
+			return FALSE;
+		}
+
+		if (InAdvance.bDefaultPoseOnly)
+		{
+			// The default-pose path produced no root sample; never carry a previous frame's
+			// delta into CommitSideEffects.
+			OutRootMotionDelta = FAnimRootMotionDelta();
+			if (InOutBonePool.IsValid())
+			{
+				InOutBonePool.InvalidateCompactPose();
+				ApplyDefaultPose(InSkeleton, InOutBonePool.GetBoneRelativeTransforms());
+				InOutBonePool.RecursionToRootTransforms();
+			}
+			return TRUE;
+		}
+
+		// A data-driven graph evaluates into its own pose pool; the bridge copies that pose
+		// into the fixed graph so Slot/IK/root motion keep their existing path.
+		const BOOL32 bGraphBase = InAdvance.bAnimGraphActive;
+		const BOOL32 bBuiltinGraph = InAdvance.bBuiltinGraphActive;
+		if (bGraphBase)
+		{
+			const FAnimPose* GraphBasePose = AnimGraphRuntime.Evaluate(&Proxy.BoneContainer);
+			ExternalPoseNode.SetExternalPose(GraphBasePose);
+		}
 
 		FAnimPose* GraphPose = nullptr;
 		{
@@ -2384,8 +2383,8 @@ namespace PigeonEngine
 		TArray<EBoneTransform>& PoseTransforms = GraphPose->LocalTransforms;
 		// Root motion consumes the root bone delta before the pose-to-root matrices are
 		// rebuilt, so the mesh renders at the bind root while the actor carries the motion.
-		RootMotionController.PendingRootMotion = FAnimRootMotionDelta();
-		ComputeRootMotion(*GraphPose, InAdvance.DeltaSeconds, RootMotionController.PendingRootMotion);
+		OutRootMotionDelta = FAnimRootMotionDelta();
+		RootMotionController.Compute(*this, *GraphPose, InAdvance.DeltaSeconds, OutRootMotionDelta);
 
 		// The compact pose only contains active bones. Build its bone-to-root matrices
 		// directly so the render snapshot does not force a skeleton-wide dense recursion.
@@ -2739,7 +2738,7 @@ namespace PigeonEngine
 		EndNotifyStates(NotifyDispatcher.PreviousBaseNotifyStates);
 	}
 
-	void EAnimInstance::ApplyDefaultPose(const ESkeleton* InSkeleton, TArray<EBoneTransform>& InOutPose)
+	void EAnimInstance::ApplyDefaultPose(const ESkeleton* InSkeleton, TArray<EBoneTransform>& InOutPose) const
 	{
 		if ((!InSkeleton) || (InOutPose.Num() <= 0))
 		{

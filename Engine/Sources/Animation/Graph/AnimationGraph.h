@@ -186,19 +186,19 @@ namespace PigeonEngine
 		void Update(const FAnimUpdateContext& InContext);
 		// Returns the pose the output node produced. The caller may deform it (montage, IK) and
 		// then copy it to the component's bone pool.
-		FAnimPose& Evaluate(const FAnimEvaluateContext& InContext);
+		FAnimPose& Evaluate(const FAnimEvaluateContext& InContext) const;
 
 		PE_NODISCARD FAnimPose& GetPose(INT32 InPoseIndex);
 		PE_NODISCARD const FAnimPose& GetPose(INT32 InPoseIndex) const;
 		PE_NODISCARD const TArray<FAnimPose>& GetPoses() const;
 
 	private:
-		TArray<FAnimPose>	Poses;
-		TArray<FAnimNode*>	Nodes;
-		INT32				OutputPoseIndex = -1;
-		INT32				BoneNum = 0;
+		mutable TArray<FAnimPose>	Poses;
+		TArray<FAnimNode*>			Nodes;
+		INT32						OutputPoseIndex = -1;
+		INT32						BoneNum = 0;
 		// Returned for an invalid index instead of indexing out of bounds. Error paths only.
-		FAnimPose			InvalidPose;
+		mutable FAnimPose			InvalidPose;
 	};
 
 }

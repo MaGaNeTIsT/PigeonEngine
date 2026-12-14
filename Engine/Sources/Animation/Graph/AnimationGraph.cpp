@@ -64,7 +64,7 @@ namespace PigeonEngine
 		}
 	}
 
-	FAnimPose& FAnimGraphInstance::Evaluate(const FAnimEvaluateContext& InContext)
+	FAnimPose& FAnimGraphInstance::Evaluate(const FAnimEvaluateContext& InContext) const
 	{
 		FAnimEvaluateContext Context = InContext;
 		Context.Poses = &Poses;
@@ -82,7 +82,11 @@ namespace PigeonEngine
 			}
 			Node->Evaluate(Context, Poses[PoseIndex]);
 		}
-		return GetPose(OutputPoseIndex);
+		if ((OutputPoseIndex >= 0) && (OutputPoseIndex < Poses.Num()))
+		{
+			return Poses[OutputPoseIndex];
+		}
+		return InvalidPose;
 	}
 
 	FAnimPose& FAnimGraphInstance::GetPose(INT32 InPoseIndex)

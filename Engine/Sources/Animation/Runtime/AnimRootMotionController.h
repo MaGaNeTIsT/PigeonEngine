@@ -19,8 +19,8 @@ namespace PigeonEngine
 	public:
 		void Reset();
 		BOOL32 ConsumeAppliedWorld(FAnimRootMotionDelta& OutDelta, UINT64& InOutConsumedVersion) const;
-		void Compute(EAnimInstance& InAnimInstance, FAnimPose& InOutPose
-			, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta);
+		void Compute(const EAnimInstance& InAnimInstance, FAnimPose& InOutPose
+			, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta) const;
 		void Apply(EAnimInstance& InAnimInstance, const FAnimRootMotionDelta& InDelta);
 
 		FAnimRootMotionDelta		PendingRootMotion;
@@ -28,7 +28,7 @@ namespace PigeonEngine
 		UINT64						AppliedRootMotionVersion = 0u;
 		BOOL32						bEnabled = FALSE;
 		INT32						BoneIndex = 0;
-		FAnimRootMotionExtractor	RootMotionExtractor;
+		mutable FAnimRootMotionExtractor	RootMotionExtractor;
 	};
 
 }

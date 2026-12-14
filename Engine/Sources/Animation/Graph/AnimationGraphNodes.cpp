@@ -192,7 +192,7 @@ namespace PigeonEngine
 		OutPose.CopyFrom(InputPose);
 	}
 
-	void FAnimNode_ExternalPose::SetExternalPose(const FAnimPose* InPose)
+	void FAnimNode_ExternalPose::SetExternalPose(const FAnimPose* InPose) const
 	{
 		ExternalPose = InPose;
 	}

@@ -355,7 +355,7 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	FAnimPose* FAnimationBuiltinGraph::Evaluate(const FAnimEvaluateContext& InContext, const FAnimPose& InBasePose)
+	FAnimPose* FAnimationBuiltinGraph::Evaluate(const FAnimEvaluateContext& InContext, const FAnimPose& InBasePose) const
 	{
 		if (!bConfigured)
 		{

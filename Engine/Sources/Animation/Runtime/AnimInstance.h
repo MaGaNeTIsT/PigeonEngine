@@ -407,7 +407,8 @@ namespace PigeonEngine
 		* evaluation may start.
 		*/
 		BOOL32 Advance(FLOAT InDeltaSeconds, FAnimAdvanceResult& OutAdvance);
-		BOOL32 EvaluatePose(const FAnimAdvanceResult& InAdvance, const ESkeleton* InSkeleton, ESkeletonBoneMemoryPool& InOutBonePool);
+		BOOL32 EvaluatePose(const FAnimAdvanceResult& InAdvance, const ESkeleton* InSkeleton
+			, ESkeletonBoneMemoryPool& InOutBonePool, FAnimRootMotionDelta& OutRootMotionDelta) const;
 		void CommitSideEffects(const FAnimAdvanceResult& InAdvance, const FAnimRootMotionDelta& InRootMotionDelta);
 
 	private:
@@ -475,12 +476,15 @@ namespace PigeonEngine
 		// also owns root motion; the graph delta must not pre-empt it.
 		PE_NODISCARD BOOL32 HasFullBodyMontage() const;
 		PE_NODISCARD EAnimMontageInstance* FindFullBodyMontage() const;
-		void ApplyDefaultPose(const ESkeleton* InSkeleton, TArray<EBoneTransform>& InOutPose);
+		void ApplyDefaultPose(const ESkeleton* InSkeleton, TArray<EBoneTransform>& InOutPose) const;
 		PE_NODISCARD INT32 GetAnimationClipNum() const;
 		// Resolves the authored bone names against the current binding; missing names stay -1.
 		void ResolveTwoBoneIKBones();
 		// Converts the world targets to component-local and fills the IK node for this frame.
 		void UpdateTwoBoneIKSettings();
+		// Wires fixed/built-in graph node enables, weights and input pose indices. Runs on the
+		// game thread in Advance so EvaluatePose only reads the wiring.
+		void PreparePoseGraphWiring(const FAnimAdvanceResult& InAdvance);
 		// Queries static ground under the previous pose's feet for Motion Matching placement.
 		void UpdateFootGroundSamples();
 

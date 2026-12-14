@@ -538,6 +538,12 @@ namespace PigeonEngine
 		RetargetAssets.Empty();
 		MotionDatabaseAssets.Empty();
 		FirstMotionMatchingNode = nullptr;
+		RootGraphLease.reset();
+		GraphAssetLeases.Empty();
+		BlendSpaceAssetLeases.Empty();
+		RetargetAssetLeases.Empty();
+		MotionDatabaseAssetLeases.Empty();
+		SkeletonAssetLeases.Empty();
 		AnimationAssetLeases.Empty();
 		CompiledCurveBindings.Empty();
 		PoseCache.Empty();
@@ -613,16 +619,15 @@ namespace PigeonEngine
 		Graph.Update(UpdateContext);
 	}
 
-	const FAnimPose* FAnimGraphRuntime::Evaluate(const FBoneContainer* InBoneContainer)
+	const FAnimPose* FAnimGraphRuntime::Evaluate(const FBoneContainer* InBoneContainer) const
 	{
 		if (!IsBuilt())
 		{
 			return nullptr;
 		}
 		// Layer/Additive masks and scratch poses are compiled for the container that built the
-		// runtime. A caller switching containers must update those before evaluation; this is
-		// a no-op when the pointer and version already match.
-		SetBoneContainer(InBoneContainer);
+		// runtime. A caller switching containers must call SetBoneContainer on the game thread
+		// before Evaluate; Evaluate itself only reads the container and writes pose scratch.
 		FAnimEvaluateContext EvaluateContext;
 		EvaluateContext.Skeleton = Skeleton;
 		EvaluateContext.Binding = Binding;
@@ -648,7 +653,7 @@ namespace PigeonEngine
 		return &Pose;
 	}
 
-	void FAnimGraphRuntime::ApplyCurveParameters(const FAnimPose& InPose)
+	void FAnimGraphRuntime::ApplyCurveParameters(const FAnimPose& InPose) const
 	{
 		if (!Parameters)
 		{
