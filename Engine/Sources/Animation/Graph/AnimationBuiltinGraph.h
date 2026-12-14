@@ -42,6 +42,36 @@ namespace PigeonEngine
 
 		BOOL32				bSlotActive = FALSE;
 		BOOL32				bIKActive = FALSE;
+
+		// Base-stage bindings owned by EAnimInstance/Proxy. BuiltinGraph reads the already
+		// advanced base players/nodes and evaluates the base pose inside its own graph.
+		BOOL32				bBaseBlendSpaceActive = FALSE;
+		BOOL32				bBaseInertializing = FALSE;
+		BOOL32				bBaseCrossFading = FALSE;
+		FLOAT				BaseCrossFadeWeight = 1.0f;
+		const FAnimNode*	BaseCurrentNode = nullptr;
+		const FAnimNode*	BasePreviousNode = nullptr;
+		FAnimNode*			BaseBlendSpaceNode = nullptr;
+		FAnimInertializationBlend*	BaseInertia = nullptr;
+	};
+
+	class FAnimNode_BuiltinSourcePose final : public FAnimNode
+	{
+	public:
+		void SetSource(const FAnimNode* InSource) { Source = InSource; }
+		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override
+		{
+			if (Source)
+			{
+				Source->Evaluate(InContext, OutPose);
+			}
+			else
+			{
+				OutPose.Reset(0);
+			}
+		}
+	private:
+		const FAnimNode* Source = nullptr;
 	};
 
 	/*
@@ -80,6 +110,11 @@ namespace PigeonEngine
 
 		mutable FAnimGraphInstance		Graph;
 		FAnimNode_ExternalPose			SourceNode;
+		FAnimNode_BuiltinSourcePose		BaseCurrentNode;
+		FAnimNode_BuiltinSourcePose		BasePreviousNode;
+		FAnimNode_BuiltinSourcePose		BaseBlendSpaceNode;
+		FAnimNode_BlendList			BaseCrossFadeNode;
+		FAnimNode_InertializedPose		BaseInertializedNode;
 		FAnimNode_GraphLayer			LayerNode;
 		FAnimNode_GraphAdditive			AdditiveNode;
 		FAnimNode_GraphAimOffset		AimNode;
@@ -96,6 +131,12 @@ namespace PigeonEngine
 		const FAnimGraphExternalContext* ExternalContext = nullptr;
 
 		INT32							SourcePoseIndex = -1;
+		INT32							BaseCurrentPoseIndex = -1;
+		INT32							BasePreviousPoseIndex = -1;
+		INT32							BaseCrossFadePoseIndex = -1;
+		INT32							BaseInertializedPoseIndex = -1;
+		INT32							BaseBlendSpacePoseIndex = -1;
+		INT32							BaseSourcePoseIndex = -1;
 		INT32							LayerPoseIndex = -1;
 		INT32							AdditivePoseIndex = -1;
 		INT32							AimPoseIndex = -1;

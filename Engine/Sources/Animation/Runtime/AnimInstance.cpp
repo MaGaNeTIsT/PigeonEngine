@@ -2251,6 +2251,15 @@ namespace PigeonEngine
 			BuiltinSettings.AimPitch = AimOffsetPitch;
 			BuiltinSettings.bSlotActive = bMontageActive;
 			BuiltinSettings.bIKActive = bIKActive;
+			BuiltinSettings.bBaseBlendSpaceActive = bBlendSpaceActive;
+			BuiltinSettings.bBaseInertializing = bBaseClipInertializingThisFrame && (!bBlendSpaceActive);
+			BuiltinSettings.bBaseCrossFading = bCrossFadingThisFrame
+				&& (!bBaseClipInertializingThisFrame) && (!bBlendSpaceActive);
+			BuiltinSettings.BaseCrossFadeWeight = OutAdvance.CrossFadeWeight;
+			BuiltinSettings.BaseCurrentNode = &Proxy.CurrentClipNode;
+			BuiltinSettings.BasePreviousNode = &Proxy.PreviousClipNode;
+			BuiltinSettings.BaseBlendSpaceNode = &Proxy.BlendSpaceNode;
+			BuiltinSettings.BaseInertia = &Proxy.BaseClipInertia;
 			OutAdvance.bBuiltinGraphActive = Proxy.BuiltinGraph.Update(InDeltaSeconds, BuiltinSettings
 				, Proxy.Binding.GetSkeleton(), &Proxy.Binding, &Proxy.Parameters
 				, (Proxy.BoneContainer.IsValid() ? &Proxy.BoneContainer : nullptr)
@@ -2280,14 +2289,14 @@ namespace PigeonEngine
 		const BOOL32 bBlendSpaceBase = ((InAdvance.bBlendSpaceActive) && (!bGraphBase)) ? TRUE : FALSE;
 		const BOOL32 bBaseInertializing = ((InAdvance.bBaseClipInertializing) && (!bBlendSpaceBase)
 			&& (!bGraphBase)) ? TRUE : FALSE;
-		Proxy.CurrentClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase));
-		Proxy.PreviousClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase)
+		Proxy.CurrentClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase) && (!bBuiltinGraph));
+		Proxy.PreviousClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase) && (!bBuiltinGraph)
 			&& (InAdvance.bCrossFading) && (!bBaseInertializing));
-		Proxy.CrossFadeNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase)
+		Proxy.CrossFadeNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase) && (!bBuiltinGraph)
 			&& (InAdvance.bCrossFading) && (!bBaseInertializing));
 		Proxy.CrossFadeNode.SetWeight(InAdvance.CrossFadeWeight);
-		Proxy.InertializedBaseNode.SetEnabled(bBaseInertializing);
-		Proxy.BlendSpaceNode.SetEnabled(bBlendSpaceBase);
+		Proxy.InertializedBaseNode.SetEnabled(bBaseInertializing && (!bBuiltinGraph));
+		Proxy.BlendSpaceNode.SetEnabled(bBlendSpaceBase && (!bBuiltinGraph));
 		Proxy.ExternalPoseNode.SetEnabled(bGraphBase);
 		if (bGraphBase == FALSE)
 		{

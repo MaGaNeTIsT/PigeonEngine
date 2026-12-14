@@ -40,6 +40,12 @@ namespace PigeonEngine
 		bAimConfigured = FALSE;
 		bIKConfigured = FALSE;
 		SourcePoseIndex = -1;
+		BaseCurrentPoseIndex = -1;
+		BasePreviousPoseIndex = -1;
+		BaseCrossFadePoseIndex = -1;
+		BaseInertializedPoseIndex = -1;
+		BaseBlendSpacePoseIndex = -1;
+		BaseSourcePoseIndex = -1;
 		LayerPoseIndex = -1;
 		AdditivePoseIndex = -1;
 		AimPoseIndex = -1;
@@ -97,6 +103,12 @@ namespace PigeonEngine
 
 		Graph.SetBoneNum((BoneContainer ? BoneContainer->GetBoneNum() : InSkeleton->GetBoneCount()));
 		SourcePoseIndex = Graph.AllocatePose();
+		BaseCurrentPoseIndex = Graph.AllocatePose();
+		BasePreviousPoseIndex = Graph.AllocatePose();
+		BaseCrossFadePoseIndex = Graph.AllocatePose();
+		BaseInertializedPoseIndex = Graph.AllocatePose();
+		BaseBlendSpacePoseIndex = Graph.AllocatePose();
+		BaseSourcePoseIndex = BaseCurrentPoseIndex;
 		LayerPoseIndex = Graph.AllocatePose();
 		AdditivePoseIndex = Graph.AllocatePose();
 		AimPoseIndex = Graph.AllocatePose();
@@ -122,7 +134,20 @@ namespace PigeonEngine
 		OutputConfig.Type = EAnimGraphNodeType::Output;
 
 		SourceNode.SetPoseIndex(SourcePoseIndex);
-		SourceNode.SetEnabled(TRUE);
+		SourceNode.SetEnabled(FALSE);
+		BaseCurrentNode.SetPoseIndex(BaseCurrentPoseIndex);
+		BaseCurrentNode.SetEnabled(FALSE);
+		BasePreviousNode.SetPoseIndex(BasePreviousPoseIndex);
+		BasePreviousNode.SetEnabled(FALSE);
+		BaseCrossFadeNode.SetPoseIndex(BaseCrossFadePoseIndex);
+		BaseCrossFadeNode.SetInputPoseIndices(BasePreviousPoseIndex, BaseCurrentPoseIndex);
+		BaseCrossFadeNode.SetWeight(1.0f);
+		BaseCrossFadeNode.SetEnabled(FALSE);
+		BaseInertializedNode.SetPoseIndex(BaseInertializedPoseIndex);
+		BaseInertializedNode.SetInputPoseIndex(BaseCurrentPoseIndex);
+		BaseInertializedNode.SetEnabled(FALSE);
+		BaseBlendSpaceNode.SetPoseIndex(BaseBlendSpacePoseIndex);
+		BaseBlendSpaceNode.SetEnabled(FALSE);
 		LayerNode.SetPoseIndex(LayerPoseIndex);
 		LayerNode.SetEnabled(FALSE);
 		AdditiveNode.SetPoseIndex(AdditivePoseIndex);
@@ -147,7 +172,11 @@ namespace PigeonEngine
 		OutputNode.SetPoseIndex(OutputPoseIndex);
 		OutputNode.SetEnabled(TRUE);
 
-		Graph.AddNode(&SourceNode);
+		Graph.AddNode(&BaseCurrentNode);
+		Graph.AddNode(&BasePreviousNode);
+		Graph.AddNode(&BaseCrossFadeNode);
+		Graph.AddNode(&BaseInertializedNode);
+		Graph.AddNode(&BaseBlendSpaceNode);
 		Graph.AddNode(&LayerNode);
 		Graph.AddNode(&AdditiveNode);
 		Graph.AddNode(&AimNode);
@@ -283,7 +312,7 @@ namespace PigeonEngine
 
 	void FAnimationBuiltinGraph::UpdateChain()
 	{
-		INT32 CurrentPoseIndex = SourcePoseIndex;
+		INT32 CurrentPoseIndex = BaseSourcePoseIndex;
 		if (LayerNode.IsEnabled())
 		{
 			SingleInputScratch.SetNum(1);
@@ -335,6 +364,37 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
+		FAnimUpdateContext UpdateContext;
+		UpdateContext.DeltaSeconds = InDeltaSeconds;
+		UpdateContext.CrossFadeWeight = InSettings.BaseCrossFadeWeight;
+		UpdateContext.bCrossFading = InSettings.bBaseCrossFading;
+
+		const BOOL32 bBaseBlendSpace = ((InSettings.bBaseBlendSpaceActive != FALSE)
+			&& (InSettings.BaseBlendSpaceNode != nullptr)) ? TRUE : FALSE;
+		const BOOL32 bBaseInertializing = ((InSettings.bBaseInertializing != FALSE)
+			&& (bBaseBlendSpace == FALSE)) ? TRUE : FALSE;
+		const BOOL32 bBaseCrossFading = ((InSettings.bBaseCrossFading != FALSE)
+			&& (bBaseBlendSpace == FALSE) && (bBaseInertializing == FALSE)) ? TRUE : FALSE;
+		BaseCurrentNode.SetSource(InSettings.BaseCurrentNode);
+		BasePreviousNode.SetSource(InSettings.BasePreviousNode);
+		BaseBlendSpaceNode.SetSource(InSettings.BaseBlendSpaceNode);
+		BaseCrossFadeNode.SetWeight(InSettings.BaseCrossFadeWeight);
+		BaseInertializedNode.SetInertialization(InSettings.BaseInertia);
+		BaseCurrentNode.SetEnabled(((bBaseBlendSpace == FALSE) && (InSettings.BaseCurrentNode != nullptr)) ? TRUE : FALSE);
+		BasePreviousNode.SetEnabled(((bBaseBlendSpace == FALSE) && (bBaseCrossFading != FALSE)
+			&& (InSettings.BasePreviousNode != nullptr)) ? TRUE : FALSE);
+		BaseCrossFadeNode.SetEnabled(((bBaseBlendSpace == FALSE) && (bBaseCrossFading != FALSE)) ? TRUE : FALSE);
+		BaseInertializedNode.SetEnabled(((bBaseBlendSpace == FALSE) && (bBaseInertializing != FALSE)
+			&& (InSettings.BaseInertia != nullptr)) ? TRUE : FALSE);
+		BaseBlendSpaceNode.SetEnabled(((bBaseBlendSpace != FALSE) && (bBaseInertializing == FALSE)
+			&& (bBaseCrossFading == FALSE)) ? TRUE : FALSE);
+		if (bBaseBlendSpace != FALSE)
+		{
+			InSettings.BaseBlendSpaceNode->Update(UpdateContext);
+		}
+		BaseSourcePoseIndex = (bBaseBlendSpace != FALSE) ? BaseBlendSpacePoseIndex
+			: ((bBaseInertializing != FALSE) ? BaseInertializedPoseIndex
+				: ((bBaseCrossFading != FALSE) ? BaseCrossFadePoseIndex : BaseCurrentPoseIndex));
 		UpdateLayer(InSettings);
 		UpdateAdditive(InSettings);
 		UpdateAim(InSettings);
@@ -346,11 +406,6 @@ namespace PigeonEngine
 			IKNode.SetEnabled(FALSE);
 		}
 		UpdateChain();
-
-		FAnimUpdateContext UpdateContext;
-		UpdateContext.DeltaSeconds = InDeltaSeconds;
-		UpdateContext.CrossFadeWeight = 1.0f;
-		UpdateContext.bCrossFading = FALSE;
 		Graph.Update(UpdateContext);
 		return TRUE;
 	}
@@ -361,7 +416,7 @@ namespace PigeonEngine
 		{
 			return nullptr;
 		}
-		SourceNode.SetExternalPose(&InBasePose);
+		(void)InBasePose;
 		FAnimPose& OutputPose = Graph.Evaluate(InContext);
 		return &OutputPose;
 	}
