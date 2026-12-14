@@ -478,6 +478,7 @@ namespace PigeonEngine
 
 	private:
 		friend class FAnimRootMotionController;
+		friend class FAnimMontageController;
 		PSkeletalMeshComponent*			Component = nullptr;
 		const IAnimWorldQuery*			WorldQuery = nullptr;
 		const ESkeletonAnimationAsset*	AnimationAsset = nullptr;

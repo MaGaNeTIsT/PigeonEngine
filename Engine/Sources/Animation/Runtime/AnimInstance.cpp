@@ -18,22 +18,6 @@
 namespace PigeonEngine
 {
 
-	namespace
-	{
-		INT32 FindMontageIndex(const FAnimNode_Slot& InSlotNode, const EAnimMontageInstance* InMontage)
-		{
-			for (INT32 Index = 0; Index < InSlotNode.GetMontageNum(); Index++)
-			{
-				if (InSlotNode.GetMontageAt(Index) == InMontage)
-				{
-					return Index;
-				}
-			}
-			return -1;
-		}
-
-	}
-
 	EAnimInstance::EAnimInstance()
 	{
 		// Fixed graph: current sequence, previous sequence, crossfade, blend space, layer blend,
@@ -1754,267 +1738,82 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::PlayMontage(const EAnimMontage* InMontage, const EString& InSectionName, FLOAT InPlayRate)
 	{
-		if ((!Component) || (!Proxy.Binding.IsValid()) || (!InMontage) || (!InMontage->IsValid()))
-		{
-			return FALSE;
-		}
-		if ((AnimationAsset) && (InMontage->AnimationAssetName.Length() > 0u)
-			&& (InMontage->AnimationAssetName != AnimationAsset->GetAssetName()))
-		{
-			PE_LOG_WARN(EString("Montage '") + InMontage->Name + EString("' expects animation asset '")
-				+ InMontage->AnimationAssetName + EString("' but the component has '")
-				+ AnimationAsset->GetAssetName() + EString("'."));
-			return FALSE;
-		}
-
-		const INT32 TargetSectionIndex = ((InSectionName.Length() > 0u)
-			? InMontage->FindSection(InSectionName) : 0);
-		if ((TargetSectionIndex < 0) || (TargetSectionIndex >= InMontage->Sections.Num()))
-		{
-			return FALSE;
-		}
-		const EAnimMontageSection& TargetSection = InMontage->Sections[TargetSectionIndex];
-
-		// Playing another section of the same montage on the same slot is a section
-		// transition, not a replacement: keep the old instance and crossfade its pose.
-		for (INT32 Index = MontageSlotNode.GetMontageNum() - 1; Index >= 0; Index--)
-		{
-			EAnimMontageInstance* Existing = MontageSlotNode.GetMontageAt(Index);
-			const EAnimMontageSection* ExistingSection = (Existing ? Existing->GetCurrentSection() : nullptr);
-			if ((Existing) && (Existing->GetMontage() == InMontage) && (ExistingSection)
-				&& (ExistingSection->SlotName == TargetSection.SlotName) && (!Existing->IsStopping()))
-			{
-				EndNotifyStates(Existing->GetActiveNotifyStates());
-				const BOOL32 bTransitioned = Existing->TransitionToSection(TargetSection.Name
-					, TargetSection.BlendInSeconds);
-				if (bTransitioned != FALSE)
-				{
-					// The new section's first pose must not be differenced against the old one.
-					Existing->SetPlayRate(InPlayRate);
-					bPoseDirty = TRUE;
-					ResetRootMotionState();
-				}
-				RefreshAnimationAssetHolders();
-				return bTransitioned;
-			}
-		}
-
-		TUniquePtr<EAnimMontageInstance> NewInstance = EMemory::MakeUnique<EAnimMontageInstance>();
-		if (!NewInstance)
-		{
-			return FALSE;
-		}
-		if (!NewInstance->SetMontage(InMontage, InSectionName, Proxy.Binding.GetSkeleton(), Proxy.Binding.GetAnimation(), InPlayRate))
-		{
-			return FALSE;
-		}
-		const EAnimMontageSection* NewSection = NewInstance->GetCurrentSection();
-		if (!NewSection)
-		{
-			return FALSE;
-		}
-
-		// A slot can only host one montage. Replace the layer with the same current slot;
-		// other slots remain stacked.
-		for (INT32 Index = MontageSlotNode.GetMontageNum() - 1; Index >= 0; Index--)
-		{
-			EAnimMontageInstance* Existing = MontageSlotNode.GetMontageAt(Index);
-			const EAnimMontageSection* ExistingSection = (Existing ? Existing->GetCurrentSection() : nullptr);
-			if ((ExistingSection) && (ExistingSection->SlotName == NewSection->SlotName))
-			{
-				EndNotifyStates(Existing->GetActiveNotifyStates());
-				MontageSlotNode.RemoveAt(Index);
-			}
-		}
-
-		MontageSlotNode.AddMontage(static_cast<TUniquePtr<EAnimMontageInstance>&&>(NewInstance));
-		SortMontagesByLayerPriority();
-		bPoseDirty = TRUE;
-		// Start extraction from the first montage pose instead of the previous base pose.
-		ResetRootMotionState();
-		RefreshAnimationAssetHolders();
-		return TRUE;
+		return MontageController.PlayMontage(*this, InMontage, InSectionName, InPlayRate);
 	}
 
 	void EAnimInstance::StopMontage(FLOAT InBlendOutSeconds)
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			if (Montage)
-			{
-				// A stop closes the windows immediately; the pose can still blend out.
-				EndNotifyStates(Montage->GetActiveNotifyStates());
-				Montage->Stop(InBlendOutSeconds);
-				ResetRootMotionState();
-			}
-		}
+		MontageController.StopMontage(*this, InBlendOutSeconds);
 	}
 
 	void EAnimInstance::StopMontage(const EString& InSlotName, FLOAT InBlendOutSeconds)
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
-			if ((Section) && (Section->SlotName == InSlotName))
-			{
-				EndNotifyStates(Montage->GetActiveNotifyStates());
-				Montage->Stop(InBlendOutSeconds);
-				ResetRootMotionState();
-			}
-		}
+		MontageController.StopMontage(*this, InSlotName, InBlendOutSeconds);
 	}
 
 	void EAnimInstance::PauseMontage()
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			if (MontageSlotNode.GetMontageAt(Index))
-			{
-				MontageSlotNode.GetMontageAt(Index)->Pause();
-			}
-		}
+		MontageController.PauseMontage(*this);
 	}
 
 	void EAnimInstance::PauseMontage(const EString& InSlotName)
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
-			if ((Section) && (Section->SlotName == InSlotName))
-			{
-				Montage->Pause();
-			}
-		}
+		MontageController.PauseMontage(*this, InSlotName);
 	}
 
 	void EAnimInstance::ResumeMontage()
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			if (MontageSlotNode.GetMontageAt(Index))
-			{
-				MontageSlotNode.GetMontageAt(Index)->Resume();
-			}
-		}
+		MontageController.ResumeMontage(*this);
 	}
 
 	void EAnimInstance::ResumeMontage(const EString& InSlotName)
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
-			if ((Section) && (Section->SlotName == InSlotName))
-			{
-				Montage->Resume();
-			}
-		}
+		MontageController.ResumeMontage(*this, InSlotName);
 	}
 
 	void EAnimInstance::SetMontagePositionSeconds(FLOAT InPositionSeconds)
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			if (Montage)
-			{
-				EndNotifyStates(Montage->GetActiveNotifyStates());
-				Montage->SetPositionSeconds(InPositionSeconds);
-				ResetRootMotionState();
-			}
-		}
-		bPoseDirty = TRUE;
+		MontageController.SetMontagePositionSeconds(*this, InPositionSeconds);
 	}
 
 	void EAnimInstance::SetMontagePlayRate(FLOAT InPlayRate)
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			if (MontageSlotNode.GetMontageAt(Index))
-			{
-				MontageSlotNode.GetMontageAt(Index)->SetPlayRate(InPlayRate);
-			}
-		}
+		MontageController.SetMontagePlayRate(*this, InPlayRate);
 	}
 
 	void EAnimInstance::SetMontageLoopMode(EAnimationLoopMode InLoopMode)
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			if (MontageSlotNode.GetMontageAt(Index))
-			{
-				MontageSlotNode.GetMontageAt(Index)->SetLoopMode(InLoopMode);
-			}
-		}
+		MontageController.SetMontageLoopMode(*this, InLoopMode);
 	}
 
 	BOOL32 EAnimInstance::IsMontagePlaying() const
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			if ((MontageSlotNode.GetMontageAt(Index)) && (MontageSlotNode.GetMontageAt(Index)->IsPlaying()))
-			{
-				return TRUE;
-			}
-		}
-		return FALSE;
+		return MontageController.IsMontagePlaying(*this);
 	}
 
 	BOOL32 EAnimInstance::IsMontagePlaying(const EString& InSlotName) const
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
-			if ((Section) && (Section->SlotName == InSlotName) && (Montage->IsPlaying()))
-			{
-				return TRUE;
-			}
-		}
-		return FALSE;
+		return MontageController.IsMontagePlaying(*this, InSlotName);
 	}
 
 	EAnimMontageInstance* EAnimInstance::GetMontageInstance() const
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			if (MontageSlotNode.GetMontageAt(Index))
-			{
-				return MontageSlotNode.GetMontageAt(Index);
-			}
-		}
-		return nullptr;
+		return MontageController.GetMontageInstance(*this);
 	}
 
 	EAnimMontageInstance* EAnimInstance::GetMontageInstanceBySlot(const EString& InSlotName) const
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			const EAnimMontageSection* Section = (Montage ? Montage->GetCurrentSection() : nullptr);
-			if ((Section) && (Section->SlotName == InSlotName))
-			{
-				return Montage;
-			}
-		}
-		return nullptr;
+		return MontageController.GetMontageInstanceBySlot(*this, InSlotName);
 	}
 
 	INT32 EAnimInstance::GetMontageInstanceCount() const
 	{
-		return MontageSlotNode.GetMontageNum();
+		return MontageController.GetMontageInstanceCount(*this);
 	}
 
 	EAnimMontageInstance* EAnimInstance::GetMontageInstanceAt(INT32 InIndex) const
 	{
-		if ((InIndex < 0) || (InIndex >= MontageSlotNode.GetMontageNum()))
-		{
-			return nullptr;
-		}
-		return MontageSlotNode.GetMontageAt(InIndex);
+		return MontageController.GetMontageInstanceAt(*this, InIndex);
 	}
 
 	void EAnimInstance::SetRootMotionEnabled(BOOL32 bInEnabled)
@@ -2361,7 +2160,7 @@ namespace PigeonEngine
 		BlendSpaceNode.SetEnabled(bBlendSpaceActive);
 		// Montage clocks are global to the instance, not to the fixed Slot node: graph Slot
 		// nodes and inactive graph states still need them advanced exactly once per frame.
-		MontageController.Stack.Update(InDeltaSeconds);
+		MontageController.Advance(InDeltaSeconds);
 		Proxy.Graph.Update(UpdateContext);
 
 		OutAdvance.bShouldEvaluate = TRUE;
@@ -2607,170 +2406,13 @@ namespace PigeonEngine
 		{
 			DispatchGraphNotifies(InAdvance.DeltaSeconds);
 		}
-		BOOL32 bMontageOrderDirty = FALSE;
-		BOOL32 bMontagesRemoved = FALSE;
-		TArray<EAnimMontageInstance*> PassMontages;
-		TArray<BOOL32> PassAliveFlags;
-		{
-			const TArray<BOOL32>& MontageAliveFlags = MontageSlotNode.GetAliveFlags();
-			const INT32 PassCount = EMath::Min(MontageAliveFlags.Num(), MontageSlotNode.GetMontageNum());
-			PassMontages.Reserve(PassCount);
-			PassAliveFlags.Reserve(PassCount);
-			for (INT32 Index = 0; Index < PassCount; Index++)
-			{
-				PassMontages.Add(MontageSlotNode.GetMontageAt(Index));
-				PassAliveFlags.Add(MontageAliveFlags[Index]);
-			}
-		}
-		for (INT32 Index = 0; Index < PassMontages.Num(); Index++)
-		{
-			EAnimMontageInstance* Montage = PassMontages[Index];
-			if ((!Montage) || (FindMontageIndex(MontageSlotNode, Montage) < 0))
-			{
-				continue;
-			}
-			const BOOL32 bAlive = PassAliveFlags[Index];
-			const BOOL32 bAdvanced = Montage->HasClipAdvancedThisFrame();
-			if (bAdvanced)
-			{
-				const EAnimMontageSection* MontageSection = Montage->GetCurrentSection();
-				if (MontageSection)
-				{
-					UpdateNotifyStates(Montage->GetActiveNotifyStates(), MontageSection->Notifies
-						, Montage->GetClipPlayer(), TRUE, InAdvance.DeltaSeconds);
-				}
-				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
-				{
-					continue;
-				}
-				DispatchNotifies(Montage->GetClipPlayer());
-				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
-				{
-					continue;
-				}
-				DispatchMontageSectionNotifies(*Montage);
-				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
-				{
-					continue;
-				}
-			}
-			if ((!bAlive) || (Montage->IsStopping()))
-			{
-				EndNotifyStates(Montage->GetActiveNotifyStates());
-				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
-				{
-					continue;
-				}
-				if (Montage->HasBroadcastBlendingOut() == FALSE)
-				{
-					Montage->MarkBlendingOutBroadcast();
-					const EAnimMontage* EndedMontage = Montage->GetMontage();
-					const BOOL32 bInterrupted = (Montage->WasNaturalFinish() == FALSE) ? TRUE : FALSE;
-					if (EndedMontage)
-					{
-						OnMontageBlendingOut.Broadcast(EndedMontage, bInterrupted);
-					}
-					if (FindMontageIndex(MontageSlotNode, Montage) < 0)
-					{
-						continue;
-					}
-				}
-			}
-			// The section's final notify window is consumed above; only now is it safe to
-			// reset the clip time for the chained section.
-			if (Montage->HasPendingSectionTransition())
-			{
-				// The chained section has its own timeline; close the old windows first.
-				EndNotifyStates(Montage->GetActiveNotifyStates());
-				if (FindMontageIndex(MontageSlotNode, Montage) < 0)
-				{
-					continue;
-				}
-				Montage->ApplyPendingSectionTransition();
-				// The chained section restarts its timeline; do not difference across the cut.
-				ResetRootMotionState();
-				const EAnimMontageSection* AppliedSection = Montage->GetCurrentSection();
-				if (AppliedSection)
-				{
-					// A slot hosts one layer. A chained section that moved to another slot must
-					// clear any layer that already occupied it.
-					for (INT32 OtherIndex = MontageSlotNode.GetMontageNum() - 1; OtherIndex >= 0; OtherIndex--)
-					{
-						EAnimMontageInstance* Other = MontageSlotNode.GetMontageAt(OtherIndex);
-						const EAnimMontageSection* OtherSection = (Other ? Other->GetCurrentSection() : nullptr);
-						if ((Other) && (Other != Montage) && (OtherSection)
-							&& (OtherSection->SlotName == AppliedSection->SlotName))
-						{
-							EndNotifyStates(Other->GetActiveNotifyStates());
-							const EAnimMontage* ReplacedAsset = Other->GetMontage();
-							MontageSlotNode.RemoveAt(OtherIndex);
-							if (ReplacedAsset)
-							{
-								OnMontageBlendingOut.Broadcast(ReplacedAsset, TRUE);
-								OnMontageEnded.Broadcast(ReplacedAsset, TRUE);
-							}
-						}
-					}
-				}
-				RefreshAnimationAssetHolders();
-				bMontageOrderDirty = TRUE;
-			}
-		}
-		// Remove finished layers after every callback has seen this frame. Resolve by pointer
-		// because a notify callback may have inserted, reordered or removed montages.
-		for (INT32 Index = PassMontages.Num() - 1; Index >= 0; Index--)
-		{
-			if (PassAliveFlags[Index])
-			{
-				continue;
-			}
-			const INT32 CurrentIndex = FindMontageIndex(MontageSlotNode, PassMontages[Index]);
-			if (CurrentIndex < 0)
-			{
-				continue;
-			}
-			const EAnimMontage* EndedAsset = nullptr;
-			BOOL32 bInterrupted = TRUE;
-			if (EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(CurrentIndex))
-			{
-				EndNotifyStates(Montage->GetActiveNotifyStates());
-				EndedAsset = Montage->GetMontage();
-				bInterrupted = (Montage->WasNaturalFinish() == FALSE) ? TRUE : FALSE;
-			}
-			const INT32 RemoveIndex = FindMontageIndex(MontageSlotNode, PassMontages[Index]);
-			if (RemoveIndex >= 0)
-			{
-				MontageSlotNode.RemoveAt(RemoveIndex);
-				bMontagesRemoved = TRUE;
-			}
-			if (EndedAsset)
-			{
-				OnMontageEnded.Broadcast(EndedAsset, bInterrupted);
-			}
-		}
-		if (bMontagesRemoved)
-		{
-			RefreshAnimationAssetHolders();
-		}
-		if (bMontageOrderDirty)
-		{
-			SortMontagesByLayerPriority();
-		}
+		MontageController.CommitSideEffects(*this, InAdvance.DeltaSeconds);
 		bPoseDirty = FALSE;
 	}
 
 	void EAnimInstance::ClearAllMontages()
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			if (EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index))
-			{
-				EndNotifyStates(Montage->GetActiveNotifyStates());
-			}
-		}
-		MontageSlotNode.Clear();
-		ResetRootMotionState();
-		RefreshAnimationAssetHolders();
+		MontageController.ClearAllMontages(*this);
 	}
 
 	void EAnimInstance::RefreshAnimationAssetHolders()
@@ -2841,21 +2483,12 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::HasFullBodyMontage() const
 	{
-		return ((FindFullBodyMontage() != nullptr) ? TRUE : FALSE);
+		return MontageController.HasFullBodyMontage(*this);
 	}
 
 	EAnimMontageInstance* EAnimInstance::FindFullBodyMontage() const
 	{
-		for (INT32 Index = 0; Index < MontageSlotNode.GetMontageNum(); Index++)
-		{
-			EAnimMontageInstance* Montage = MontageSlotNode.GetMontageAt(Index);
-			if ((Montage) && (Montage->IsFullBody() != FALSE) && (Montage->IsAdditive() == FALSE)
-				&& (Montage->GetLayerWeight() > 1.0e-4f))
-			{
-				return Montage;
-			}
-		}
-		return nullptr;
+		return MontageController.FindFullBodyMontage(*this);
 	}
 
 	BOOL32 EAnimInstance::BindAnimation()
