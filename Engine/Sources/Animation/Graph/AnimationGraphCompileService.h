@@ -31,8 +31,10 @@ namespace PigeonEngine
 		void Request(const EAnimGraph* InGraph);
 		PE_NODISCARD BOOL32 TryGetPlan(const EAnimGraph* InGraph
 			, TSharedPtr<const FAnimGraphCompilePlan>& OutPlan) const;
-		// Test/debug barrier: waits until every queued job has been processed.
+		// Game-thread barrier: blocks until every queued job has been processed.
 		void Flush();
+		// Removes the graph's cached work and blocks until no worker can still read the graph,
+		// so the caller may safely mutate or destroy it after this returns.
 		void Forget(const EAnimGraph* InGraph);
 
 	private:
@@ -59,6 +61,9 @@ namespace PigeonEngine
 		EThread			Worker;
 		EEvent			WorkEvent;
 		EEvent			IdleEvent{ TRUE };
+		// Signaled whenever Process() clears InFlightGraph so Forget() can wait for a safe
+		// handoff without polling.
+		EEvent			InFlightEvent;
 		mutable EMutex	Mutex;
 		TArray<FCompileJob>	Queue;
 		TArray<FCompileJob>	Pending;

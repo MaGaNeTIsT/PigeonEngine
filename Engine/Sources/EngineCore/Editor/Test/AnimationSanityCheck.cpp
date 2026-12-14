@@ -11202,18 +11202,10 @@ namespace PigeonEngine
 			}
 			EAnimGraphCompileService::Get().Initialize();
 			EAnimGraphCompileService::Get().Request(Graph);
+			EAnimGraphCompileService::Get().Flush();
 			TSharedPtr<const FAnimGraphCompilePlan> Plan;
-			BOOL32 bReady = FALSE;
-			for (INT32 WaitIndex = 0; WaitIndex < 1000; WaitIndex++)
-			{
-				EAnimGraphCompileService::Get().Flush();
-				if (EAnimGraphCompileService::Get().TryGetPlan(Graph, Plan) && Plan)
-				{
-					bReady = TRUE;
-					break;
-				}
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			}
+			const BOOL32 bReady = ((EAnimGraphCompileService::Get().TryGetPlan(Graph, Plan)) && (Plan))
+				? TRUE : FALSE;
 			const BOOL32 bValid = ((bReady) && (Plan->bValid != FALSE) && (Plan->Nodes.Num() == 3)
 				&& (Plan->Scopes.Num() == 2) && (Plan->CurveBindings.Num() == 1)
 				&& (Plan->ExternalSubGraphs.Num() == 0)) ? TRUE : FALSE;
@@ -12300,7 +12292,29 @@ namespace PigeonEngine
 			TSharedPtr<const FAnimGraphCompilePlan> StalePlan;
 			const BOOL32 bStaleDropped = (Service.TryGetPlan(Graph, StalePlan) == FALSE) ? TRUE : FALSE;
 			delete Graph;
-			return ((bPlanServed != FALSE) && (bForgotten != FALSE) && (bStaleDropped != FALSE)) ? TRUE : FALSE;
+
+			// Repeated Request/Forget/delete cycles stress the worker handoff: Forget and the
+			// graph destructor must never return while the worker can still read the graph.
+			BOOL32 bStress = TRUE;
+			for (INT32 Iteration = 0; (Iteration < 8) && (bStress != FALSE); Iteration++)
+			{
+				EString IterationError;
+				EAnimGraph* TempGraph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(Json
+					, IterationError);
+				if (!TempGraph)
+				{
+					bStress = FALSE;
+					break;
+				}
+				Service.Request(TempGraph);
+				if ((Iteration % 2) == 0)
+				{
+					Service.Forget(TempGraph);
+				}
+				delete TempGraph;
+			}
+			return ((bPlanServed != FALSE) && (bForgotten != FALSE) && (bStaleDropped != FALSE)
+				&& (bStress != FALSE)) ? TRUE : FALSE;
 		}
 
 		BOOL32 CheckBlendSpaceHullContinuity()

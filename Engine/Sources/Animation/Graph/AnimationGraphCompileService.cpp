@@ -5,9 +5,6 @@
 #include <Animation/Graph/AnimationStateMachine.h>
 #include <Asset/AnimGraphAsset/AnimGraphAsset.h>
 
-#include <thread>
-#include <chrono>
-
 namespace PigeonEngine
 {
 
@@ -126,10 +123,9 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		// Wait for the worker to finish in-flight work. Pending is cleared only after a result
-		// is stored, so an empty list is the authoritative barrier. The old fallback drained
-		// the queue on the calling thread and raced the worker for the same jobs.
-		for (INT32 WaitIndex = 0; (WaitIndex < 2000) && (bRunning.Load() != FALSE); WaitIndex++)
+		// Pending is cleared only after a result is stored, so an empty list is the
+		// authoritative barrier. IdleEvent is signaled by the worker after it drains a batch.
+		while (TRUE)
 		{
 			{
 				EScopedLock Lock(Mutex);
@@ -138,7 +134,7 @@ namespace PigeonEngine
 					return;
 				}
 			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			IdleEvent.WaitAndReset();
 		}
 	}
 
@@ -150,9 +146,9 @@ namespace PigeonEngine
 		}
 		{
 			EScopedLock Lock(Mutex);
-			// Bump the generation even if no result exists: a job already dequeued by the worker
-			// must fail its publish check when it finishes.
-			Generations.Add(InGraph, NextGeneration++);
+			// Remove the generation entry so an in-flight job fails its publish check and
+			// cannot recreate a result for a graph the caller is about to mutate or destroy.
+			Generations.Remove(InGraph);
 			Results.Remove(InGraph);
 			for (INT32 Index = Queue.Num() - 1; Index >= 0; Index--)
 			{
@@ -169,8 +165,10 @@ namespace PigeonEngine
 				}
 			}
 		}
-		// Let an in-flight compile stop reading the graph before the caller mutates/retires it.
-		for (INT32 WaitIndex = 0; WaitIndex < 2000; WaitIndex++)
+		// Never return while a worker could still be reading the graph. InFlightEvent is
+		// signaled after Process() clears InFlightGraph; re-check under the lock to avoid
+		// losing a wakeup that landed before we started waiting.
+		while (TRUE)
 		{
 			{
 				EScopedLock Lock(Mutex);
@@ -179,12 +177,12 @@ namespace PigeonEngine
 					break;
 				}
 			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			InFlightEvent.WaitAndReset();
 		}
 		BOOL32 bReleaseRetain = FALSE;
 		{
 			EScopedLock Lock(Mutex);
-			if ((InFlightGraph != InGraph) && (RetainedGraphs.Find(InGraph) != static_cast<UINT32>(-1)))
+			if (RetainedGraphs.Find(InGraph) != static_cast<UINT32>(-1))
 			{
 				RetainedGraphs.Remove(InGraph);
 				bReleaseRetain = TRUE;
@@ -267,11 +265,13 @@ namespace PigeonEngine
 		}
 
 		BOOL32 bReleaseRetain = FALSE;
+		BOOL32 bClearedInFlight = FALSE;
 		{
 			EScopedLock Lock(Mutex);
 			if (InFlightGraph == InJob.Graph)
 			{
 				InFlightGraph = nullptr;
+				bClearedInFlight = TRUE;
 			}
 			// A Forget or a newer Request may have replaced the generation while we were building.
 			const UINT64* CurrentGeneration = Generations.FindValueAsPtr(InJob.Graph);
@@ -306,6 +306,10 @@ namespace PigeonEngine
 					bReleaseRetain = TRUE;
 				}
 			}
+		}
+		if (bClearedInFlight != FALSE)
+		{
+			InFlightEvent.Signal();
 		}
 		if (bReleaseRetain != FALSE)
 		{
