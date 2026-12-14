@@ -468,63 +468,19 @@ namespace PigeonEngine
 		, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
 		, const ESkeletonAnimation* InNodeAnimation, const FBoneContainer* InBoneContainer)
 	{
-		Node = &InNode;
-		Skeleton = InSkeleton;
-		Binding = InBinding;
-		Parameters = InParameters;
-		BoneContainer = ((InBoneContainer) && (InBoneContainer->IsValid()) ? InBoneContainer : nullptr);
-		BoneContainerVersion = (BoneContainer ? BoneContainer->GetVersion() : 0u);
-		BoneLODDepth = (InBinding ? InBinding->GetBoneLODDepth() : 0);
-		InputPoseIndices.Empty();
 		SourcePlayer.Reset();
 		ReferencePlayer.Reset();
 		BoneWeights.Empty();
-		WeightParameterIndex = -1;
 		InputWeightParameterIndices.Empty();
 		SampleXParameterIndex = -1;
 		SampleYParameterIndex = -1;
 		YawParameterIndex = -1;
 		PitchParameterIndex = -1;
-		OwnedBinding.reset();
-
-		if ((!Node) || (!Skeleton) || (!Parameters))
+		if (!ConfigureCommon(InNode, InSkeleton, InBinding, InParameters, InNodeAnimation, InBoneContainer))
 		{
 			return FALSE;
 		}
-		if ((InNodeAnimation) && (InBinding) && (InBinding->GetAnimation() != InNodeAnimation))
-		{
-			// The node's clip lives in another animation asset (another FBX). Its bone-name
-			// curves still resolve against the same skeleton, so it only needs its own
-			// skeleton/animation binding.
-			OwnedBinding = EMemory::MakeUnique<ESkeletonBinding>();
-			if ((!OwnedBinding) || (!OwnedBinding->Bind(Skeleton, InNodeAnimation)))
-			{
-				OwnedBinding.reset();
-				return FALSE;
-			}
-			OwnedBinding->SetBoneLODDepth(Binding->GetBoneLODDepth());
-			Binding = OwnedBinding.get();
-		}
-
-		auto ResolveFloatParameter = [this](const EString& InName, INT32& OutIndex) -> BOOL32
-		{
-			OutIndex = -1;
-			if (InName.Length() <= 0u)
-			{
-				return TRUE;
-			}
-			OutIndex = Parameters->FindIndex(InName);
-			if ((OutIndex < 0) || (Parameters->GetType(OutIndex) != EAnimParameterValueType::Float))
-			{
-				PE_LOG_WARN(EString("AnimGraph node '") + Node->Name
-					+ EString("' needs a float parameter named '") + InName + EString("' (block has ")
-					+ ToString(Parameters->GetNum()) + EString(" parameters)."));
-				return FALSE;
-			}
-			return TRUE;
-		};
-		if (!ResolveFloatParameter(Node->WeightParameter, WeightParameterIndex)
-			|| !ResolveFloatParameter(Node->SampleXParameter, SampleXParameterIndex)
+		if (!ResolveFloatParameter(Node->SampleXParameter, SampleXParameterIndex)
 			|| !ResolveFloatParameter(Node->SampleYParameter, SampleYParameterIndex)
 			|| !ResolveFloatParameter(Node->YawParameter, YawParameterIndex)
 			|| !ResolveFloatParameter(Node->PitchParameter, PitchParameterIndex))
@@ -771,25 +727,10 @@ namespace PigeonEngine
 
 	void FAnimNode_Graph::SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices)
 	{
-		InputPoseIndices = InInputPoseIndices;
+		FAnimNode_GraphBase::SetInputPoseIndices(InInputPoseIndices);
 		if ((Node) && (Node->Type == EAnimGraphNodeType::AimOffset) && (InputPoseIndices.Num() > 0))
 		{
 			AimNode.SetInputPoseIndex(InputPoseIndices[0]);
-		}
-	}
-
-	void FAnimNode_Graph::SetInputNodes(const TArray<FAnimNode*>& InInputNodes)
-	{
-		InputNodes = InInputNodes;
-	}
-
-	void FAnimNode_Graph::ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode)
-	{
-		InputNodes.SetNum(InputPoseIndices.Num());
-		for (INT32 InputIndex = 0; InputIndex < InputPoseIndices.Num(); InputIndex++)
-		{
-			FAnimNode* const* FoundNode = InPoseToNode.FindValueAsPtr(InputPoseIndices[InputIndex]);
-			InputNodes[InputIndex] = (FoundNode ? *FoundNode : nullptr);
 		}
 	}
 
@@ -1659,21 +1600,6 @@ namespace PigeonEngine
 		}
 	}
 
-	FLOAT FAnimNode_Graph::GetParameterFloat(INT32 InParameterIndex, FLOAT InFallback) const
-	{
-		if ((InParameterIndex >= 0) && (Parameters)
-			&& (Parameters->GetType(InParameterIndex) == EAnimParameterValueType::Float))
-		{
-			return Parameters->GetFloat(InParameterIndex);
-		}
-		return InFallback;
-	}
-
-	FLOAT FAnimNode_Graph::GetWeight() const
-	{
-		return ((Node) ? (GetParameterFloat(WeightParameterIndex, Node->Weight)) : 0.0f);
-	}
-
 	BOOL32 FAnimNode_Graph::IsLegacyBlendList() const
 	{
 		return ((Node) && (Node->Type == EAnimGraphNodeType::BlendList)
@@ -1721,23 +1647,6 @@ namespace PigeonEngine
 			OutWeights[InputIndex] *= InverseTotal;
 		}
 		return TRUE;
-	}
-
-	BOOL32 FAnimNode_Graph::ResolveClip(const EString& InClipName, const ESkeletonAnimationClip*& OutClip
-		, INT32& OutClipIndex) const
-	{
-		OutClip = nullptr;
-		OutClipIndex = -1;
-		if ((!Binding) || (!Binding->IsValid()) || (!Binding->GetAnimation()) || (InClipName.Length() <= 0u))
-		{
-			return FALSE;
-		}
-		if (!Binding->GetAnimation()->GetAnimationClipMapping().FindValue(InClipName, OutClipIndex))
-		{
-			return FALSE;
-		}
-		OutClip = Binding->GetAnimation()->GetAnimationClip(OutClipIndex);
-		return ((OutClip != nullptr) ? TRUE : FALSE);
 	}
 
 	void FAnimNode_Graph::UpdateLayerScratch()

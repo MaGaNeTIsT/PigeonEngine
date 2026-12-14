@@ -6,6 +6,7 @@
 #include <Animation/MotionMatching/MotionDatabase.h>
 #include <Animation/MotionMatching/MotionDatabaseBake.h>
 #include <Animation/Graph/AnimationGraph.h>
+#include <Animation/Graph/AnimationGraphNodeBase.h>
 #include <Animation/Graph/AnimationGraphMotionMatching.h>
 #include <Animation/Graph/AnimationGraphBlendSpace.h>
 #include <Animation/Graph/AnimationGraphAimOffset.h>
@@ -44,7 +45,7 @@ namespace PigeonEngine
 	* Update/Evaluate contract as the fixed nodes. InputPoseIndices are the graph pose slots
 	* of the node's inputs, filled after the compiler has ordered all nodes.
 	*/
-	class FAnimNode_Graph : public FAnimNode
+	class FAnimNode_Graph : public FAnimNode_GraphBase
 	{
 	public:
 		// InNodeAnimation overrides the animation asset the node's clip names resolve
@@ -55,11 +56,7 @@ namespace PigeonEngine
 			, const FBoneContainer* InBoneContainer = nullptr);
 		BOOL32 BindBlendSpace(const EAnimBlendSpace* InBlendSpace
 			, const TArray<const ESkeletonAnimation*>& InSampleAnimations);
-		void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices);
-		// Optional child-node pointers parallel to InputPoseIndices. BlendList phase sync uses
-		// them; inputs outside the same graph runtime (or unsupported node types) stay null.
-		void SetInputNodes(const TArray<FAnimNode*>& InInputNodes);
-		virtual void ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode) override;
+		virtual void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices) override;
 		void SetBoneLODDepth(INT32 InDepth) override;
 		void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
 
@@ -73,9 +70,6 @@ namespace PigeonEngine
 		void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
 		virtual void CollectNotifyPlayers(FLOAT InWeight, TArray<FAnimNotifyPlayerRef>& OutPlayers) const override;
 		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
-		const EAnimGraphNode* GetAuthoredNode() const override { return Node; }
-		const TArray<INT32>* GetInputPoseIndicesPtr() const override { return &InputPoseIndices; }
-
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual BOOL32 SupportsPhaseSync() const override;
@@ -84,9 +78,6 @@ namespace PigeonEngine
 		virtual void SetNormalizedPhase(FLOAT InPhase) override;
 
 	private:
-		PE_NODISCARD FLOAT GetParameterFloat(INT32 InParameterIndex, FLOAT InFallback) const;
-		PE_NODISCARD FLOAT GetWeight() const;
-		BOOL32 ResolveClip(const EString& InClipName, const ESkeletonAnimationClip*& OutClip, INT32& OutClipIndex) const;
 		void UpdateLayerScratch();
 		void UpdateAdditiveScratch();
 		PE_NODISCARD BOOL32 IsLegacyBlendList() const;
@@ -98,19 +89,6 @@ namespace PigeonEngine
 			, const TArray<FLOAT>& InWeights, FAnimPose& OutPose, BOOL32 bPreserveSingleRootMotion) const;
 
 	private:
-		const EAnimGraphNode*	Node = nullptr;
-		const ESkeleton*		Skeleton = nullptr;
-		const ESkeletonBinding*	Binding = nullptr;
-		// Set when the node names a different animation asset than the graph; the node then
-		// resolves and samples its clip through this binding.
-		TUniquePtr<ESkeletonBinding> OwnedBinding;
-		const FBoneContainer*	BoneContainer = nullptr;
-		UINT32					BoneContainerVersion = 0u;
-		INT32					BoneLODDepth = 0;
-		FAnimParameterBlock*	Parameters = nullptr;
-		TArray<INT32>			InputPoseIndices;
-		TArray<FAnimNode*>		InputNodes;
-
 		EAnimationClipPlayer	SourcePlayer;
 		EAnimationClipPlayer	ReferencePlayer;
 		TArray<FLOAT>			BoneWeights;
@@ -131,7 +109,6 @@ namespace PigeonEngine
 		FAnimPose				ScratchPose;
 		FAnimPose				ReferencePose;
 
-		INT32					WeightParameterIndex = -1;
 		// BlendList N-input mode only; parallel to Node->InputWeightParameters.
 		TArray<INT32>			InputWeightParameterIndices;
 		INT32					SampleXParameterIndex = -1;
