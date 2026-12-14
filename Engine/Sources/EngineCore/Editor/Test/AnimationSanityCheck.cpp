@@ -13500,6 +13500,181 @@ namespace PigeonEngine
 			WorkerComponent.StopAnimation();
 			return TRUE;
 		}
+
+		BOOL32 CheckAnimationEvaluationSchedulerReentrancy()
+		{
+			struct FJobContext
+			{
+				EAnimInstance* Instance = nullptr;
+				ESkeletonBoneMemoryPool* BonePool = nullptr;
+				const ESkeleton* Skeleton = nullptr;
+				FAnimAdvanceResult Advance;
+				EAnimInstance* CancelInstance = nullptr;
+				FJobContext* SubmitContext = nullptr;
+				INT32 CommitCount = 0;
+				INT32 NestedWaitCount = 0;
+				INT32 SubmitCount = 0;
+			};
+			struct FJobCallbacks
+			{
+				static void Commit(void* InContext, EAnimInstance* InInstance
+					, const FAnimAdvanceResult& InAdvance, const FAnimRootMotionDelta& InRootMotion, BOOL32 bEvaluated)
+				{
+					(void)InInstance;
+					(void)InAdvance;
+					(void)InRootMotion;
+					FJobContext* Context = static_cast<FJobContext*>(InContext);
+					if ((Context) && (bEvaluated != FALSE))
+					{
+						Context->CommitCount += 1;
+					}
+				}
+				static void Reentrant(void* InContext, EAnimInstance* InInstance
+					, const FAnimAdvanceResult& InAdvance, const FAnimRootMotionDelta& InRootMotion, BOOL32 bEvaluated)
+				{
+					(void)InInstance;
+					(void)InAdvance;
+					(void)InRootMotion;
+					FJobContext* Context = static_cast<FJobContext*>(InContext);
+					if ((!Context) || (bEvaluated == FALSE))
+					{
+						return;
+					}
+					Context->CommitCount += 1;
+					FAnimationEvaluationScheduler::Get().WaitAll();
+					Context->NestedWaitCount += 1;
+					if (Context->CancelInstance)
+					{
+						FAnimationEvaluationScheduler::Get().Cancel(Context->CancelInstance);
+					}
+					if (Context->SubmitContext)
+					{
+						FJobContext* Submitted = Context->SubmitContext;
+						Context->SubmitContext = nullptr;
+						if (FAnimationEvaluationScheduler::Get().Submit(Submitted->Instance
+							, Submitted->Skeleton, Submitted->Advance, Submitted->BonePool
+							, &FJobCallbacks::Commit, Submitted))
+						{
+							Context->SubmitCount += 1;
+						}
+					}
+				}
+			};
+			struct FSchedulerGuard
+			{
+				~FSchedulerGuard()
+				{
+					FAnimationEvaluationScheduler::Get().SetEnabled(FALSE);
+				}
+			};
+
+			ESkeletonAsset SkeletonAssetA(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityRootMotionSkeleton")));
+			ESkeletonAsset SkeletonAssetB(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityRootMotionSkeleton")));
+			ESkeletonAnimationAsset AnimationAssetA(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionAnim"))
+				, EString(PE_TEXT("SanityRootMotionAnim")));
+			ESkeletonAnimationAsset AnimationAssetB(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityRootMotionAnim"))
+				, EString(PE_TEXT("SanityRootMotionAnim")));
+			PSkeletalMeshComponent ComponentA;
+			PSkeletalMeshComponent ComponentB;
+			EAnimInstance* InstanceA = nullptr;
+			EAnimInstance* InstanceB = nullptr;
+			if ((!BuildPelvisRootMotionComponent(ComponentA, InstanceA, SkeletonAssetA, AnimationAssetA, 100.0f))
+				|| (!BuildPelvisRootMotionComponent(ComponentB, InstanceB, SkeletonAssetB, AnimationAssetB, 100.0f)))
+			{
+				return FALSE;
+			}
+			if ((!InstanceA->Play(INT32(0), TRUE)) || (!InstanceB->Play(INT32(0), TRUE)))
+			{
+				return FALSE;
+			}
+			const ESkeleton* SkeletonA = InstanceA->GetProxy().Binding.GetSkeleton();
+			const ESkeleton* SkeletonB = InstanceB->GetProxy().Binding.GetSkeleton();
+			if ((!SkeletonA) || (!SkeletonB))
+			{
+				return FALSE;
+			}
+			FSchedulerGuard Guard;
+			FAnimationEvaluationScheduler::Get().SetEnabled(TRUE);
+
+			FJobContext ContextA;
+			ContextA.Instance = InstanceA;
+			ContextA.BonePool = &ComponentA.GetBoneMemoryPool();
+			ContextA.Skeleton = SkeletonA;
+			FJobContext ContextB;
+			ContextB.Instance = InstanceB;
+			ContextB.BonePool = &ComponentB.GetBoneMemoryPool();
+			ContextB.Skeleton = SkeletonB;
+			FJobContext ContextBNew;
+			ContextBNew.Instance = InstanceB;
+			ContextBNew.BonePool = &ComponentB.GetBoneMemoryPool();
+			ContextBNew.Skeleton = SkeletonB;
+			if ((!InstanceA->Advance(0.05f, ContextA.Advance))
+				|| (!InstanceB->Advance(0.05f, ContextB.Advance)))
+			{
+				return FALSE;
+			}
+			ContextBNew.Advance = ContextB.Advance;
+			ContextA.CancelInstance = InstanceB;
+			ContextA.SubmitContext = &ContextBNew;
+			if (!FAnimationEvaluationScheduler::Get().Submit(InstanceA, SkeletonA, ContextA.Advance
+				, ContextA.BonePool, &FJobCallbacks::Reentrant, &ContextA))
+			{
+				return FALSE;
+			}
+			if (!FAnimationEvaluationScheduler::Get().Submit(InstanceB, SkeletonB, ContextB.Advance
+				, ContextB.BonePool, &FJobCallbacks::Commit, &ContextB))
+			{
+				return FALSE;
+			}
+			FAnimationEvaluationScheduler::Get().WaitAll();
+			if ((ContextA.CommitCount != 1) || (ContextA.NestedWaitCount != 1)
+				|| (ContextA.SubmitCount != 1) || (ContextB.CommitCount != 0))
+			{
+				return FALSE;
+			}
+			FAnimationEvaluationScheduler::Get().WaitAll();
+			if (ContextBNew.CommitCount != 1)
+			{
+				return FALSE;
+			}
+
+			// Submit a second batch after the first was drained but before commit; the event
+			// reuse path must not hang or drop the completed job.
+			FJobContext SecondA;
+			SecondA.Instance = InstanceA;
+			SecondA.BonePool = &ComponentA.GetBoneMemoryPool();
+			SecondA.Skeleton = SkeletonA;
+			FJobContext SecondB;
+			SecondB.Instance = InstanceB;
+			SecondB.BonePool = &ComponentB.GetBoneMemoryPool();
+			SecondB.Skeleton = SkeletonB;
+			if ((!InstanceA->Advance(0.05f, SecondA.Advance))
+				|| (!InstanceB->Advance(0.05f, SecondB.Advance)))
+			{
+				return FALSE;
+			}
+			if (!FAnimationEvaluationScheduler::Get().Submit(InstanceA, SkeletonA, SecondA.Advance
+				, SecondA.BonePool, &FJobCallbacks::Commit, &SecondA))
+			{
+				return FALSE;
+			}
+			FAnimationEvaluationScheduler::Get().WaitForWorkers();
+			if (!FAnimationEvaluationScheduler::Get().Submit(InstanceB, SkeletonB, SecondB.Advance
+				, SecondB.BonePool, &FJobCallbacks::Commit, &SecondB))
+			{
+				return FALSE;
+			}
+			FAnimationEvaluationScheduler::Get().WaitAll();
+			if ((SecondA.CommitCount != 1) || (SecondB.CommitCount != 1))
+			{
+				return FALSE;
+			}
+			ComponentA.StopAnimation();
+			ComponentB.StopAnimation();
+			return TRUE;
+		}
 	}
 
 	void EAnimationSanityCheck::RunAllChecks(PWorld* InWorld, UINT32& InOutFailedCount)
@@ -13668,6 +13843,13 @@ namespace PigeonEngine
 		const BOOL32 bWorkerParity = CheckAnimProxyWorkerParity();
 		ReportSanityResult(EString(PE_TEXT("animation proxy worker parity")), bWorkerParity);
 		if (!bWorkerParity)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bSchedulerReentrancy = CheckAnimationEvaluationSchedulerReentrancy();
+		ReportSanityResult(EString(PE_TEXT("animation evaluation scheduler reentrancy")), bSchedulerReentrancy);
+		if (!bSchedulerReentrancy)
 		{
 			InOutFailedCount += 1u;
 		}

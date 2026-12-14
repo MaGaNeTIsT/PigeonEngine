@@ -21,6 +21,11 @@ namespace PigeonEngine
 	* WaitAll runs on the game thread, then invokes each job's completion callback in submission
 	* order so CommitSideEffects and render-state updates stay game-thread work. Disabled by
 	* default (ENGINE_ANIM_PARALLEL_EVALUATION = 0, overridden by PIGEON_ANIM_PARALLEL).
+	*
+	* Thread contract: Submit, WaitAll, WaitForWorkers and Cancel are game-thread entry points.
+	* Completion callbacks run after the batch has been detached from the scheduler's active
+	* lists, so a callback may re-enter WaitAll/WaitForWorkers/Cancel safely; a nested WaitAll
+	* only drains workers and leaves newly submitted jobs for the next top-level WaitAll.
 	*/
 	class FAnimationEvaluationScheduler
 	{
@@ -35,6 +40,11 @@ namespace PigeonEngine
 		BOOL32 Submit(EAnimInstance* InInstance, const ESkeleton* InSkeleton
 			, const FAnimAdvanceResult& InAdvance, ESkeletonBoneMemoryPool* InOutBonePool
 			, FCommitCallback InCommitCallback, void* InContext);
+		// Waits for every in-flight worker without invoking completion callbacks.
+		void WaitForWorkers();
+		// Waits for the instance's worker and removes or cancels its pending commit so the caller
+		// may safely destroy the instance and its bone pool.
+		void Cancel(EAnimInstance* InInstance);
 		void WaitAll();
 		void Shutdown();
 

@@ -447,7 +447,12 @@ namespace PigeonEngine
 
 	PSkeletalMeshComponent::~PSkeletalMeshComponent()
 	{
-		WaitForAnimationEvaluation();
+		// Cancel first so a pending worker cannot write into the bone pool or fire a commit
+		// callback against this half-destroyed component while AnimInstance is deleted.
+		if (AnimInstance)
+		{
+			FAnimationEvaluationScheduler::Get().Cancel(AnimInstance);
+		}
 		// The proxy belongs to the render scene and is deleted by the remove command, so the
 		// component never holds a pointer to it. The animation instance is owned here.
 		if (AnimInstance)

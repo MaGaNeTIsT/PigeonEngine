@@ -14,6 +14,7 @@
 #include <PigeonBase/Object/Component/Primitive/SkeletalMeshComponent.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <Animation/Runtime/AnimWorldQuery.h>
+#include <Animation/Runtime/AnimationEvaluationScheduler.h>
 
 namespace PigeonEngine
 {
@@ -1418,6 +1419,9 @@ namespace PigeonEngine
 
 	BOOL32 EAnimInstance::GetMotionMatchingDebugSnapshot(FMotionMatchingDebugSnapshot& OutSnapshot) const
 	{
+		// The node's debug fields are written by the worker during EvaluatePose; wait for that
+		// finish without firing commit callbacks before reading them from the game/editor thread.
+		FAnimationEvaluationScheduler::Get().WaitForWorkers();
 		const FAnimNode_GraphMotionMatching* Node = Proxy.AnimGraphRuntime.GetFirstMotionMatchingNode();
 		return (Node ? Node->GetDebugSnapshot(OutSnapshot) : FALSE);
 	}

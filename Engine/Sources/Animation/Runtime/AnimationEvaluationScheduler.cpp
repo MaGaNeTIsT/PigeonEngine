@@ -100,6 +100,7 @@ namespace PigeonEngine
 			FCommitCallback					CommitCallback = nullptr;
 			void*							Context = nullptr;
 			BOOL32							bSuccess = FALSE;
+			BOOL32							bCancelled = FALSE;
 		};
 
 		static constexpr INT32 JobCapacity = 2048;
@@ -157,7 +158,9 @@ namespace PigeonEngine
 
 		void Shutdown()
 		{
-			WaitAll();
+			// Teardown must not dispatch gameplay callbacks against objects that may already
+			// be gone; drain the workers and drop the unfinished jobs instead.
+			WaitForWorkers();
 			for (INT32 Index = 0; Index < Workers.Num(); Index++)
 			{
 				if ((Workers[Index]) && (Workers[Index]->Thread))
@@ -170,7 +173,9 @@ namespace PigeonEngine
 			Workers.Empty();
 			FreeJobs.Empty();
 			ActiveJobs.Empty();
+			DispatchingJobs.Empty();
 			Jobs.Empty();
+			bDispatching = FALSE;
 			bStarted = FALSE;
 		}
 
@@ -236,10 +241,7 @@ namespace PigeonEngine
 			Job.CommitCallback = InCommitCallback;
 			Job.Context = InContext;
 			Job.bSuccess = FALSE;
-			if (ActiveJobs.Num() <= 0)
-			{
-				DoneEvent.Reset();
-			}
+			Job.bCancelled = FALSE;
 			ActiveJobs.Add(JobIndex);
 			Pending.FetchAdd(1);
 			const INT32 WorkerIndex = NextWorker.FetchAdd(1) % Workers.Num();
@@ -247,48 +249,129 @@ namespace PigeonEngine
 			{
 				Pending.FetchSub(1);
 				ActiveJobs.Pop();
+				Jobs[JobIndex] = FJob();
 				FreeJobs.Add(JobIndex);
 				return FALSE;
 			}
 			return TRUE;
 		}
 
+		void WaitForWorkers()
+		{
+			PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_WAIT);
+			while (TRUE)
+			{
+				// Reset before re-checking Pending: a previous batch may have left the manual
+				// reset event signaled, and the worker signals only after Pending hits zero.
+				DoneEvent.Reset();
+				if (Pending.Load(std::memory_order_acquire) <= 0)
+				{
+					return;
+				}
+				DoneEvent.Wait();
+			}
+		}
+
+		void Cancel(EAnimInstance* InInstance)
+		{
+			if (!InInstance)
+			{
+				return;
+			}
+			BOOL32 bHasActiveJob = FALSE;
+			for (INT32 ActiveIndex = 0; ActiveIndex < ActiveJobs.Num(); ActiveIndex++)
+			{
+				if (Jobs[ActiveJobs[ActiveIndex]].Instance == InInstance)
+				{
+					bHasActiveJob = TRUE;
+					break;
+				}
+			}
+			if (bHasActiveJob != FALSE)
+			{
+				// A worker may still be writing into the instance's bone pool.
+				WaitForWorkers();
+				for (INT32 ActiveIndex = ActiveJobs.Num() - 1; ActiveIndex >= 0; ActiveIndex--)
+				{
+					const INT32 JobIndex = ActiveJobs[ActiveIndex];
+					if (Jobs[JobIndex].Instance != InInstance)
+					{
+						continue;
+					}
+					Jobs[JobIndex] = FJob();
+					FreeJobs.Add(JobIndex);
+					ActiveJobs.RemoveAt(ActiveIndex);
+				}
+			}
+			for (INT32 Index = 0; Index < DispatchingJobs.Num(); Index++)
+			{
+				if (DispatchingJobs[Index].Instance != InInstance)
+				{
+					continue;
+				}
+				// The job's worker is already done during dispatch; only suppress its callback.
+				DispatchingJobs[Index].bCancelled = TRUE;
+				DispatchingJobs[Index].Instance = nullptr;
+				DispatchingJobs[Index].Context = nullptr;
+				DispatchingJobs[Index].CommitCallback = nullptr;
+			}
+		}
+
 		void WaitAll()
 		{
+			if (bDispatching != FALSE)
+			{
+				// Re-entered from a completion callback: drain new worker work, but leave new
+				// jobs for the next top-level WaitAll so callbacks never commit recursively.
+				WaitForWorkers();
+				return;
+			}
 			if (ActiveJobs.Num() <= 0)
 			{
 				return;
 			}
-			{
-				PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_WAIT);
-				while (Pending.Load(std::memory_order_acquire) > 0)
-				{
-					DoneEvent.Wait();
-				}
-			}
-			PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_COMMIT);
+			WaitForWorkers();
+
+			// Detach the whole batch before invoking callbacks so re-entrant WaitAll/Cancel and
+			// callbacks that destroy another component never see partially consumed job slots.
+			DispatchingJobs.SetNum(0);
+			DispatchingJobs.Reserve(ActiveJobs.Num());
 			for (INT32 Index = 0; Index < ActiveJobs.Num(); Index++)
 			{
 				const INT32 JobIndex = ActiveJobs[Index];
-				FJob& Job = Jobs[JobIndex];
-				if (Job.CommitCallback)
-				{
-					Job.CommitCallback(Job.Context, Job.Instance, Job.Advance, Job.RootMotion, Job.bSuccess);
-				}
-				Job = FJob();
+				DispatchingJobs.Add(Jobs[JobIndex]);
+				Jobs[JobIndex] = FJob();
 				FreeJobs.Add(JobIndex);
 			}
 			ActiveJobs.Empty();
-			DoneEvent.Reset();
+			bDispatching = TRUE;
+			{
+				PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_COMMIT);
+				for (INT32 Index = 0; Index < DispatchingJobs.Num(); Index++)
+				{
+					FJob Job = DispatchingJobs[Index];
+					DispatchingJobs[Index] = FJob();
+					if ((Job.bCancelled != FALSE) || (!Job.CommitCallback))
+					{
+						continue;
+					}
+					Job.CommitCallback(Job.Context, Job.Instance, Job.Advance, Job.RootMotion
+						, Job.bSuccess);
+				}
+			}
+			DispatchingJobs.Empty();
+			bDispatching = FALSE;
 		}
 
 		BOOL32 bStarted = FALSE;
+		BOOL32 bDispatching = FALSE;
 		TAtomic<BOOL32> Enabled;
 		TAtomic<INT32> Pending;
 		TAtomic<INT32> NextWorker;
 		TArray<FJob> Jobs;
 		TArray<INT32> FreeJobs;
 		TArray<INT32> ActiveJobs;
+		TArray<FJob> DispatchingJobs;
 		TArray<TUniquePtr<FAnimEvaluationWorker>> Workers;
 		EEvent DoneEvent;
 	};
@@ -341,6 +424,22 @@ namespace PigeonEngine
 	{
 		return ((Impl) ? Impl->Submit(InInstance, InSkeleton, InAdvance, InOutBonePool
 			, InCommitCallback, InContext) : FALSE);
+	}
+
+	void FAnimationEvaluationScheduler::WaitForWorkers()
+	{
+		if (Impl)
+		{
+			Impl->WaitForWorkers();
+		}
+	}
+
+	void FAnimationEvaluationScheduler::Cancel(EAnimInstance* InInstance)
+	{
+		if (Impl)
+		{
+			Impl->Cancel(InInstance);
+		}
 	}
 
 	void FAnimationEvaluationScheduler::WaitAll()
