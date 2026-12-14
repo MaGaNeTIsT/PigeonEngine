@@ -75,6 +75,9 @@ namespace PigeonEngine
 		BOOL32	bAimOffsetActive		= FALSE;
 		BOOL32	bMontageActive			= FALSE;
 		BOOL32	bMontageTransitionPending	= FALSE;
+		// The fixed downstream stages (layer/additive/aim/slot/IK/output) are produced by the
+		// built-in typed graph mirroring the fixed pipeline.
+		BOOL32	bBuiltinGraphActive		= FALSE;
 		FLOAT	DeltaSeconds			= 0.0f;
 		// 0 = previous clip only, 1 = current clip only. Advance owns the clock; the pose stage
 		// only consumes the value, so a worker never has to mutate crossfade state.

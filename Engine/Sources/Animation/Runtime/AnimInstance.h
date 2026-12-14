@@ -21,6 +21,7 @@
 #include <Animation/Runtime/AnimRootMotionController.h>
 #include <Animation/Runtime/AnimMontageController.h>
 #include <Animation/Graph/AnimationGraphRuntime.h>
+#include <Animation/Graph/AnimationBuiltinGraph.h>
 #include <Animation/MotionMatching/AnimationTrajectory.h>
 
 namespace PigeonEngine
@@ -202,6 +203,13 @@ namespace PigeonEngine
 
 		// AnimGraph START
 	public:
+		/*
+		* Routes the fixed downstream stages (layer, additive, aim, slot, IK, output) through the
+		* built-in typed graph. The base clip/crossfade/inertialization and blend space stay on
+		* the fixed path. Toggle before playback; a data-driven AnimGraph takes precedence.
+		*/
+		void SetBuiltinGraphEnabled(BOOL32 bInEnabled);
+		PE_NODISCARD BOOL32 IsBuiltinGraphEnabled() const;
 		/*
 		* Binds a data-driven graph as the base pose producer. The graph owns base, layers,
 		* additivity and aim; setting it clears the blend space and fixed layer APIs. Montage
@@ -515,6 +523,8 @@ namespace PigeonEngine
 		FAnimNode_AimOffset				AimOffsetNode;
 		FAnimNode_ExternalPose			ExternalPoseNode;
 		FAnimGraphRuntime				AnimGraphRuntime;
+		FAnimationBuiltinGraph			BuiltinGraph;
+		BOOL32							bBuiltinGraphEnabled = FALSE;
 		FAnimMontageController		MontageController;
 		FAnimGraphExternalContext		GraphExternalContext;
 		// Stable storage the external context points at for RetargetPose nodes. The version

@@ -1168,6 +1168,21 @@ namespace PigeonEngine
 			&& ((EMath::Abs(AimOffsetYaw) > 1.0e-4f) || (EMath::Abs(AimOffsetPitch) > 1.0e-4f))) ? TRUE : FALSE;
 	}
 
+	void EAnimInstance::SetBuiltinGraphEnabled(BOOL32 bInEnabled)
+	{
+		bBuiltinGraphEnabled = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		if (bBuiltinGraphEnabled == FALSE)
+		{
+			BuiltinGraph.Reset();
+		}
+		bPoseDirty = TRUE;
+	}
+
+	BOOL32 EAnimInstance::IsBuiltinGraphEnabled() const
+	{
+		return bBuiltinGraphEnabled;
+	}
+
 	BOOL32 EAnimInstance::SetAnimGraph(const EAnimGraph* InAnimGraph)
 	{
 		if (!InAnimGraph)
@@ -2163,6 +2178,37 @@ namespace PigeonEngine
 		MontageController.Advance(InDeltaSeconds);
 		Proxy.Graph.Update(UpdateContext);
 
+		const BOOL32 bBuiltinGraphUsable = ((bBuiltinGraphEnabled) && (bAnimGraphActive == FALSE)
+			&& (Proxy.Binding.IsValid()) && (Proxy.BoneContainer.IsValid())) ? TRUE : FALSE;
+		if (bBuiltinGraphUsable)
+		{
+			FAnimBuiltinGraphSettings BuiltinSettings;
+			BuiltinSettings.bLayerActive = bLayerActive;
+			BuiltinSettings.LayerClipName = LayerClipName;
+			BuiltinSettings.LayerBoneNames = LayerBoneNames;
+			BuiltinSettings.LayerWeight = LayerWeight;
+			BuiltinSettings.LayerPlayRate = LayerPlayRate;
+			BuiltinSettings.LayerLoopMode = LayerLoopMode;
+			BuiltinSettings.bAdditiveActive = bAdditiveActive;
+			BuiltinSettings.AdditiveClipName = AdditiveClipName;
+			BuiltinSettings.AdditiveReferenceClipName = AdditiveReferenceClipName;
+			BuiltinSettings.AdditiveBoneNames = AdditiveBoneNames;
+			BuiltinSettings.AdditiveWeight = AdditiveWeight;
+			BuiltinSettings.AdditivePlayRate = AdditivePlayRate;
+			BuiltinSettings.bAimActive = bAimActive;
+			BuiltinSettings.AimBoneName = AimOffsetBoneName;
+			BuiltinSettings.AimChainLength = AimOffsetChainLength;
+			BuiltinSettings.AimWeight = AimOffsetWeight;
+			BuiltinSettings.AimYaw = AimOffsetYaw;
+			BuiltinSettings.AimPitch = AimOffsetPitch;
+			BuiltinSettings.bSlotActive = bMontageActive;
+			BuiltinSettings.bIKActive = bIKActive;
+			OutAdvance.bBuiltinGraphActive = BuiltinGraph.Update(InDeltaSeconds, BuiltinSettings
+				, Proxy.Binding.GetSkeleton(), &Proxy.Binding, &Proxy.Parameters
+				, (Proxy.BoneContainer.IsValid() ? &Proxy.BoneContainer : nullptr)
+				, &MontageController.Stack, &GraphExternalContext);
+		}
+
 		OutAdvance.bShouldEvaluate = TRUE;
 		OutAdvance.bAdvancing = bAdvancing;
 		OutAdvance.bPreviousAdvancing = bPreviousAdvancing;
@@ -2203,6 +2249,7 @@ namespace PigeonEngine
 		// A data-driven graph evaluates into its own pose pool; the bridge copies that pose
 		// into the fixed graph so Slot/IK/root motion keep their existing path.
 		const BOOL32 bGraphBase = InAdvance.bAnimGraphActive;
+		const BOOL32 bBuiltinGraph = InAdvance.bBuiltinGraphActive;
 		if (bGraphBase)
 		{
 			const FAnimPose* GraphPose = AnimGraphRuntime.Evaluate(&Proxy.BoneContainer);
@@ -2241,7 +2288,8 @@ namespace PigeonEngine
 		// nodes and the downstream input never points at a stale pose slot. The data-driven
 		// graph owns all four stages, so they are bypassed while it is bound.
 		INT32 PreSlotPoseIndex = BasePoseIndex;
-		const BOOL32 bLayer = ((InAdvance.bAnimationLayerActive) && (!bGraphBase)) ? TRUE : FALSE;
+		const BOOL32 bLayer = ((InAdvance.bAnimationLayerActive) && (!bGraphBase)
+			&& (!bBuiltinGraph)) ? TRUE : FALSE;
 		LayerClipNode.SetEnabled(bLayer);
 		LayeredBlendNode.SetEnabled(bLayer);
 		if (bLayer)
@@ -2250,7 +2298,8 @@ namespace PigeonEngine
 			LayeredBlendNode.SetLayerWeight(LayerWeight);
 			PreSlotPoseIndex = LayeredPoseIndex;
 		}
-		const BOOL32 bAdditive = ((InAdvance.bAdditiveLayerActive) && (!bGraphBase)) ? TRUE : FALSE;
+		const BOOL32 bAdditive = ((InAdvance.bAdditiveLayerActive) && (!bGraphBase)
+			&& (!bBuiltinGraph)) ? TRUE : FALSE;
 		AdditiveSequenceNode.SetEnabled(bAdditive);
 		AdditiveApplyNode.SetEnabled(bAdditive);
 		if (bAdditive)
@@ -2259,7 +2308,8 @@ namespace PigeonEngine
 			AdditiveApplyNode.SetWeight(AdditiveWeight);
 			PreSlotPoseIndex = AdditiveAppliedPoseIndex;
 		}
-		const BOOL32 bAim = ((InAdvance.bAimOffsetActive) && (!bGraphBase)) ? TRUE : FALSE;
+		const BOOL32 bAim = ((InAdvance.bAimOffsetActive) && (!bGraphBase)
+			&& (!bBuiltinGraph)) ? TRUE : FALSE;
 		AimOffsetNode.SetEnabled(bAim);
 		if (bAim)
 		{
@@ -2269,14 +2319,16 @@ namespace PigeonEngine
 
 		const BOOL32 bGraphSlot = ((bGraphBase) && (AnimGraphRuntime.UsesSlotNode())) ? TRUE : FALSE;
 		const BOOL32 bGraphIK = ((bGraphBase) && (AnimGraphRuntime.UsesIKNode())) ? TRUE : FALSE;
-		const BOOL32 bHasMontages = ((bGraphSlot == FALSE) && (MontageSlotNode.HasMontages())) ? TRUE : FALSE;
+		const BOOL32 bHasMontages = ((bGraphSlot == FALSE) && (!bBuiltinGraph)
+			&& (MontageSlotNode.HasMontages())) ? TRUE : FALSE;
 		MontageSlotNode.SetEnabled(bHasMontages);
 		MontageSlotNode.SetInputPoseIndex(PreSlotPoseIndex);
 		const INT32 PreIKPoseIndex = (bHasMontages ? MontageSlotPoseIndex : PreSlotPoseIndex);
-		const BOOL32 bTwoBoneIK = ((bGraphIK == FALSE) && (TwoBoneIKNode.IsEnabled())
-			&& (TwoBoneIKNode.HasValidSettings())) ? TRUE : FALSE;
+		const BOOL32 bTwoBoneIK = ((bGraphIK == FALSE) && (!bBuiltinGraph)
+			&& (TwoBoneIKNode.IsEnabled()) && (TwoBoneIKNode.HasValidSettings())) ? TRUE : FALSE;
 		TwoBoneIKNode.SetInputPoseIndex(PreIKPoseIndex);
-		OutputNode.SetInputPoseIndex(bTwoBoneIK ? IKPoseIndex : PreIKPoseIndex);
+		OutputNode.SetInputPoseIndex((bBuiltinGraph) ? BasePoseIndex
+			: (bTwoBoneIK ? IKPoseIndex : PreIKPoseIndex));
 
 		FAnimPose* GraphPose = nullptr;
 		{
@@ -2286,6 +2338,14 @@ namespace PigeonEngine
 			EvaluateContext.Binding = &Proxy.Binding;
 			EvaluateContext.BoneContainer = (Proxy.BoneContainer.IsValid() ? &Proxy.BoneContainer : nullptr);
 			GraphPose = &Proxy.Graph.Evaluate(EvaluateContext);
+			if (bBuiltinGraph)
+			{
+				FAnimPose* BuiltinPose = BuiltinGraph.Evaluate(EvaluateContext, *GraphPose);
+				if (BuiltinPose)
+				{
+					GraphPose = BuiltinPose;
+				}
+			}
 		}
 		if (!GraphPose)
 		{

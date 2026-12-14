@@ -1,0 +1,369 @@
+#include <Animation/Graph/AnimationBuiltinGraph.h>
+
+#include <Animation/Graph/AnimGraph.h>
+#include <Animation/Core/SkeletonBinding.h>
+#include <Animation/Core/AnimationBoneContainer.h>
+
+namespace PigeonEngine
+{
+
+	namespace
+	{
+		BOOL32 AreBoneNamesEqual(const TArray<EString>& InLeft, const TArray<EString>& InRight)
+		{
+			if (InLeft.Num() != InRight.Num())
+			{
+				return FALSE;
+			}
+			for (INT32 Index = 0; Index < InLeft.Num(); Index++)
+			{
+				if (InLeft[Index] != InRight[Index])
+				{
+					return FALSE;
+				}
+			}
+			return TRUE;
+		}
+	}
+
+	BOOL32 FAnimationBuiltinGraph::IsReady() const
+	{
+		return bConfigured;
+	}
+
+	void FAnimationBuiltinGraph::Reset()
+	{
+		Graph.Reset();
+		bConfigured = FALSE;
+		bLayerConfigured = FALSE;
+		bAdditiveConfigured = FALSE;
+		bAimConfigured = FALSE;
+		bIKConfigured = FALSE;
+		SourcePoseIndex = -1;
+		LayerPoseIndex = -1;
+		AdditivePoseIndex = -1;
+		AimPoseIndex = -1;
+		SlotPoseIndex = -1;
+		IKPoseIndex = -1;
+		OutputPoseIndex = -1;
+		ConfiguredLayerClip = EString();
+		ConfiguredLayerMask.Empty();
+		ConfiguredLayerLoopMode = ANIMATION_LOOP_REPEAT;
+		ConfiguredLayerPlayRate = 1.0f;
+		ConfiguredAdditiveClip = EString();
+		ConfiguredAdditiveReference = EString();
+		ConfiguredAdditiveMask.Empty();
+		ConfiguredAdditivePlayRate = 1.0f;
+		ConfiguredAimBone = EString();
+		ConfiguredAimChainLength = 0;
+		SingleInputScratch.Empty();
+	}
+
+	BOOL32 FAnimationBuiltinGraph::EnsureConfigured(const ESkeleton* InSkeleton
+		, const ESkeletonBinding* InBinding, FAnimParameterBlock* InParameters
+		, const FBoneContainer* InBoneContainer, FAnimMontageStack* InMontageStack
+		, const FAnimGraphExternalContext* InExternalContext)
+	{
+		if ((!InSkeleton) || (!InBinding) || (!InBinding->IsValid()) || (!InParameters))
+		{
+			Reset();
+			return FALSE;
+		}
+		const FBoneContainer* NewContainer = ((InBoneContainer) && (InBoneContainer->IsValid()))
+			? InBoneContainer : nullptr;
+		const UINT32 NewVersion = (NewContainer ? NewContainer->GetVersion() : 0u);
+		if ((bConfigured) && (Skeleton == InSkeleton) && (Binding == InBinding)
+			&& (Parameters == InParameters) && (MontageStack == InMontageStack)
+			&& (ExternalContext == InExternalContext))
+		{
+			if ((BoneContainer != NewContainer) || (BoneContainerVersion != NewVersion))
+			{
+				BoneContainer = NewContainer;
+				BoneContainerVersion = NewVersion;
+				LayerNode.SetBoneContainer(NewContainer);
+				AdditiveNode.SetBoneContainer(NewContainer);
+			}
+			return TRUE;
+		}
+
+		Reset();
+		Skeleton = InSkeleton;
+		Binding = InBinding;
+		Parameters = InParameters;
+		BoneContainer = NewContainer;
+		BoneContainerVersion = NewVersion;
+		MontageStack = InMontageStack;
+		ExternalContext = InExternalContext;
+
+		Graph.SetBoneNum((BoneContainer ? BoneContainer->GetBoneNum() : InSkeleton->GetBoneCount()));
+		SourcePoseIndex = Graph.AllocatePose();
+		LayerPoseIndex = Graph.AllocatePose();
+		AdditivePoseIndex = Graph.AllocatePose();
+		AimPoseIndex = Graph.AllocatePose();
+		SlotPoseIndex = Graph.AllocatePose();
+		IKPoseIndex = Graph.AllocatePose();
+		OutputPoseIndex = Graph.AllocatePose();
+
+		LayerConfig = EAnimGraphNode();
+		LayerConfig.Name = EString(PE_TEXT("BuiltinLayer"));
+		LayerConfig.Type = EAnimGraphNodeType::Layer;
+		AdditiveConfig = EAnimGraphNode();
+		AdditiveConfig.Name = EString(PE_TEXT("BuiltinAdditive"));
+		AdditiveConfig.Type = EAnimGraphNodeType::Additive;
+		AimConfig = EAnimGraphNode();
+		AimConfig.Name = EString(PE_TEXT("BuiltinAim"));
+		AimConfig.Type = EAnimGraphNodeType::AimOffset;
+		IKConfig = EAnimGraphNode();
+		IKConfig.Name = EString(PE_TEXT("BuiltinIK"));
+		IKConfig.Type = EAnimGraphNodeType::TwoBoneIK;
+		IKConfig.Weight = 1.0f;
+		OutputConfig = EAnimGraphNode();
+		OutputConfig.Name = EString(PE_TEXT("BuiltinOutput"));
+		OutputConfig.Type = EAnimGraphNodeType::Output;
+
+		SourceNode.SetPoseIndex(SourcePoseIndex);
+		SourceNode.SetEnabled(TRUE);
+		LayerNode.SetPoseIndex(LayerPoseIndex);
+		LayerNode.SetEnabled(FALSE);
+		AdditiveNode.SetPoseIndex(AdditivePoseIndex);
+		AdditiveNode.SetEnabled(FALSE);
+		AimNode.SetPoseIndex(AimPoseIndex);
+		AimNode.SetEnabled(FALSE);
+		SlotNode.SetPoseIndex(SlotPoseIndex);
+		SlotNode.SetEnabled(FALSE);
+		IKNode.SetPoseIndex(IKPoseIndex);
+		IKNode.SetEnabled(FALSE);
+		OutputNode.SetPoseIndex(OutputPoseIndex);
+		OutputNode.SetEnabled(FALSE);
+
+		SlotNode.Configure(InMontageStack, EString());
+		IKNode.Configure(IKConfig, Skeleton, Parameters, ExternalContext);
+		bIKConfigured = TRUE;
+		if (!OutputNode.Configure(OutputConfig, Skeleton, Binding, Parameters
+			, Binding->GetAnimation(), BoneContainer))
+		{
+			return TRUE;
+		}
+		OutputNode.SetPoseIndex(OutputPoseIndex);
+		OutputNode.SetEnabled(TRUE);
+
+		Graph.AddNode(&SourceNode);
+		Graph.AddNode(&LayerNode);
+		Graph.AddNode(&AdditiveNode);
+		Graph.AddNode(&AimNode);
+		Graph.AddNode(&SlotNode);
+		Graph.AddNode(&IKNode);
+		Graph.AddNode(&OutputNode);
+		Graph.SetOutputPoseIndex(OutputPoseIndex);
+		bConfigured = TRUE;
+		return TRUE;
+	}
+
+	void FAnimationBuiltinGraph::UpdateLayer(const FAnimBuiltinGraphSettings& InSettings)
+	{
+		if ((!bLayerConfigured) || (ConfiguredLayerClip != InSettings.LayerClipName)
+			|| (ConfiguredLayerLoopMode != InSettings.LayerLoopMode)
+			|| (AreBoneNamesEqual(ConfiguredLayerMask, InSettings.LayerBoneNames) == FALSE))
+		{
+			bLayerConfigured = FALSE;
+			if ((InSettings.LayerClipName.Length() > 0u) && (InSettings.bLayerActive != FALSE))
+			{
+				LayerConfig.ClipName = InSettings.LayerClipName;
+				LayerConfig.LoopMode = InSettings.LayerLoopMode;
+				LayerConfig.PlayRate = InSettings.LayerPlayRate;
+				LayerConfig.Weight = InSettings.LayerWeight;
+				LayerConfig.BoneMask = InSettings.LayerBoneNames;
+				if (LayerNode.Configure(LayerConfig, Skeleton, Binding, Parameters
+					, Binding->GetAnimation(), BoneContainer))
+				{
+					LayerNode.SetPoseIndex(LayerPoseIndex);
+					ConfiguredLayerClip = InSettings.LayerClipName;
+					ConfiguredLayerMask = InSettings.LayerBoneNames;
+					ConfiguredLayerLoopMode = InSettings.LayerLoopMode;
+					ConfiguredLayerPlayRate = InSettings.LayerPlayRate;
+					bLayerConfigured = TRUE;
+				}
+			}
+		}
+		if (bLayerConfigured)
+		{
+			LayerConfig.Weight = InSettings.LayerWeight;
+			if (ConfiguredLayerPlayRate != InSettings.LayerPlayRate)
+			{
+				LayerNode.SetPlayRate(InSettings.LayerPlayRate);
+				ConfiguredLayerPlayRate = InSettings.LayerPlayRate;
+			}
+			LayerNode.SetEnabled((InSettings.bLayerActive != FALSE) ? TRUE : FALSE);
+		}
+		else
+		{
+			LayerNode.SetEnabled(FALSE);
+		}
+	}
+
+	void FAnimationBuiltinGraph::UpdateAdditive(const FAnimBuiltinGraphSettings& InSettings)
+	{
+		if ((!bAdditiveConfigured) || (ConfiguredAdditiveClip != InSettings.AdditiveClipName)
+			|| (ConfiguredAdditiveReference != InSettings.AdditiveReferenceClipName)
+			|| (AreBoneNamesEqual(ConfiguredAdditiveMask, InSettings.AdditiveBoneNames) == FALSE))
+		{
+			bAdditiveConfigured = FALSE;
+			if ((InSettings.AdditiveClipName.Length() > 0u) && (InSettings.bAdditiveActive != FALSE))
+			{
+				AdditiveConfig.ClipName = InSettings.AdditiveClipName;
+				AdditiveConfig.ReferenceClipName = InSettings.AdditiveReferenceClipName;
+				AdditiveConfig.bSyncReference = FALSE;
+				AdditiveConfig.LoopMode = ANIMATION_LOOP_REPEAT;
+				AdditiveConfig.PlayRate = InSettings.AdditivePlayRate;
+				AdditiveConfig.Weight = InSettings.AdditiveWeight;
+				AdditiveConfig.BoneMask = InSettings.AdditiveBoneNames;
+				if (AdditiveNode.Configure(AdditiveConfig, Skeleton, Binding, Parameters
+					, Binding->GetAnimation(), BoneContainer))
+				{
+					AdditiveNode.SetPoseIndex(AdditivePoseIndex);
+					ConfiguredAdditiveClip = InSettings.AdditiveClipName;
+					ConfiguredAdditiveReference = InSettings.AdditiveReferenceClipName;
+					ConfiguredAdditiveMask = InSettings.AdditiveBoneNames;
+					ConfiguredAdditivePlayRate = InSettings.AdditivePlayRate;
+					bAdditiveConfigured = TRUE;
+				}
+			}
+		}
+		if (bAdditiveConfigured)
+		{
+			AdditiveConfig.Weight = InSettings.AdditiveWeight;
+			if (ConfiguredAdditivePlayRate != InSettings.AdditivePlayRate)
+			{
+				AdditiveNode.SetPlayRate(InSettings.AdditivePlayRate);
+				ConfiguredAdditivePlayRate = InSettings.AdditivePlayRate;
+			}
+			AdditiveNode.SetEnabled((InSettings.bAdditiveActive != FALSE) ? TRUE : FALSE);
+		}
+		else
+		{
+			AdditiveNode.SetEnabled(FALSE);
+		}
+	}
+
+	void FAnimationBuiltinGraph::UpdateAim(const FAnimBuiltinGraphSettings& InSettings)
+	{
+		if ((!bAimConfigured) || (ConfiguredAimBone != InSettings.AimBoneName)
+			|| (ConfiguredAimChainLength != InSettings.AimChainLength))
+		{
+			bAimConfigured = FALSE;
+			if ((InSettings.AimBoneName.Length() > 0u) && (InSettings.bAimActive != FALSE))
+			{
+				AimConfig.BoneName = InSettings.AimBoneName;
+				AimConfig.ChainLength = InSettings.AimChainLength;
+				AimConfig.Weight = InSettings.AimWeight;
+				AimConfig.Yaw = InSettings.AimYaw;
+				AimConfig.Pitch = InSettings.AimPitch;
+				if (AimNode.Configure(AimConfig, Skeleton, Binding, Parameters
+					, Binding->GetAnimation(), BoneContainer))
+				{
+					AimNode.SetPoseIndex(AimPoseIndex);
+					ConfiguredAimBone = InSettings.AimBoneName;
+					ConfiguredAimChainLength = InSettings.AimChainLength;
+					bAimConfigured = TRUE;
+				}
+			}
+		}
+		if (bAimConfigured)
+		{
+			AimConfig.Yaw = InSettings.AimYaw;
+			AimConfig.Pitch = InSettings.AimPitch;
+			AimConfig.Weight = InSettings.AimWeight;
+			AimNode.SetEnabled((InSettings.bAimActive != FALSE) ? TRUE : FALSE);
+		}
+		else
+		{
+			AimNode.SetEnabled(FALSE);
+		}
+	}
+
+	void FAnimationBuiltinGraph::UpdateChain()
+	{
+		INT32 CurrentPoseIndex = SourcePoseIndex;
+		if (LayerNode.IsEnabled())
+		{
+			SingleInputScratch.SetNum(1);
+			SingleInputScratch[0] = CurrentPoseIndex;
+			LayerNode.SetInputPoseIndices(SingleInputScratch);
+			CurrentPoseIndex = LayerPoseIndex;
+		}
+		if (AdditiveNode.IsEnabled())
+		{
+			SingleInputScratch.SetNum(1);
+			SingleInputScratch[0] = CurrentPoseIndex;
+			AdditiveNode.SetInputPoseIndices(SingleInputScratch);
+			CurrentPoseIndex = AdditivePoseIndex;
+		}
+		if (AimNode.IsEnabled())
+		{
+			SingleInputScratch.SetNum(1);
+			SingleInputScratch[0] = CurrentPoseIndex;
+			AimNode.SetInputPoseIndices(SingleInputScratch);
+			CurrentPoseIndex = AimPoseIndex;
+		}
+		if (SlotNode.IsEnabled())
+		{
+			SlotNode.SetInputPoseIndex(CurrentPoseIndex);
+			CurrentPoseIndex = SlotPoseIndex;
+		}
+		if (IKNode.IsEnabled())
+		{
+			IKNode.SetInputPoseIndex(CurrentPoseIndex);
+			CurrentPoseIndex = IKPoseIndex;
+		}
+		OutputNode.SetEnabled(TRUE);
+		SingleInputScratch.SetNum(1);
+		SingleInputScratch[0] = CurrentPoseIndex;
+		OutputNode.SetInputPoseIndices(SingleInputScratch);
+	}
+
+	BOOL32 FAnimationBuiltinGraph::Update(FLOAT InDeltaSeconds, const FAnimBuiltinGraphSettings& InSettings
+		, const ESkeleton* InSkeleton, const ESkeletonBinding* InBinding
+		, FAnimParameterBlock* InParameters, const FBoneContainer* InBoneContainer
+		, FAnimMontageStack* InMontageStack, const FAnimGraphExternalContext* InExternalContext)
+	{
+		if (!EnsureConfigured(InSkeleton, InBinding, InParameters, InBoneContainer
+			, InMontageStack, InExternalContext))
+		{
+			return FALSE;
+		}
+		if (!bConfigured)
+		{
+			return FALSE;
+		}
+		UpdateLayer(InSettings);
+		UpdateAdditive(InSettings);
+		UpdateAim(InSettings);
+		SlotNode.SetEnabled(((InSettings.bSlotActive != FALSE) && (MontageStack)) ? TRUE : FALSE);
+		IKNode.SetEnabled(((InSettings.bIKActive != FALSE) && (ExternalContext)
+			&& (ExternalContext->bTwoBoneIKValid != FALSE)) ? TRUE : FALSE);
+		if (!bIKConfigured)
+		{
+			IKNode.SetEnabled(FALSE);
+		}
+		UpdateChain();
+
+		FAnimUpdateContext UpdateContext;
+		UpdateContext.DeltaSeconds = InDeltaSeconds;
+		UpdateContext.CrossFadeWeight = 1.0f;
+		UpdateContext.bCrossFading = FALSE;
+		Graph.Update(UpdateContext);
+		return TRUE;
+	}
+
+	FAnimPose* FAnimationBuiltinGraph::Evaluate(const FAnimEvaluateContext& InContext, const FAnimPose& InBasePose)
+	{
+		if (!bConfigured)
+		{
+			return nullptr;
+		}
+		SourceNode.SetExternalPose(&InBasePose);
+		FAnimPose& OutputPose = Graph.Evaluate(InContext);
+		return &OutputPose;
+	}
+
+}
