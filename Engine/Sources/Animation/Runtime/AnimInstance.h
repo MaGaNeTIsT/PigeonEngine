@@ -477,6 +477,7 @@ namespace PigeonEngine
 		void UpdateFootGroundSamples();
 
 	private:
+		friend class FAnimRootMotionController;
 		PSkeletalMeshComponent*			Component = nullptr;
 		const IAnimWorldQuery*			WorldQuery = nullptr;
 		const ESkeletonAnimationAsset*	AnimationAsset = nullptr;

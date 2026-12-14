@@ -2,6 +2,7 @@
 
 #include <CoreMinimal.h>
 #include <Animation/Core/AnimationRootMotion.h>
+#include <Animation/Core/AnimationPose.h>
 
 namespace PigeonEngine
 {
@@ -11,9 +12,17 @@ namespace PigeonEngine
 	* EAnimInstance until the controller extraction is completed; this keeps the extraction
 	* incremental and the public API unchanged.
 	*/
+	class EAnimInstance;
+
 	class FAnimRootMotionController
 	{
 	public:
+		void Reset();
+		BOOL32 ConsumeAppliedWorld(FAnimRootMotionDelta& OutDelta, UINT64& InOutConsumedVersion) const;
+		void Compute(EAnimInstance& InAnimInstance, FAnimPose& InOutPose
+			, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta);
+		void Apply(EAnimInstance& InAnimInstance, const FAnimRootMotionDelta& InDelta);
+
 		FAnimRootMotionDelta		PendingRootMotion;
 		FAnimRootMotionDelta		LastAppliedRootMotionWorld;
 		UINT64						AppliedRootMotionVersion = 0u;
