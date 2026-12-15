@@ -55,15 +55,17 @@ namespace PigeonEngine
 			, const Vector3& InLoopStartPosition, const Quaternion& InLoopStartRotation
 			, EBoneTransform& OutLockedLocal, FAnimRootMotionDelta& OutDelta)
 		{
-			OutLockedLocal = ReferenceLocal;
-			// Root motion owns translation/rotation; the authored motion-bone scale stays.
-			OutLockedLocal.Scaling = InLocal.Scaling;
 			OutDelta = FAnimRootMotionDelta();
 			if (bHasReference == FALSE)
 			{
 				Begin(InLocal, InComponentPosition, InComponentRotation);
+				OutLockedLocal = ReferenceLocal;
+				OutLockedLocal.Scaling = InLocal.Scaling;
 				return FALSE;
 			}
+			OutLockedLocal = ReferenceLocal;
+			// Root motion owns translation/rotation; the authored motion-bone scale stays.
+			OutLockedLocal.Scaling = InLocal.Scaling;
 			const Quaternion CurrentRotation = Quaternion::Normalize(InComponentRotation);
 			Vector3 DeltaPosition;
 			Quaternion DeltaRotation;

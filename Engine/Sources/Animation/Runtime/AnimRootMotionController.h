@@ -27,6 +27,12 @@ namespace PigeonEngine
 		BOOL32						bEnabled = FALSE;
 		INT32						BoneIndex = 0;
 		mutable FAnimRootMotionExtractor	RootMotionExtractor;
+		// Initial component world transform for the current root-motion reference. Pose deltas
+		// are component-space rigid transforms; converting them through the initial world
+		// transform keeps the locked pose equal to the raw clip trajectory multi-frame.
+		Matrix4x4					ReferenceComponentWorldMatrix = Matrix4x4::Identity();
+		Quaternion					ReferenceComponentWorldRotation = Quaternion::Identity();
+		BOOL32						bHasReferenceComponentWorldMatrix = FALSE;
 	};
 
 }

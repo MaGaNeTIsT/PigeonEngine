@@ -1467,6 +1467,193 @@ namespace PigeonEngine
 			return (EMath::Abs(AfterSecondMontageFrame - (BeforeMontage + 5.0f)) < 1.0e-2f) ? TRUE : FALSE;
 		}
 
+		BOOL32 InitializePivotRootMotionComponent(PSkeletalMeshComponent& OutComponent
+			, EAnimInstance*& OutInstance, ESkeletonAsset& OutSkeletonAsset
+			, ESkeletonAnimationAsset& OutAnimationAsset, BOOL32 bInEnableRootMotion)
+		{
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityPivotRootMotionSkeleton")));
+			if ((!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Root"))
+					, Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Pelvis"))
+					, Vector3::Zero(), 0, TArray<SHORT>())))
+			{
+				delete SkeletonResource;
+				return FALSE;
+			}
+			if (!OutSkeletonAsset.StorageResourceInternal([SkeletonResource]() -> ESkeleton* { return SkeletonResource; }))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimationClip Clip(EString(PE_TEXT("PivotMove")));
+			Clip.Duration = 30.0f;
+			Clip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve PelvisCurve(EString(PE_TEXT("Pelvis")));
+			PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(-10.0f, 20.0f, 5.0f)));
+			PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(10.0f, Vector3(20.0f, -15.0f, 30.0f)));
+			PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(20.0f, Vector3(-25.0f, 10.0f, -20.0f)));
+			PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(40.0f, 30.0f, 10.0f)));
+			PelvisCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(0.0f
+				, Quaternion::Normalize(MakeQuaternion(Vector3::XVector(), EMath::DegreesToRadians(-50.0f)))));
+			PelvisCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(10.0f
+				, Quaternion::Normalize(MakeQuaternion(Vector3::YVector(), EMath::DegreesToRadians(35.0f)))));
+			PelvisCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(20.0f
+				, Quaternion::Normalize(MakeQuaternion(Vector3::ZVector(), EMath::DegreesToRadians(70.0f)))));
+			PelvisCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(30.0f
+				, Quaternion::Normalize(Quaternion(0.25f, -0.35f, 0.45f, 0.78f))));
+			Clip.AnimationCurves.Add(PelvisCurve);
+			ESkeletonAnimation* AnimationResource = new ESkeletonAnimation(EString(PE_TEXT("SanityPivotRootMotionAnim")));
+			if (!AnimationResource->AddAnimationClip(Clip))
+			{
+				delete AnimationResource;
+				return FALSE;
+			}
+			if (!OutAnimationAsset.StorageResourceInternal([AnimationResource]() -> ESkeletonAnimation* { return AnimationResource; }))
+			{
+				return FALSE;
+			}
+			OutComponent.SetSkeletonAsset(&OutSkeletonAsset);
+			if (!OutComponent.SetAnimationAsset(&OutAnimationAsset))
+			{
+				return FALSE;
+			}
+			OutInstance = OutComponent.GetAnimInstance();
+			if (!OutInstance)
+			{
+				return FALSE;
+			}
+			OutInstance->SetRootMotionBoneIndex(1);
+			OutInstance->SetRootMotionEnabled(bInEnableRootMotion);
+			return TRUE;
+		}
+
+		Matrix4x4 GetMotionBoneWorldMatrix(const PSkeletalMeshComponent& InComponent)
+		{
+			const ESkeleton* Skeleton = ((InComponent.GetSkeletonAsset())
+				? InComponent.GetSkeletonAsset()->GetStoragedResource() : nullptr);
+			if (!Skeleton)
+			{
+				return Matrix4x4::Identity();
+			}
+			const TArray<EBoneTransform>& Pose = InComponent.GetBoneMemoryPool().GetBoneRelativeTransforms();
+			if (Pose.Num() < 2)
+			{
+				return Matrix4x4::Identity();
+			}
+			const Matrix4x4 BoneComponent = EAnimPoseMath::GetBoneComponentMatrix(*Skeleton, Pose, 1);
+			return BoneComponent * InComponent.GetCachedLocalToWorldMatrix();
+		}
+
+		BOOL32 CheckRootMotionScaledOffsetPivot(PWorld* InWorld)
+		{
+			if (!InWorld)
+			{
+				return FALSE;
+			}
+			const Vector3 StartLocation(120.0f, -80.0f, 40.0f);
+			const Quaternion StartRotation = Quaternion::Normalize(Quaternion(0.0f, 0.25f, 0.0f, 0.9682458f));
+			const ETransform MeshRelativeTransform(Vector3::Zero(), Quaternion::Identity(), Vector3(100.0f, 100.0f, 100.0f));
+
+			// Owner-actor path: the root transform carries the actor rotation/location and
+			// the mesh component is a scaled child, matching the demo probe hierarchy.
+			ESkeletonAsset OwnerSkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityPivotRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityPivotRootMotionSkeleton")));
+			ESkeletonAnimationAsset OwnerAnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityPivotRootMotionAnim"))
+				, EString(PE_TEXT("SanityPivotRootMotionAnim")));
+			ESkeletonAsset OwnerRefSkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityPivotRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityPivotRootMotionSkeleton")));
+			ESkeletonAnimationAsset OwnerRefAnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityPivotRootMotionAnim"))
+				, EString(PE_TEXT("SanityPivotRootMotionAnim")));
+
+			PActor* Actor = new PActor();
+			Actor->SetActorLocation(StartLocation);
+			Actor->SetActorRotation(StartRotation);
+			InWorld->AddActor(Actor);
+			PSkeletalMeshComponent* MeshComponent = new PSkeletalMeshComponent();
+			MeshComponent->SetComponentTransform(MeshRelativeTransform);
+			Actor->AddComponent(MeshComponent);
+			EAnimInstance* OwnerInstance = nullptr;
+			EAnimInstance* OwnerRefInstance = nullptr;
+			PSkeletalMeshComponent OwnerRefComponent;
+			if ((!InitializePivotRootMotionComponent(*MeshComponent, OwnerInstance, OwnerSkeletonAsset, OwnerAnimationAsset, TRUE))
+				|| (!InitializePivotRootMotionComponent(OwnerRefComponent, OwnerRefInstance, OwnerRefSkeletonAsset, OwnerRefAnimationAsset, FALSE)))
+			{
+				InWorld->DestroyActor(Actor);
+				InWorld->FlushPendingDestroy();
+				return FALSE;
+			}
+			OwnerRefComponent.SetComponentTransform(ETransform(StartLocation, StartRotation, Vector3(100.0f, 100.0f, 100.0f)));
+			if ((!OwnerInstance->Play(INT32(0), FALSE)) || (!OwnerRefInstance->Play(INT32(0), FALSE)))
+			{
+				InWorld->DestroyActor(Actor);
+				InWorld->FlushPendingDestroy();
+				return FALSE;
+			}
+			Matrix4x4 InitialReferenceWorld = Matrix4x4::Identity();
+			BOOL32 bOwnerPassed = TRUE;
+			for (INT32 Step = 0; Step < 8; Step++)
+			{
+				OwnerInstance->Update(0.1f);
+				OwnerRefInstance->Update(0.1f);
+				const Matrix4x4 RenderedWorld = GetMotionBoneWorldMatrix(*MeshComponent);
+				const Matrix4x4 ReferenceWorld = GetMotionBoneWorldMatrix(OwnerRefComponent);
+				if (Step == 0)
+				{
+					InitialReferenceWorld = ReferenceWorld;
+				}
+				if (!IsMatrixNearlyEqual(RenderedWorld, ReferenceWorld, 0.1f))
+				{
+					bOwnerPassed = FALSE;
+					break;
+				}
+			}
+			const Vector3 OwnerLocationDelta = Actor->GetActorWorldLocation() - StartLocation;
+			const BOOL32 bOwnerMotion = ((OwnerLocationDelta.Length() > 1.0f)
+				&& (!IsMatrixNearlyEqual(InitialReferenceWorld, GetMotionBoneWorldMatrix(OwnerRefComponent), 1.0f))) ? TRUE : FALSE;
+			InWorld->DestroyActor(Actor);
+			InWorld->FlushPendingDestroy();
+
+			// Standalone component path (no owner actor): apply updates the component world
+			// transform directly through the same initial-frame conjugation.
+			ESkeletonAsset SoloRefSkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityPivotRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityPivotRootMotionSkeleton")));
+			ESkeletonAnimationAsset SoloRefAnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityPivotRootMotionAnim"))
+				, EString(PE_TEXT("SanityPivotRootMotionAnim")));
+			ESkeletonAsset SoloTestSkeletonAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityPivotRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityPivotRootMotionSkeleton")));
+			ESkeletonAnimationAsset SoloTestAnimationAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityPivotRootMotionAnim"))
+				, EString(PE_TEXT("SanityPivotRootMotionAnim")));
+			PSkeletalMeshComponent SoloComponent;
+			PSkeletalMeshComponent SoloRefComponent;
+			EAnimInstance* SoloInstance = nullptr;
+			EAnimInstance* SoloRefInstance = nullptr;
+			if ((!InitializePivotRootMotionComponent(SoloComponent, SoloInstance, SoloTestSkeletonAsset, SoloTestAnimationAsset, TRUE))
+				|| (!InitializePivotRootMotionComponent(SoloRefComponent, SoloRefInstance, SoloRefSkeletonAsset, SoloRefAnimationAsset, FALSE)))
+			{
+				return FALSE;
+			}
+			SoloComponent.SetComponentTransform(ETransform(StartLocation, StartRotation, Vector3(100.0f, 100.0f, 100.0f)));
+			SoloRefComponent.SetComponentTransform(ETransform(StartLocation, StartRotation, Vector3(100.0f, 100.0f, 100.0f)));
+			if ((!SoloInstance->Play(INT32(0), FALSE)) || (!SoloRefInstance->Play(INT32(0), FALSE)))
+			{
+				return FALSE;
+			}
+			BOOL32 bSoloPassed = TRUE;
+			for (INT32 Step = 0; Step < 8; Step++)
+			{
+				SoloInstance->Update(0.1f);
+				SoloRefInstance->Update(0.1f);
+				if (!IsMatrixNearlyEqual(GetMotionBoneWorldMatrix(SoloComponent)
+					, GetMotionBoneWorldMatrix(SoloRefComponent), 0.1f))
+				{
+					bSoloPassed = FALSE;
+					break;
+				}
+			}
+			return ((bOwnerPassed != FALSE) && (bOwnerMotion != FALSE) && (bSoloPassed != FALSE)) ? TRUE : FALSE;
+		}
+
 		BOOL32 CheckAnimationStateMachineNode()
 		{
 			class FFakePlayback final : public IAnimStateMachinePlayback
@@ -13979,6 +14166,13 @@ namespace PigeonEngine
 		const BOOL32 bMontageRootMotion = CheckMontageRootMotionTransition();
 		ReportSanityResult(EString(PE_TEXT("animation montage root motion transition")), bMontageRootMotion);
 		if (!bMontageRootMotion)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bRootMotionPivot = CheckRootMotionScaledOffsetPivot(InWorld);
+		ReportSanityResult(EString(PE_TEXT("animation root motion scaled offset pivot")), bRootMotionPivot);
+		if (!bRootMotionPivot)
 		{
 			InOutFailedCount += 1u;
 		}

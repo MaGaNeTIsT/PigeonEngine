@@ -13,6 +13,9 @@ namespace PigeonEngine
 		RootMotionExtractor.Reset();
 		LastAppliedRootMotionWorld = FAnimRootMotionDelta();
 		AppliedRootMotionVersion += 1u;
+		ReferenceComponentWorldMatrix = Matrix4x4::Identity();
+		ReferenceComponentWorldRotation = Quaternion::Identity();
+		bHasReferenceComponentWorldMatrix = FALSE;
 	}
 
 	BOOL32 FAnimRootMotionController::ConsumeAppliedWorld(FAnimRootMotionDelta& OutDelta
@@ -168,72 +171,55 @@ namespace PigeonEngine
 
 	void FAnimRootMotionController::Apply(EAnimInstance& InAnimInstance, const FAnimRootMotionDelta& InDelta)
 	{
-		if ((!InDelta.bHasDelta) || (!InAnimInstance.Component))
+		PSkeletalMeshComponent* Component = InAnimInstance.Component;
+		if (!Component)
 		{
 			return;
 		}
-		// Root motion is authored in the skeleton/component space. The mesh can be rotated
-		// relative to its owner (axis conversion, facing offsets) and scaled relative to the
-		// world (metre-authored sources placed in a centimetre world), so apply the component
-		// scale before the world rotation.
-		const Quaternion ComponentWorldRotation = InAnimInstance.Component->GetComponentWorldRotation();
-		const Vector3 ComponentWorldScale = InAnimInstance.Component->GetComponentWorldScale();
-		const Vector3 ScaledDeltaPosition(InDelta.DeltaPosition.x * ComponentWorldScale.x
-			, InDelta.DeltaPosition.y * ComponentWorldScale.y
-			, InDelta.DeltaPosition.z * ComponentWorldScale.z);
-		const Vector3 WorldDeltaPosition = QuaternionTransformVector(ComponentWorldRotation, ScaledDeltaPosition);
-		const Quaternion WorldDeltaRotation = Quaternion::MultiplyQuaternion(ComponentWorldRotation
-			, Quaternion::MultiplyQuaternion(InDelta.DeltaRotation, Quaternion::Inverse(ComponentWorldRotation)));
+		if (bHasReferenceComponentWorldMatrix == FALSE)
+		{
+			ReferenceComponentWorldMatrix = Component->GetCachedLocalToWorldMatrix();
+			ReferenceComponentWorldRotation = Component->GetComponentWorldRotation();
+			bHasReferenceComponentWorldMatrix = TRUE;
+		}
+		if (InDelta.bHasDelta == FALSE)
+		{
+			return;
+		}
+		// The pose delta is a rigid transform in component-local space, where the motion bone
+		// has been locked to its reference local transform. Convert it to a world-space delta
+		// around the component transform captured when this root-motion reference started:
+		// World = Component * ReferenceComponentWorldMatrix, DeltaWorld = Reference^-1 * Delta * Reference.
+		// Updating the actor/component transform with DeltaWorld preserves the raw clip trajectory
+		// even when the motion bone is offset from the origin, the component is scaled, and the
+		// actor rotates over multiple frames.
+		const Matrix4x4 ComponentSpaceDelta = MakeMatrix4x4(InDelta.DeltaPosition
+			, InDelta.DeltaRotation, Vector3::One());
+		const Matrix4x4 WorldTransformDelta = ReferenceComponentWorldMatrix.Inverse()
+			* ComponentSpaceDelta * ReferenceComponentWorldMatrix;
+		const Quaternion WorldDeltaRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+			Quaternion::Inverse(ReferenceComponentWorldRotation)
+			, Quaternion::MultiplyQuaternion(InDelta.DeltaRotation, ReferenceComponentWorldRotation)));
+
+		PSceneComponent* TargetComponent = Component;
+		if (PActor* OwnerActor = Component->GetOwnerActor())
+		{
+			if (PSceneComponent* RootComponent = OwnerActor->GetRootComponent())
+			{
+				TargetComponent = RootComponent;
+			}
+		}
+		const Vector3 OldWorldLocation = TargetComponent->GetComponentWorldLocation();
+		const Matrix4x4 OldWorldMatrix = TargetComponent->GetCachedLocalToWorldMatrix();
+		const Matrix4x4 NewWorldMatrix = OldWorldMatrix * WorldTransformDelta;
+		TargetComponent->SetComponentWorldTransform(ETransform::FromMatrix(NewWorldMatrix));
+		const Vector3 NewWorldLocation = TargetComponent->GetComponentWorldLocation();
+
 		LastAppliedRootMotionWorld = FAnimRootMotionDelta();
 		LastAppliedRootMotionWorld.bHasDelta = TRUE;
-		LastAppliedRootMotionWorld.DeltaPosition = WorldDeltaPosition;
+		LastAppliedRootMotionWorld.DeltaPosition = NewWorldLocation - OldWorldLocation;
 		LastAppliedRootMotionWorld.DeltaRotation = WorldDeltaRotation;
 		AppliedRootMotionVersion += 1u;
-		if (PActor* OwnerActor = InAnimInstance.Component->GetOwnerActor())
-		{
-			if (WorldDeltaPosition.Length() > 1e-6f)
-			{
-				OwnerActor->SetActorLocation(OwnerActor->GetActorLocation() + WorldDeltaPosition);
-			}
-			// The delta is a world-space rotation applied after the actor's current rotation.
-			OwnerActor->SetActorRotation(Quaternion::MultiplyQuaternion(OwnerActor->GetActorRotation()
-				, WorldDeltaRotation));
-		}
-		else
-		{
-			const ETransform& CurrentTransform = InAnimInstance.Component->GetTransform();
-			if (PSceneComponent* Parent = InAnimInstance.Component->GetParentComponent())
-			{
-				// The written transform is parent-local, so convert the world delta into the
-				// parent's space first instead of mixing spaces.
-				const Quaternion ParentWorldRotation = Parent->GetComponentWorldRotation();
-				const Vector3 ParentWorldScale = Parent->GetComponentWorldScale();
-				auto SafeScale = [](FLOAT InValue) -> FLOAT
-				{
-					return ((EMath::Abs(InValue) > 1.0e-6f) ? InValue : 1.0f);
-				};
-				const Vector3 ParentLocalDelta = QuaternionTransformVector(
-					Quaternion::Inverse(ParentWorldRotation)
-					, Vector3(WorldDeltaPosition.x / SafeScale(ParentWorldScale.x)
-						, WorldDeltaPosition.y / SafeScale(ParentWorldScale.y)
-						, WorldDeltaPosition.z / SafeScale(ParentWorldScale.z)));
-				const Quaternion ParentLocalRotation = Quaternion::MultiplyQuaternion(
-					Quaternion::Inverse(ParentWorldRotation)
-					, Quaternion::MultiplyQuaternion(WorldDeltaRotation, ParentWorldRotation));
-				ETransform NewTransform(CurrentTransform.GetLocation_Local() + ParentLocalDelta
-					, Quaternion::MultiplyQuaternion(CurrentTransform.GetRotation_Local(), ParentLocalRotation)
-					, CurrentTransform.GetScaling_Local());
-				InAnimInstance.Component->SetComponentTransform(NewTransform);
-			}
-			else
-			{
-				ETransform NewTransform(CurrentTransform.GetLocation_Local() + WorldDeltaPosition
-					, Quaternion::MultiplyQuaternion(CurrentTransform.GetRotation_Local(), WorldDeltaRotation)
-					, CurrentTransform.GetScaling_Local());
-				InAnimInstance.Component->SetComponentTransform(NewTransform);
-			}
-		}
 	}
-
 
 }
