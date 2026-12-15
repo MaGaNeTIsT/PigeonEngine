@@ -472,43 +472,52 @@ namespace PigeonEngine
 
 	void FAnimMontageController::RefreshMontageAssetLeases()
 	{
-		TArray<const EAnimMontage*> ActiveMontages;
+		ActiveMontageScratch.SetNum(0);
 		for (INT32 Index = 0; Index < Stack.GetMontageNum(); Index++)
 		{
 			const EAnimMontageInstance* Instance = Stack.GetMontageAt(Index);
 			const EAnimMontage* Montage = (Instance ? Instance->GetMontage() : nullptr);
-			if ((!Montage) || (ActiveMontages.Find(Montage) != static_cast<UINT32>(-1)))
+			if ((!Montage) || (ActiveMontageScratch.Find(Montage) != static_cast<UINT32>(-1)))
 			{
 				continue;
 			}
-			ActiveMontages.Add(Montage);
+			ActiveMontageScratch.Add(Montage);
 		}
-		BOOL32 bSameSet = (ActiveMontages.Num() == LeasedMontageAssets.Num()) ? TRUE : FALSE;
-		if (bSameSet != FALSE)
+		// Reconcile incrementally: keep leases for still-active montages, release only the
+		// ones that left the stack, and prune the not-managed marker the same way.
+		for (INT32 Index = LeasedMontageAssets.Num() - 1; Index >= 0; Index--)
 		{
-			for (INT32 Index = 0; Index < ActiveMontages.Num(); Index++)
+			const EAnimMontage* Montage = LeasedMontageAssets[Index];
+			if (ActiveMontageScratch.Find(Montage) == static_cast<UINT32>(-1))
 			{
-				if (LeasedMontageAssets.Find(ActiveMontages[Index]) == static_cast<UINT32>(-1))
-				{
-					bSameSet = FALSE;
-					break;
-				}
+				LeasedMontageAssets.RemoveAt(Index);
+				MontageAssetLeases.RemoveAt(Index);
 			}
 		}
-		if (bSameSet != FALSE)
+		for (INT32 Index = UnleasedMontages.Num() - 1; Index >= 0; Index--)
 		{
-			return;
+			if (ActiveMontageScratch.Find(UnleasedMontages[Index]) == static_cast<UINT32>(-1))
+			{
+				UnleasedMontages.RemoveAt(Index);
+			}
 		}
-		LeasedMontageAssets.Empty();
-		MontageAssetLeases.Empty();
-		for (INT32 Index = 0; Index < ActiveMontages.Num(); Index++)
+		for (INT32 Index = 0; Index < ActiveMontageScratch.Num(); Index++)
 		{
-			const EAnimMontage* Montage = ActiveMontages[Index];
+			const EAnimMontage* Montage = ActiveMontageScratch[Index];
+			if ((LeasedMontageAssets.Find(Montage) != static_cast<UINT32>(-1))
+				|| (UnleasedMontages.Find(Montage) != static_cast<UINT32>(-1)))
+			{
+				continue;
+			}
 			TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>> Lease;
 			if (EAnimMontageManager::GetManagerSingleton()->AcquireMontageLeaseByResource(Montage, Lease))
 			{
 				LeasedMontageAssets.Add(Montage);
 				MontageAssetLeases.Add(static_cast<TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>>&&>(Lease));
+			}
+			else
+			{
+				UnleasedMontages.Add(Montage);
 			}
 		}
 	}

@@ -48,6 +48,13 @@ namespace PigeonEngine
 		FAnimMontageStack Stack;
 		TArray<const EAnimMontage*> LeasedMontageAssets;
 		TArray<TUniquePtr<TAssetLease<EAnimMontageAsset, EAnimMontageManager>>> MontageAssetLeases;
+
+	private:
+		// Steady-state scratch and montages the manager does not own (transient/preview).
+		// Unleased montages are skipped until they leave the stack so a failed acquire is not
+		// retried every commit.
+		TArray<const EAnimMontage*> ActiveMontageScratch;
+		TArray<const EAnimMontage*> UnleasedMontages;
 	};
 
 }

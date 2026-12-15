@@ -1260,6 +1260,20 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
+			// The stack-local montage is not managed by EAnimMontageManager: repeated commits
+			// must not keep an acquire lease or retry the failed lease every frame.
+			if (AnimInstance->GetProxy().MontageController.LeasedMontageAssets.Num() != 0)
+			{
+				return FALSE;
+			}
+			for (INT32 Iteration = 0; Iteration < 4; Iteration++)
+			{
+				if ((!AnimInstance->Update(0.1f))
+					|| (AnimInstance->GetProxy().MontageController.LeasedMontageAssets.Num() != 0))
+				{
+					return FALSE;
+				}
+			}
 			Component.StopAnimation();
 			return TRUE;
 		}
