@@ -89,7 +89,7 @@ namespace PigeonEngine
 			, const ESkeleton* InSkeleton, const ESkeletonBinding* InBinding
 			, FAnimParameterBlock* InParameters, const FBoneContainer* InBoneContainer
 			, FAnimMontageStack* InMontageStack, const FAnimGraphExternalContext* InExternalContext);
-		FAnimPose* Evaluate(const FAnimEvaluateContext& InContext, const FAnimPose& InBasePose) const;
+		FAnimPose* Evaluate(const FAnimEvaluateContext& InContext) const;
 		void Reset();
 		PE_NODISCARD BOOL32 IsReady() const;
 
@@ -110,7 +110,6 @@ namespace PigeonEngine
 		EAnimGraphNode					OutputConfig;
 
 		mutable FAnimGraphInstance		Graph;
-		FAnimNode_ExternalPose			SourceNode;
 		FAnimNode_BuiltinSourcePose		BaseCurrentNode;
 		FAnimNode_BuiltinSourcePose		BasePreviousNode;
 		FAnimNode_BuiltinSourcePose		BaseBlendSpaceNode;
@@ -135,7 +134,6 @@ namespace PigeonEngine
 		FAnimMontageStack*				MontageStack = nullptr;
 		const FAnimGraphExternalContext* ExternalContext = nullptr;
 
-		INT32							SourcePoseIndex = -1;
 		INT32							BaseCurrentPoseIndex = -1;
 		INT32							BasePreviousPoseIndex = -1;
 		INT32							BaseCrossFadePoseIndex = -1;

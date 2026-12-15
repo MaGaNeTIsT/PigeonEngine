@@ -8,9 +8,8 @@ namespace PigeonEngine
 {
 
 	/*
-	* Root-motion state owned separately from the instance. Compute/apply logic still lives on
-	* EAnimInstance until the controller extraction is completed; this keeps the extraction
-	* incremental and the public API unchanged.
+	* Root-motion state owned by the instance proxy. Compute extracts the frame delta from the
+	* evaluated pose and Apply moves the actor/component; both stay game-thread entry points.
 	*/
 	class EAnimInstance;
 
@@ -23,7 +22,6 @@ namespace PigeonEngine
 			, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta) const;
 		void Apply(EAnimInstance& InAnimInstance, const FAnimRootMotionDelta& InDelta);
 
-		FAnimRootMotionDelta		PendingRootMotion;
 		FAnimRootMotionDelta		LastAppliedRootMotionWorld;
 		UINT64						AppliedRootMotionVersion = 0u;
 		BOOL32						bEnabled = FALSE;

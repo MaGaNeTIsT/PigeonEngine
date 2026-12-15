@@ -88,10 +88,10 @@ namespace PigeonEngine
 	};
 
 	/*
-	* Thread-local allocation accounting used by the animation hot-path checks. It counts
-	* calls into the global operator new on the current thread only; a background loader's
-	* allocations do not pollute the measurement. The counter is always compiled because the
-	* increment is a single TLS add, and editor sanity checks depend on it.
+	* Thread-local allocation accounting used by the editor animation hot-path checks. It
+	* counts calls into the global operator new on the current thread only; a background
+	* loader's allocations do not pollute the measurement. Only editor builds compile the
+	* TLS increment into operator new; other configurations return zero/no-op values.
 	*/
 	namespace EMemoryStats
 	{

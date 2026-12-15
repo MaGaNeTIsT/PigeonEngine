@@ -497,6 +497,8 @@ namespace PigeonEngine
 	}
 	BOOL32 PSkeletalMeshComponent::BuildRenderSnapshot(FPrimitiveRenderSnapshot& OutSnapshot) const
 	{
+		// The snapshot reads the bone pool and interpolation history written by the commit
+		// callback; wait for that commit before reading a mid-frame pose.
 		if (bParallelEvaluationPending != FALSE)
 		{
 			WaitForAnimationEvaluation();
@@ -1869,7 +1871,6 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 			if (AnimInstance->EvaluatePose(ParallelAdvance, Skeleton, BoneMemoryPool, RootMotionDelta))
 			{
 				AnimInstance->CommitSideEffects(ParallelAdvance, RootMotionDelta);
-				bParallelEvaluationPending = TRUE;
 				FinishParallelAnimationEvaluation(AnimInstance, ParallelAdvance, RootMotionDelta, TRUE);
 			}
 			return;

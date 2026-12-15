@@ -25,12 +25,9 @@ namespace PigeonEngine
 		void Reset()
 		{
 			ReferenceLocal = EBoneTransform::Identity();
-			ReferenceComponentPosition = Vector3::Zero();
-			ReferenceComponentRotation = Quaternion::Identity();
 			PreviousComponentPosition = Vector3::Zero();
 			PreviousComponentRotation = Quaternion::Identity();
 			bHasReference = FALSE;
-			bHasPrevious = FALSE;
 		}
 
 		PE_NODISCARD BOOL32 HasReference() const { return bHasReference; }
@@ -39,12 +36,9 @@ namespace PigeonEngine
 			, const Quaternion& InComponentRotation)
 		{
 			ReferenceLocal = InLocal;
-			ReferenceComponentPosition = InComponentPosition;
-			ReferenceComponentRotation = Quaternion::Normalize(InComponentRotation);
 			PreviousComponentPosition = InComponentPosition;
-			PreviousComponentRotation = ReferenceComponentRotation;
+			PreviousComponentRotation = Quaternion::Normalize(InComponentRotation);
 			bHasReference = TRUE;
-			bHasPrevious = TRUE;
 		}
 
 		/*
@@ -92,7 +86,6 @@ namespace PigeonEngine
 			}
 			PreviousComponentPosition = InComponentPosition;
 			PreviousComponentRotation = CurrentRotation;
-			bHasPrevious = TRUE;
 
 			const FLOAT PositionLengthSq = (DeltaPosition.x * DeltaPosition.x)
 				+ (DeltaPosition.y * DeltaPosition.y) + (DeltaPosition.z * DeltaPosition.z);
@@ -108,12 +101,9 @@ namespace PigeonEngine
 
 	private:
 		EBoneTransform	ReferenceLocal;
-		Vector3			ReferenceComponentPosition;
-		Quaternion		ReferenceComponentRotation;
 		Vector3			PreviousComponentPosition;
 		Quaternion		PreviousComponentRotation;
 		BOOL32			bHasReference = FALSE;
-		BOOL32			bHasPrevious = FALSE;
 	};
 
 }

@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <new>
 
+#if ENGINE_EDITOR_ONLY
 namespace
 {
 	/*
@@ -26,6 +27,10 @@ namespace
 		}
 	}
 }
+#define PE_RECORD_THREAD_ALLOCATION(__Size) RecordThreadAllocation(__Size)
+#else
+#define PE_RECORD_THREAD_ALLOCATION(__Size) ((void)0)
+#endif
 
 void* operator new(std::size_t InSize)
 {
@@ -33,7 +38,7 @@ void* operator new(std::size_t InSize)
 	{
 		InSize = 1;
 	}
-	RecordThreadAllocation(InSize);
+	PE_RECORD_THREAD_ALLOCATION(InSize);
 	void* Ptr = std::malloc(InSize);
 	if (!Ptr)
 	{
@@ -64,7 +69,7 @@ void* operator new(std::size_t InSize, std::align_val_t InAlign)
 	{
 		InSize = 1;
 	}
-	RecordThreadAllocation(InSize);
+	PE_RECORD_THREAD_ALLOCATION(InSize);
 	void* Ptr = nullptr;
 	std::size_t Alignment = static_cast<std::size_t>(InAlign);
 
@@ -112,7 +117,7 @@ void* operator new(std::size_t InSize, const std::nothrow_t&) noexcept
 	{
 		InSize = 1;
 	}
-	RecordThreadAllocation(InSize);
+	PE_RECORD_THREAD_ALLOCATION(InSize);
 	return std::malloc(InSize);
 }
 
@@ -137,7 +142,7 @@ void* operator new(std::size_t InSize, std::align_val_t InAlign, const std::noth
 	{
 		InSize = 1;
 	}
-	RecordThreadAllocation(InSize);
+	PE_RECORD_THREAD_ALLOCATION(InSize);
 	void* Ptr = nullptr;
 	std::size_t Alignment = static_cast<std::size_t>(InAlign);
 
@@ -180,6 +185,7 @@ namespace PigeonEngine
 
 	namespace EMemoryStats
 	{
+#if ENGINE_EDITOR_ONLY
 		UINT64 GetThreadAllocationCount()
 		{
 			return GThreadAllocationCount;
@@ -201,6 +207,28 @@ namespace PigeonEngine
 		{
 			return GThreadNonProxyAllocationCount;
 		}
+#else
+		UINT64 GetThreadAllocationCount()
+		{
+			return 0u;
+		}
+
+		UINT64 GetThreadAllocatedBytes()
+		{
+			return 0u;
+		}
+
+		void ResetThreadAllocationCount()
+		{
+		}
+
+		UINT64 GetThreadNonProxyAllocationCount()
+		{
+			return 0u;
+		}
+#endif
 	}
 
 }
+
+#undef PE_RECORD_THREAD_ALLOCATION

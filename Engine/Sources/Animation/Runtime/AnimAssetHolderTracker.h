@@ -28,9 +28,6 @@ namespace PigeonEngine
 		void Clear();
 
 	private:
-		void AddResource(const ESkeletonAnimation* InResource);
-
-	private:
 		TArray<const ESkeletonAnimation*>	HeldResources;
 	};
 }

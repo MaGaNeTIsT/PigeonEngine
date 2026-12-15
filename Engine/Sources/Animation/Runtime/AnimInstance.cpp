@@ -743,7 +743,6 @@ namespace PigeonEngine
 		Proxy.BlendSpaceNode.Clear();
 		BlendSpaceAnimationAssets.Empty();
 		BlendSpaceAnimationAssetLeases.Empty();
-		BlendSpaceAnimationAssetLeases.Empty();
 		if ((!BlendSpace) || (!Component))
 		{
 			return FALSE;
@@ -2403,7 +2402,7 @@ namespace PigeonEngine
 			GraphPose = &Proxy.Graph.Evaluate(EvaluateContext);
 			if (bBuiltinGraph)
 			{
-				FAnimPose* BuiltinPose = Proxy.BuiltinGraph.Evaluate(EvaluateContext, *GraphPose);
+				FAnimPose* BuiltinPose = Proxy.BuiltinGraph.Evaluate(EvaluateContext);
 				if (BuiltinPose)
 				{
 					GraphPose = BuiltinPose;

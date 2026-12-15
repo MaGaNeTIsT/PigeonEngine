@@ -40,7 +40,6 @@ namespace PigeonEngine
 		bAdditiveConfigured = FALSE;
 		bAimConfigured = FALSE;
 		bIKConfigured = FALSE;
-		SourcePoseIndex = -1;
 		BaseCurrentPoseIndex = -1;
 		BasePreviousPoseIndex = -1;
 		BaseCrossFadePoseIndex = -1;
@@ -126,7 +125,6 @@ namespace PigeonEngine
 		ExternalContext = InExternalContext;
 
 		Graph.SetBoneNum((BoneContainer ? BoneContainer->GetBoneNum() : InSkeleton->GetBoneCount()));
-		SourcePoseIndex = Graph.AllocatePose();
 		BaseCurrentPoseIndex = Graph.AllocatePose();
 		BasePreviousPoseIndex = Graph.AllocatePose();
 		BaseCrossFadePoseIndex = Graph.AllocatePose();
@@ -157,8 +155,6 @@ namespace PigeonEngine
 		OutputConfig.Name = EString(PE_TEXT("BuiltinOutput"));
 		OutputConfig.Type = EAnimGraphNodeType::Output;
 
-		SourceNode.SetPoseIndex(SourcePoseIndex);
-		SourceNode.SetEnabled(FALSE);
 		BaseCurrentNode.SetPoseIndex(BaseCurrentPoseIndex);
 		BaseCurrentNode.SetEnabled(FALSE);
 		BasePreviousNode.SetPoseIndex(BasePreviousPoseIndex);
@@ -435,13 +431,12 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	FAnimPose* FAnimationBuiltinGraph::Evaluate(const FAnimEvaluateContext& InContext, const FAnimPose& InBasePose) const
+	FAnimPose* FAnimationBuiltinGraph::Evaluate(const FAnimEvaluateContext& InContext) const
 	{
 		if (!bConfigured)
 		{
 			return nullptr;
 		}
-		(void)InBasePose;
 		FAnimPose& OutputPose = Graph.Evaluate(InContext);
 		return &OutputPose;
 	}

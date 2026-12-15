@@ -12,14 +12,6 @@ namespace PigeonEngine
 		Clear();
 	}
 
-	void FAnimAssetHolderTracker::AddResource(const ESkeletonAnimation* InResource)
-	{
-		if ((InResource) && (HeldResources.Find(InResource) == static_cast<UINT32>(-1)))
-		{
-			HeldResources.Add(InResource);
-		}
-	}
-
 	void FAnimAssetHolderTracker::Refresh(const ESkeletonAnimation* InBaseResource
 		, const TArray<const ESkeletonAnimationAsset*>& InBlendSpaceAssets
 		, const FAnimMontageStack& InMontageStack)
