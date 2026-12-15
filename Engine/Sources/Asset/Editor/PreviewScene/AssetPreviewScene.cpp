@@ -633,7 +633,8 @@ namespace PigeonEngine
 
 	FLOAT EAssetPreviewScene::GetPreviewCameraDistance() const
 	{
-		return m_CameraDistance * m_CameraZoom;
+		// Zoom magnifies the framing: larger zoom moves the camera closer instead of farther.
+		return m_CameraDistance / EMath::Max(m_CameraZoom, 0.1f);
 	}
 
 	void EAssetPreviewScene::SetPlayAnimation(BOOL8 InPlayAnimation)

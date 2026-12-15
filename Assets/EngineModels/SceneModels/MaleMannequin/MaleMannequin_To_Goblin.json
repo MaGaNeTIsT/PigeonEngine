@@ -20,6 +20,7 @@
   "TargetRetargetPose": {
     "Bones": []
   },
+  "ComponentBasis": [0.70710678, 0.0, 0.0, 0.70710678],
   "BoneMap": [
     { "Source": "pelvis", "Target": "Hips" },
     { "Source": "neck_01", "Target": "Neck" },
