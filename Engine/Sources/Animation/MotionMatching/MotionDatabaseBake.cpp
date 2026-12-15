@@ -9,7 +9,7 @@
 #include <Development/EditorLogManager.h>
 
 #include <AnimationAsset/AnimationAsset.h>
-#include <chrono>
+#include <Base/Timer/Timer.h>
 #include <cstddef>
 #include <SkeletonAsset/SkeletonAsset.h>
 
@@ -168,78 +168,77 @@ namespace PigeonEngine
 	UINT64 ComputeMotionDatabaseBakeFingerprint(const EAnimMotionDatabase& InDatabase
 		, const ESkeleton& InSkeleton, const TArray<const ESkeletonAnimation*>& InAnimations)
 	{
-		using namespace EAnimationBakeHash;
-		UINT64 Hash = OffsetBasis;
-		HashString(Hash, InDatabase.SourceJson);
-		HashString(Hash, InDatabase.Name);
-		HashString(Hash, InDatabase.SkeletonName);
-		HashString(Hash, InDatabase.RootBone);
-		HashFloat(Hash, InDatabase.SampleRate);
-		HashString(Hash, InDatabase.PelvisBone);
-		HashString(Hash, InDatabase.TurnBone);
-		HashU32(Hash, static_cast<UINT32>(InDatabase.FootBones.Num()));
+		UINT64 Hash = EAnimationBakeHash::OffsetBasis;
+		EAnimationBakeHash::HashString(Hash, InDatabase.SourceJson);
+		EAnimationBakeHash::HashString(Hash, InDatabase.Name);
+		EAnimationBakeHash::HashString(Hash, InDatabase.SkeletonName);
+		EAnimationBakeHash::HashString(Hash, InDatabase.RootBone);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.SampleRate);
+		EAnimationBakeHash::HashString(Hash, InDatabase.PelvisBone);
+		EAnimationBakeHash::HashString(Hash, InDatabase.TurnBone);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.FootBones.Num()));
 		for (INT32 BoneIndex = 0; BoneIndex < InDatabase.FootBones.Num(); BoneIndex++)
 		{
-			HashString(Hash, InDatabase.FootBones[BoneIndex]);
+			EAnimationBakeHash::HashString(Hash, InDatabase.FootBones[BoneIndex]);
 		}
-		HashU32(Hash, static_cast<UINT32>(InDatabase.FootLockBones.Num()));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.FootLockBones.Num()));
 		for (INT32 BoneIndex = 0; BoneIndex < InDatabase.FootLockBones.Num(); BoneIndex++)
 		{
-			HashString(Hash, InDatabase.FootLockBones[BoneIndex]);
+			EAnimationBakeHash::HashString(Hash, InDatabase.FootLockBones[BoneIndex]);
 		}
-		HashFloat(Hash, InDatabase.FootContactHeight);
-		HashFloat(Hash, InDatabase.FootContactSpeed);
-		HashVector3(Hash, InDatabase.FootContactUpAxis);
-		HashVector3(Hash, InDatabase.GroundAxisX);
-		HashVector3(Hash, InDatabase.GroundAxisY);
-		HashVector3(Hash, InDatabase.TurnUpAxis);
-		HashU32(Hash, static_cast<UINT32>(InDatabase.bFootLockEnabled));
-		HashFloat(Hash, InDatabase.FootLockWeight);
-		HashFloat(Hash, InDatabase.FootLockBlendSeconds);
-		HashU32(Hash, static_cast<UINT32>(InDatabase.bInertializationEnabled));
-		HashU32(Hash, static_cast<UINT32>(InDatabase.bFootPlacementEnabled));
-		HashFloat(Hash, InDatabase.FootGroundTraceDistance);
-		HashFloat(Hash, InDatabase.FootGroundMaxStep);
-		HashFloat(Hash, InDatabase.FootPlacementMaxPelvisOffset);
-		HashFloat(Hash, InDatabase.FootRollWeight);
-		HashU32(Hash, static_cast<UINT32>(InDatabase.TrajectoryOffsets.Num()));
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.FootContactHeight);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.FootContactSpeed);
+		EAnimationBakeHash::HashVector3(Hash, InDatabase.FootContactUpAxis);
+		EAnimationBakeHash::HashVector3(Hash, InDatabase.GroundAxisX);
+		EAnimationBakeHash::HashVector3(Hash, InDatabase.GroundAxisY);
+		EAnimationBakeHash::HashVector3(Hash, InDatabase.TurnUpAxis);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.bFootLockEnabled));
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.FootLockWeight);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.FootLockBlendSeconds);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.bInertializationEnabled));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.bFootPlacementEnabled));
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.FootGroundTraceDistance);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.FootGroundMaxStep);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.FootPlacementMaxPelvisOffset);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.FootRollWeight);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.TrajectoryOffsets.Num()));
 		for (INT32 OffsetIndex = 0; OffsetIndex < InDatabase.TrajectoryOffsets.Num(); OffsetIndex++)
 		{
-			HashFloat(Hash, InDatabase.TrajectoryOffsets[OffsetIndex]);
+			EAnimationBakeHash::HashFloat(Hash, InDatabase.TrajectoryOffsets[OffsetIndex]);
 		}
-		HashFloat(Hash, InDatabase.Weights.RootVelocity);
-		HashFloat(Hash, InDatabase.Weights.Trajectory);
-		HashFloat(Hash, InDatabase.Weights.FootPosition);
-		HashFloat(Hash, InDatabase.Weights.FootVelocity);
-		HashFloat(Hash, InDatabase.Weights.TurnRate);
-		HashFloat(Hash, InDatabase.Weights.OneShotEntry);
-		HashFloat(Hash, InDatabase.Weights.Contact);
-		HashFloat(Hash, InDatabase.Weights.Continuity);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.RootVelocity);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.Trajectory);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.FootPosition);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.FootVelocity);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.TurnRate);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.OneShotEntry);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.Contact);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.Continuity);
 		// Full skeleton/clip content rather than resource addresses: the cache then survives a
 		// reload of unchanged assets and still invalidates on any authored key change.
-		HashSkeletonBakeInput(Hash, InSkeleton);
-		HashU32(Hash, static_cast<UINT32>(InAnimations.Num()));
+		EAnimationBakeHash::HashSkeletonBakeInput(Hash, InSkeleton);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InAnimations.Num()));
 		for (INT32 ClipIndex = 0; ClipIndex < InAnimations.Num(); ClipIndex++)
 		{
 			const ESkeletonAnimation* Animation = InAnimations[ClipIndex];
-			HashU32(Hash, (Animation ? 1u : 0u));
+			EAnimationBakeHash::HashU32(Hash, (Animation ? 1u : 0u));
 			if ((!Animation) || (ClipIndex >= InDatabase.Clips.Num()))
 			{
 				continue;
 			}
 			const FMotionDatabaseClip& DatabaseClip = InDatabase.Clips[ClipIndex];
-			HashString(Hash, DatabaseClip.AnimationAssetName);
-			HashString(Hash, DatabaseClip.ClipName);
-			HashU32(Hash, static_cast<UINT32>(DatabaseClip.bLoop));
-			HashU32(Hash, static_cast<UINT32>(DatabaseClip.Role));
-			HashU32(Hash, static_cast<UINT32>(DatabaseClip.Stance));
-			HashString(Hash, Animation->GetAnimationName());
-			HashString(Hash, Animation->GetSkeletonName());
+			EAnimationBakeHash::HashString(Hash, DatabaseClip.AnimationAssetName);
+			EAnimationBakeHash::HashString(Hash, DatabaseClip.ClipName);
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(DatabaseClip.bLoop));
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(DatabaseClip.Role));
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(DatabaseClip.Stance));
+			EAnimationBakeHash::HashString(Hash, Animation->GetAnimationName());
+			EAnimationBakeHash::HashString(Hash, Animation->GetSkeletonName());
 			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(DatabaseClip.ClipName);
-			HashU32(Hash, (Clip ? 1u : 0u));
+			EAnimationBakeHash::HashU32(Hash, (Clip ? 1u : 0u));
 			if (Clip)
 			{
-				HashAnimationClipBakeInput(Hash, *Clip);
+				EAnimationBakeHash::HashAnimationClipBakeInput(Hash, *Clip);
 			}
 		}
 		return Hash;
@@ -251,7 +250,7 @@ namespace PigeonEngine
 	{
 		OutData = FMotionDatabaseBakedData();
 		OutError = EString();
-		const std::chrono::steady_clock::time_point BakeStart = std::chrono::steady_clock::now();
+		const UINT64 BakeStartTicks = EBaseTimer::GetClockTicks();
 		if ((!InDatabase.IsValid()) || (InAnimations.Num() != InDatabase.Clips.Num()))
 		{
 			OutError = EString("Motion database bake input is invalid.");
@@ -638,8 +637,8 @@ namespace PigeonEngine
 				Bucket.Blocks.Add(Block);
 			}
 		}
-		OutData.BakeMilliseconds = std::chrono::duration<FLOAT, std::milli>(
-			std::chrono::steady_clock::now() - BakeStart).count();
+		OutData.BakeMilliseconds = static_cast<FLOAT>(
+			EBaseTimer::TicksToSeconds(EBaseTimer::GetClockTicks() - BakeStartTicks) * 1000.0);
 		return (OutData.Frames.Num() > 0) ? TRUE : FALSE;
 	}
 
@@ -805,7 +804,7 @@ namespace PigeonEngine
 		, const FMotionDatabaseFeatureWeights* InWeightsOverride)
 	{
 #if ENGINE_EDITOR_ONLY || ENGINE_DEBUG_MODE
-		const auto StartTime = std::chrono::steady_clock::now();
+		const UINT64 StartTicks = EBaseTimer::GetClockTicks();
 #endif
 		FMotionSearchResult Result;
 		if ((InData.FeatureNum != MotionDatabaseFeatureNum) || (InQuery.Features.Num() != InData.FeatureNum)
@@ -1141,8 +1140,9 @@ namespace PigeonEngine
 			Result.FootCost = Best.FootPositionCost + Best.FootVelocityCost + Best.ContactCost;
 		}
 #if ENGINE_EDITOR_ONLY || ENGINE_DEBUG_MODE
-		const auto EndTime = std::chrono::steady_clock::now();
-		Result.SearchMilliseconds = std::chrono::duration<FLOAT, std::milli>(EndTime - StartTime).count();
+		const UINT64 EndTicks = EBaseTimer::GetClockTicks();
+		Result.SearchMilliseconds = static_cast<FLOAT>(
+			EBaseTimer::TicksToSeconds(EndTicks - StartTicks) * 1000.0);
 #else
 		// Shipping builds do not consume the diagnostic timing; avoid two clock reads per search.
 		Result.SearchMilliseconds = 0.0f;

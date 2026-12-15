@@ -8,8 +8,7 @@
 #include <MultiThread/Mutex.h>
 #include <MultiThread/Atomic.h>
 
-#include <atomic>
-#include <cstdlib>
+#include <Config/EngineConfig.h>
 
 namespace PigeonEngine
 {
@@ -107,15 +106,7 @@ namespace PigeonEngine
 
 		FImpl()
 		{
-			BOOL32 bInitialEnabled = (ENGINE_ANIM_PARALLEL_EVALUATION != 0) ? TRUE : FALSE;
-			char* Value = nullptr;
-			size_t ValueLength = 0u;
-			if ((_dupenv_s(&Value, &ValueLength, PE_TEXT("PIGEON_ANIM_PARALLEL")) == 0) && (Value))
-			{
-				bInitialEnabled = ((Value[0] == '1') ? TRUE : FALSE);
-				std::free(Value);
-			}
-			Enabled.Store(bInitialEnabled);
+			Enabled.Store(EEngineSettings::ENGINE_ANIMATION_EVALUATION_PARALLEL);
 			Pending.Store(0);
 			NextWorker.Store(0);
 		}
@@ -210,7 +201,7 @@ namespace PigeonEngine
 				? Job.Instance->EvaluatePose(Job.Advance, Job.Skeleton, *Job.BonePool, Delta) : FALSE;
 			Job.RootMotion = Delta;
 			Job.bSuccess = bEvaluated;
-			const INT32 Remaining = Pending.FetchSub(1, std::memory_order_acq_rel) - 1;
+			const INT32 Remaining = Pending.FetchSub(1) - 1;
 			if (Remaining <= 0)
 			{
 				DoneEvent.Signal();
@@ -264,7 +255,7 @@ namespace PigeonEngine
 				// Reset before re-checking Pending: a previous batch may have left the manual
 				// reset event signaled, and the worker signals only after Pending hits zero.
 				DoneEvent.Reset();
-				if (Pending.Load(std::memory_order_acquire) <= 0)
+				if (Pending.Load() <= 0)
 				{
 					return;
 				}

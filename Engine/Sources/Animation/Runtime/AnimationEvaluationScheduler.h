@@ -4,10 +4,6 @@
 #include <Animation/Core/AnimEvaluation.h>
 #include <Animation/Core/AnimationTypes.h>
 
-#ifndef ENGINE_ANIM_PARALLEL_EVALUATION
-#define ENGINE_ANIM_PARALLEL_EVALUATION 0
-#endif
-
 namespace PigeonEngine
 {
 
@@ -20,7 +16,8 @@ namespace PigeonEngine
 	* captures the advance snapshot and evaluates into the component's bone pool on a worker.
 	* WaitAll runs on the game thread, then invokes each job's completion callback in submission
 	* order so CommitSideEffects and render-state updates stay game-thread work. Disabled by
-	* default (ENGINE_ANIM_PARALLEL_EVALUATION = 0, overridden by PIGEON_ANIM_PARALLEL).
+	* default through EEngineSettings::ENGINE_ANIMATION_EVALUATION_PARALLEL; callers toggle it
+	* at runtime with SetEnabled.
 	*
 	* Thread contract: Submit, WaitAll, WaitForWorkers and Cancel are game-thread entry points.
 	* Completion callbacks run after the batch has been detached from the scheduler's active

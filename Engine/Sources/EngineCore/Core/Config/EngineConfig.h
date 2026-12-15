@@ -18,6 +18,10 @@ namespace PigeonEngine
 		// files report 0 in mTicksPerSecond; 30 is the convention the old animation component
 		// and the editor preview used, and it keeps the clip playable instead of rejected.
 		PE_CONSTEXPR_STATIC		FLOAT			ENGINE_ANIMATION_DEFAULT_TICKS_PER_SECOND							= 30.f;
+		// Opt-in worker pool for the const pose evaluation stage. The game thread still runs
+		// Advance and commits completion callbacks in order; callers can toggle it at runtime
+		// through FAnimationEvaluationScheduler::SetEnabled.
+		PE_CONSTEXPR_STATIC		BOOL32			ENGINE_ANIMATION_EVALUATION_PARALLEL								= FALSE;
 		PE_CONSTEXPR_STATIC		BOOL32			ENGINE_WINDOWED														= TRUE;
 
 		// 1 = D3D11, 2 = D3D12 (matches ERHIBackendType enum)
