@@ -71,21 +71,26 @@ namespace PigeonEngine
 			{
 				// The post-seam term starts at the clip's time-0 pose, not at the selection/begin
 				// pose: a MotionMatching seek can begin mid-clip, but a REPEAT wrap always
-				// restarts at 0.
-				DeltaPosition = (InLoopEndPosition - PreviousComponentPosition)
-					+ (InComponentPosition - InLoopStartPosition);
-				const Quaternion ToEnd = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+				// restarts at 0. Each segment is a rigid transform delta (position includes the
+				// rotation lever arm), so a rotated pelvis does not pivot around the actor origin.
+				const Quaternion PreRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
 					Quaternion::Inverse(PreviousComponentRotation), InLoopEndRotation));
-				const Quaternion FromStart = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+				const Vector3 PrePosition = InLoopEndPosition
+					- QuaternionTransformVector(PreRotation, PreviousComponentPosition);
+				const Quaternion PostRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
 					Quaternion::Inverse(InLoopStartRotation), CurrentRotation));
+				const Vector3 PostPosition = InComponentPosition
+					- QuaternionTransformVector(PostRotation, InLoopStartPosition);
 				// Apply the pre-seam delta first, then the post-seam delta.
-				DeltaRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(ToEnd, FromStart));
+				DeltaRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(PreRotation, PostRotation));
+				DeltaPosition = QuaternionTransformVector(PostRotation, PrePosition) + PostPosition;
 			}
 			else
 			{
-				DeltaPosition = InComponentPosition - PreviousComponentPosition;
 				DeltaRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
 					Quaternion::Inverse(PreviousComponentRotation), CurrentRotation));
+				DeltaPosition = InComponentPosition
+					- QuaternionTransformVector(DeltaRotation, PreviousComponentPosition);
 			}
 			PreviousComponentPosition = InComponentPosition;
 			PreviousComponentRotation = CurrentRotation;
