@@ -883,6 +883,17 @@ namespace PigeonEngine
 			SampleMotionBone(StartPlayer, LoopStartComponentPosition, LoopStartComponentRotation);
 		}
 
+		if (RootMotionExtractor.HasReference() == FALSE)
+		{
+			EBoneTransform BindLocal;
+			Vector3 BindPosition = Vector3::Zero();
+			Quaternion BindRotation = Quaternion::Identity();
+			if (EAnimRootMotion::GetBoneBindComponentTransform(*Skeleton, RootBoneIndex
+				, BindLocal, BindPosition, BindRotation))
+			{
+				RootMotionExtractor.Begin(BindLocal, BindPosition, BindRotation);
+			}
+		}
 		EBoneTransform LockedLocal;
 		FAnimRootMotionDelta Delta;
 		RootMotionExtractor.Advance(CurrentLocal, CurrentComponentPosition, CurrentComponentRotation

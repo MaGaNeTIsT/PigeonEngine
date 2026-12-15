@@ -1369,12 +1369,13 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
-			// The first evaluated frame becomes the lock reference (0.1s -> 10cm); the actor
-			// carries every later delta. Actor + pose must equal the authored 50cm, not 80cm.
+			// The motion bone is locked to the bind pose while the actor carries the full
+			// bind-relative delta, so actor position matches the authored 50cm trajectory and
+			// bounds/pivot stay aligned with the rendered mesh.
 			const FLOAT Rendered = ActorLocation.x + Pose[1].Position.x;
 
-			return ((EMath::Abs(ActorLocation.x - 40.0f) < 1.0e-2f)
-				&& (EMath::Abs(Pose[1].Position.x - 10.0f) < 1.0e-2f)
+			return ((EMath::Abs(ActorLocation.x - 50.0f) < 1.0e-2f)
+				&& (EMath::Abs(Pose[1].Position.x) < 1.0e-2f)
 				&& (EMath::Abs(Rendered - 50.0f) < 1.0e-2f)) ? TRUE : FALSE;
 		}
 
@@ -1405,12 +1406,12 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			// Ten 0.1s steps cover one full cycle. The wrap delta is (end - previous) +
-			// (start - current), so the actor reaches 90cm and the lock adds the remaining 10cm.
-			// Dropping the wrap frame would leave the actor at 80cm.
+			// (start - current), so the actor reaches the full 100cm with the bind-locked pose
+			// at zero. Dropping the wrap frame would leave the actor at 90cm.
 			const FLOAT Rendered = ActorLocation.x + Pose[1].Position.x;
 
-			return ((EMath::Abs(ActorLocation.x - 90.0f) < 1.0e-2f)
-				&& (EMath::Abs(Pose[1].Position.x - 10.0f) < 1.0e-2f)
+			return ((EMath::Abs(ActorLocation.x - 100.0f) < 1.0e-2f)
+				&& (EMath::Abs(Pose[1].Position.x) < 1.0e-2f)
 				&& (EMath::Abs(Rendered - 100.0f) < 1.0e-2f)) ? TRUE : FALSE;
 		}
 
@@ -1458,13 +1459,13 @@ namespace PigeonEngine
 			}
 			Instance->Update(0.1f);
 			const FLOAT AfterFirstMontageFrame = Component.GetTransform().GetLocation_Local().x;
-			if (EMath::Abs(AfterFirstMontageFrame - BeforeMontage) > 1.0e-2f)
+			if (EMath::Abs(AfterFirstMontageFrame - (BeforeMontage + 5.0f)) > 1.0e-2f)
 			{
 				return FALSE;
 			}
 			Instance->Update(0.1f);
 			const FLOAT AfterSecondMontageFrame = Component.GetTransform().GetLocation_Local().x;
-			return (EMath::Abs(AfterSecondMontageFrame - (BeforeMontage + 5.0f)) < 1.0e-2f) ? TRUE : FALSE;
+			return (EMath::Abs(AfterSecondMontageFrame - (BeforeMontage + 10.0f)) < 1.0e-2f) ? TRUE : FALSE;
 		}
 
 		BOOL32 InitializePivotRootMotionComponent(PSkeletalMeshComponent& OutComponent
@@ -1474,10 +1475,20 @@ namespace PigeonEngine
 			TArray<SHORT> RootChildren;
 			RootChildren.Add(1);
 			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityPivotRootMotionSkeleton")));
-			if ((!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Root"))
-					, Vector3::Zero(), -1, RootChildren))
-				|| (!AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Pelvis"))
-					, Vector3::Zero(), 0, TArray<SHORT>())))
+			bool bBoneBuilt = (AddSkeletonBone(*SkeletonResource, EString(PE_TEXT("Root"))
+				, Vector3::Zero(), -1, RootChildren) != FALSE);
+			if (bBoneBuilt)
+			{
+				EBoneData PelvisBone;
+				PelvisBone.Name = EString(PE_TEXT("Pelvis"));
+				PelvisBone.DefaultPosition = Vector3(0.15f, 0.85f, -0.10f);
+				PelvisBone.DefaultRotation = Quaternion::Normalize(
+					MakeQuaternion(Vector3::YVector(), EMath::DegreesToRadians(25.0f)));
+				PelvisBone.DefaultScaling = Vector3::One();
+				PelvisBone.Parent = 0;
+				bBoneBuilt = (SkeletonResource->AddBoneElement(&PelvisBone) != FALSE);
+			}
+			if (!bBoneBuilt)
 			{
 				delete SkeletonResource;
 				return FALSE;
@@ -1592,17 +1603,25 @@ namespace PigeonEngine
 			}
 			Matrix4x4 InitialReferenceWorld = Matrix4x4::Identity();
 			BOOL32 bOwnerPassed = TRUE;
+			const ESkeleton* OwnerSkeleton = OwnerSkeletonAsset.GetStoragedResource();
+			TArray<EBoneTransform> OwnerBindPose;
+			FillPoseWithBindPose(*OwnerSkeleton, OwnerBindPose);
+			const Matrix4x4 OwnerBindComponent = EAnimPoseMath::GetBoneComponentMatrix(*OwnerSkeleton, OwnerBindPose, 1);
 			for (INT32 Step = 0; Step < 8; Step++)
 			{
 				OwnerInstance->Update(0.1f);
 				OwnerRefInstance->Update(0.1f);
+				const TArray<EBoneTransform>& OwnerPose = MeshComponent->GetBoneMemoryPool().GetBoneRelativeTransforms();
 				const Matrix4x4 RenderedWorld = GetMotionBoneWorldMatrix(*MeshComponent);
 				const Matrix4x4 ReferenceWorld = GetMotionBoneWorldMatrix(OwnerRefComponent);
 				if (Step == 0)
 				{
 					InitialReferenceWorld = ReferenceWorld;
 				}
-				if (!IsMatrixNearlyEqual(RenderedWorld, ReferenceWorld, 0.1f))
+				if ((OwnerPose.Num() < 2)
+					|| (!IsMatrixNearlyEqual(EAnimPoseMath::GetBoneComponentMatrix(*OwnerSkeleton, OwnerPose, 1)
+						, OwnerBindComponent, 0.05f))
+					|| (!IsMatrixNearlyEqual(RenderedWorld, ReferenceWorld, 0.1f)))
 				{
 					bOwnerPassed = FALSE;
 					break;
@@ -1640,12 +1659,20 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			BOOL32 bSoloPassed = TRUE;
+			const ESkeleton* SoloSkeleton = SoloTestSkeletonAsset.GetStoragedResource();
+			TArray<EBoneTransform> SoloBindPose;
+			FillPoseWithBindPose(*SoloSkeleton, SoloBindPose);
+			const Matrix4x4 SoloBindComponent = EAnimPoseMath::GetBoneComponentMatrix(*SoloSkeleton, SoloBindPose, 1);
 			for (INT32 Step = 0; Step < 8; Step++)
 			{
 				SoloInstance->Update(0.1f);
 				SoloRefInstance->Update(0.1f);
-				if (!IsMatrixNearlyEqual(GetMotionBoneWorldMatrix(SoloComponent)
-					, GetMotionBoneWorldMatrix(SoloRefComponent), 0.1f))
+				const TArray<EBoneTransform>& SoloPose = SoloComponent.GetBoneMemoryPool().GetBoneRelativeTransforms();
+				if ((SoloPose.Num() < 2)
+					|| (!IsMatrixNearlyEqual(EAnimPoseMath::GetBoneComponentMatrix(*SoloSkeleton, SoloPose, 1)
+						, SoloBindComponent, 0.05f))
+					|| (!IsMatrixNearlyEqual(GetMotionBoneWorldMatrix(SoloComponent)
+						, GetMotionBoneWorldMatrix(SoloRefComponent), 0.1f)))
 				{
 					bSoloPassed = FALSE;
 					break;
