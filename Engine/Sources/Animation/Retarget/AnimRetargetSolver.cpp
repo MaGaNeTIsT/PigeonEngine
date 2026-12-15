@@ -1,4 +1,5 @@
 #include <Animation/Retarget/AnimRetargetSolver.h>
+#include <Animation/Retarget/AnimRetargetDetail.h>
 
 #include <Animation/Core/AnimationPose.h>
 #include <Animation/Core/SkeletonBinding.h>
@@ -15,21 +16,6 @@ namespace PigeonEngine
 			return ((InParent >= 0) && (InParent < InSkeleton.GetBoneCount())) ? TRUE : FALSE;
 		}
 
-		BOOL32 IsTransformNearlyEqual(const EBoneTransform& InA, const EBoneTransform& InB, FLOAT InTolerance)
-		{
-			if (Vector3::DistanceSquare(InA.Position, InB.Position) > (InTolerance * InTolerance))
-			{
-				return FALSE;
-			}
-			if (Vector3::DistanceSquare(InA.Scaling, InB.Scaling) > (InTolerance * InTolerance))
-			{
-				return FALSE;
-			}
-			const FLOAT Dot = (InA.Rotation.x * InB.Rotation.x) + (InA.Rotation.y * InB.Rotation.y)
-				+ (InA.Rotation.z * InB.Rotation.z) + (InA.Rotation.w * InB.Rotation.w);
-			return ((EMath::Abs(Dot) >= (1.0f - InTolerance)) ? TRUE : FALSE);
-		}
-
 		EString NormalizeBoneName(const EString& InBoneName)
 		{
 			EString Lower = InBoneName.ToLower();
@@ -44,17 +30,6 @@ namespace PigeonEngine
 			}
 			EString Name = ((SeparatorIndex >= 0)
 				? Lower.Right(Lower.Length() - static_cast<UINT32>(SeparatorIndex) - 1u) : Lower);
-			const CHAR* const Prefixes[] = { "mixamorig", "bip01", "bip001", "armature" };
-			for (INT32 PrefixIndex = 0; PrefixIndex < 4; PrefixIndex++)
-			{
-				const EString Prefix(Prefixes[PrefixIndex]);
-				// A bone literally named "armature" must keep its name so the semantic table
-				// can still map it to root; stripping to an empty string loses that case.
-				if ((Name.StartWith(Prefix)) && (Name.Length() > Prefix.Length()))
-				{
-					Name = Name.Right(Name.Length() - Prefix.Length());
-				}
-			}
 			EString Result;
 			for (INT32 Index = 0; Index < static_cast<INT32>(Name.Length()); Index++)
 			{
@@ -74,41 +49,6 @@ namespace PigeonEngine
 			return NormalizeBoneName(InSemantic);
 		}
 
-		struct FRetargetNamePair
-		{
-			const CHAR* Name;
-			const CHAR* Semantic;
-		};
-
-		const FRetargetNamePair RetargetNamePairs[] =
-		{
-			{ "root", "root" }, { "armature", "root" }, { "scene", "root" },
-			{ "pelvis", "pelvis" }, { "hips", "pelvis" }, { "hip", "pelvis" },
-			{ "spine", "spine_01" }, { "spine01", "spine_01" },
-			{ "spine1", "spine_02" }, { "spine02", "spine_02" },
-			{ "spine2", "spine_03" }, { "spine03", "spine_03" }, { "chest", "spine_03" }, { "upperchest", "spine_03" },
-			{ "neck", "neck" }, { "neck1", "neck" }, { "neck01", "neck" },
-			{ "head", "head" },
-			{ "claviclel", "clavicle_l" }, { "leftclavicle", "clavicle_l" }, { "leftshoulder", "clavicle_l" },
-			{ "shoulderl", "clavicle_l" }, { "leftcollar", "clavicle_l" },
-			{ "clavicler", "clavicle_r" }, { "rightclavicle", "clavicle_r" }, { "rightshoulder", "clavicle_r" },
-			{ "shoulderr", "clavicle_r" }, { "rightcollar", "clavicle_r" },
-			{ "upperarml", "upperarm_l" }, { "leftupperarm", "upperarm_l" }, { "leftarm", "upperarm_l" }, { "arml", "upperarm_l" },
-			{ "upperarmr", "upperarm_r" }, { "rightupperarm", "upperarm_r" }, { "rightarm", "upperarm_r" }, { "armr", "upperarm_r" },
-			{ "lowerarml", "lowerarm_l" }, { "leftlowerarm", "lowerarm_l" }, { "leftforearm", "lowerarm_l" }, { "forearml", "lowerarm_l" },
-			{ "lowerarmr", "lowerarm_r" }, { "rightlowerarm", "lowerarm_r" }, { "rightforearm", "lowerarm_r" }, { "forearmr", "lowerarm_r" },
-			{ "handl", "hand_l" }, { "lefthand", "hand_l" },
-			{ "handr", "hand_r" }, { "righthand", "hand_r" },
-			{ "thighl", "thigh_l" }, { "leftthigh", "thigh_l" }, { "leftupleg", "thigh_l" }, { "uplegl", "thigh_l" },
-			{ "thighr", "thigh_r" }, { "rightthigh", "thigh_r" }, { "rightupleg", "thigh_r" }, { "uplegr", "thigh_r" },
-			{ "calfl", "calf_l" }, { "leftcalf", "calf_l" }, { "leftleg", "calf_l" }, { "legl", "calf_l" },
-			{ "calfr", "calf_r" }, { "rightcalf", "calf_r" }, { "rightleg", "calf_r" }, { "legr", "calf_r" },
-			{ "footl", "foot_l" }, { "leftfoot", "foot_l" },
-			{ "footr", "foot_r" }, { "rightfoot", "foot_r" },
-			{ "balll", "ball_l" }, { "lefttoebase", "ball_l" }, { "toebasel", "ball_l" }, { "leftball", "ball_l" }, { "toel", "ball_l" },
-			{ "ballr", "ball_r" }, { "righttoebase", "ball_r" }, { "toebaser", "ball_r" }, { "rightball", "ball_r" }, { "toer", "ball_r" },
-		};
-
 		FLOAT ComputeComponentExtent(const TArray<Matrix4x4>& InComponents)
 		{
 			if (InComponents.Num() <= 0)
@@ -125,16 +65,6 @@ namespace PigeonEngine
 			}
 			const Vector3 Span = Max - Min;
 			return EMath::Max(Span.x, EMath::Max(Span.y, Span.z));
-		}
-
-		INT32 FindBoneIndex(const ESkeleton& InSkeleton, const EString& InBoneName)
-		{
-			const USHORT* Found = InSkeleton.GetBoneMapping().FindValueAsPtr(InBoneName);
-			if ((!Found) || (*Found >= static_cast<USHORT>(InSkeleton.GetBoneCount())))
-			{
-				return -1;
-			}
-			return static_cast<INT32>(*Found);
 		}
 
 		INT32 FindRootBone(const ESkeleton& InSkeleton)
@@ -252,13 +182,16 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimRetargeter::ComputeExtents()
+	void FAnimRetargeter::ComputeExtents(const FAnimRetargetProfile& InSourceProfile
+		, const FAnimRetargetProfile& InTargetProfile)
 	{
 		// T-pose arm span dominates a full-skeleton AABB and makes short/long-armed rigs
 		// scale root motion incorrectly. Prefer the pelvis-to-root height: it tracks body
-		// proportions. Fall back to the old extent only when no pelvis semantic is found.
-		const FLOAT SourceHeight = ComputeReferenceHeight(*m_SourceSkeleton, m_SourceReferenceComponents);
-		const FLOAT TargetHeight = ComputeReferenceHeight(*m_TargetSkeleton, m_TargetReferenceComponents);
+		// proportions. Fall back to the old extent only when the profile declares no pelvis.
+		const FLOAT SourceHeight = ComputeReferenceHeight(*m_SourceSkeleton, m_SourceReferenceComponents
+			, InSourceProfile);
+		const FLOAT TargetHeight = ComputeReferenceHeight(*m_TargetSkeleton, m_TargetReferenceComponents
+			, InTargetProfile);
 		const FLOAT SourceExtent = ((SourceHeight > RetargetEpsilon)
 			? SourceHeight : ComputeComponentExtent(m_SourceReferenceComponents));
 		const FLOAT TargetExtent = ((TargetHeight > RetargetEpsilon)
@@ -296,8 +229,8 @@ namespace PigeonEngine
 		for (INT32 MapIndex = 0; MapIndex < m_BoneMap.Num(); MapIndex++)
 		{
 			const FAnimRetargetBoneMapEntry& Entry = m_BoneMap[MapIndex];
-			const INT32 SourceIndex = FindBoneIndex(*m_SourceSkeleton, Entry.SourceBoneName);
-			const INT32 TargetIndex = FindBoneIndex(*m_TargetSkeleton, Entry.TargetBoneName);
+			const INT32 SourceIndex = AnimRetargetDetail::FindBoneIndex(*m_SourceSkeleton, Entry.SourceBoneName);
+			const INT32 TargetIndex = AnimRetargetDetail::FindBoneIndex(*m_TargetSkeleton, Entry.TargetBoneName);
 			if (SourceIndex < 0)
 			{
 				OutError = EString("Retarget source bone is missing: ") + Entry.SourceBoneName;
@@ -338,7 +271,7 @@ namespace PigeonEngine
 		m_TargetRootIndex = FindRootBone(*m_TargetSkeleton);
 		if (InDefinition.TargetRootMotionBoneName.Length() > 0u)
 		{
-			const INT32 NamedRootIndex = FindBoneIndex(*m_TargetSkeleton
+			const INT32 NamedRootIndex = AnimRetargetDetail::FindBoneIndex(*m_TargetSkeleton
 				, InDefinition.TargetRootMotionBoneName);
 			if (NamedRootIndex < 0)
 			{
@@ -444,7 +377,7 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		ComputeReferenceComponents();
-		ComputeExtents();
+		ComputeExtents(InDefinition.SourceProfile, InDefinition.TargetProfile);
 		if (!BuildBindings(InDefinition, OutError, OutWarnings))
 		{
 			return FALSE;
@@ -514,13 +447,14 @@ namespace PigeonEngine
 	}
 
 	FLOAT FAnimRetargeter::ComputeReferenceHeight(const ESkeleton& InSkeleton
-		, const TArray<Matrix4x4>& InComponents)
+		, const TArray<Matrix4x4>& InComponents, const FAnimRetargetProfile& InProfile)
 	{
 		const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
 		if ((Bones.Num() <= 0) || (InComponents.Num() != Bones.Num()))
 		{
 			return 0.0f;
 		}
+		const EString PelvisSemantic = NormalizeSemantic(EString(PE_TEXT("pelvis")));
 		INT32 RootIndex = -1;
 		INT32 PelvisIndex = -1;
 		for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
@@ -529,13 +463,19 @@ namespace PigeonEngine
 			{
 				RootIndex = BoneIndex;
 			}
-			// Compare compact semantics: the table returns underscored names while profile
-			// values are normalized without separators.
-			const EString Semantic(NormalizeBoneName(
-				FAnimRetargeter::GetHumanoidSemantic(Bones[BoneIndex].Name)));
-			if ((PelvisIndex < 0) && (Semantic == EString("pelvis")))
+			if (PelvisIndex < 0)
 			{
-				PelvisIndex = BoneIndex;
+				for (INT32 ProfileIndex = 0; ProfileIndex < InProfile.Bones.Num(); ProfileIndex++)
+				{
+					const FAnimRetargetProfileBone& ProfileBone = InProfile.Bones[ProfileIndex];
+					if ((ProfileBone.BoneName == Bones[BoneIndex].Name)
+						&& (ProfileBone.Semantic.Length() > 0u)
+						&& (NormalizeSemantic(ProfileBone.Semantic) == PelvisSemantic))
+					{
+						PelvisIndex = BoneIndex;
+						break;
+					}
+				}
 			}
 		}
 		if ((RootIndex < 0) || (PelvisIndex < 0) || (PelvisIndex == RootIndex))
@@ -762,19 +702,6 @@ namespace PigeonEngine
 		return m_TargetOrder;
 	}
 
-	EString FAnimRetargeter::GetHumanoidSemantic(const EString& InBoneName)
-	{
-		const EString Normalized = NormalizeBoneName(InBoneName);
-		for (INT32 PairIndex = 0; PairIndex < static_cast<INT32>(sizeof(RetargetNamePairs) / sizeof(RetargetNamePairs[0])); PairIndex++)
-		{
-			if (Normalized == EString(RetargetNamePairs[PairIndex].Name))
-			{
-				return EString(RetargetNamePairs[PairIndex].Semantic);
-			}
-		}
-		return EString();
-	}
-
 	BOOL32 FAnimRetargeter::BuildAutoBoneMap(const ESkeleton& InSourceSkeleton, const ESkeleton& InTargetSkeleton
 		, const FAnimRetargetProfile& InSourceProfile, const FAnimRetargetProfile& InTargetProfile
 		, TArray<FAnimRetargetBoneMapEntry>& OutBoneMap, EString& OutError)
@@ -805,13 +732,6 @@ namespace PigeonEngine
 						OutSemantics[BoneIndex] = NormalizeSemantic(InProfile.Bones[ProfileIndex].Semantic);
 						break;
 					}
-				}
-				if (OutSemantics[BoneIndex].Length() <= 0u)
-				{
-					// Profile semantics are normalized (underscores removed); normalize the
-					// built-in table result the same way or "upperarm_l" never matches
-					// a profile-supplied "upperarm_l".
-					OutSemantics[BoneIndex] = NormalizeSemantic(FAnimRetargeter::GetHumanoidSemantic(BoneName));
 				}
 			}
 		};

@@ -48,17 +48,14 @@ namespace PigeonEngine
 		PE_NODISCARD const TArray<INT32>& GetTargetHierarchyOrder() const;
 
 		/*
-		* Editor helper. Matches profile semantics first, then normalised names, then exact
-		* names, and finally maps the source root to the target root when nothing else did.
+		* Editor helper. Matches profile-supplied semantics first, then normalised names,
+		* then exact names, and finally maps the source root to the target root when nothing
+		* else did. Semantics come only from the profiles; no rig names are guessed.
 		* The result is a starting point; callers should let the user review it.
 		*/
 		static BOOL32 BuildAutoBoneMap(const ESkeleton& InSourceSkeleton, const ESkeleton& InTargetSkeleton
 			, const FAnimRetargetProfile& InSourceProfile, const FAnimRetargetProfile& InTargetProfile
 			, TArray<FAnimRetargetBoneMapEntry>& OutBoneMap, EString& OutError);
-
-		// Exposed for the editor's profile helper and tests. Returns an empty string when the
-		// name does not match a known humanoid semantic.
-		PE_NODISCARD static EString GetHumanoidSemantic(const EString& InBoneName);
 
 	private:
 		struct FBinding
@@ -75,7 +72,8 @@ namespace PigeonEngine
 		BOOL32	BuildBindings(const EAnimRetarget& InDefinition, EString& OutError
 			, TArray<EString>* OutWarnings);
 		void	ComputeReferenceComponents();
-		void	ComputeExtents();
+		void	ComputeExtents(const FAnimRetargetProfile& InSourceProfile
+			, const FAnimRetargetProfile& InTargetProfile);
 		BOOL32	BuildHierarchyOrder(const ESkeleton& InSkeleton, TArray<INT32>& OutOrder
 			, EString& OutError) const;
 		void	ComputePoseComponents(const ESkeleton& InSkeleton, const TArray<INT32>& InOrder
@@ -92,10 +90,10 @@ namespace PigeonEngine
 			, const TArray<Quaternion>& InTargetReferenceRotations
 			, BOOL32 bInAdditive, TArray<EBoneTransform>& OutTargetPose) const;
 		PE_NODISCARD static Vector3 GetMatrixPosition(const Matrix4x4& InMatrix);
-		// Component-space height of the humanoid pelvis above the skeleton root. Falls back
-		// to the full component extent when the skeleton has no recognizable pelvis/root.
+		// Component-space height of the profile's pelvis semantic above the skeleton root.
+		// Falls back to the full component extent when the profile does not declare a pelvis.
 		PE_NODISCARD static FLOAT ComputeReferenceHeight(const ESkeleton& InSkeleton
-			, const TArray<Matrix4x4>& InComponents);
+			, const TArray<Matrix4x4>& InComponents, const FAnimRetargetProfile& InProfile);
 
 	private:
 		const ESkeleton*	m_SourceSkeleton = nullptr;

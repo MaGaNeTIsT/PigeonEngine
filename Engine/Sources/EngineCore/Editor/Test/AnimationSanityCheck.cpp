@@ -2720,11 +2720,6 @@ namespace PigeonEngine
 
 		BOOL32 CheckRetargetSemanticNormalization()
 		{
-			if (FAnimRetargeter::GetHumanoidSemantic(EString(PE_TEXT("Armature")))
-				!= EString(PE_TEXT("root")))
-			{
-				return FALSE;
-			}
 			ESkeleton SourceSkeleton(EString(PE_TEXT("SanityRetargetSemSource")));
 			TArray<SHORT> SourceRootChildren;
 			SourceRootChildren.Add(1);
@@ -2750,10 +2745,14 @@ namespace PigeonEngine
 			ProfileBone.BoneName = EString(PE_TEXT("UpperArm_L"));
 			ProfileBone.Semantic = EString(PE_TEXT("upperarm_l"));
 			SourceProfile.Bones.Add(ProfileBone);
+			FAnimRetargetProfile TargetProfile;
+			ProfileBone.BoneName = EString(PE_TEXT("LeftArm"));
+			ProfileBone.Semantic = EString(PE_TEXT("UpperArm_L"));
+			TargetProfile.Bones.Add(ProfileBone);
 			TArray<FAnimRetargetBoneMapEntry> BoneMap;
 			EString Error;
 			if (!FAnimRetargeter::BuildAutoBoneMap(SourceSkeleton, TargetSkeleton
-				, SourceProfile, FAnimRetargetProfile(), BoneMap, Error))
+				, SourceProfile, TargetProfile, BoneMap, Error))
 			{
 				return FALSE;
 			}
@@ -2921,10 +2920,24 @@ namespace PigeonEngine
 			}
 			TArray<FAnimRetargetBoneMapEntry> BoneMap;
 			EString Error;
-			FAnimRetargetProfile EmptySourceProfile;
-			FAnimRetargetProfile EmptyTargetProfile;
-			if (!FAnimRetargeter::BuildAutoBoneMap(SourceSkeleton, TargetSkeleton, EmptySourceProfile
-				, EmptyTargetProfile, BoneMap, Error))
+			auto AddProfileBone = [](FAnimRetargetProfile& InProfile, const EString& InBone
+				, const EString& InSemantic) -> void
+			{
+				FAnimRetargetProfileBone ProfileBone;
+				ProfileBone.BoneName = InBone;
+				ProfileBone.Semantic = InSemantic;
+				InProfile.Bones.Add(ProfileBone);
+			};
+			FAnimRetargetProfile SourceProfile;
+			AddProfileBone(SourceProfile, EString(PE_TEXT("mixamorig:Hips")), EString(PE_TEXT("pelvis")));
+			AddProfileBone(SourceProfile, EString(PE_TEXT("mixamorig:LeftArm")), EString(PE_TEXT("upperarm_l")));
+			AddProfileBone(SourceProfile, EString(PE_TEXT("mixamorig:Head")), EString(PE_TEXT("head")));
+			FAnimRetargetProfile TargetProfile;
+			AddProfileBone(TargetProfile, EString(PE_TEXT("pelvis")), EString(PE_TEXT("pelvis")));
+			AddProfileBone(TargetProfile, EString(PE_TEXT("upperarm_l")), EString(PE_TEXT("upperarm_l")));
+			AddProfileBone(TargetProfile, EString(PE_TEXT("head")), EString(PE_TEXT("head")));
+			if (!FAnimRetargeter::BuildAutoBoneMap(SourceSkeleton, TargetSkeleton, SourceProfile
+				, TargetProfile, BoneMap, Error))
 			{
 				return FALSE;
 			}

@@ -1,38 +1,11 @@
 #include <Animation/Retarget/AnimRetargetAsset.h>
+#include <Animation/Retarget/AnimRetargetDetail.h>
 
 #include <Animation/Core/AnimationPose.h>
 #include <Asset/AnimationAsset/AnimationAsset.h>
 
 namespace PigeonEngine
 {
-	namespace
-	{
-		BOOL32 IsTransformNearlyEqual(const EBoneTransform& InA, const EBoneTransform& InB, FLOAT InTolerance)
-		{
-			if (Vector3::DistanceSquare(InA.Position, InB.Position) > (InTolerance * InTolerance))
-			{
-				return FALSE;
-			}
-			if (Vector3::DistanceSquare(InA.Scaling, InB.Scaling) > (InTolerance * InTolerance))
-			{
-				return FALSE;
-			}
-			const FLOAT Dot = (InA.Rotation.x * InB.Rotation.x) + (InA.Rotation.y * InB.Rotation.y)
-				+ (InA.Rotation.z * InB.Rotation.z) + (InA.Rotation.w * InB.Rotation.w);
-			return ((EMath::Abs(Dot) >= (1.0f - InTolerance)) ? TRUE : FALSE);
-		}
-
-		INT32 FindBoneIndex(const ESkeleton& InSkeleton, const EString& InBoneName)
-		{
-			const USHORT* Found = InSkeleton.GetBoneMapping().FindValueAsPtr(InBoneName);
-			if ((!Found) || (*Found >= static_cast<USHORT>(InSkeleton.GetBoneCount())))
-			{
-				return -1;
-			}
-			return static_cast<INT32>(*Found);
-		}
-	}
-
 	void FAnimRetargetProfile::Reset()
 	{
 		SkeletonName = EString();
@@ -58,7 +31,7 @@ namespace PigeonEngine
 		}
 		for (INT32 PoseIndex = 0; PoseIndex < Bones.Num(); PoseIndex++)
 		{
-			const INT32 BoneIndex = FindBoneIndex(InSkeleton, Bones[PoseIndex].BoneName);
+			const INT32 BoneIndex = AnimRetargetDetail::FindBoneIndex(InSkeleton, Bones[PoseIndex].BoneName);
 			if (BoneIndex < 0)
 			{
 				if (OutWarnings)
@@ -87,7 +60,7 @@ namespace PigeonEngine
 		{
 			const EBoneTransform Bind(BoneParts[BoneIndex].DefaultPosition
 				, BoneParts[BoneIndex].DefaultRotation, BoneParts[BoneIndex].DefaultScaling);
-			if (IsTransformNearlyEqual(Bind, InPose[BoneIndex], InTolerance) == FALSE)
+			if (AnimRetargetDetail::IsTransformNearlyEqual(Bind, InPose[BoneIndex], InTolerance) == FALSE)
 			{
 				FAnimRetargetPoseBone Bone;
 				Bone.BoneName = BoneParts[BoneIndex].Name;

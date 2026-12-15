@@ -3,11 +3,15 @@
   "SourceSkeleton": "MaleMannequin_Skeleton",
   "TargetSkeleton": "Goblin_Male_Skeleton",
   "SourceProfile": {
-    "Bones": [],
+    "Bones": [
+      { "Bone": "pelvis", "Semantic": "pelvis" }
+    ],
     "Chains": []
   },
   "TargetProfile": {
-    "Bones": [],
+    "Bones": [
+      { "Bone": "Hips", "Semantic": "pelvis" }
+    ],
     "Chains": []
   },
   "SourceRetargetPose": {

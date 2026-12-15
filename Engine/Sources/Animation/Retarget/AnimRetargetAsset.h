@@ -111,16 +111,16 @@ namespace PigeonEngine
 		BOOL32		bRetargetRootMotion = TRUE;
 		/*
 		* The target bone that carries root translation. Empty uses the target skeleton's
-		* parentless root. UE4/UE5 Mannequin skeletons keep their animated root on a child
-		* named "root"; naming it here applies the scaled source delta to that bone instead of
-		* the synthetic RootNode, which keeps the target's native root-motion axis and basis.
+		* parentless root; naming a child root bone applies the scaled source delta to that
+		* bone instead of the synthetic root node, keeping the target's native root-motion
+		* axis and basis.
 		*/
 		EString		TargetRootMotionBoneName;
 		FLOAT		RootMotionScale = 0.0f;
 		/*
 		* Rotation that maps the source component-space root displacement into the target
-		* component basis. Identity keeps rigs that already share a basis (UE Mannequin).
-		* Goblin uses X+90 so its source -Z-up/Z-forward root motion becomes +Y-up/-Z-forward.
+		* component basis. Identity keeps rigs that already share a basis; rigs with a
+		* different up/forward layout set the rotation from source axes to target axes.
 		*/
 		Quaternion	ComponentBasis = Quaternion::Identity();
 		// Target bones that should follow the source component-space position instead of
