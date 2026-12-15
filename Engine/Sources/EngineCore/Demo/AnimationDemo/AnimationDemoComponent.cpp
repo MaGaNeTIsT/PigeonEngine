@@ -551,7 +551,7 @@ namespace PigeonEngine
 				GetOwnerActor()->SetActorLocation(StartLocation);
 				GetOwnerActor()->SetActorRotation(StartRotation);
 			}
-			if (!ApplyRootMotionAsset(RootMotionAttackAsset, RootMotionAttackClip, TRUE))
+			if (!ApplyRootMotionAsset(RootMotionAttackAsset, RootMotionAttackClip, FALSE))
 			{
 				return;
 			}
@@ -847,6 +847,11 @@ namespace PigeonEngine
 			SetRunToggled((bRunToggle != FALSE) ? FALSE : TRUE);
 			break;
 		case EAnimationDemoMode::RootMotion:
+			if (GetOwnerActor())
+			{
+				GetOwnerActor()->SetActorLocation(StartLocation);
+				GetOwnerActor()->SetActorRotation(StartRotation);
+			}
 			bRootMotionRun = ((bRootMotionRun != FALSE) ? FALSE : TRUE);
 			ApplyRootMotionClip(bRootMotionRun);
 			break;
@@ -856,7 +861,7 @@ namespace PigeonEngine
 				GetOwnerActor()->SetActorLocation(StartLocation);
 				GetOwnerActor()->SetActorRotation(StartRotation);
 			}
-			ApplyRootMotionAsset(RootMotionAttackAsset, RootMotionAttackClip, TRUE);
+			ApplyRootMotionAsset(RootMotionAttackAsset, RootMotionAttackClip, FALSE);
 			break;
 		case EAnimationDemoMode::LODSweep:
 			LODSweepTime = 0.0f;
@@ -914,7 +919,7 @@ namespace PigeonEngine
 			}
 			else if (Mode == EAnimationDemoMode::RootMotionAttack)
 			{
-				ApplyRootMotionAsset(RootMotionAttackAsset, RootMotionAttackClip, TRUE);
+				ApplyRootMotionAsset(RootMotionAttackAsset, RootMotionAttackClip, FALSE);
 			}
 			else if (Mode == EAnimationDemoMode::LODSweep)
 			{
@@ -1513,7 +1518,7 @@ namespace PigeonEngine
 			PE_LOG_LOG(EString(PE_TEXT("AnimationDemo: root motion probe looped back to its start.")));
 			if (Mode == EAnimationDemoMode::RootMotionAttack)
 			{
-				ApplyRootMotionAsset(RootMotionAttackAsset, RootMotionAttackClip, TRUE);
+				ApplyRootMotionAsset(RootMotionAttackAsset, RootMotionAttackClip, FALSE);
 			}
 			else
 			{
@@ -1526,7 +1531,7 @@ namespace PigeonEngine
 	{
 		const EString& AssetName = ((bRun != FALSE) ? RootMotionRunAsset : RootMotionWalkAsset);
 		const EString& ClipName = ((bRun != FALSE) ? RootMotionRunClip : RootMotionWalkClip);
-		if (!ApplyRootMotionAsset(AssetName, ClipName, TRUE))
+		if (!ApplyRootMotionAsset(AssetName, ClipName, FALSE))
 		{
 			return FALSE;
 		}
