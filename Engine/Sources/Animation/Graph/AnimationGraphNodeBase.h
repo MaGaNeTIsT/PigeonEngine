@@ -8,6 +8,7 @@ namespace PigeonEngine
 {
 
 	class ESkeleton;
+	class ESkeletonAnimation;
 	class EAnimBlendSpace;
 	struct EAnimGraphNode;
 
@@ -16,8 +17,6 @@ namespace PigeonEngine
 	* players/masks/counters their behavior needs. The base owns authored-node access, pose
 	* input wiring and the parameter/clip helpers every graph node shares.
 	*/
-	class ESkeletonAnimation;
-
 	class FAnimNode_GraphBase : public FAnimNode
 	{
 	public:

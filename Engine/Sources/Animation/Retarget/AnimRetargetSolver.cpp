@@ -249,19 +249,19 @@ namespace PigeonEngine
 			}
 			SourceUsed[SourceIndex] = TRUE;
 			TargetUsed[TargetIndex] = TRUE;
-				FBinding Binding;
-				Binding.SourceBoneIndex = SourceIndex;
-				Binding.TargetBoneIndex = TargetIndex;
-				Binding.bRoot = FALSE;
-				for (INT32 PositionIndex = 0; PositionIndex < InDefinition.ComponentPositionBones.Num(); PositionIndex++)
+			FBinding Binding;
+			Binding.SourceBoneIndex = SourceIndex;
+			Binding.TargetBoneIndex = TargetIndex;
+			Binding.bRoot = FALSE;
+			for (INT32 PositionIndex = 0; PositionIndex < InDefinition.ComponentPositionBones.Num(); PositionIndex++)
+			{
+				if (InDefinition.ComponentPositionBones[PositionIndex] == Entry.TargetBoneName)
 				{
-					if (InDefinition.ComponentPositionBones[PositionIndex] == Entry.TargetBoneName)
-					{
-						Binding.bComponentPosition = TRUE;
-						break;
-					}
+					Binding.bComponentPosition = TRUE;
+					break;
 				}
-				Bindings.Add(Binding);
+			}
+			Bindings.Add(Binding);
 		}
 		SourceRootIndex = FindRootBone(*SourceSkeleton);
 		TargetRootIndex = FindRootBone(*TargetSkeleton);

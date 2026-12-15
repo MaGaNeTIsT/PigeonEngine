@@ -68,13 +68,13 @@ namespace PigeonEngine
 		BOOL32 RegisterDefaultNotifies()
 		{
 			EAnimNotifyRegistry::Register(EString("Log"), []() -> EAnimNotify*
-				{
-					return new EAnimNotify_Log();
-				}, FALSE);
+			{
+				return new EAnimNotify_Log();
+			}, FALSE);
 			EAnimNotifyRegistry::Register(EString("LogState"), []() -> EAnimNotify*
-				{
-					return new EAnimNotifyState_Log();
-				}, TRUE);
+			{
+				return new EAnimNotifyState_Log();
+			}, TRUE);
 			return TRUE;
 		}
 
