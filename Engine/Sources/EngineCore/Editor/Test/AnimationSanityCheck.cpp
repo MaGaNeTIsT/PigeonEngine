@@ -806,7 +806,7 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
-			auto EvaluateCurve = [&Skeleton, &Animation, &Binding, &Clip](BOOL32 bInAdditive
+			auto EvaluateCurve = [&Skeleton, &Animation, &Binding, &Clip](BOOL32 InIsAdditive
 				, FLOAT InBaseValue, FLOAT& OutValue) -> BOOL32
 			{
 				EAnimMontage Montage;
@@ -815,11 +815,11 @@ namespace PigeonEngine
 				Section.Name = EString(PE_TEXT("Curve"));
 				Section.ClipName = Clip.ClipName;
 				Section.SlotName = EString(PE_TEXT("UpperBody"));
-				Section.LoopMode = ANIMATION_LOOP_ONCE;
+				Section.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 				Section.BlendInSeconds = 0.0f;
 				Section.BlendOutSeconds = 0.05f;
 				Section.BoneMask.Weight = 1.0f;
-				Section.bAdditive = bInAdditive;
+				Section.bAdditive = InIsAdditive;
 				Montage.Sections.Add(Section);
 				if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
 				{
@@ -880,7 +880,7 @@ namespace PigeonEngine
 			Section.Name = EString(PE_TEXT("Loop"));
 			Section.ClipName = Clip.ClipName;
 			Section.SlotName = EString(PE_TEXT("UpperBody"));
-			Section.LoopMode = ANIMATION_LOOP_REPEAT;
+			Section.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 			Section.BlendInSeconds = 0.0f;
 			Section.BlendOutSeconds = 0.05f;
 			Section.BoneMask.Weight = 1.0f;
@@ -894,7 +894,7 @@ namespace PigeonEngine
 			{
 				return FALSE;
 			}
-			Instance.SetLoopMode(ANIMATION_LOOP_ONCE);
+			Instance.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 			for (INT32 Step = 0; Step < 5; Step++)
 			{
 				Instance.Update(0.1f);
@@ -931,7 +931,7 @@ namespace PigeonEngine
 				Clip.AnimationCurves.Add(Curve);
 				return AnimationResource->AddAnimationClip(Clip);
 			};
-			if ((!AddClip("AOne")) || (!AddClip("ATwo")) || (!AddClip("BOnly")))
+			if ((!AddClip(PE_TEXT("AOne"))) || (!AddClip(PE_TEXT("ATwo"))) || (!AddClip(PE_TEXT("BOnly"))))
 			{
 				delete AnimationResource;
 				return FALSE;
@@ -948,7 +948,7 @@ namespace PigeonEngine
 			One.Name = EString(PE_TEXT("One"));
 			One.ClipName = EString(PE_TEXT("AOne"));
 			One.SlotName = EString(PE_TEXT("SlotA"));
-			One.LoopMode = ANIMATION_LOOP_ONCE;
+			One.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 			One.BlendInSeconds = 0.0f;
 			One.BlendOutSeconds = 0.05f;
 			One.NextSectionName = EString(PE_TEXT("Two"));
@@ -966,7 +966,7 @@ namespace PigeonEngine
 			Only.Name = EString(PE_TEXT("Only"));
 			Only.ClipName = EString(PE_TEXT("BOnly"));
 			Only.SlotName = EString(PE_TEXT("SlotB"));
-			Only.LoopMode = ANIMATION_LOOP_REPEAT;
+			Only.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 			Only.NextSectionName = EString();
 			MontageB.Sections.Add(Only);
 			if ((!MontageA.RebuildMappings()) || (!MontageA.IsValid())
@@ -1030,7 +1030,7 @@ namespace PigeonEngine
 			Section.Name = EString(PE_TEXT("Event"));
 			Section.ClipName = Clip.ClipName;
 			Section.SlotName = EString(PE_TEXT("UpperBody"));
-			Section.LoopMode = ANIMATION_LOOP_ONCE;
+			Section.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 			Section.BlendInSeconds = 0.0f;
 			Section.BlendOutSeconds = 0.05f;
 			Section.BoneMask.Weight = 1.0f;
@@ -1432,7 +1432,7 @@ namespace PigeonEngine
 			Section.Name = EString(PE_TEXT("FullBody"));
 			Section.ClipName = EString(PE_TEXT("MontageMove"));
 			Section.SlotName = EString(PE_TEXT("FullBody"));
-			Section.LoopMode = ANIMATION_LOOP_ONCE;
+			Section.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 			Section.PlayRate = 1.0f;
 			Section.BlendInSeconds = 0.01f;
 			Section.BlendOutSeconds = 0.01f;
@@ -1475,12 +1475,18 @@ namespace PigeonEngine
 				BOOL32 bReady = TRUE;
 				INT32 PlayCount = 0;
 				EString LastClip;
-				EAnimationLoopMode LastLoopMode = ANIMATION_LOOP_REPEAT;
+				EAnimationLoopMode LastLoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 				FLOAT LastPlayRate = 1.0f;
 				FLOAT LastBlendSeconds = 0.0f;
 
-				virtual BOOL32 IsPlaybackReady() const override { return bReady; }
-				virtual FLOAT GetStateClipDurationSeconds() const override { return 0.0f; }
+				virtual BOOL32 IsPlaybackReady() const override
+				{
+					return bReady;
+				}
+				virtual FLOAT GetStateClipDurationSeconds() const override
+				{
+					return 0.0f;
+				}
 				virtual BOOL32 PlayState(const EAnimStateMachineState& InState, FLOAT InBlendSeconds) override
 				{
 					PlayCount += 1;
@@ -1496,22 +1502,22 @@ namespace PigeonEngine
 			Machine.Name = EString(PE_TEXT("SanityStateMachine"));
 			EAnimStateMachineParameter SpeedParameter;
 			SpeedParameter.Name = EString(PE_TEXT("Speed"));
-			SpeedParameter.Type = ANIM_PARAM_FLOAT;
+			SpeedParameter.Type = EAnimStateMachineParameterType::ANIM_PARAM_FLOAT;
 			Machine.Parameters.Add(SpeedParameter);
 			EAnimStateMachineParameter HitParameter;
 			HitParameter.Name = EString(PE_TEXT("Hit"));
-			HitParameter.Type = ANIM_PARAM_TRIGGER;
+			HitParameter.Type = EAnimStateMachineParameterType::ANIM_PARAM_TRIGGER;
 			Machine.Parameters.Add(HitParameter);
 
 			EAnimStateMachineState IdleState;
 			IdleState.Name = EString(PE_TEXT("Idle"));
 			IdleState.ClipName = EString(PE_TEXT("IdleClip"));
-			IdleState.LoopMode = ANIMATION_LOOP_REPEAT;
+			IdleState.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 			Machine.States.Add(IdleState);
 			EAnimStateMachineState HitState;
 			HitState.Name = EString(PE_TEXT("Hit"));
 			HitState.ClipName = EString(PE_TEXT("HitClip"));
-			HitState.LoopMode = ANIMATION_LOOP_ONCE;
+			HitState.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 			Machine.States.Add(HitState);
 
 			EAnimStateMachineTransition ToHit;
@@ -1521,7 +1527,7 @@ namespace PigeonEngine
 			ToHit.BlendSeconds = 0.1f;
 			EAnimStateMachineCondition HitCondition;
 			HitCondition.ParameterIndex = 1;
-			HitCondition.Compare = ANIM_COMPARE_TRIGGER;
+			HitCondition.Compare = EAnimStateMachineCompareType::ANIM_COMPARE_TRIGGER;
 			ToHit.Conditions.Add(HitCondition);
 			Machine.Transitions.Add(ToHit);
 			Machine.EntryStateIndex = 0;
@@ -1590,13 +1596,13 @@ namespace PigeonEngine
 			Machine.Name = EString(PE_TEXT("SanityDurationStateMachine"));
 			EAnimStateMachineParameter SpeedParameter;
 			SpeedParameter.Name = EString(PE_TEXT("Speed"));
-			SpeedParameter.Type = ANIM_PARAM_FLOAT;
+			SpeedParameter.Type = EAnimStateMachineParameterType::ANIM_PARAM_FLOAT;
 			Machine.Parameters.Add(SpeedParameter);
 
 			EAnimStateMachineState HitState;
 			HitState.Name = EString(PE_TEXT("Hit"));
 			HitState.ClipName = EString(PE_TEXT("HitClip"));
-			HitState.LoopMode = ANIMATION_LOOP_ONCE;
+			HitState.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 			Machine.States.Add(HitState);
 			EAnimStateMachineState IdleState;
 			IdleState.Name = EString(PE_TEXT("Idle"));
@@ -7026,13 +7032,13 @@ namespace PigeonEngine
 		}
 
 		BOOL32 AddTurnClip(ESkeletonAnimation& InOutAnimation, const CHAR* InName
-			, FLOAT InYawDegrees, BOOL32 bInStepped)
+			, FLOAT InYawDegrees, BOOL32 InIsStepped)
 		{
 			ESkeletonAnimationClip Clip = ESkeletonAnimationClip(EString(InName));
 			Clip.Duration = 30.0f;
 			Clip.TicksPerSecond = 30.0f;
 			EBoneAnimationCurve RootCurve(EString(PE_TEXT("root")));
-			if (bInStepped != FALSE)
+			if (InIsStepped != FALSE)
 			{
 				for (INT32 KeyIndex = 0; KeyIndex <= 4; KeyIndex++)
 				{
@@ -7067,9 +7073,9 @@ namespace PigeonEngine
 			IdleRootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
 			Idle.AnimationCurves.Add(IdleRootCurve);
 			if ((!Animation.AddAnimationClip(Idle))
-				|| (!AddTurnClip(Animation, "Turn90", 90.0f, FALSE))
-				|| (!AddTurnClip(Animation, "TurnNeg90", -90.0f, FALSE))
-				|| (!AddTurnClip(Animation, "Turn360", 360.0f, TRUE)))
+				|| (!AddTurnClip(Animation, PE_TEXT("Turn90"), 90.0f, FALSE))
+				|| (!AddTurnClip(Animation, PE_TEXT("TurnNeg90"), -90.0f, FALSE))
+				|| (!AddTurnClip(Animation, PE_TEXT("Turn360"), 360.0f, TRUE)))
 			{
 				return FALSE;
 			}
@@ -7365,10 +7371,10 @@ namespace PigeonEngine
 				Clip.AnimationCurves.Add(RootCurve);
 				return Animation.AddAnimationClip(Clip);
 			};
-			if ((!AddConstantClip("Idle", 0.0f))
-				|| (!AddConstantClip("WalkF", 100.0f))
-				|| (!AddConstantClip("CrouchF", 50.0f))
-				|| (!AddTurnClip(Animation, "Turn90", 90.0f, FALSE)))
+			if ((!AddConstantClip(PE_TEXT("Idle"), 0.0f))
+				|| (!AddConstantClip(PE_TEXT("WalkF"), 100.0f))
+				|| (!AddConstantClip(PE_TEXT("CrouchF"), 50.0f))
+				|| (!AddTurnClip(Animation, PE_TEXT("Turn90"), 90.0f, FALSE)))
 			{
 				return FALSE;
 			}
@@ -7720,21 +7726,21 @@ namespace PigeonEngine
 		BOOL32 CheckMotionMatchingRoleSelection()
 		{
 			EAnimMotionDatabase Database;
-			auto AddClip = [&Database](const CHAR* InName, EMotionDatabaseClipRole InRole, BOOL32 bInLoop) -> void
+			auto AddClip = [&Database](const CHAR* InName, EMotionDatabaseClipRole InRole, BOOL32 InIsLoop) -> void
 			{
 				FMotionDatabaseClip Clip;
 				Clip.AnimationAssetName = EString(InName);
 				Clip.ClipName = EString(InName);
 				Clip.Role = InRole;
-				Clip.bLoop = bInLoop;
+				Clip.bLoop = InIsLoop;
 				Database.Clips.Add(Clip);
 			};
-			AddClip("Idle", EMotionDatabaseClipRole::Locomotion, TRUE);
-			AddClip("WalkF", EMotionDatabaseClipRole::Locomotion, TRUE);
-			AddClip("RunF", EMotionDatabaseClipRole::Locomotion, TRUE);
-			AddClip("StartF", EMotionDatabaseClipRole::Start, FALSE);
-			AddClip("StopF", EMotionDatabaseClipRole::Stop, FALSE);
-			AddClip("TransitionUp", EMotionDatabaseClipRole::Transition, FALSE);
+			AddClip(PE_TEXT("Idle"), EMotionDatabaseClipRole::Locomotion, TRUE);
+			AddClip(PE_TEXT("WalkF"), EMotionDatabaseClipRole::Locomotion, TRUE);
+			AddClip(PE_TEXT("RunF"), EMotionDatabaseClipRole::Locomotion, TRUE);
+			AddClip(PE_TEXT("StartF"), EMotionDatabaseClipRole::Start, FALSE);
+			AddClip(PE_TEXT("StopF"), EMotionDatabaseClipRole::Stop, FALSE);
+			AddClip(PE_TEXT("TransitionUp"), EMotionDatabaseClipRole::Transition, FALSE);
 
 			FMotionDatabaseBakedData BakedData;
 			BakedData.FeatureNum = MotionDatabaseFeatureNum;
@@ -7825,23 +7831,23 @@ namespace PigeonEngine
 		{
 			EAnimMotionDatabase Database;
 			auto AddClip = [&Database](const CHAR* InName, EMotionDatabaseClipRole InRole
-				, EMotionDatabaseStance InStance, BOOL32 bInLoop) -> void
+				, EMotionDatabaseStance InStance, BOOL32 InIsLoop) -> void
 			{
 				FMotionDatabaseClip Clip;
 				Clip.AnimationAssetName = EString(InName);
 				Clip.ClipName = EString(InName);
 				Clip.Role = InRole;
 				Clip.Stance = InStance;
-				Clip.bLoop = bInLoop;
+				Clip.bLoop = InIsLoop;
 				Database.Clips.Add(Clip);
 			};
-			AddClip("Idle", EMotionDatabaseClipRole::Locomotion, EMotionDatabaseStance::Standing, TRUE);
-			AddClip("CrouchLoop", EMotionDatabaseClipRole::Crouch, EMotionDatabaseStance::Crouching, TRUE);
-			AddClip("Jump", EMotionDatabaseClipRole::Jump, EMotionDatabaseStance::Standing, FALSE);
-			AddClip("Fall", EMotionDatabaseClipRole::Fall, EMotionDatabaseStance::Any, TRUE);
-			AddClip("Land", EMotionDatabaseClipRole::Land, EMotionDatabaseStance::Standing, FALSE);
-			AddClip("CrouchEnter", EMotionDatabaseClipRole::CrouchEnter, EMotionDatabaseStance::Any, FALSE);
-			AddClip("CrouchExit", EMotionDatabaseClipRole::CrouchExit, EMotionDatabaseStance::Any, FALSE);
+			AddClip(PE_TEXT("Idle"), EMotionDatabaseClipRole::Locomotion, EMotionDatabaseStance::Standing, TRUE);
+			AddClip(PE_TEXT("CrouchLoop"), EMotionDatabaseClipRole::Crouch, EMotionDatabaseStance::Crouching, TRUE);
+			AddClip(PE_TEXT("Jump"), EMotionDatabaseClipRole::Jump, EMotionDatabaseStance::Standing, FALSE);
+			AddClip(PE_TEXT("Fall"), EMotionDatabaseClipRole::Fall, EMotionDatabaseStance::Any, TRUE);
+			AddClip(PE_TEXT("Land"), EMotionDatabaseClipRole::Land, EMotionDatabaseStance::Standing, FALSE);
+			AddClip(PE_TEXT("CrouchEnter"), EMotionDatabaseClipRole::CrouchEnter, EMotionDatabaseStance::Any, FALSE);
+			AddClip(PE_TEXT("CrouchExit"), EMotionDatabaseClipRole::CrouchExit, EMotionDatabaseStance::Any, FALSE);
 
 			FMotionDatabaseBakedData BakedData;
 			BakedData.FeatureNum = MotionDatabaseFeatureNum;
@@ -9654,10 +9660,10 @@ namespace PigeonEngine
 
 			EAnimationClipPlayer BasePlayer;
 			BasePlayer.SetClip(Animation.GetAnimationClip(0), 0);
-			BasePlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+			BasePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 			EAnimationClipPlayer LayerPlayer;
 			LayerPlayer.SetClip(Animation.GetAnimationClip(1), 1);
-			LayerPlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+			LayerPlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 
 			FAnimGraphInstance Graph;
 			Graph.SetBoneNum(Skeleton.GetBoneCount());
@@ -9727,13 +9733,13 @@ namespace PigeonEngine
 
 			EAnimationClipPlayer BasePlayer;
 			BasePlayer.SetClip(Animation.GetAnimationClip(0), 0);
-			BasePlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+			BasePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 			EAnimationClipPlayer SourcePlayer;
 			SourcePlayer.SetClip(Animation.GetAnimationClip(2), 2);
-			SourcePlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+			SourcePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 			EAnimationClipPlayer ReferencePlayer;
 			ReferencePlayer.SetClip(Animation.GetAnimationClip(1), 1);
-			ReferencePlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+			ReferencePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 			ReferencePlayer.SetPositionSeconds(0.0f);
 			ReferencePlayer.Pause();
 
@@ -9828,7 +9834,7 @@ namespace PigeonEngine
 			{
 				EAnimationClipPlayer BasePlayer;
 				BasePlayer.SetClip(Animation.GetAnimationClip(EString(PE_TEXT("Base"))), 0);
-				BasePlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+				BasePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 				FAnimParameterBlock Parameters;
 				FAnimGraphInstance Graph;
 				Graph.SetBoneNum(Skeleton.GetBoneCount());
@@ -10884,7 +10890,7 @@ namespace PigeonEngine
 			Machine.Name = EString(PE_TEXT("SanitySGParamMachine"));
 			EAnimStateMachineParameter TriggerParameter;
 			TriggerParameter.Name = EString(PE_TEXT("Enter"));
-			TriggerParameter.Type = ANIM_PARAM_TRIGGER;
+			TriggerParameter.Type = EAnimStateMachineParameterType::ANIM_PARAM_TRIGGER;
 			Machine.Parameters.Add(TriggerParameter);
 			EAnimStateMachineState IdleState;
 			IdleState.Name = EString(PE_TEXT("Idle"));
@@ -10902,7 +10908,7 @@ namespace PigeonEngine
 			ToGraph.BlendSeconds = 0.0f;
 			EAnimStateMachineCondition TriggerCondition;
 			TriggerCondition.ParameterIndex = 0;
-			TriggerCondition.Compare = ANIM_COMPARE_TRIGGER;
+			TriggerCondition.Compare = EAnimStateMachineCompareType::ANIM_COMPARE_TRIGGER;
 			ToGraph.Conditions.Add(TriggerCondition);
 			Machine.Transitions.Add(ToGraph);
 			Machine.EntryStateIndex = 0;
@@ -11300,7 +11306,7 @@ namespace PigeonEngine
 			Section.Name = EString(PE_TEXT("Attack"));
 			Section.ClipName = Clip->ClipName;
 			Section.SlotName = EString(PE_TEXT("UpperBody"));
-			Section.LoopMode = ANIMATION_LOOP_ONCE;
+			Section.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 			Section.PlayRate = 1.0f;
 			Section.BlendInSeconds = 0.01f;
 			Section.BlendOutSeconds = 0.01f;
@@ -11888,7 +11894,7 @@ namespace PigeonEngine
 			FStateMachineDocument* InlineMachine = Document.GetStateMachineDocument(InlineMachineName);
 			if ((!InlineMachine)
 				|| (!InlineMachine->UpdateState(0, EString(PE_TEXT("ClipA")), EString()
-					, ANIMATION_LOOP_ONCE, 1.0f, 0.2f, Error))
+					, EAnimationLoopMode::ANIMATION_LOOP_ONCE, 1.0f, 0.2f, Error))
 				|| (!Document.IsDraftValid()))
 			{
 				return FALSE;
@@ -12546,7 +12552,7 @@ namespace PigeonEngine
 				return FALSE;
 			}
 			PActor* Actor = new PActor();
-			POBJ_DEBUGNAME_SET(Actor, "AnimationTickProbeActor");
+			POBJ_DEBUGNAME_SET(Actor, PE_TEXT("AnimationTickProbeActor"));
 			PAnimationTickProbeComponent* Probe = new PAnimationTickProbeComponent();
 			Actor->SetRootComponent(Probe);
 			// Deliberately not tickable: the animation phase must not depend on the actor gate.
@@ -12622,7 +12628,7 @@ namespace PigeonEngine
 				Clip.AnimationCurves.Add(Curve);
 				return Animation.AddAnimationClip(Clip);
 			};
-			if ((!MakeRotClip("Base", RefRot)) || (!MakeRotClip("Ref", RefRot)) || (!MakeRotClip("Source", SourceRot)))
+			if ((!MakeRotClip(PE_TEXT("Base"), RefRot)) || (!MakeRotClip(PE_TEXT("Ref"), RefRot)) || (!MakeRotClip(PE_TEXT("Source"), SourceRot)))
 			{
 				return FALSE;
 			}
@@ -12681,7 +12687,7 @@ namespace PigeonEngine
 			Section.Name = EString(PE_TEXT("AddSec"));
 			Section.ClipName = EString(PE_TEXT("Source"));
 			Section.SlotName = EString(PE_TEXT("Default"));
-			Section.LoopMode = ANIMATION_LOOP_REPEAT;
+			Section.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 			Section.BlendInSeconds = 0.001f;
 			Section.BlendOutSeconds = 0.1f;
 			Section.bAdditive = TRUE;
@@ -12762,7 +12768,7 @@ namespace PigeonEngine
 			Clip.AnimationCurves.Add(Curve);
 			EAnimationClipPlayer Player;
 			Player.SetClip(&Clip, 0);
-			Player.SetLoopMode(ANIMATION_LOOP_ONCE);
+			Player.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 			Player.Play();
 			Player.Advance(0.0f);
 			if ((!Player.IsPlaying()) || (Player.HasFinished()))
@@ -12899,8 +12905,14 @@ namespace PigeonEngine
 			{
 				if (InEvent.NotifyName == EString(PE_TEXT("HitWindow")))
 				{
-					if (InPhase == EAnimNotifyPhase::Instant) { StateInstantCount += 1; }
-					if (InPhase == EAnimNotifyPhase::StateBegin) { StateBeginCount += 1; }
+					if (InPhase == EAnimNotifyPhase::Instant)
+					{
+						StateInstantCount += 1;
+					}
+					if (InPhase == EAnimNotifyPhase::StateBegin)
+					{
+						StateBeginCount += 1;
+					}
 					if (InPhase == EAnimNotifyPhase::StateEnd)
 					{
 						StateEndCount += 1;
@@ -12951,7 +12963,7 @@ namespace PigeonEngine
 			Section.Name = EString(PE_TEXT("Swing"));
 			Section.ClipName = Clip.ClipName;
 			Section.SlotName = EString(PE_TEXT("Default"));
-			Section.LoopMode = ANIMATION_LOOP_ONCE;
+			Section.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 			Section.PlayRate = 1.0f;
 			Section.BlendInSeconds = 0.01f;
 			Section.BlendOutSeconds = 0.5f;
@@ -13159,7 +13171,7 @@ namespace PigeonEngine
 			MontageSection.Name = EString(PE_TEXT("Default"));
 			MontageSection.ClipName = MontageClip.ClipName;
 			MontageSection.SlotName = EString(PE_TEXT("Default"));
-			MontageSection.LoopMode = ANIMATION_LOOP_REPEAT;
+			MontageSection.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 			MontageSection.BlendInSeconds = 0.001f;
 			MontageSection.BlendOutSeconds = 0.2f;
 			Montage.Sections.Add(MontageSection);
@@ -13272,7 +13284,7 @@ namespace PigeonEngine
 			Section.Name = EString(PE_TEXT("Attack"));
 			Section.ClipName = EString(PE_TEXT("LayerClip"));
 			Section.SlotName = EString(PE_TEXT("UpperBody"));
-			Section.LoopMode = ANIMATION_LOOP_ONCE;
+			Section.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
 			Section.PlayRate = 1.0f;
 			Section.BlendInSeconds = 0.01f;
 			Section.BlendOutSeconds = 0.01f;

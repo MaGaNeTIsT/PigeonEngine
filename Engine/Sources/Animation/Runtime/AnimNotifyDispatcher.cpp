@@ -13,67 +13,67 @@ namespace PigeonEngine
 			FAnimNotifyEvent	Event;
 			EAnimNotifyPhase	Phase = EAnimNotifyPhase::Instant;
 		};
+	}
 
-		/*
-		* Fires every instant event in InNotifies whose authored time lies in the interval the
-		* player just crossed. Clip notifies and montage section notifies share this path, so the
-		* timing policy (including forward and reverse REPEAT wraps) is identical for both.
-		*/
-		void DispatchNotifyEventList(EAnimInstance& InInstance, const TArray<FAnimNotifyEvent>& InNotifies
-			, FLOAT InPreviousTime, FLOAT InCurrentTime, FLOAT InDurationSeconds, BOOL32 bInLooped
-			, BOOL32 bInReverse)
+	/*
+	* Fires every instant event in InNotifies whose authored time lies in the interval the
+	* player just crossed. Clip notifies and montage section notifies share this path, so the
+	* timing policy (including forward and reverse REPEAT wraps) is identical for both.
+	*/
+	static void DispatchNotifyEventList(EAnimInstance& InInstance, const TArray<FAnimNotifyEvent>& InNotifies
+		, FLOAT InPreviousTime, FLOAT InCurrentTime, FLOAT InDurationSeconds, BOOL32 InIsLooped
+		, BOOL32 InIsReverse)
+	{
+		TArray<FAnimNotifyEvent> EventsToFire;
+		for (INT32 NotifyIndex = 0; NotifyIndex < InNotifies.Num(); NotifyIndex++)
 		{
-			TArray<FAnimNotifyEvent> EventsToFire;
-			for (INT32 NotifyIndex = 0; NotifyIndex < InNotifies.Num(); NotifyIndex++)
+			const FAnimNotifyEvent& Notify = InNotifies[NotifyIndex];
+			if (Notify.bIsState)
 			{
-				const FAnimNotifyEvent& Notify = InNotifies[NotifyIndex];
-				if (Notify.bIsState)
+				continue;
+			}
+			const FLOAT NotifyTime = EMath::Clamp(Notify.Time, 0.0f, InDurationSeconds);
+			BOOL32 bFire = FALSE;
+			if (InIsLooped)
+			{
+				if (InIsReverse)
 				{
-					continue;
-				}
-				const FLOAT NotifyTime = EMath::Clamp(Notify.Time, 0.0f, InDurationSeconds);
-				BOOL32 bFire = FALSE;
-				if (bInLooped)
-				{
-					if (bInReverse)
-					{
-						// Reverse REPEAT crossed 0: first segment is [0, PreviousTime), second is
-						// [CurrentTime, Duration].
-						bFire = (((NotifyTime < InPreviousTime) && (NotifyTime >= 0.0f))
-							|| ((NotifyTime <= InDurationSeconds) && (NotifyTime >= InCurrentTime))) ? TRUE : FALSE;
-					}
-					else
-					{
-						// Forward REPEAT crossed the end: first segment is (PreviousTime, Duration],
-						// second is [0, CurrentTime]. Including 0 fires an event at 0 once per loop.
-						bFire = (((NotifyTime > InPreviousTime) && (NotifyTime <= InDurationSeconds))
-							|| ((NotifyTime >= 0.0f) && (NotifyTime <= InCurrentTime))) ? TRUE : FALSE;
-					}
-				}
-				else if (InCurrentTime >= InPreviousTime)
-				{
-					bFire = ((NotifyTime > InPreviousTime) && (NotifyTime <= InCurrentTime)) ? TRUE : FALSE;
+					// Reverse REPEAT crossed 0: first segment is [0, PreviousTime), second is
+					// [CurrentTime, Duration].
+					bFire = (((NotifyTime < InPreviousTime) && (NotifyTime >= 0.0f))
+						|| ((NotifyTime <= InDurationSeconds) && (NotifyTime >= InCurrentTime))) ? TRUE : FALSE;
 				}
 				else
 				{
-					bFire = ((NotifyTime < InPreviousTime) && (NotifyTime >= InCurrentTime)) ? TRUE : FALSE;
-				}
-
-				if (bFire)
-				{
-					EventsToFire.Add(Notify);
+					// Forward REPEAT crossed the end: first segment is (PreviousTime, Duration],
+					// second is [0, CurrentTime]. Including 0 fires an event at 0 once per loop.
+					bFire = (((NotifyTime > InPreviousTime) && (NotifyTime <= InDurationSeconds))
+						|| ((NotifyTime >= 0.0f) && (NotifyTime <= InCurrentTime))) ? TRUE : FALSE;
 				}
 			}
-
-			for (INT32 FireIndex = 0; FireIndex < EventsToFire.Num(); FireIndex++)
+			else if (InCurrentTime >= InPreviousTime)
 			{
-				const FAnimNotifyEvent& Notify = EventsToFire[FireIndex];
-				if (Notify.CachedNotify)
-				{
-					Notify.CachedNotify->Notify(InInstance, Notify);
-				}
-				InInstance.OnAnimNotify.Broadcast(Notify, EAnimNotifyPhase::Instant);
+				bFire = ((NotifyTime > InPreviousTime) && (NotifyTime <= InCurrentTime)) ? TRUE : FALSE;
 			}
+			else
+			{
+				bFire = ((NotifyTime < InPreviousTime) && (NotifyTime >= InCurrentTime)) ? TRUE : FALSE;
+			}
+
+			if (bFire)
+			{
+				EventsToFire.Add(Notify);
+			}
+		}
+
+		for (INT32 FireIndex = 0; FireIndex < EventsToFire.Num(); FireIndex++)
+		{
+			const FAnimNotifyEvent& Notify = EventsToFire[FireIndex];
+			if (Notify.CachedNotify)
+			{
+				Notify.CachedNotify->Notify(InInstance, Notify);
+			}
+			InInstance.OnAnimNotify.Broadcast(Notify, EAnimNotifyPhase::Instant);
 		}
 	}
 
@@ -203,9 +203,9 @@ namespace PigeonEngine
 	void FAnimNotifyDispatcher::UpdateNotifyStates(EAnimInstance& InAnimInstance
 		, TArray<FActiveAnimNotifyState>& InOutActive
 		, const TArray<FAnimNotifyEvent>& InNotifies, const EAnimationClipPlayer& InPlayer
-		, BOOL32 bInAdvanced, FLOAT InDeltaSeconds, BOOL32 bInAllowOpenNew)
+		, BOOL32 InIsAdvanced, FLOAT InDeltaSeconds, BOOL32 InIsAllowOpenNew)
 	{
-		if (!bInAdvanced)
+		if (!InIsAdvanced)
 		{
 			return;
 		}
@@ -224,7 +224,7 @@ namespace PigeonEngine
 		// only the current position, keeps a short window from disappearing when a long
 		// frame (or the first frame after an import stall) jumps over it. A window that was
 		// both entered and left in this frame still receives Begin, Tick and End.
-		if (bInAllowOpenNew)
+		if (InIsAllowOpenNew)
 		{
 			for (INT32 NotifyIndex = 0; NotifyIndex < InNotifies.Num(); NotifyIndex++)
 			{

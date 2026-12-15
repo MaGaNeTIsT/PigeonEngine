@@ -73,7 +73,7 @@ namespace PigeonEngine
 		PE_NODISCARD FTickHandle RegisterActor(PActor& InActor, const ETickDomain& InDomain, const INT32& InPriority);
 		PE_NODISCARD FTickHandle RegisterComponent(PActorComponent& InComponent, const ETickDomain& InDomain, const INT32& InPriority);
 		void Unregister(FTickHandle& InOutHandle);
-		void SetEnabled(const FTickHandle& InHandle, const BOOL32& bInEnabled);
+		void SetEnabled(const FTickHandle& InHandle, const BOOL32& InIsEnabled);
 		void SetPriority(const FTickHandle& InHandle, const INT32& InPriority);
 
 		// Marks the cached order stale. Called by registration and by priority changes.

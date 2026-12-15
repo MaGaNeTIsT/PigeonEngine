@@ -70,7 +70,7 @@ namespace PigeonEngine
 	public:
 		void Reset();
 		void UpdateLocks(const FFootPlacementContext& Context, FLOAT InDeltaSeconds
-			, BOOL32 bInHistoryValid, FLOAT InRequestedWeight);
+			, BOOL32 InIsHistoryValid, FLOAT InRequestedWeight);
 		void ApplyToPose(const FFootPlacementContext& Context);
 
 		FMotionMatchingFootLockState	FootLocks[2];

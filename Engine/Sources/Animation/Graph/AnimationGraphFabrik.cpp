@@ -22,11 +22,11 @@ namespace PigeonEngine
 	}
 
 	void FAnimNode_Fabrik::SetRuntimeTarget(const Vector3& InTargetLocation, const Vector3& InPoleLocation
-		, BOOL32 bInUsePole, FLOAT InWeight)
+		, BOOL32 InIsUsePole, FLOAT InWeight)
 	{
 		Settings.TargetLocation = InTargetLocation;
 		Settings.PoleLocation = InPoleLocation;
-		Settings.bUsePole = bInUsePole;
+		Settings.bUsePole = InIsUsePole;
 		Weight = EMath::Clamp(InWeight, 0.0f, 1.0f);
 	}
 

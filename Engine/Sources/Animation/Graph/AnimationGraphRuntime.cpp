@@ -36,7 +36,10 @@ namespace PigeonEngine
 		struct FFixedGraphStack
 		{
 		public:
-			PE_NODISCARD INT32 Num() const { return Count; }
+			PE_NODISCARD INT32 Num() const
+			{
+				return Count;
+			}
 			PE_NODISCARD const EAnimGraph* operator[](INT32 InIndex) const
 			{
 				return ((InIndex >= 0) && (InIndex < Count)) ? Items[InIndex] : nullptr;
@@ -409,7 +412,7 @@ namespace PigeonEngine
 	{
 		Parameters = InParameters;
 		CurveName = InNode.CurveName;
-		bSetMode = (InNode.CurveMode == EString("Set")) ? TRUE : FALSE;
+		bSetMode = (InNode.CurveMode == EString(PE_TEXT("Set"))) ? TRUE : FALSE;
 		Value = InNode.CurveValue;
 		Scale = InNode.CurveScale;
 		Offset = InNode.CurveOffset;

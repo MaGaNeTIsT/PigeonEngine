@@ -227,8 +227,8 @@ namespace PigeonEngine
 		{
 			if (!NewSectionBinding.Bind(BoundSkeleton, SectionAnimation))
 			{
-				PE_LOG_WARN(EString("Montage '") + Montage->Name + EString("' section '") + Section.Name
-					+ EString("' could not bind its animation asset."));
+				PE_LOG_WARN(EString(PE_TEXT("Montage '")) + Montage->Name + EString(PE_TEXT("' section '")) + Section.Name
+					+ EString(PE_TEXT("' could not bind its animation asset.")));
 				return FALSE;
 			}
 		}
@@ -314,8 +314,8 @@ namespace PigeonEngine
 		ClipPlayer.SetLoopMode(Section.LoopMode);
 		if (Section.PlayRate < 0.0f)
 		{
-			PE_LOG_WARN(EString("Montage '") + Montage->Name + EString("' section '") + Section.Name
-				+ EString("' has a negative PlayRate; montage playback is forward-only and the rate is clamped."));
+			PE_LOG_WARN(EString(PE_TEXT("Montage '")) + Montage->Name + EString(PE_TEXT("' section '")) + Section.Name
+				+ EString(PE_TEXT("' has a negative PlayRate; montage playback is forward-only and the rate is clamped.")));
 		}
 		ClipPlayer.SetPlayRate(EMath::Max(Section.PlayRate, 0.0f) * InstancePlayRate);
 		ClipPlayer.Play();
@@ -403,7 +403,7 @@ namespace PigeonEngine
 		const EAnimMontageSection& Section = Montage->Sections[SectionIndex];
 		// Use the live player's loop mode: SetLoopMode is a runtime control and the authored
 		// section value may already be stale.
-		if ((!bStopping) && (ClipPlayer.GetLoopMode() == ANIMATION_LOOP_ONCE) && (!ClipPlayer.IsPlaying()))
+		if ((!bStopping) && (ClipPlayer.GetLoopMode() == EAnimationLoopMode::ANIMATION_LOOP_ONCE) && (!ClipPlayer.IsPlaying()))
 		{
 			if (Section.NextSectionName.Length() > 0u)
 			{
@@ -693,7 +693,7 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	void EAnimMontageInstance::Stop(FLOAT InBlendOutSeconds, BOOL32 bInNaturalFinish)
+	void EAnimMontageInstance::Stop(FLOAT InBlendOutSeconds, BOOL32 InIsNaturalFinish)
 	{
 		if (bFinished)
 		{
@@ -710,7 +710,7 @@ namespace PigeonEngine
 		if ((!bStopping) && (LayerWeight > 0.0f))
 		{
 			bStopping = TRUE;
-			bNaturalFinish = bInNaturalFinish;
+			bNaturalFinish = InIsNaturalFinish;
 			ClipPlayer.Pause();
 		}
 		else if (LayerWeight <= 0.0f)

@@ -49,7 +49,7 @@ namespace PigeonEngine
 		BOOL32 AddClip(const EString& InAnimationAssetName, const EString& InClipName, EString& OutError);
 		BOOL32 UpdateClip(INT32 InClipIndex, const EString& InAnimationAssetName
 			, const EString& InClipName, EString& OutError);
-		BOOL32 SetClipLoop(INT32 InClipIndex, BOOL32 bInLoop, EString& OutError);
+		BOOL32 SetClipLoop(INT32 InClipIndex, BOOL32 InIsLoop, EString& OutError);
 		BOOL32 SetClipRole(INT32 InClipIndex, EMotionDatabaseClipRole InRole, EString& OutError);
 		BOOL32 SetClipStance(INT32 InClipIndex, EMotionDatabaseStance InStance, EString& OutError);
 		BOOL32 DeleteClip(INT32 InClipIndex, EString& OutError);

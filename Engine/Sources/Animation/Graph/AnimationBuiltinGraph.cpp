@@ -7,23 +7,20 @@
 namespace PigeonEngine
 {
 
-	namespace
+	static BOOL32 AreBoneNamesEqual(const TArray<EString>& InLeft, const TArray<EString>& InRight)
 	{
-		BOOL32 AreBoneNamesEqual(const TArray<EString>& InLeft, const TArray<EString>& InRight)
+		if (InLeft.Num() != InRight.Num())
 		{
-			if (InLeft.Num() != InRight.Num())
+			return FALSE;
+		}
+		for (INT32 Index = 0; Index < InLeft.Num(); Index++)
+		{
+			if (InLeft[Index] != InRight[Index])
 			{
 				return FALSE;
 			}
-			for (INT32 Index = 0; Index < InLeft.Num(); Index++)
-			{
-				if (InLeft[Index] != InRight[Index])
-				{
-					return FALSE;
-				}
-			}
-			return TRUE;
 		}
+		return TRUE;
 	}
 
 	BOOL32 FAnimationBuiltinGraph::IsReady() const
@@ -54,7 +51,7 @@ namespace PigeonEngine
 		OutputPoseIndex = -1;
 		ConfiguredLayerClip = EString();
 		ConfiguredLayerMask.Empty();
-		ConfiguredLayerLoopMode = ANIMATION_LOOP_REPEAT;
+		ConfiguredLayerLoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 		ConfiguredLayerPlayRate = 1.0f;
 		ConfiguredAdditiveClip = EString();
 		ConfiguredAdditiveReference = EString();
@@ -263,7 +260,7 @@ namespace PigeonEngine
 				AdditiveConfig.ClipName = InSettings.AdditiveClipName;
 				AdditiveConfig.ReferenceClipName = InSettings.AdditiveReferenceClipName;
 				AdditiveConfig.bSyncReference = FALSE;
-				AdditiveConfig.LoopMode = ANIMATION_LOOP_REPEAT;
+				AdditiveConfig.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 				AdditiveConfig.PlayRate = InSettings.AdditivePlayRate;
 				AdditiveConfig.Weight = InSettings.AdditiveWeight;
 				AdditiveConfig.BoneMask = InSettings.AdditiveBoneNames;

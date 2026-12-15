@@ -40,10 +40,16 @@ namespace PigeonEngine
 
 		PE_NODISCARD FLOAT GetAutoRootMotionScale() const;
 		PE_NODISCARD FLOAT GetEffectiveRootMotionScale() const;
-		PE_NODISCARD INT32 GetTargetRootMotionBoneIndex() const { return m_TargetRootIndex; }
+		PE_NODISCARD INT32 GetTargetRootMotionBoneIndex() const
+		{
+			return TargetRootIndex;
+		}
 		// Rotation that maps source component-space root displacement into the target
 		// component basis. Derived from the two reference root rotations.
-		PE_NODISCARD const Quaternion& GetSourceToTargetBasis() const { return m_SourceToTargetBasis; }
+		PE_NODISCARD const Quaternion& GetSourceToTargetBasis() const
+		{
+			return SourceToTargetBasis;
+		}
 		PE_NODISCARD const TArray<FAnimRetargetBoneMapEntry>& GetBoneMap() const;
 		PE_NODISCARD const TArray<INT32>& GetTargetHierarchyOrder() const;
 
@@ -88,7 +94,7 @@ namespace PigeonEngine
 			, const TArray<Matrix4x4>& InTargetReferenceComponents
 			, const TArray<Quaternion>& InSourceReferenceRotations
 			, const TArray<Quaternion>& InTargetReferenceRotations
-			, BOOL32 bInAdditive, TArray<EBoneTransform>& OutTargetPose) const;
+			, BOOL32 InIsAdditive, TArray<EBoneTransform>& OutTargetPose) const;
 		PE_NODISCARD static Vector3 GetMatrixPosition(const Matrix4x4& InMatrix);
 		// Component-space height of the profile's pelvis semantic above the skeleton root.
 		// Falls back to the full component extent when the profile does not declare a pelvis.
@@ -96,35 +102,35 @@ namespace PigeonEngine
 			, const TArray<Matrix4x4>& InComponents, const FAnimRetargetProfile& InProfile);
 
 	private:
-		const ESkeleton*	m_SourceSkeleton = nullptr;
-		const ESkeleton*	m_TargetSkeleton = nullptr;
-		BOOL32				m_bValid = FALSE;
-		BOOL32				m_bRetargetRootMotion = TRUE;
+		const ESkeleton*	SourceSkeleton = nullptr;
+		const ESkeleton*	TargetSkeleton = nullptr;
+		BOOL32				bValid = FALSE;
+		BOOL32				bRetargetRootMotion = TRUE;
 
-		TArray<EBoneTransform>	m_SourceReferencePose;
-		TArray<EBoneTransform>	m_TargetReferencePose;
-		TArray<Matrix4x4>		m_SourceReferenceComponents;
-		TArray<Matrix4x4>		m_TargetReferenceComponents;
-		TArray<Quaternion>		m_SourceReferenceRotations;
-		TArray<Quaternion>		m_TargetReferenceRotations;
-		TArray<INT32>			m_SourceOrder;
-		TArray<INT32>			m_TargetOrder;
-		TArray<FBinding>		m_Bindings;
+		TArray<EBoneTransform>	SourceReferencePose;
+		TArray<EBoneTransform>	TargetReferencePose;
+		TArray<Matrix4x4>		SourceReferenceComponentMatrices;
+		TArray<Matrix4x4>		TargetReferenceComponentMatrices;
+		TArray<Quaternion>		SourceReferenceComponentRotations;
+		TArray<Quaternion>		TargetReferenceComponentRotations;
+		TArray<INT32>			SourceOrder;
+		TArray<INT32>			TargetOrder;
+		TArray<FBinding>		Bindings;
 		// Target bone index -> binding index, or -1. Built once with the bindings.
-		TArray<INT32>			m_BindingByTarget;
+		TArray<INT32>			TargetBindingIndices;
 		// Per-frame solve scratch, reused across evaluations. A retargeter is owned by one
 		// node/component and is not evaluated concurrently with itself.
-		mutable TArray<Matrix4x4>	m_SourceComponentsScratch;
-		mutable TArray<Quaternion>	m_SourceComponentRotationsScratch;
-		mutable TArray<Matrix4x4>	m_TargetComponentsScratch;
-		mutable TArray<Quaternion>	m_TargetComponentRotationsScratch;
-		mutable TArray<Vector3>		m_TargetComponentScalesScratch;
-		TArray<FAnimRetargetBoneMapEntry>	m_BoneMap;
-		INT32					m_SourceRootIndex = -1;
-		INT32					m_TargetRootIndex = -1;
-		Quaternion				m_SourceToTargetBasis = Quaternion::Identity();
-		FLOAT					m_AutoRootMotionScale = 1.0f;
-		FLOAT					m_EffectiveRootMotionScale = 1.0f;
+		mutable TArray<Matrix4x4>	SourceComponentsScratch;
+		mutable TArray<Quaternion>	SourceComponentRotationsScratch;
+		mutable TArray<Matrix4x4>	TargetComponentsScratch;
+		mutable TArray<Quaternion>	TargetComponentRotationsScratch;
+		mutable TArray<Vector3>		TargetComponentScalesScratch;
+		TArray<FAnimRetargetBoneMapEntry>	BoneMap;
+		INT32					SourceRootIndex = -1;
+		INT32					TargetRootIndex = -1;
+		Quaternion				SourceToTargetBasis = Quaternion::Identity();
+		FLOAT					AutoRootMotionScale = 1.0f;
+		FLOAT					EffectiveRootMotionScale = 1.0f;
 	};
 
 }

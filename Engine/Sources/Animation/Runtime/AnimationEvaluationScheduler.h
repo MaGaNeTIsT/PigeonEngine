@@ -35,7 +35,7 @@ namespace PigeonEngine
 
 		static FAnimationEvaluationScheduler& Get();
 
-		void SetEnabled(BOOL32 bInEnabled);
+		void SetEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsEnabled() const;
 		BOOL32 Submit(EAnimInstance* InInstance, const ESkeleton* InSkeleton
 			, const FAnimAdvanceResult& InAdvance, ESkeletonBoneMemoryPool* InOutBonePool

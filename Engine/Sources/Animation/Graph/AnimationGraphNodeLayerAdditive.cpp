@@ -6,24 +6,21 @@
 
 namespace PigeonEngine
 {
-	namespace
+	static BOOL32 GetLayerBasePose(const TArray<FAnimPose>* InPoses, const TArray<INT32>& InInputPoseIndices
+		, INT32 InInputIndex, const FAnimPose*& OutPose)
 	{
-		BOOL32 GetLayerBasePose(const TArray<FAnimPose>* InPoses, const TArray<INT32>& InInputPoseIndices
-			, INT32 InInputIndex, const FAnimPose*& OutPose)
+		OutPose = nullptr;
+		if ((!InPoses) || (InInputIndex < 0) || (InInputIndex >= InInputPoseIndices.Num()))
 		{
-			OutPose = nullptr;
-			if ((!InPoses) || (InInputIndex < 0) || (InInputIndex >= InInputPoseIndices.Num()))
-			{
-				return FALSE;
-			}
-			const INT32 PoseIndex = InInputPoseIndices[InInputIndex];
-			if ((PoseIndex < 0) || (PoseIndex >= InPoses->Num()))
-			{
-				return FALSE;
-			}
-			OutPose = &(*InPoses)[PoseIndex];
-			return TRUE;
+			return FALSE;
 		}
+		const INT32 PoseIndex = InInputPoseIndices[InInputIndex];
+		if ((PoseIndex < 0) || (PoseIndex >= InPoses->Num()))
+		{
+			return FALSE;
+		}
+		OutPose = &(*InPoses)[PoseIndex];
+		return TRUE;
 	}
 
 	// ---------------------------------------------------------------- Layer
@@ -184,12 +181,34 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_GraphLayer::Pause() { SourcePlayer.Pause(); }
-	void FAnimNode_GraphLayer::Resume() { if (SourcePlayer.GetClip()) { SourcePlayer.Play(); } }
-	void FAnimNode_GraphLayer::Stop() { SourcePlayer.Pause(); SourcePlayer.SetPositionSeconds(0.0f); }
-	void FAnimNode_GraphLayer::SetPlayRate(FLOAT InPlayRate) { SourcePlayer.SetPlayRate(InPlayRate); }
-	void FAnimNode_GraphLayer::SetPositionSeconds(FLOAT InPositionSeconds) { SourcePlayer.SetPositionSeconds(InPositionSeconds); }
-	BOOL32 FAnimNode_GraphLayer::IsPlaying() const { return SourcePlayer.IsPlaying(); }
+	void FAnimNode_GraphLayer::Pause()
+	{
+		SourcePlayer.Pause();
+	}
+	void FAnimNode_GraphLayer::Resume()
+	{
+		if (SourcePlayer.GetClip())
+		{
+			SourcePlayer.Play();
+		}
+	}
+	void FAnimNode_GraphLayer::Stop()
+	{
+		SourcePlayer.Pause();
+		SourcePlayer.SetPositionSeconds(0.0f);
+	}
+	void FAnimNode_GraphLayer::SetPlayRate(FLOAT InPlayRate)
+	{
+		SourcePlayer.SetPlayRate(InPlayRate);
+	}
+	void FAnimNode_GraphLayer::SetPositionSeconds(FLOAT InPositionSeconds)
+	{
+		SourcePlayer.SetPositionSeconds(InPositionSeconds);
+	}
+	BOOL32 FAnimNode_GraphLayer::IsPlaying() const
+	{
+		return SourcePlayer.IsPlaying();
+	}
 
 	void FAnimNode_GraphLayer::GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const
 	{
@@ -245,14 +264,14 @@ namespace PigeonEngine
 			ReferencePlayer.SetClip(ReferenceClip, ReferenceClipIndex);
 			if (Node->bSyncReference != FALSE)
 			{
-				ReferencePlayer.SetLoopMode(ANIMATION_LOOP_REPEAT);
+				ReferencePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_REPEAT);
 				ReferencePlayer.SetPlayRate(Node->PlayRate);
 				ReferencePlayer.SetPositionSeconds(0.0f);
 				ReferencePlayer.Play();
 			}
 			else
 			{
-				ReferencePlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+				ReferencePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 				ReferencePlayer.SetPositionSeconds(0.0f);
 				ReferencePlayer.Pause();
 			}

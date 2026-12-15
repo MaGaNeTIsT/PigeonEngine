@@ -21,7 +21,7 @@ namespace PigeonEngine
 		void SetSettings(const FFabrikSettings& InSettings, FLOAT InWeight);
 		// Per-frame overrides keep the authored chain intact and avoid copying its array.
 		void SetRuntimeTarget(const Vector3& InTargetLocation, const Vector3& InPoleLocation
-			, BOOL32 bInUsePole, FLOAT InWeight);
+			, BOOL32 InIsUsePole, FLOAT InWeight);
 		PE_NODISCARD BOOL32 HasValidSettings() const;
 
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;

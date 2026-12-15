@@ -24,7 +24,7 @@ namespace PigeonEngine
 		void ClearGraphNotifyStates(EAnimInstance& InAnimInstance);
 		void UpdateNotifyStates(EAnimInstance& InAnimInstance, TArray<FActiveAnimNotifyState>& InOutActive
 			, const TArray<FAnimNotifyEvent>& InNotifies, const EAnimationClipPlayer& InPlayer
-			, BOOL32 bInAdvanced, FLOAT InDeltaSeconds, BOOL32 bInAllowOpenNew = TRUE);
+			, BOOL32 InIsAdvanced, FLOAT InDeltaSeconds, BOOL32 InIsAllowOpenNew = TRUE);
 		void EndNotifyStates(EAnimInstance& InAnimInstance, TArray<FActiveAnimNotifyState>& InOutActive);
 
 	public:

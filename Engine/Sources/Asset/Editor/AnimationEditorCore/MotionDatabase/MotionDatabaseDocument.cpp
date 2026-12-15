@@ -195,7 +195,7 @@ namespace PigeonEngine
 		}, OutError);
 	}
 
-	BOOL32 FMotionDatabaseDocument::SetClipLoop(INT32 InClipIndex, BOOL32 bInLoop, EString& OutError)
+	BOOL32 FMotionDatabaseDocument::SetClipLoop(INT32 InClipIndex, BOOL32 InIsLoop, EString& OutError)
 	{
 		if ((!m_DraftDatabase) || (InClipIndex < 0)
 			|| (InClipIndex >= m_DraftDatabase->Clips.Num()))
@@ -203,11 +203,11 @@ namespace PigeonEngine
 			OutError = EString("Motion database clip index is out of range.");
 			return FALSE;
 		}
-		return MutateClipArray([InClipIndex, bInLoop](TArray<CJsonObject*>& InClips) -> void
+		return MutateClipArray([InClipIndex, InIsLoop](TArray<CJsonObject*>& InClips) -> void
 		{
 			if ((InClipIndex < InClips.Num()) && (InClips[InClipIndex]))
 			{
-				InClips[InClipIndex]->SetBoolField(PE_TEXT("Loop"), bInLoop);
+				InClips[InClipIndex]->SetBoolField(PE_TEXT("Loop"), InIsLoop);
 			}
 		}, OutError);
 	}

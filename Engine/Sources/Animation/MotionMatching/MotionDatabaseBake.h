@@ -51,7 +51,7 @@ namespace PigeonEngine
 		UINT32	FeatureOffset = 0u;
 		FMotionDatabaseFootContact Contact;
 	};
-	static_assert(sizeof(FMotionDatabaseFrame) <= 32, "Motion database frames must stay compact.");
+	static_assert(sizeof(FMotionDatabaseFrame) <= 32, PE_TEXT("Motion database frames must stay compact."));
 
 	// Per-clip metadata shared by every frame of that clip.
 	struct FMotionDatabaseClipInfo

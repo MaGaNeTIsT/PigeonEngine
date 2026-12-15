@@ -75,6 +75,6 @@ namespace PigeonEngine
 			, const ESkeletonAnimationClip* InTargetReferenceClip = nullptr
 			, const ESkeletonBinding* InTargetReferenceBinding = nullptr
 			, INT32 InSourceReferenceClipIndex = -1, INT32 InTargetReferenceClipIndex = -1
-			, BOOL32 bInSyncReferenceTime = FALSE) const;
+			, BOOL32 InIsSyncReferenceTime = FALSE) const;
 	};
 }

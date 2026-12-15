@@ -5,45 +5,42 @@
 
 namespace PigeonEngine
 {
-	namespace
+	constexpr FLOAT GGraphBlendListInertiaWeightDelta = 0.5f;
+	constexpr FLOAT GGraphBlendListActiveWeight = 1.0e-5f;
+
+	static BOOL32 GetBlendListInputPose(const TArray<FAnimPose>* InPoses, const TArray<INT32>& InInputPoseIndices
+		, INT32 InInputIndex, const FAnimPose*& OutPose)
 	{
-		constexpr FLOAT GGraphBlendListInertiaWeightDelta = 0.5f;
-		constexpr FLOAT GGraphBlendListActiveWeight = 1.0e-5f;
-
-		BOOL32 GetBlendListInputPose(const TArray<FAnimPose>* InPoses, const TArray<INT32>& InInputPoseIndices
-			, INT32 InInputIndex, const FAnimPose*& OutPose)
+		OutPose = nullptr;
+		if ((!InPoses) || (InInputIndex < 0) || (InInputIndex >= InInputPoseIndices.Num()))
 		{
-			OutPose = nullptr;
-			if ((!InPoses) || (InInputIndex < 0) || (InInputIndex >= InInputPoseIndices.Num()))
-			{
-				return FALSE;
-			}
-			const INT32 PoseIndex = InInputPoseIndices[InInputIndex];
-			if ((PoseIndex < 0) || (PoseIndex >= InPoses->Num()))
-			{
-				return FALSE;
-			}
-			OutPose = &(*InPoses)[PoseIndex];
-			return TRUE;
+			return FALSE;
 		}
-
-		void AddBlendListPoseWeight(TArray<FLOAT>& InOutWeights, INT32 InPoseIndex, FLOAT InWeight)
+		const INT32 PoseIndex = InInputPoseIndices[InInputIndex];
+		if ((PoseIndex < 0) || (PoseIndex >= InPoses->Num()))
 		{
-			if ((InPoseIndex < 0) || (InWeight <= 0.0f))
-			{
-				return;
-			}
-			if (InPoseIndex >= InOutWeights.Num())
-			{
-				const INT32 OldNum = InOutWeights.Num();
-				InOutWeights.SetNum(InPoseIndex + 1);
-				for (INT32 Index = OldNum; Index < InOutWeights.Num(); Index++)
-				{
-					InOutWeights[Index] = 0.0f;
-				}
-			}
-			InOutWeights[InPoseIndex] = EMath::Max(InOutWeights[InPoseIndex], InWeight);
+			return FALSE;
 		}
+		OutPose = &(*InPoses)[PoseIndex];
+		return TRUE;
+	}
+
+	static void AddBlendListPoseWeight(TArray<FLOAT>& InOutWeights, INT32 InPoseIndex, FLOAT InWeight)
+	{
+		if ((InPoseIndex < 0) || (InWeight <= 0.0f))
+		{
+			return;
+		}
+		if (InPoseIndex >= InOutWeights.Num())
+		{
+			const INT32 OldNum = InOutWeights.Num();
+			InOutWeights.SetNum(InPoseIndex + 1);
+			for (INT32 Index = OldNum; Index < InOutWeights.Num(); Index++)
+			{
+				InOutWeights[Index] = 0.0f;
+			}
+		}
+		InOutWeights[InPoseIndex] = EMath::Max(InOutWeights[InPoseIndex], InWeight);
 	}
 
 	BOOL32 FAnimNode_GraphBlendList::Configure(const EAnimGraphNode& InNode, const ESkeleton* InSkeleton

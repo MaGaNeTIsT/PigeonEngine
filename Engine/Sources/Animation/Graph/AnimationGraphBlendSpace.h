@@ -53,7 +53,7 @@ namespace PigeonEngine
 		// Compact pose domain shared with the owning instance. Null keeps the identity/dense path.
 		void SetBoneContainer(const FBoneContainer* InBoneContainer);
 
-		void SetSyncPhasesEnabled(BOOL32 bInEnabled);
+		void SetSyncPhasesEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsSyncPhasesEnabled() const;
 
 		void SetPlayRate(FLOAT InPlayRate);
@@ -73,7 +73,7 @@ namespace PigeonEngine
 		// Graph-node sample inertia. SetPreviousOutputPose is called by the owning graph node
 		// before Update so the node can start a decay from the previous blended output; the
 		// component's direct BlendSpace path passes null and stays linear.
-		void SetInertialization(BOOL32 bInEnabled, FLOAT InBlendTime);
+		void SetInertialization(BOOL32 InIsEnabled, FLOAT InBlendTime);
 		void SetPreviousOutputPose(const FAnimPose* InPose);
 		PE_NODISCARD BOOL32 IsInertializing() const;
 		PE_NODISCARD FLOAT GetInertializationAlpha() const;

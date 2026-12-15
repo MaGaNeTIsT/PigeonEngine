@@ -314,9 +314,9 @@ namespace PigeonEngine
 		ResetInertialization();
 	}
 
-	void FAnimNode_BlendSpace::SetSyncPhasesEnabled(BOOL32 bInEnabled)
+	void FAnimNode_BlendSpace::SetSyncPhasesEnabled(BOOL32 InIsEnabled)
 	{
-		bSyncPhases = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		bSyncPhases = ((InIsEnabled != FALSE) ? TRUE : FALSE);
 	}
 
 	BOOL32 FAnimNode_BlendSpace::IsSyncPhasesEnabled() const
@@ -432,9 +432,9 @@ namespace PigeonEngine
 		return ((DominantIndex >= 0) ? (&RuntimeSamples[DominantIndex].Player) : nullptr);
 	}
 
-	void FAnimNode_BlendSpace::SetInertialization(BOOL32 bInEnabled, FLOAT InBlendTime)
+	void FAnimNode_BlendSpace::SetInertialization(BOOL32 InIsEnabled, FLOAT InBlendTime)
 	{
-		bInertializationEnabled = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		bInertializationEnabled = ((InIsEnabled != FALSE) ? TRUE : FALSE);
 		InertializationBlendTime = EMath::Max(InBlendTime, 0.0f);
 		ResetInertialization();
 	}
@@ -1280,7 +1280,7 @@ namespace PigeonEngine
 					NewPosition = EMath::Clamp(NewPosition, 0.0f, Duration);
 				}
 				Follower.SetPositionSeconds(NewPosition);
-				if (LoopMode == ANIMATION_LOOP_PINGPONG)
+				if (LoopMode == EAnimationLoopMode::ANIMATION_LOOP_PINGPONG)
 				{
 					Follower.SetPlayDirection(LeaderDirection);
 				}
@@ -1288,7 +1288,7 @@ namespace PigeonEngine
 			}
 
 			Follower.SetPositionSeconds(NormalizedPhase * Duration);
-			if (LoopMode == ANIMATION_LOOP_PINGPONG)
+			if (LoopMode == EAnimationLoopMode::ANIMATION_LOOP_PINGPONG)
 			{
 				// A reflected leader plays backward for half the cycle; followers must reflect
 				// with it or phase sync only matches on the forward pass.

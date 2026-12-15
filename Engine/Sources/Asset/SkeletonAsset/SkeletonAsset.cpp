@@ -467,7 +467,7 @@ namespace PigeonEngine
 	}
 
 	void ESkeletonRenderResource::UpdateRenderResource(const TArray<Matrix4x4>& InMatrices
-		, const TArray<UINT8>* InActiveSlots, BOOL32 bInRefreshInactive
+		, const TArray<UINT8>* InActiveSlots, BOOL32 InIsRefreshInactive
 		, const TArray<USHORT>* InFallbackSlotSources)
 	{
 		const UINT32 InMatrixNum = InMatrices.Num<UINT32>();
@@ -494,7 +494,7 @@ namespace PigeonEngine
 			for (UINT32 i = 0u; i < InMatrixNum; i++)
 			{
 				const BOOL32 bActive = ((!InActiveSlots) || ((*InActiveSlots)[i] != 0u)) ? TRUE : FALSE;
-				if ((bActive == FALSE) && (bInRefreshInactive == FALSE))
+				if ((bActive == FALSE) && (InIsRefreshInactive == FALSE))
 				{
 					continue;
 				}

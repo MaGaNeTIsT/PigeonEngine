@@ -323,7 +323,7 @@ namespace PigeonEngine
 		return AnimationAsset;
 	}
 
-	BOOL32 EAnimInstance::Play(const EString& InClipName, BOOL32 bInLoop, FLOAT InPlayRate, FLOAT InFadeSeconds)
+	BOOL32 EAnimInstance::Play(const EString& InClipName, BOOL32 InIsLoop, FLOAT InPlayRate, FLOAT InFadeSeconds)
 	{
 		const ESkeletonAnimation* Animation = (Proxy.Binding.IsValid() ? Proxy.Binding.GetAnimation() : nullptr);
 		if (!Animation)
@@ -336,12 +336,12 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		return Play(ClipIndex, bInLoop, InPlayRate, InFadeSeconds);
+		return Play(ClipIndex, InIsLoop, InPlayRate, InFadeSeconds);
 	}
 
-	BOOL32 EAnimInstance::Play(INT32 InClipIndex, BOOL32 bInLoop, FLOAT InPlayRate, FLOAT InFadeSeconds)
+	BOOL32 EAnimInstance::Play(INT32 InClipIndex, BOOL32 InIsLoop, FLOAT InPlayRate, FLOAT InFadeSeconds)
 	{
-		return PlayInternal(InClipIndex, (bInLoop ? ANIMATION_LOOP_REPEAT : ANIMATION_LOOP_ONCE), InPlayRate, InFadeSeconds);
+		return PlayInternal(InClipIndex, (InIsLoop ? EAnimationLoopMode::ANIMATION_LOOP_REPEAT : EAnimationLoopMode::ANIMATION_LOOP_ONCE), InPlayRate, InFadeSeconds);
 	}
 
 	BOOL32 EAnimInstance::Play(const EString& InClipName, EAnimationLoopMode InLoopMode, FLOAT InPlayRate, FLOAT InFadeSeconds)
@@ -519,9 +519,9 @@ namespace PigeonEngine
 		return (BlendSpace ? Proxy.BlendSpaceNode.GetPlayRate() : Proxy.ClipPlayer.GetPlayRate());
 	}
 
-	void EAnimInstance::SetLoop(BOOL32 bInLoop)
+	void EAnimInstance::SetLoop(BOOL32 InIsLoop)
 	{
-		SetLoopMode(bInLoop ? ANIMATION_LOOP_REPEAT : ANIMATION_LOOP_ONCE);
+		SetLoopMode(InIsLoop ? EAnimationLoopMode::ANIMATION_LOOP_REPEAT : EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 	}
 
 	void EAnimInstance::SetLoopMode(EAnimationLoopMode InLoopMode)
@@ -609,9 +609,9 @@ namespace PigeonEngine
 		return EAnimCurveMath::FindValue(OutputPose.Curves, InName);
 	}
 
-	void EAnimInstance::SetBaseClipInertializationEnabled(BOOL32 bInEnabled)
+	void EAnimInstance::SetBaseClipInertializationEnabled(BOOL32 InIsEnabled)
 	{
-		bBaseClipInertializationEnabled = bInEnabled;
+		bBaseClipInertializationEnabled = InIsEnabled;
 		if ((bBaseClipInertializationEnabled == FALSE)
 			&& ((bBaseClipInertiaPending != FALSE) || (Proxy.BaseClipInertia.IsActive())))
 		{
@@ -724,9 +724,9 @@ namespace PigeonEngine
 		return Proxy.BlendSpaceNode.GetSamplePositionY();
 	}
 
-	void EAnimInstance::SetBlendSpaceSyncPhases(BOOL32 bInEnabled)
+	void EAnimInstance::SetBlendSpaceSyncPhases(BOOL32 InIsEnabled)
 	{
-		Proxy.BlendSpaceNode.SetSyncPhasesEnabled(bInEnabled);
+		Proxy.BlendSpaceNode.SetSyncPhasesEnabled(InIsEnabled);
 		if (BlendSpace)
 		{
 			bPoseDirty = TRUE;
@@ -1034,14 +1034,14 @@ namespace PigeonEngine
 		Proxy.AdditiveApplyNode.SetBoneWeights(AdditiveBoneWeights);
 
 		Proxy.AdditiveClipPlayer.SetClip(Clip, ClipIndex);
-		Proxy.AdditiveClipPlayer.SetLoopMode(ANIMATION_LOOP_REPEAT);
+		Proxy.AdditiveClipPlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_REPEAT);
 		Proxy.AdditiveClipPlayer.SetPlayRate(AdditivePlayRate);
 		Proxy.AdditiveClipPlayer.Play();
 		if (ReferenceClip)
 		{
 			// The reference is a pose, not a timeline: sample it at zero and leave it paused.
 			Proxy.AdditiveReferenceClipPlayer.SetClip(ReferenceClip, ReferenceClipIndex);
-			Proxy.AdditiveReferenceClipPlayer.SetLoopMode(ANIMATION_LOOP_ONCE);
+			Proxy.AdditiveReferenceClipPlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 			Proxy.AdditiveReferenceClipPlayer.SetPositionSeconds(0.0f);
 			Proxy.AdditiveReferenceClipPlayer.Pause();
 		}
@@ -1058,14 +1058,14 @@ namespace PigeonEngine
 		return ((HasAdditiveAnimationLayer()) && (AdditiveWeight > 1.0e-5f)) ? TRUE : FALSE;
 	}
 
-	void EAnimInstance::SetAimOffsetEnabled(BOOL32 bInEnabled)
+	void EAnimInstance::SetAimOffsetEnabled(BOOL32 InIsEnabled)
 	{
-		if ((bInEnabled != FALSE) && (AnimGraph))
+		if ((InIsEnabled != FALSE) && (AnimGraph))
 		{
 			PE_LOG_LOG(EString(PE_TEXT("Animation: AnimGraph cleared because the fixed aim offset was enabled.")));
 			ClearAnimGraph();
 		}
-		bAimOffsetEnabled = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		bAimOffsetEnabled = ((InIsEnabled != FALSE) ? TRUE : FALSE);
 		bPoseDirty = TRUE;
 	}
 
@@ -1197,9 +1197,9 @@ namespace PigeonEngine
 			&& ((EMath::Abs(AimOffsetYaw) > 1.0e-4f) || (EMath::Abs(AimOffsetPitch) > 1.0e-4f))) ? TRUE : FALSE;
 	}
 
-	void EAnimInstance::SetBuiltinGraphEnabled(BOOL32 bInEnabled)
+	void EAnimInstance::SetBuiltinGraphEnabled(BOOL32 InIsEnabled)
 	{
-		bBuiltinGraphEnabled = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		bBuiltinGraphEnabled = ((InIsEnabled != FALSE) ? TRUE : FALSE);
 		if (bBuiltinGraphEnabled == FALSE)
 		{
 			Proxy.BuiltinGraph.Reset();
@@ -1588,9 +1588,9 @@ namespace PigeonEngine
 		return Proxy;
 	}
 
-	void EAnimInstance::SetTwoBoneIKEnabled(BOOL32 bInEnabled)
+	void EAnimInstance::SetTwoBoneIKEnabled(BOOL32 InIsEnabled)
 	{
-		bTwoBoneIKEnabled = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		bTwoBoneIKEnabled = ((InIsEnabled != FALSE) ? TRUE : FALSE);
 		if (!bTwoBoneIKEnabled)
 		{
 			Proxy.TwoBoneIKNode.SetEnabled(FALSE);
@@ -1883,9 +1883,9 @@ namespace PigeonEngine
 		return Proxy.MontageController.GetMontageInstanceAt(*this, InIndex);
 	}
 
-	void EAnimInstance::SetRootMotionEnabled(BOOL32 bInEnabled)
+	void EAnimInstance::SetRootMotionEnabled(BOOL32 InIsEnabled)
 	{
-		Proxy.RootMotionController.bEnabled = (bInEnabled ? TRUE : FALSE);
+		Proxy.RootMotionController.bEnabled = (InIsEnabled ? TRUE : FALSE);
 		ResetRootMotionState();
 	}
 
@@ -2570,10 +2570,10 @@ namespace PigeonEngine
 
 	void EAnimInstance::UpdateNotifyStates(TArray<FActiveAnimNotifyState>& InOutActive
 		, const TArray<FAnimNotifyEvent>& InNotifies, const EAnimationClipPlayer& InPlayer
-		, BOOL32 bInAdvanced, FLOAT InDeltaSeconds, BOOL32 bInAllowOpenNew)
+		, BOOL32 InIsAdvanced, FLOAT InDeltaSeconds, BOOL32 InIsAllowOpenNew)
 	{
 		NotifyDispatcher.UpdateNotifyStates(*this, InOutActive, InNotifies, InPlayer
-			, bInAdvanced, InDeltaSeconds, bInAllowOpenNew);
+			, InIsAdvanced, InDeltaSeconds, InIsAllowOpenNew);
 	}
 
 	void EAnimInstance::EndNotifyStates(TArray<FActiveAnimNotifyState>& InOutActive)

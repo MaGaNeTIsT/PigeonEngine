@@ -27,12 +27,23 @@ namespace PigeonEngine
 			, const FBoneContainer* InBoneContainer = nullptr) = 0;
 		// Only BlendSpace graph nodes bind an external blend-space asset.
 		virtual BOOL32 BindBlendSpace(const EAnimBlendSpace* InBlendSpace
-			, const TArray<const ESkeletonAnimation*>& InSampleAnimations) { (void)InBlendSpace; (void)InSampleAnimations; return FALSE; }
+			, const TArray<const ESkeletonAnimation*>& InSampleAnimations)
+		{
+			(void)InBlendSpace;
+			(void)InSampleAnimations;
+			return FALSE;
+		}
 		virtual void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices);
 		void SetInputNodes(const TArray<FAnimNode*>& InInputNodes);
 		virtual void ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode) override;
-		virtual const EAnimGraphNode* GetAuthoredNode() const override { return Node; }
-		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const override { return &InputPoseIndices; }
+		virtual const EAnimGraphNode* GetAuthoredNode() const override
+		{
+			return Node;
+		}
+		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const override
+		{
+			return &InputPoseIndices;
+		}
 		// Default graph semantics: a node's weight flows to every pose input it consumes.
 		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
 

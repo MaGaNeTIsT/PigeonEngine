@@ -90,8 +90,8 @@ namespace PigeonEngine
 		* switches immediately; a positive value keeps the previous player alive and blends
 		* its pose out over that time.
 		*/
-		BOOL32 Play(const EString& InClipName, BOOL32 bInLoop = TRUE, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
-		BOOL32 Play(INT32 InClipIndex, BOOL32 bInLoop = TRUE, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
+		BOOL32 Play(const EString& InClipName, BOOL32 InIsLoop = TRUE, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
+		BOOL32 Play(INT32 InClipIndex, BOOL32 InIsLoop = TRUE, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
 		// Exact loop mode; used by graph state machines so PINGPONG/CLAMP survive a transition.
 		BOOL32 Play(const EString& InClipName, EAnimationLoopMode InLoopMode, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
 		void Pause();
@@ -104,7 +104,7 @@ namespace PigeonEngine
 		PE_NODISCARD INT32 GetAnimationBoneLODDepth() const;
 		PE_NODISCARD FLOAT GetPlayRate() const;
 		// Convenience form: TRUE maps to REPEAT, FALSE maps to ONCE.
-		void SetLoop(BOOL32 bInLoop);
+		void SetLoop(BOOL32 InIsLoop);
 		void SetLoopMode(EAnimationLoopMode InLoopMode);
 		PE_NODISCARD EAnimationLoopMode GetLoopMode() const;
 		PE_NODISCARD BOOL32 IsLooping() const;
@@ -124,7 +124,7 @@ namespace PigeonEngine
 		* incoming clip instead of linearly crossfading. Off by default so existing content
 		* keeps its authored blend; the component property forwards to this flag.
 		*/
-		void SetBaseClipInertializationEnabled(BOOL32 bInEnabled);
+		void SetBaseClipInertializationEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsBaseClipInertializationEnabled() const;
 		PE_NODISCARD BOOL32 IsBaseClipInertializing() const;
 		PE_NODISCARD FLOAT GetBaseClipInertializationAlpha() const;
@@ -148,7 +148,7 @@ namespace PigeonEngine
 		void SetBlendSpacePosition(FLOAT InX, FLOAT InY);
 		PE_NODISCARD FLOAT GetBlendSpacePositionX() const;
 		PE_NODISCARD FLOAT GetBlendSpacePositionY() const;
-		void SetBlendSpaceSyncPhases(BOOL32 bInEnabled);
+		void SetBlendSpaceSyncPhases(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsBlendSpaceSyncPhasesEnabled() const;
 		// Blend space END
 
@@ -188,7 +188,7 @@ namespace PigeonEngine
 		* chain, root first. It is independent of clips; authored additive aim poses can later
 		* feed the additive layer instead.
 		*/
-		void SetAimOffsetEnabled(BOOL32 bInEnabled);
+		void SetAimOffsetEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsAimOffsetEnabled() const;
 		void SetAimOffsetWeight(FLOAT InWeight);
 		PE_NODISCARD FLOAT GetAimOffsetWeight() const;
@@ -208,7 +208,7 @@ namespace PigeonEngine
 		* built-in typed graph. The base clip/crossfade/inertialization and blend space stay on
 		* the fixed path. Toggle before playback; a data-driven AnimGraph takes precedence.
 		*/
-		void SetBuiltinGraphEnabled(BOOL32 bInEnabled);
+		void SetBuiltinGraphEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsBuiltinGraphEnabled() const;
 		/*
 		* Binds a data-driven graph as the base pose producer. The graph owns base, layers,
@@ -299,7 +299,7 @@ namespace PigeonEngine
 
 		// Two-Bone IK START
 	public:
-		void SetTwoBoneIKEnabled(BOOL32 bInEnabled);
+		void SetTwoBoneIKEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsTwoBoneIKEnabled() const;
 		void SetTwoBoneIKWeight(FLOAT InWeight);
 		PE_NODISCARD FLOAT GetTwoBoneIKWeight() const;
@@ -354,7 +354,7 @@ namespace PigeonEngine
 		* the owner actor (or to this component when there is no owner), and the root bone
 		* is reset to its bind transform so the mesh is not displaced twice.
 		*/
-		void SetRootMotionEnabled(BOOL32 bInEnabled);
+		void SetRootMotionEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsRootMotionEnabled() const;
 		void SetRootMotionBoneIndex(INT32 InBoneIndex);
 		PE_NODISCARD INT32 GetRootMotionBoneIndex() const;
@@ -458,7 +458,7 @@ namespace PigeonEngine
 		*/
 		void UpdateNotifyStates(TArray<FActiveAnimNotifyState>& InOutActive
 			, const TArray<FAnimNotifyEvent>& InNotifies, const EAnimationClipPlayer& InPlayer
-			, BOOL32 bInAdvanced, FLOAT InDeltaSeconds, BOOL32 bInAllowOpenNew = TRUE);
+			, BOOL32 InIsAdvanced, FLOAT InDeltaSeconds, BOOL32 InIsAllowOpenNew = TRUE);
 		void EndNotifyStates(TArray<FActiveAnimNotifyState>& InOutActive);
 		// Ends active windows and drops every montage layer. Used by stop/asset/skeleton
 		// transitions, not by a normal blend-out.

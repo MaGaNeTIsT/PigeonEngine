@@ -58,9 +58,9 @@ namespace PigeonEngine
 		OutIndex = Parameters->FindIndex(InName);
 		if ((OutIndex < 0) || (Parameters->GetType(OutIndex) != EAnimParameterValueType::Float))
 		{
-			PE_LOG_WARN(EString("AnimGraph node '") + Node->Name
-				+ EString("' needs a float parameter named '") + InName + EString("' (block has ")
-				+ ToString(Parameters->GetNum()) + EString(" parameters)."));
+			PE_LOG_WARN(EString(PE_TEXT("AnimGraph node '")) + Node->Name
+				+ EString(PE_TEXT("' needs a float parameter named '")) + InName + EString(PE_TEXT("' (block has "))
+				+ ToString(Parameters->GetNum()) + EString(PE_TEXT(" parameters).")));
 			return FALSE;
 		}
 		return TRUE;

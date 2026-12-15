@@ -110,7 +110,7 @@ namespace PigeonEngine
 			BOOL32 bInitialEnabled = (ENGINE_ANIM_PARALLEL_EVALUATION != 0) ? TRUE : FALSE;
 			char* Value = nullptr;
 			size_t ValueLength = 0u;
-			if ((_dupenv_s(&Value, &ValueLength, "PIGEON_ANIM_PARALLEL") == 0) && (Value))
+			if ((_dupenv_s(&Value, &ValueLength, PE_TEXT("PIGEON_ANIM_PARALLEL")) == 0) && (Value))
 			{
 				bInitialEnabled = ((Value[0] == '1') ? TRUE : FALSE);
 				std::free(Value);
@@ -395,13 +395,13 @@ namespace PigeonEngine
 		return Instance;
 	}
 
-	void FAnimationEvaluationScheduler::SetEnabled(BOOL32 bInEnabled)
+	void FAnimationEvaluationScheduler::SetEnabled(BOOL32 InIsEnabled)
 	{
 		if (!Impl)
 		{
 			return;
 		}
-		if (bInEnabled != FALSE)
+		if (InIsEnabled != FALSE)
 		{
 			Impl->Enabled.Store(TRUE);
 			Impl->Start();

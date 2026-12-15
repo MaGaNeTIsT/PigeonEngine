@@ -114,12 +114,21 @@ namespace PigeonEngine
 		BOOL32 Evaluate(const ESkeletonBinding& InBinding, const FBoneContainer& InBoneContainer
 			, FAnimPose& InOutPose);
 
-		void Stop(FLOAT InBlendOutSeconds = -1.0f, BOOL32 bInNaturalFinish = FALSE);
+		void Stop(FLOAT InBlendOutSeconds = -1.0f, BOOL32 InIsNaturalFinish = FALSE);
 		// Lifecycle event bookkeeping: EAnimInstance broadcasts BlendingOut once when a layer
 		// starts stopping and Ended when it leaves the stack.
-		PE_NODISCARD BOOL32 HasBroadcastBlendingOut() const { return bBlendingOutBroadcast; }
-		void MarkBlendingOutBroadcast() { bBlendingOutBroadcast = TRUE; }
-		PE_NODISCARD BOOL32 WasNaturalFinish() const { return bNaturalFinish; }
+		PE_NODISCARD BOOL32 HasBroadcastBlendingOut() const
+		{
+			return bBlendingOutBroadcast;
+		}
+		void MarkBlendingOutBroadcast()
+		{
+			bBlendingOutBroadcast = TRUE;
+		}
+		PE_NODISCARD BOOL32 WasNaturalFinish() const
+		{
+			return bNaturalFinish;
+		}
 		void Pause();
 		void Resume();
 		// Preview/seek support. Callers that own dispatch (EAnimInstance) end active notify
@@ -133,8 +142,14 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL32 IsStopping() const;
 		// TRUE when the compiled bone mask covers every skeleton bone at full weight. A
 		// full-body non-additive montage owns the pose and therefore root motion.
-		PE_NODISCARD BOOL32 IsFullBody() const { return bFullBody; }
-		PE_NODISCARD BOOL32 IsAdditive() const { return bAdditive; }
+		PE_NODISCARD BOOL32 IsFullBody() const
+		{
+			return bFullBody;
+		}
+		PE_NODISCARD BOOL32 IsAdditive() const
+		{
+			return bAdditive;
+		}
 		// Section-override binding, or null when the caller's binding drives the player.
 		PE_NODISCARD const ESkeletonBinding* GetActiveBindingOverride() const
 		{

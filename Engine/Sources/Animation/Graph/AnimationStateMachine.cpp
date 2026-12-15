@@ -116,27 +116,27 @@ namespace PigeonEngine
 				const EAnimStateMachineCondition& Condition = Transition.Conditions[ConditionIndex];
 				if ((Condition.ParameterIndex < 0) || (Condition.ParameterIndex >= Parameters.Num())
 					|| (!EMath::IsFinite(Condition.Value))
-					|| (static_cast<UINT8>(Condition.Compare) >= static_cast<UINT8>(ANIM_COMPARE_COUNT)))
+					|| (static_cast<UINT8>(Condition.Compare) >= static_cast<UINT8>(EAnimStateMachineCompareType::ANIM_COMPARE_COUNT)))
 				{
 					return FALSE;
 				}
 				const EAnimStateMachineParameterType ParameterType = Parameters[Condition.ParameterIndex].Type;
-				if (Condition.Compare == ANIM_COMPARE_TRIGGER)
+				if (Condition.Compare == EAnimStateMachineCompareType::ANIM_COMPARE_TRIGGER)
 				{
-					if (ParameterType != ANIM_PARAM_TRIGGER)
+					if (ParameterType != EAnimStateMachineParameterType::ANIM_PARAM_TRIGGER)
 					{
 						return FALSE;
 					}
 				}
 				else
 				{
-					if (ParameterType == ANIM_PARAM_TRIGGER)
+					if (ParameterType == EAnimStateMachineParameterType::ANIM_PARAM_TRIGGER)
 					{
 						return FALSE;
 					}
-					if ((ParameterType == ANIM_PARAM_BOOL)
-						&& (Condition.Compare != ANIM_COMPARE_EQUAL)
-						&& (Condition.Compare != ANIM_COMPARE_NOT_EQUAL))
+					if ((ParameterType == EAnimStateMachineParameterType::ANIM_PARAM_BOOL)
+						&& (Condition.Compare != EAnimStateMachineCompareType::ANIM_COMPARE_EQUAL)
+						&& (Condition.Compare != EAnimStateMachineCompareType::ANIM_COMPARE_NOT_EQUAL))
 					{
 						// bool has no ordering; only equality is meaningful.
 						return FALSE;

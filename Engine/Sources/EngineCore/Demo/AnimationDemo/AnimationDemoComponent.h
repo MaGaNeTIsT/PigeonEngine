@@ -98,7 +98,7 @@ namespace PigeonEngine
 		void SetRunToggled(BOOL32 bInRun) { bRunToggle = (bInRun != FALSE); }
 		// Swaps the MovingGraph probe between the BlendSpace graph and the Motion Matching
 		// graph. The demo drives the trajectory input and lets root motion move the actor.
-		BOOL32 SetMotionMatchingEnabled(BOOL32 bInEnabled);
+		BOOL32 SetMotionMatchingEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsMotionMatchingEnabled() const { return bMotionMatchingEnabled; }
 		// Empty disables the feature for this probe; the sample level JSON supplies the asset name
 		// so the demo path does not hardcode a database-specific graph.

@@ -34,7 +34,7 @@ namespace PigeonEngine
 
 		BOOL32 SetStringField(const EString& InField, const EString& InValue, EString& OutError);
 		BOOL32 SetFloatField(const EString& InField, FLOAT InValue, EString& OutError);
-		BOOL32 SetSyncPhases(BOOL8 bInEnabled, EString& OutError);
+		BOOL32 SetSyncPhases(BOOL8 InIsEnabled, EString& OutError);
 		BOOL32 SetSyncCurves(const TArray<EString>& InNames, EString& OutError);
 
 		BOOL32 AddSample(EString& OutError);

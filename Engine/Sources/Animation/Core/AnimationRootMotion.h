@@ -30,7 +30,10 @@ namespace PigeonEngine
 			bHasReference = FALSE;
 		}
 
-		PE_NODISCARD BOOL32 HasReference() const { return bHasReference; }
+		PE_NODISCARD BOOL32 HasReference() const
+		{
+			return bHasReference;
+		}
 
 		void Begin(const EBoneTransform& InLocal, const Vector3& InComponentPosition
 			, const Quaternion& InComponentRotation)

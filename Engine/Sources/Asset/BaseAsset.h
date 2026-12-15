@@ -707,7 +707,10 @@ namespace PigeonEngine
 			}
 			return *this;
 		}
-		PE_NODISCARD TAssetType* GetAsset() const { return Asset; }
+		PE_NODISCARD TAssetType* GetAsset() const
+		{
+			return Asset;
+		}
 		void Reset()
 		{
 			if ((Manager) && (Asset))

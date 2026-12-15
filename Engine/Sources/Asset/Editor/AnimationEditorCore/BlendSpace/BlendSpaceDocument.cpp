@@ -103,11 +103,11 @@ namespace PigeonEngine
 		}, OutError);
 	}
 
-	BOOL32 FBlendSpaceDocument::SetSyncPhases(BOOL8 bInEnabled, EString& OutError)
+	BOOL32 FBlendSpaceDocument::SetSyncPhases(BOOL8 InIsEnabled, EString& OutError)
 	{
-		return MutateJson([bInEnabled](CJsonObject& InRoot) -> void
+		return MutateJson([InIsEnabled](CJsonObject& InRoot) -> void
 		{
-			InRoot.SetBoolField(PE_TEXT("Sync"), bInEnabled);
+			InRoot.SetBoolField(PE_TEXT("Sync"), InIsEnabled);
 		}, OutError);
 	}
 

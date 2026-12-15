@@ -23,10 +23,10 @@ namespace PigeonEngine
 
 	FMotionMatchingSeekDecision ResolveMotionMatchingSameClipSeek(FLOAT InCurrentTimeSeconds
 		, FLOAT InFrameTimeSeconds, FLOAT InClipDurationSeconds, FLOAT InFrameDurationSeconds
-		, FLOAT InSearchIntervalSeconds, BOOL32 bInBlending)
+		, FLOAT InSearchIntervalSeconds, BOOL32 InIsBlending)
 	{
 		FMotionMatchingSeekDecision Decision;
-		if (bInBlending != FALSE)
+		if (InIsBlending != FALSE)
 		{
 			return Decision;
 		}
@@ -157,19 +157,19 @@ namespace PigeonEngine
 		OutError = EString();
 		if ((!Skeleton) || (!Database) || (!Database->IsValid()))
 		{
-			OutError = EString("MotionMatching node is missing its skeleton or database.");
+			OutError = EString(PE_TEXT("MotionMatching node is missing its skeleton or database."));
 			return FALSE;
 		}
 		if (Animations.Num() != Database->Clips.Num())
 		{
-			OutError = EString("MotionMatching node animation list does not match the database clips.");
+			OutError = EString(PE_TEXT("MotionMatching node animation list does not match the database clips."));
 			return FALSE;
 		}
 		const USHORT* RootBone = Skeleton->GetBoneMapping().FindValueAsPtr(Database->RootBone);
 		RootBoneIndex = (RootBone ? static_cast<INT32>(*RootBone) : -1);
 		if (RootBoneIndex < 0)
 		{
-			OutError = EString("MotionMatching root bone is missing: ") + Database->RootBone;
+			OutError = EString(PE_TEXT("MotionMatching root bone is missing: ")) + Database->RootBone;
 			return FALSE;
 		}
 		FootBoneIndices[0] = -1;
@@ -183,8 +183,8 @@ namespace PigeonEngine
 		for (INT32 IssueIndex = 0; IssueIndex < ValidationIssues.Num(); IssueIndex++)
 		{
 			const FMotionDatabaseValidationIssue& Issue = ValidationIssues[IssueIndex];
-			PE_LOG_WARN(EString("[MotionMatching] database '") + Database->Name
-				+ EString("' ") + Issue.Field + EString(": ") + Issue.Message);
+			PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database '")) + Database->Name
+				+ EString(PE_TEXT("' ")) + Issue.Field + EString(PE_TEXT(": ")) + Issue.Message);
 		}
 		FootPlacement.bFootLockEnabled = Database->bFootLockEnabled;
 		FootPlacement.FootLockWeightSetting = Database->FootLockWeight;
@@ -203,7 +203,7 @@ namespace PigeonEngine
 			FootPlacement.PelvisBoneIndex = (PelvisBone ? static_cast<INT32>(*PelvisBone) : -1);
 			if (FootPlacement.PelvisBoneIndex < 0)
 			{
-				PE_LOG_WARN(EString("[MotionMatching] foot placement pelvis bone is missing: ")
+				PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] foot placement pelvis bone is missing: "))
 					+ Database->PelvisBone);
 			}
 		}
@@ -236,7 +236,7 @@ namespace PigeonEngine
 				FootPlacement.FootLockEndBone[FootIndex] = -1;
 				if (FootPlacement.bFootLockEnabled != FALSE)
 				{
-					PE_LOG_WARN(EString("[MotionMatching] foot lock chain is invalid for foot ")
+					PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] foot lock chain is invalid for foot "))
 						+ EString::FromInt(static_cast<UINT32>(FootIndex)));
 				}
 			}
@@ -267,20 +267,20 @@ namespace PigeonEngine
 			const ESkeletonAnimation* Animation = Animations[ClipIndex];
 			if (!Animation)
 			{
-				OutError = EString("MotionMatching animation is missing: ")
+				OutError = EString(PE_TEXT("MotionMatching animation is missing: "))
 					+ Database->Clips[ClipIndex].AnimationAssetName;
 				return FALSE;
 			}
 			if (!Bindings[ClipIndex].Bind(Skeleton, Animation))
 			{
-				OutError = EString("MotionMatching animation could not bind: ")
+				OutError = EString(PE_TEXT("MotionMatching animation could not bind: "))
 					+ Database->Clips[ClipIndex].AnimationAssetName;
 				return FALSE;
 			}
 			if (!Animation->GetAnimationClipMapping().FindValue(Database->Clips[ClipIndex].ClipName
 				, AnimationClipIndices[ClipIndex]))
 			{
-				OutError = EString("MotionMatching clip is missing: ") + Database->Clips[ClipIndex].ClipName;
+				OutError = EString(PE_TEXT("MotionMatching clip is missing: ")) + Database->Clips[ClipIndex].ClipName;
 				return FALSE;
 			}
 		}
@@ -540,34 +540,34 @@ namespace PigeonEngine
 				const FMotionSearchCandidate& Candidate = Result.Candidates[CandidateIndex];
 				if ((Candidate.FrameIndex >= 0) && (Candidate.FrameIndex < BakedData->Frames.Num()))
 				{
-					TopText += EString(" | ") + GetMotionDatabaseFrameClipName(*BakedData, Candidate.FrameIndex)
-						+ EString(":") + EString::FromFloat(Candidate.Cost);
+					TopText += EString(PE_TEXT(" | ")) + GetMotionDatabaseFrameClipName(*BakedData, Candidate.FrameIndex)
+						+ EString(PE_TEXT(":")) + EString::FromFloat(Candidate.Cost);
 				}
 			}
 			const FLOAT GroundLeft = ((ExternalContext) && (ExternalContext->FootGround[0].bValid != FALSE))
 				? Vector3::Dot(ExternalContext->FootGround[0].Position, Database->FootContactUpAxis) : -999.0f;
 			const FLOAT GroundRight = ((ExternalContext) && (ExternalContext->FootGround[1].bValid != FALSE))
 				? Vector3::Dot(ExternalContext->FootGround[1].Position, Database->FootContactUpAxis) : -999.0f;
-			PE_LOG_LOG(EString("[MotionMatching] diag clip=") + GetMotionDatabaseFrameClipName(*BakedData, Result.FrameIndex)
-				+ EString(" contact=") + EString::FromInt(static_cast<UINT32>(BestFrame.Contact.Mask))
-				+ EString("/") + EString::FromInt(static_cast<UINT32>(LastFootContactMask))
-				+ EString(" h=") + EString::FromFloat(LeftFootHeight)
-				+ EString("/") + EString::FromFloat(RightFootHeight)
-				+ EString(" min=") + EString::FromFloat(MinPoseFootHeights[0])
-				+ EString("/") + EString::FromFloat(MinPoseFootHeights[1])
-				+ EString(" slide=") + EString::FromFloat(FootSlideSpeeds[0])
-				+ EString("/") + EString::FromFloat(FootSlideSpeeds[1])
-				+ EString(" contactCost=") + EString::FromFloat(Result.ContactCost)
-				+ EString(" footPos=") + EString::FromFloat(Result.FootPositionCost)
-				+ EString(" footVel=") + EString::FromFloat(Result.FootVelocityCost)
-				+ EString(" lock=") + EString::FromFloat(FootPlacement.FootLocks[0].Weight)
-				+ EString("/") + EString::FromFloat(FootPlacement.FootLocks[1].Weight)
-				+ EString(" lockErr=") + EString::FromFloat(FootPlacement.FootLockTargetErrors[0])
-				+ EString("/") + EString::FromFloat(FootPlacement.FootLockTargetErrors[1])
-				+ EString(" ground=") + EString::FromFloat(GroundLeft)
-				+ EString("/") + EString::FromFloat(GroundRight)
-				+ EString(" pelvis=") + EString::FromFloat(FootPlacement.PelvisOffsetSmoothed)
-				+ EString(" top") + TopText);
+			PE_LOG_LOG(EString(PE_TEXT("[MotionMatching] diag clip=")) + GetMotionDatabaseFrameClipName(*BakedData, Result.FrameIndex)
+				+ EString(PE_TEXT(" contact=")) + EString::FromInt(static_cast<UINT32>(BestFrame.Contact.Mask))
+				+ EString(PE_TEXT("/")) + EString::FromInt(static_cast<UINT32>(LastFootContactMask))
+				+ EString(PE_TEXT(" h=")) + EString::FromFloat(LeftFootHeight)
+				+ EString(PE_TEXT("/")) + EString::FromFloat(RightFootHeight)
+				+ EString(PE_TEXT(" min=")) + EString::FromFloat(MinPoseFootHeights[0])
+				+ EString(PE_TEXT("/")) + EString::FromFloat(MinPoseFootHeights[1])
+				+ EString(PE_TEXT(" slide=")) + EString::FromFloat(FootSlideSpeeds[0])
+				+ EString(PE_TEXT("/")) + EString::FromFloat(FootSlideSpeeds[1])
+				+ EString(PE_TEXT(" contactCost=")) + EString::FromFloat(Result.ContactCost)
+				+ EString(PE_TEXT(" footPos=")) + EString::FromFloat(Result.FootPositionCost)
+				+ EString(PE_TEXT(" footVel=")) + EString::FromFloat(Result.FootVelocityCost)
+				+ EString(PE_TEXT(" lock=")) + EString::FromFloat(FootPlacement.FootLocks[0].Weight)
+				+ EString(PE_TEXT("/")) + EString::FromFloat(FootPlacement.FootLocks[1].Weight)
+				+ EString(PE_TEXT(" lockErr=")) + EString::FromFloat(FootPlacement.FootLockTargetErrors[0])
+				+ EString(PE_TEXT("/")) + EString::FromFloat(FootPlacement.FootLockTargetErrors[1])
+				+ EString(PE_TEXT(" ground=")) + EString::FromFloat(GroundLeft)
+				+ EString(PE_TEXT("/")) + EString::FromFloat(GroundRight)
+				+ EString(PE_TEXT(" pelvis=")) + EString::FromFloat(FootPlacement.PelvisOffsetSmoothed)
+				+ EString(PE_TEXT(" top")) + TopText);
 		}
 		if (Result.bFound == FALSE)
 		{
@@ -635,11 +635,11 @@ namespace PigeonEngine
 			SameClipSeekCount++;
 			if (bDebugLog != FALSE)
 			{
-				PE_LOG_LOG(EString("[MotionMatching] same-clip seek clip=") + GetMotionDatabaseFrameClipName(*BakedData, CandidateFrameIndex)
-					+ EString(" ahead=") + EString::FromFloat(Decision.AheadSeconds)
-					+ EString(" time=") + EString::FromFloat(Frame.Time)
-					+ EString(" cost=") + EString::FromFloat(Result.Cost)
-					+ EString(" searchMs=") + EString::FromFloat(Result.SearchMilliseconds));
+				PE_LOG_LOG(EString(PE_TEXT("[MotionMatching] same-clip seek clip=")) + GetMotionDatabaseFrameClipName(*BakedData, CandidateFrameIndex)
+					+ EString(PE_TEXT(" ahead=")) + EString::FromFloat(Decision.AheadSeconds)
+					+ EString(PE_TEXT(" time=")) + EString::FromFloat(Frame.Time)
+					+ EString(PE_TEXT(" cost=")) + EString::FromFloat(Result.Cost)
+					+ EString(PE_TEXT(" searchMs=")) + EString::FromFloat(Result.SearchMilliseconds));
 			}
 			return;
 		}
@@ -647,30 +647,30 @@ namespace PigeonEngine
 		ClipSwitchCooldownRemaining = MotionMatchingClipSwitchCooldownSeconds;
 		if (bDebugLog != FALSE)
 		{
-			PE_LOG_LOG(EString("[MotionMatching] clip=") + GetMotionDatabaseFrameClipName(*BakedData, CandidateFrameIndex)
-				+ EString(" time=") + EString::FromFloat(Frame.Time)
-				+ EString(" duration=") + EString::FromFloat(
+			PE_LOG_LOG(EString(PE_TEXT("[MotionMatching] clip=")) + GetMotionDatabaseFrameClipName(*BakedData, CandidateFrameIndex)
+				+ EString(PE_TEXT(" time=")) + EString::FromFloat(Frame.Time)
+				+ EString(PE_TEXT(" duration=")) + EString::FromFloat(
 					((Frame.ClipIndex < BakedData->ClipDurations.Num())
 						? BakedData->ClipDurations[Frame.ClipIndex] : 0.0f))
-				+ EString(" role=") + EString(GetMotionDatabaseClipRoleName(
+				+ EString(PE_TEXT(" role=")) + EString(GetMotionDatabaseClipRoleName(
 					((Frame.ClipIndex < Database->Clips.Num()) ? Database->Clips[Frame.ClipIndex].Role
 						: EMotionDatabaseClipRole::Auto)))
-				+ EString(" crouch=") + EString::FromInt(
+				+ EString(PE_TEXT(" crouch=")) + EString::FromInt(
 					((ExternalContext) && (ExternalContext->bMotionMatchingIntentValid != FALSE)
 						&& (ExternalContext->MotionMatchingIntent.bCrouched != FALSE)) ? 1u : 0u)
-				+ EString(" ground=") + EString::FromInt(
+				+ EString(PE_TEXT(" ground=")) + EString::FromInt(
 					((ExternalContext) && (ExternalContext->bMotionMatchingIntentValid != FALSE))
 						? static_cast<INT32>(ExternalContext->MotionMatchingIntent.GroundState) : -1)
-				+ EString(" fallback=") + EString::FromInt((bLastRoleFallback != FALSE) ? 1u : 0u)
-				+ EString(" cost=") + EString::FromFloat(Result.Cost)
-				+ EString(" root=") + EString::FromFloat(Result.RootCost)
-				+ EString(" traj=") + EString::FromFloat(Result.TrajectoryCost)
-				+ EString(" turn=") + EString::FromFloat(Result.TurnRateCost)
-				+ EString(" entry=") + EString::FromFloat(Result.EntryCost)
-				+ EString(" foot=") + EString::FromFloat(Result.FootCost)
-				+ EString(" inert=") + EString::FromInt((Inertialization.IsActive() != FALSE) ? 1u : 0u)
-				+ EString("/") + EString::FromFloat(Inertialization.GetAlpha())
-				+ EString(" searchMs=") + EString::FromFloat(Result.SearchMilliseconds));
+				+ EString(PE_TEXT(" fallback=")) + EString::FromInt((bLastRoleFallback != FALSE) ? 1u : 0u)
+				+ EString(PE_TEXT(" cost=")) + EString::FromFloat(Result.Cost)
+				+ EString(PE_TEXT(" root=")) + EString::FromFloat(Result.RootCost)
+				+ EString(PE_TEXT(" traj=")) + EString::FromFloat(Result.TrajectoryCost)
+				+ EString(PE_TEXT(" turn=")) + EString::FromFloat(Result.TurnRateCost)
+				+ EString(PE_TEXT(" entry=")) + EString::FromFloat(Result.EntryCost)
+				+ EString(PE_TEXT(" foot=")) + EString::FromFloat(Result.FootCost)
+				+ EString(PE_TEXT(" inert=")) + EString::FromInt((Inertialization.IsActive() != FALSE) ? 1u : 0u)
+				+ EString(PE_TEXT("/")) + EString::FromFloat(Inertialization.GetAlpha())
+				+ EString(PE_TEXT(" searchMs=")) + EString::FromFloat(Result.SearchMilliseconds));
 		}
 	}
 
@@ -735,7 +735,7 @@ namespace PigeonEngine
 		CurrentPlayer.SetClip(Clip, AnimationClipIndices[Frame.ClipIndex]);
 		const BOOL32 bLoopClip = ((Frame.ClipIndex < Database->Clips.Num())
 			&& (Database->Clips[Frame.ClipIndex].bLoop != FALSE)) ? TRUE : FALSE;
-		CurrentPlayer.SetLoopMode((bLoopClip != FALSE) ? ANIMATION_LOOP_REPEAT : ANIMATION_LOOP_ONCE);
+		CurrentPlayer.SetLoopMode((bLoopClip != FALSE) ? EAnimationLoopMode::ANIMATION_LOOP_REPEAT : EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 		CurrentPlayer.SetPlayRate(1.0f);
 		CurrentPlayer.SetPositionSeconds(Frame.Time);
 		CurrentPlayer.Play();
@@ -1054,7 +1054,7 @@ namespace PigeonEngine
 		bHasLastLockedFootPositions = FALSE;
 	}
 
-	void FAnimNode_GraphMotionMatching::UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 bInHistoryValid) const
+	void FAnimNode_GraphMotionMatching::UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 InIsHistoryValid) const
 	{
 		FFootPlacementContext Context;
 		Context.Pose = &CurrentPose;
@@ -1064,7 +1064,7 @@ namespace PigeonEngine
 		Context.External = ExternalContext;
 		Context.FootBoneIndices = FootBoneIndices;
 		Context.LastFootContactMask = LastFootContactMask;
-		FootPlacement.UpdateLocks(Context, InDeltaSeconds, bInHistoryValid, ResolveFootLockWeightSetting());
+		FootPlacement.UpdateLocks(Context, InDeltaSeconds, InIsHistoryValid, ResolveFootLockWeightSetting());
 	}
 
 	void FAnimNode_GraphMotionMatching::ApplyFootLocksToPose() const
@@ -1195,11 +1195,11 @@ namespace PigeonEngine
 		{
 			if (bDebugLog != FALSE)
 			{
-				PE_LOG_LOG(EString("[MotionMatching] one-shot finished clip=")
+				PE_LOG_LOG(EString(PE_TEXT("[MotionMatching] one-shot finished clip="))
 					+ ((CommittedClipIndex >= 0) && (CommittedClipIndex < Database->Clips.Num())
 						? Database->Clips[CommittedClipIndex].ClipName : EString())
-					+ EString(" role=") + EString(GetMotionDatabaseClipRoleName(CommittedRole))
-					+ EString(" time=") + EString::FromFloat(CurrentPlayer.GetPositionSeconds()));
+					+ EString(PE_TEXT(" role=")) + EString(GetMotionDatabaseClipRoleName(CommittedRole))
+					+ EString(PE_TEXT(" time=")) + EString::FromFloat(CurrentPlayer.GetPositionSeconds()));
 			}
 			// The authored start/stop/transition finished. Force the next search to hand off to
 			// a loop clip even if hysteresis would otherwise keep the final held frame.

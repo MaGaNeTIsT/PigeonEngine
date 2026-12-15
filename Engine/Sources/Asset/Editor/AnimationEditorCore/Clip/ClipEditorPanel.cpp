@@ -434,7 +434,7 @@ namespace PigeonEngine
 			{
 				ImGui::SameLine();
 				FLOAT RightWidth = InLayout.RightWidth;
-				if (FEditorSplitter::VerticalInverted("##clip_right_split", RightWidth, 240.0f, 180.0f
+				if (FEditorSplitter::VerticalInverted(PE_TEXT("##clip_right_split"), RightWidth, 240.0f, 180.0f
 					, InLayout.TotalWidth, InLayout.ContentHeight
 					, Defaults.RightRatio * InLayout.TotalWidth) != FALSE)
 				{
@@ -568,7 +568,7 @@ namespace PigeonEngine
 				const EFloatAnimationCurve& Curve = FloatCurves[CurveIndex];
 				ImGui::PushID(1000 + CurveIndex);
 				CHAR Label[192] = "";
-				::snprintf(Label, sizeof(Label), "%s  (%d keys)", Curve.Name.GetData(), Curve.Keys.Num());
+				::snprintf(Label, sizeof(Label), PE_TEXT("%s  (%d keys)"), Curve.Name.GetData(), Curve.Keys.Num());
 				if (ImGui::Selectable(Label, (InDocument.Selection.Is(EEditorSelectionType::FLOAT_CURVE))
 					&& (CurveIndex == m_SelectedFloatCurveIndex)))
 				{

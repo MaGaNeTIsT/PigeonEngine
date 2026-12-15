@@ -137,24 +137,24 @@ namespace PigeonEngine
 		}, OutError);
 	}
 
-	BOOL32 FRetargetDocument::SetRootMotion(BOOL32 bInEnabled, FLOAT InScale, EString& OutError)
+	BOOL32 FRetargetDocument::SetRootMotion(BOOL32 InIsEnabled, FLOAT InScale, EString& OutError)
 	{
-		return MutateJson([bInEnabled, InScale](CJsonObject& InRoot) -> void
+		return MutateJson([InIsEnabled, InScale](CJsonObject& InRoot) -> void
 		{
-			InRoot.SetBoolField(PE_TEXT("RetargetRootMotion"), (bInEnabled != FALSE));
+			InRoot.SetBoolField(PE_TEXT("RetargetRootMotion"), (InIsEnabled != FALSE));
 			InRoot.SetFloatField(PE_TEXT("RootMotionScale"), InScale);
 		}, OutError);
 	}
 
-	BOOL32 FRetargetDocument::SetAdditiveSettings(BOOL32 bInEnabled, BOOL32 bInSyncReferenceTime
+	BOOL32 FRetargetDocument::SetAdditiveSettings(BOOL32 InIsEnabled, BOOL32 InIsSyncReferenceTime
 		, const EString& InSourceReferenceClip, const EString& InTargetReferenceAnimation
 		, const EString& InTargetReferenceClip, EString& OutError)
 	{
-		return MutateJson([bInEnabled, bInSyncReferenceTime, &InSourceReferenceClip
+		return MutateJson([InIsEnabled, InIsSyncReferenceTime, &InSourceReferenceClip
 			, &InTargetReferenceAnimation, &InTargetReferenceClip](CJsonObject& InRoot) -> void
 		{
-			InRoot.SetBoolField(PE_TEXT("Additive"), (bInEnabled != FALSE));
-			InRoot.SetBoolField(PE_TEXT("SyncReferenceTime"), (bInSyncReferenceTime != FALSE));
+			InRoot.SetBoolField(PE_TEXT("Additive"), (InIsEnabled != FALSE));
+			InRoot.SetBoolField(PE_TEXT("SyncReferenceTime"), (InIsSyncReferenceTime != FALSE));
 			InRoot.SetStringField(PE_TEXT("SourceReferenceClip"), InSourceReferenceClip);
 			InRoot.SetStringField(PE_TEXT("TargetReferenceAnimation"), InTargetReferenceAnimation);
 			InRoot.SetStringField(PE_TEXT("TargetReferenceClip"), InTargetReferenceClip);

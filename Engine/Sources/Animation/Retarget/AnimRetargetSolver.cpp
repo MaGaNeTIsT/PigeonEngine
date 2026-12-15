@@ -7,79 +7,75 @@
 
 namespace PigeonEngine
 {
-	namespace
+	constexpr FLOAT RetargetEpsilon = 1.0e-4f;
+
+	static BOOL32 IsBoneParentValid(const ESkeleton& InSkeleton, INT32 InParent)
 	{
-		constexpr FLOAT RetargetEpsilon = 1.0e-4f;
+		return ((InParent >= 0) && (InParent < InSkeleton.GetBoneCount())) ? TRUE : FALSE;
+	}
 
-		BOOL32 IsBoneParentValid(const ESkeleton& InSkeleton, INT32 InParent)
+	static EString NormalizeBoneName(const EString& InBoneName)
+	{
+		EString Lower = InBoneName.ToLower();
+		INT32 SeparatorIndex = -1;
+		for (INT32 Index = 0; Index < static_cast<INT32>(Lower.Length()); Index++)
 		{
-			return ((InParent >= 0) && (InParent < InSkeleton.GetBoneCount())) ? TRUE : FALSE;
+			const CHAR Character = Lower[Index];
+			if ((Character == ':') || (Character == '|'))
+			{
+				SeparatorIndex = Index;
+			}
 		}
-
-		EString NormalizeBoneName(const EString& InBoneName)
+		EString Name = ((SeparatorIndex >= 0)
+			? Lower.Right(Lower.Length() - static_cast<UINT32>(SeparatorIndex) - 1u) : Lower);
+		EString Result;
+		for (INT32 Index = 0; Index < static_cast<INT32>(Name.Length()); Index++)
 		{
-			EString Lower = InBoneName.ToLower();
-			INT32 SeparatorIndex = -1;
-			for (INT32 Index = 0; Index < static_cast<INT32>(Lower.Length()); Index++)
+			const CHAR Character = Name[Index];
+			if ((Character == '_') || (Character == '-') || (Character == '.')
+				|| (Character == ' ') || (Character == ':') || (Character == '|'))
 			{
-				const CHAR Character = Lower[Index];
-				if ((Character == ':') || (Character == '|'))
-				{
-					SeparatorIndex = Index;
-				}
+				continue;
 			}
-			EString Name = ((SeparatorIndex >= 0)
-				? Lower.Right(Lower.Length() - static_cast<UINT32>(SeparatorIndex) - 1u) : Lower);
-			EString Result;
-			for (INT32 Index = 0; Index < static_cast<INT32>(Name.Length()); Index++)
-			{
-				const CHAR Character = Name[Index];
-				if ((Character == '_') || (Character == '-') || (Character == '.')
-					|| (Character == ' ') || (Character == ':') || (Character == '|'))
-				{
-					continue;
-				}
-				Result += EString::FromChar(Character);
-			}
-			return Result;
+			Result += EString::FromChar(Character);
 		}
+		return Result;
+	}
 
-		EString NormalizeSemantic(const EString& InSemantic)
+	static EString NormalizeSemantic(const EString& InSemantic)
+	{
+		return NormalizeBoneName(InSemantic);
+	}
+
+	static FLOAT ComputeComponentExtent(const TArray<Matrix4x4>& InComponents)
+	{
+		if (InComponents.Num() <= 0)
 		{
-			return NormalizeBoneName(InSemantic);
+			return 0.0f;
 		}
-
-		FLOAT ComputeComponentExtent(const TArray<Matrix4x4>& InComponents)
+		Vector3 Min = Vector3(InComponents[0]._41, InComponents[0]._42, InComponents[0]._43);
+		Vector3 Max = Min;
+		for (INT32 Index = 1; Index < InComponents.Num(); Index++)
 		{
-			if (InComponents.Num() <= 0)
-			{
-				return 0.0f;
-			}
-			Vector3 Min = Vector3(InComponents[0]._41, InComponents[0]._42, InComponents[0]._43);
-			Vector3 Max = Min;
-			for (INT32 Index = 1; Index < InComponents.Num(); Index++)
-			{
-				const Vector3 Position(InComponents[Index]._41, InComponents[Index]._42, InComponents[Index]._43);
-				Min = Vector3(EMath::Min(Min.x, Position.x), EMath::Min(Min.y, Position.y), EMath::Min(Min.z, Position.z));
-				Max = Vector3(EMath::Max(Max.x, Position.x), EMath::Max(Max.y, Position.y), EMath::Max(Max.z, Position.z));
-			}
-			const Vector3 Span = Max - Min;
-			return EMath::Max(Span.x, EMath::Max(Span.y, Span.z));
+			const Vector3 Position(InComponents[Index]._41, InComponents[Index]._42, InComponents[Index]._43);
+			Min = Vector3(EMath::Min(Min.x, Position.x), EMath::Min(Min.y, Position.y), EMath::Min(Min.z, Position.z));
+			Max = Vector3(EMath::Max(Max.x, Position.x), EMath::Max(Max.y, Position.y), EMath::Max(Max.z, Position.z));
 		}
+		const Vector3 Span = Max - Min;
+		return EMath::Max(Span.x, EMath::Max(Span.y, Span.z));
+	}
 
-		INT32 FindRootBone(const ESkeleton& InSkeleton)
+	static INT32 FindRootBone(const ESkeleton& InSkeleton)
+	{
+		const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
+		for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
 		{
-			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
-			for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+			if (Bones[BoneIndex].Parent < 0)
 			{
-				if (Bones[BoneIndex].Parent < 0)
-				{
-					return BoneIndex;
-				}
+				return BoneIndex;
 			}
-			return -1;
 		}
-
+		return -1;
 	}
 
 	BOOL32 FAnimRetargeter::BuildHierarchyOrder(const ESkeleton& InSkeleton
@@ -89,7 +85,7 @@ namespace PigeonEngine
 		OutOrder.Empty();
 		if (BoneCount <= 0)
 		{
-			OutError = EString("Skeleton has no bones.");
+			OutError = EString(PE_TEXT("Skeleton has no bones."));
 			return FALSE;
 		}
 		TArray<BOOL32> Added;
@@ -117,7 +113,7 @@ namespace PigeonEngine
 			}
 			if (bProgress == FALSE)
 			{
-				OutError = EString("Skeleton bone hierarchy contains a cycle.");
+				OutError = EString(PE_TEXT("Skeleton bone hierarchy contains a cycle."));
 				return FALSE;
 			}
 		}
@@ -132,21 +128,21 @@ namespace PigeonEngine
 	BOOL32 FAnimRetargeter::BuildReferencePoses(const EAnimRetarget& InDefinition
 		, EString& OutError, TArray<EString>* OutWarnings)
 	{
-		const INT32 SourceBoneCount = m_SourceSkeleton->GetBoneCount();
-		const INT32 TargetBoneCount = m_TargetSkeleton->GetBoneCount();
+		const INT32 SourceBoneCount = SourceSkeleton->GetBoneCount();
+		const INT32 TargetBoneCount = TargetSkeleton->GetBoneCount();
 		if ((SourceBoneCount <= 0) || (TargetBoneCount <= 0))
 		{
-			OutError = EString("Retarget source or target skeleton has no bones.");
+			OutError = EString(PE_TEXT("Retarget source or target skeleton has no bones."));
 			return FALSE;
 		}
-		if (!InDefinition.SourceRetargetPose.BuildPose(*m_SourceSkeleton, m_SourceReferencePose, OutWarnings))
+		if (!InDefinition.SourceRetargetPose.BuildPose(*SourceSkeleton, SourceReferencePose, OutWarnings))
 		{
-			OutError = EString("Could not build the source retarget pose.");
+			OutError = EString(PE_TEXT("Could not build the source retarget pose."));
 			return FALSE;
 		}
-		if (!InDefinition.TargetRetargetPose.BuildPose(*m_TargetSkeleton, m_TargetReferencePose, OutWarnings))
+		if (!InDefinition.TargetRetargetPose.BuildPose(*TargetSkeleton, TargetReferencePose, OutWarnings))
 		{
-			OutError = EString("Could not build the target retarget pose.");
+			OutError = EString(PE_TEXT("Could not build the target retarget pose."));
 			return FALSE;
 		}
 		return TRUE;
@@ -154,31 +150,31 @@ namespace PigeonEngine
 
 	void FAnimRetargeter::ComputeReferenceComponents()
 	{
-		const INT32 SourceBoneCount = m_SourceSkeleton->GetBoneCount();
-		const INT32 TargetBoneCount = m_TargetSkeleton->GetBoneCount();
-		m_SourceReferenceComponents.SetNum(SourceBoneCount);
-		m_TargetReferenceComponents.SetNum(TargetBoneCount);
-		m_SourceReferenceRotations.SetNum(SourceBoneCount);
-		m_TargetReferenceRotations.SetNum(TargetBoneCount);
-		for (INT32 OrderIndex = 0; OrderIndex < m_SourceOrder.Num(); OrderIndex++)
+		const INT32 SourceBoneCount = SourceSkeleton->GetBoneCount();
+		const INT32 TargetBoneCount = TargetSkeleton->GetBoneCount();
+		SourceReferenceComponentMatrices.SetNum(SourceBoneCount);
+		TargetReferenceComponentMatrices.SetNum(TargetBoneCount);
+		SourceReferenceComponentRotations.SetNum(SourceBoneCount);
+		TargetReferenceComponentRotations.SetNum(TargetBoneCount);
+		for (INT32 OrderIndex = 0; OrderIndex < SourceOrder.Num(); OrderIndex++)
 		{
-			const INT32 BoneIndex = m_SourceOrder[OrderIndex];
-			const INT32 Parent = m_SourceSkeleton->GetBonePart()[BoneIndex].Parent;
-			const Matrix4x4 ParentComponent = (IsBoneParentValid(*m_SourceSkeleton, Parent)
-				? m_SourceReferenceComponents[Parent] : Matrix4x4::Identity());
-			m_SourceReferenceComponents[BoneIndex] = m_SourceReferencePose[BoneIndex].ToMatrix4x4() * ParentComponent;
-			m_SourceReferenceRotations[BoneIndex] = Quaternion::Normalize(
-				ETransform::FromMatrix(m_SourceReferenceComponents[BoneIndex]).GetRotation_Local());
+			const INT32 BoneIndex = SourceOrder[OrderIndex];
+			const INT32 Parent = SourceSkeleton->GetBonePart()[BoneIndex].Parent;
+			const Matrix4x4 ParentComponent = (IsBoneParentValid(*SourceSkeleton, Parent)
+				? SourceReferenceComponentMatrices[Parent] : Matrix4x4::Identity());
+			SourceReferenceComponentMatrices[BoneIndex] = SourceReferencePose[BoneIndex].ToMatrix4x4() * ParentComponent;
+			SourceReferenceComponentRotations[BoneIndex] = Quaternion::Normalize(
+				ETransform::FromMatrix(SourceReferenceComponentMatrices[BoneIndex]).GetRotation_Local());
 		}
-		for (INT32 OrderIndex = 0; OrderIndex < m_TargetOrder.Num(); OrderIndex++)
+		for (INT32 OrderIndex = 0; OrderIndex < TargetOrder.Num(); OrderIndex++)
 		{
-			const INT32 BoneIndex = m_TargetOrder[OrderIndex];
-			const INT32 Parent = m_TargetSkeleton->GetBonePart()[BoneIndex].Parent;
-			const Matrix4x4 ParentComponent = (IsBoneParentValid(*m_TargetSkeleton, Parent)
-				? m_TargetReferenceComponents[Parent] : Matrix4x4::Identity());
-			m_TargetReferenceComponents[BoneIndex] = m_TargetReferencePose[BoneIndex].ToMatrix4x4() * ParentComponent;
-			m_TargetReferenceRotations[BoneIndex] = Quaternion::Normalize(
-				ETransform::FromMatrix(m_TargetReferenceComponents[BoneIndex]).GetRotation_Local());
+			const INT32 BoneIndex = TargetOrder[OrderIndex];
+			const INT32 Parent = TargetSkeleton->GetBonePart()[BoneIndex].Parent;
+			const Matrix4x4 ParentComponent = (IsBoneParentValid(*TargetSkeleton, Parent)
+				? TargetReferenceComponentMatrices[Parent] : Matrix4x4::Identity());
+			TargetReferenceComponentMatrices[BoneIndex] = TargetReferencePose[BoneIndex].ToMatrix4x4() * ParentComponent;
+			TargetReferenceComponentRotations[BoneIndex] = Quaternion::Normalize(
+				ETransform::FromMatrix(TargetReferenceComponentMatrices[BoneIndex]).GetRotation_Local());
 		}
 	}
 
@@ -188,31 +184,31 @@ namespace PigeonEngine
 		// T-pose arm span dominates a full-skeleton AABB and makes short/long-armed rigs
 		// scale root motion incorrectly. Prefer the pelvis-to-root height: it tracks body
 		// proportions. Fall back to the old extent only when the profile declares no pelvis.
-		const FLOAT SourceHeight = ComputeReferenceHeight(*m_SourceSkeleton, m_SourceReferenceComponents
+		const FLOAT SourceHeight = ComputeReferenceHeight(*SourceSkeleton, SourceReferenceComponentMatrices
 			, InSourceProfile);
-		const FLOAT TargetHeight = ComputeReferenceHeight(*m_TargetSkeleton, m_TargetReferenceComponents
+		const FLOAT TargetHeight = ComputeReferenceHeight(*TargetSkeleton, TargetReferenceComponentMatrices
 			, InTargetProfile);
 		const FLOAT SourceExtent = ((SourceHeight > RetargetEpsilon)
-			? SourceHeight : ComputeComponentExtent(m_SourceReferenceComponents));
+			? SourceHeight : ComputeComponentExtent(SourceReferenceComponentMatrices));
 		const FLOAT TargetExtent = ((TargetHeight > RetargetEpsilon)
-			? TargetHeight : ComputeComponentExtent(m_TargetReferenceComponents));
-		m_AutoRootMotionScale = ((SourceExtent > RetargetEpsilon) && (TargetExtent > RetargetEpsilon))
+			? TargetHeight : ComputeComponentExtent(TargetReferenceComponentMatrices));
+		AutoRootMotionScale = ((SourceExtent > RetargetEpsilon) && (TargetExtent > RetargetEpsilon))
 			? (TargetExtent / SourceExtent) : 1.0f;
-		m_EffectiveRootMotionScale = (m_EffectiveRootMotionScale > 0.0f)
-			? m_EffectiveRootMotionScale : m_AutoRootMotionScale;
+		EffectiveRootMotionScale = (EffectiveRootMotionScale > 0.0f)
+			? EffectiveRootMotionScale : AutoRootMotionScale;
 	}
 
 	BOOL32 FAnimRetargeter::BuildBindings(const EAnimRetarget& InDefinition
 		, EString& OutError, TArray<EString>* OutWarnings)
 	{
-		m_BoneMap = InDefinition.BoneMap;
-		if (m_BoneMap.Num() <= 0)
+		BoneMap = InDefinition.BoneMap;
+		if (BoneMap.Num() <= 0)
 		{
-			OutError = EString("Retarget bone map is empty; use Auto Map or add mappings.");
+			OutError = EString(PE_TEXT("Retarget bone map is empty; use Auto Map or add mappings."));
 			return FALSE;
 		}
-		const INT32 SourceBoneCount = m_SourceSkeleton->GetBoneCount();
-		const INT32 TargetBoneCount = m_TargetSkeleton->GetBoneCount();
+		const INT32 SourceBoneCount = SourceSkeleton->GetBoneCount();
+		const INT32 TargetBoneCount = TargetSkeleton->GetBoneCount();
 		TArray<BOOL32> SourceUsed;
 		TArray<BOOL32> TargetUsed;
 		SourceUsed.SetNum(SourceBoneCount);
@@ -225,30 +221,30 @@ namespace PigeonEngine
 		{
 			TargetUsed[Index] = FALSE;
 		}
-		m_Bindings.Empty();
-		for (INT32 MapIndex = 0; MapIndex < m_BoneMap.Num(); MapIndex++)
+		Bindings.Empty();
+		for (INT32 MapIndex = 0; MapIndex < BoneMap.Num(); MapIndex++)
 		{
-			const FAnimRetargetBoneMapEntry& Entry = m_BoneMap[MapIndex];
-			const INT32 SourceIndex = AnimRetargetDetail::FindBoneIndex(*m_SourceSkeleton, Entry.SourceBoneName);
-			const INT32 TargetIndex = AnimRetargetDetail::FindBoneIndex(*m_TargetSkeleton, Entry.TargetBoneName);
+			const FAnimRetargetBoneMapEntry& Entry = BoneMap[MapIndex];
+			const INT32 SourceIndex = AnimRetargetDetail::FindBoneIndex(*SourceSkeleton, Entry.SourceBoneName);
+			const INT32 TargetIndex = AnimRetargetDetail::FindBoneIndex(*TargetSkeleton, Entry.TargetBoneName);
 			if (SourceIndex < 0)
 			{
-				OutError = EString("Retarget source bone is missing: ") + Entry.SourceBoneName;
+				OutError = EString(PE_TEXT("Retarget source bone is missing: ")) + Entry.SourceBoneName;
 				return FALSE;
 			}
 			if (TargetIndex < 0)
 			{
-				OutError = EString("Retarget target bone is missing: ") + Entry.TargetBoneName;
+				OutError = EString(PE_TEXT("Retarget target bone is missing: ")) + Entry.TargetBoneName;
 				return FALSE;
 			}
 			if (SourceUsed[SourceIndex] != FALSE)
 			{
-				OutError = EString("Retarget source bone is mapped twice: ") + Entry.SourceBoneName;
+				OutError = EString(PE_TEXT("Retarget source bone is mapped twice: ")) + Entry.SourceBoneName;
 				return FALSE;
 			}
 			if (TargetUsed[TargetIndex] != FALSE)
 			{
-				OutError = EString("Retarget target bone is mapped twice: ") + Entry.TargetBoneName;
+				OutError = EString(PE_TEXT("Retarget target bone is mapped twice: ")) + Entry.TargetBoneName;
 				return FALSE;
 			}
 			SourceUsed[SourceIndex] = TRUE;
@@ -265,21 +261,21 @@ namespace PigeonEngine
 						break;
 					}
 				}
-				m_Bindings.Add(Binding);
+				Bindings.Add(Binding);
 		}
-		m_SourceRootIndex = FindRootBone(*m_SourceSkeleton);
-		m_TargetRootIndex = FindRootBone(*m_TargetSkeleton);
+		SourceRootIndex = FindRootBone(*SourceSkeleton);
+		TargetRootIndex = FindRootBone(*TargetSkeleton);
 		if (InDefinition.TargetRootMotionBoneName.Length() > 0u)
 		{
-			const INT32 NamedRootIndex = AnimRetargetDetail::FindBoneIndex(*m_TargetSkeleton
+			const INT32 NamedRootIndex = AnimRetargetDetail::FindBoneIndex(*TargetSkeleton
 				, InDefinition.TargetRootMotionBoneName);
 			if (NamedRootIndex < 0)
 			{
-				OutError = EString("Retarget target root-motion bone is missing: ")
+				OutError = EString(PE_TEXT("Retarget target root-motion bone is missing: "))
 					+ InDefinition.TargetRootMotionBoneName;
 				return FALSE;
 			}
-			m_TargetRootIndex = NamedRootIndex;
+			TargetRootIndex = NamedRootIndex;
 		}
 
 		// Keep the binding list in target hierarchy order so a child is solved after its
@@ -290,39 +286,39 @@ namespace PigeonEngine
 		{
 			BindingByTarget[TargetIndex] = -1;
 		}
-		for (INT32 BindingIndex = 0; BindingIndex < m_Bindings.Num(); BindingIndex++)
+		for (INT32 BindingIndex = 0; BindingIndex < Bindings.Num(); BindingIndex++)
 		{
-			BindingByTarget[m_Bindings[BindingIndex].TargetBoneIndex] = BindingIndex;
+			BindingByTarget[Bindings[BindingIndex].TargetBoneIndex] = BindingIndex;
 		}
 		TArray<FBinding> SortedBindings;
-		SortedBindings.Reserve(m_Bindings.Num());
-		for (INT32 OrderIndex = 0; OrderIndex < m_TargetOrder.Num(); OrderIndex++)
+		SortedBindings.Reserve(Bindings.Num());
+		for (INT32 OrderIndex = 0; OrderIndex < TargetOrder.Num(); OrderIndex++)
 		{
-			const INT32 TargetIndex = m_TargetOrder[OrderIndex];
+			const INT32 TargetIndex = TargetOrder[OrderIndex];
 			const INT32 BindingIndex = BindingByTarget[TargetIndex];
 			if (BindingIndex < 0)
 			{
 				continue;
 			}
-			FBinding Binding = m_Bindings[BindingIndex];
-			Binding.bRoot = ((TargetIndex == m_TargetRootIndex) ? TRUE : FALSE);
+			FBinding Binding = Bindings[BindingIndex];
+			Binding.bRoot = ((TargetIndex == TargetRootIndex) ? TRUE : FALSE);
 			SortedBindings.Add(Binding);
 		}
-		m_Bindings = SortedBindings;
-		m_BindingByTarget.SetNum(TargetBoneCount);
+		Bindings = SortedBindings;
+		TargetBindingIndices.SetNum(TargetBoneCount);
 		for (INT32 TargetIndex = 0; TargetIndex < TargetBoneCount; TargetIndex++)
 		{
-			m_BindingByTarget[TargetIndex] = -1;
+			TargetBindingIndices[TargetIndex] = -1;
 		}
-		for (INT32 BindingIndex = 0; BindingIndex < m_Bindings.Num(); BindingIndex++)
+		for (INT32 BindingIndex = 0; BindingIndex < Bindings.Num(); BindingIndex++)
 		{
-			m_BindingByTarget[m_Bindings[BindingIndex].TargetBoneIndex] = BindingIndex;
+			TargetBindingIndices[Bindings[BindingIndex].TargetBoneIndex] = BindingIndex;
 		}
 
 		BOOL32 bTargetRootMapped = FALSE;
-		for (INT32 BindingIndex = 0; BindingIndex < m_Bindings.Num(); BindingIndex++)
+		for (INT32 BindingIndex = 0; BindingIndex < Bindings.Num(); BindingIndex++)
 		{
-			if (m_Bindings[BindingIndex].TargetBoneIndex == m_TargetRootIndex)
+			if (Bindings[BindingIndex].TargetBoneIndex == TargetRootIndex)
 			{
 				bTargetRootMapped = TRUE;
 				break;
@@ -330,7 +326,7 @@ namespace PigeonEngine
 		}
 		if ((OutWarnings) && (bTargetRootMapped == FALSE))
 		{
-			OutWarnings->Add(EString("Retarget target root bone is not mapped; root motion will be ignored."));
+			OutWarnings->Add(EString(PE_TEXT("Retarget target root bone is not mapped; root motion will be ignored.")));
 		}
 		return TRUE;
 	}
@@ -342,33 +338,33 @@ namespace PigeonEngine
 		OutError = EString();
 		if (!InDefinition.HasCompleteAdditiveSettings())
 		{
-			OutError = EString("Additive RetargetAsset needs a source reference clip, target reference animation and target reference clip.");
+			OutError = EString(PE_TEXT("Additive RetargetAsset needs a source reference clip, target reference animation and target reference clip."));
 			return FALSE;
 		}
-		m_SourceSkeleton = &InSourceSkeleton;
-		m_TargetSkeleton = &InTargetSkeleton;
-		m_bRetargetRootMotion = InDefinition.bRetargetRootMotion;
-		m_EffectiveRootMotionScale = InDefinition.RootMotionScale;
+		SourceSkeleton = &InSourceSkeleton;
+		TargetSkeleton = &InTargetSkeleton;
+		bRetargetRootMotion = InDefinition.bRetargetRootMotion;
+		EffectiveRootMotionScale = InDefinition.RootMotionScale;
 		const Quaternion& Basis = InDefinition.ComponentBasis;
 		const FLOAT BasisLengthSq = (Basis.x * Basis.x) + (Basis.y * Basis.y)
 			+ (Basis.z * Basis.z) + (Basis.w * Basis.w);
 		if ((BasisLengthSq > 1.0e-10f) && EMath::IsFinite(BasisLengthSq))
 		{
-			m_SourceToTargetBasis = Quaternion::Normalize(Basis);
+			SourceToTargetBasis = Quaternion::Normalize(Basis);
 		}
 		else
 		{
-			m_SourceToTargetBasis = Quaternion::Identity();
+			SourceToTargetBasis = Quaternion::Identity();
 			if (OutWarnings)
 			{
-				OutWarnings->Add(EString("Retarget ComponentBasis is zero or non-finite; identity is used."));
+				OutWarnings->Add(EString(PE_TEXT("Retarget ComponentBasis is zero or non-finite; identity is used.")));
 			}
 		}
-		if (!BuildHierarchyOrder(InSourceSkeleton, m_SourceOrder, OutError))
+		if (!BuildHierarchyOrder(InSourceSkeleton, SourceOrder, OutError))
 		{
 			return FALSE;
 		}
-		if (!BuildHierarchyOrder(InTargetSkeleton, m_TargetOrder, OutError))
+		if (!BuildHierarchyOrder(InTargetSkeleton, TargetOrder, OutError))
 		{
 			return FALSE;
 		}
@@ -382,42 +378,42 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
-		m_bValid = TRUE;
+		bValid = TRUE;
 		return TRUE;
 	}
 
 	void FAnimRetargeter::Reset()
 	{
-		m_SourceSkeleton = nullptr;
-		m_TargetSkeleton = nullptr;
-		m_bValid = FALSE;
-		m_bRetargetRootMotion = TRUE;
-		m_SourceReferencePose.Empty();
-		m_TargetReferencePose.Empty();
-		m_SourceReferenceComponents.Empty();
-		m_TargetReferenceComponents.Empty();
-		m_SourceReferenceRotations.Empty();
-		m_TargetReferenceRotations.Empty();
-		m_SourceOrder.Empty();
-		m_TargetOrder.Empty();
-		m_Bindings.Empty();
-		m_BindingByTarget.Empty();
-		m_SourceComponentsScratch.Empty();
-		m_SourceComponentRotationsScratch.Empty();
-		m_TargetComponentsScratch.Empty();
-		m_TargetComponentRotationsScratch.Empty();
-		m_TargetComponentScalesScratch.Empty();
-		m_BoneMap.Empty();
-		m_SourceRootIndex = -1;
-		m_TargetRootIndex = -1;
-		m_SourceToTargetBasis = Quaternion::Identity();
-		m_AutoRootMotionScale = 1.0f;
-		m_EffectiveRootMotionScale = 1.0f;
+		SourceSkeleton = nullptr;
+		TargetSkeleton = nullptr;
+		bValid = FALSE;
+		bRetargetRootMotion = TRUE;
+		SourceReferencePose.Empty();
+		TargetReferencePose.Empty();
+		SourceReferenceComponentMatrices.Empty();
+		TargetReferenceComponentMatrices.Empty();
+		SourceReferenceComponentRotations.Empty();
+		TargetReferenceComponentRotations.Empty();
+		SourceOrder.Empty();
+		TargetOrder.Empty();
+		Bindings.Empty();
+		TargetBindingIndices.Empty();
+		SourceComponentsScratch.Empty();
+		SourceComponentRotationsScratch.Empty();
+		TargetComponentsScratch.Empty();
+		TargetComponentRotationsScratch.Empty();
+		TargetComponentScalesScratch.Empty();
+		BoneMap.Empty();
+		SourceRootIndex = -1;
+		TargetRootIndex = -1;
+		SourceToTargetBasis = Quaternion::Identity();
+		AutoRootMotionScale = 1.0f;
+		EffectiveRootMotionScale = 1.0f;
 	}
 
 	BOOL32 FAnimRetargeter::IsValid() const
 	{
-		return m_bValid;
+		return bValid;
 	}
 
 	void FAnimRetargeter::ComputePoseComponents(const ESkeleton& InSkeleton
@@ -495,14 +491,14 @@ namespace PigeonEngine
 		, const TArray<Matrix4x4>& InTargetReferenceComponents
 		, const TArray<Quaternion>& InSourceReferenceRotations
 		, const TArray<Quaternion>& InTargetReferenceRotations
-		, BOOL32 bInAdditive, TArray<EBoneTransform>& OutTargetPose) const
+		, BOOL32 InIsAdditive, TArray<EBoneTransform>& OutTargetPose) const
 	{
-		if ((m_bValid == FALSE) || (!m_SourceSkeleton) || (!m_TargetSkeleton))
+		if ((bValid == FALSE) || (!SourceSkeleton) || (!TargetSkeleton))
 		{
 			return FALSE;
 		}
-		const INT32 SourceBoneCount = m_SourceSkeleton->GetBoneCount();
-		const INT32 TargetBoneCount = m_TargetSkeleton->GetBoneCount();
+		const INT32 SourceBoneCount = SourceSkeleton->GetBoneCount();
+		const INT32 TargetBoneCount = TargetSkeleton->GetBoneCount();
 		if ((InSourcePose.Num() != SourceBoneCount)
 			|| (InSourceReferencePose.Num() != SourceBoneCount)
 			|| (InTargetReferencePose.Num() != TargetBoneCount)
@@ -511,7 +507,7 @@ namespace PigeonEngine
 			|| (InTargetReferenceComponents.Num() != TargetBoneCount)
 			|| (InSourceReferenceRotations.Num() != SourceBoneCount)
 			|| (InTargetReferenceRotations.Num() != TargetBoneCount)
-			|| (m_BindingByTarget.Num() != TargetBoneCount))
+			|| (TargetBindingIndices.Num() != TargetBoneCount))
 		{
 			return FALSE;
 		}
@@ -525,44 +521,44 @@ namespace PigeonEngine
 
 		// Source component rotations are built incrementally so a mapped bone does not have to
 		// decompose its component matrix just to read the rotation.
-		m_SourceComponentRotationsScratch.SetNum(SourceBoneCount);
-		const ESkeleton::EBonePart& SourceBones = m_SourceSkeleton->GetBonePart();
-		for (INT32 OrderIndex = 0; OrderIndex < m_SourceOrder.Num(); OrderIndex++)
+		SourceComponentRotationsScratch.SetNum(SourceBoneCount);
+		const ESkeleton::EBonePart& SourceBones = SourceSkeleton->GetBonePart();
+		for (INT32 OrderIndex = 0; OrderIndex < SourceOrder.Num(); OrderIndex++)
 		{
-			const INT32 SourceIndex = m_SourceOrder[OrderIndex];
+			const INT32 SourceIndex = SourceOrder[OrderIndex];
 			const INT32 SourceParent = SourceBones[SourceIndex].Parent;
 			const Quaternion SourceParentRotation = ((SourceParent >= 0) && (SourceParent < SourceBoneCount))
-				? m_SourceComponentRotationsScratch[SourceParent] : Quaternion::Identity();
-			m_SourceComponentRotationsScratch[SourceIndex] = Quaternion::Normalize(
+				? SourceComponentRotationsScratch[SourceParent] : Quaternion::Identity();
+			SourceComponentRotationsScratch[SourceIndex] = Quaternion::Normalize(
 				Quaternion::MultiplyQuaternion(InSourcePose[SourceIndex].Rotation, SourceParentRotation));
 		}
 
-		m_TargetComponentsScratch.SetNum(TargetBoneCount);
-		m_TargetComponentRotationsScratch.SetNum(TargetBoneCount);
-		m_TargetComponentScalesScratch.SetNum(TargetBoneCount);
-		const Quaternion Basis = m_SourceToTargetBasis;
+		TargetComponentsScratch.SetNum(TargetBoneCount);
+		TargetComponentRotationsScratch.SetNum(TargetBoneCount);
+		TargetComponentScalesScratch.SetNum(TargetBoneCount);
+		const Quaternion Basis = SourceToTargetBasis;
 		const Quaternion BasisInverse = Quaternion::Inverse(Basis);
-		const ESkeleton::EBonePart& TargetBones = m_TargetSkeleton->GetBonePart();
-		for (INT32 OrderIndex = 0; OrderIndex < m_TargetOrder.Num(); OrderIndex++)
+		const ESkeleton::EBonePart& TargetBones = TargetSkeleton->GetBonePart();
+		for (INT32 OrderIndex = 0; OrderIndex < TargetOrder.Num(); OrderIndex++)
 		{
-			const INT32 TargetIndex = m_TargetOrder[OrderIndex];
+			const INT32 TargetIndex = TargetOrder[OrderIndex];
 			const INT32 TargetParent = TargetBones[TargetIndex].Parent;
-			const BOOL32 bHasParent = IsBoneParentValid(*m_TargetSkeleton, TargetParent);
+			const BOOL32 bHasParent = IsBoneParentValid(*TargetSkeleton, TargetParent);
 			const Matrix4x4 ParentComponent = (bHasParent != FALSE)
-				? m_TargetComponentsScratch[TargetParent] : Matrix4x4::Identity();
+				? TargetComponentsScratch[TargetParent] : Matrix4x4::Identity();
 			const Vector3 ParentPosition = (bHasParent != FALSE)
 				? GetMatrixPosition(ParentComponent) : Vector3::Zero();
 			const Quaternion ParentRotation = (bHasParent != FALSE)
-				? m_TargetComponentRotationsScratch[TargetParent] : Quaternion::Identity();
+				? TargetComponentRotationsScratch[TargetParent] : Quaternion::Identity();
 			const Vector3 ParentScaling = (bHasParent != FALSE)
-				? m_TargetComponentScalesScratch[TargetParent] : Vector3::One();
+				? TargetComponentScalesScratch[TargetParent] : Vector3::One();
 
-			const INT32 BindingIndex = m_BindingByTarget[TargetIndex];
+			const INT32 BindingIndex = TargetBindingIndices[TargetIndex];
 			EBoneTransform TargetLocal = InTargetReferencePose[TargetIndex];
 			if (BindingIndex >= 0)
 			{
-				const FBinding& Binding = m_Bindings[BindingIndex];
-				const Quaternion SourceRotation = m_SourceComponentRotationsScratch[Binding.SourceBoneIndex];
+				const FBinding& Binding = Bindings[BindingIndex];
+				const Quaternion SourceRotation = SourceComponentRotationsScratch[Binding.SourceBoneIndex];
 				// Row-vector convention: component = local * parent, so a component rotation
 				// composes left-to-right. Local delta = Inverse(SourceRef) * Source; convert it
 				// into the target component frame with Inverse(Basis) * delta * Basis, then
@@ -576,7 +572,7 @@ namespace PigeonEngine
 				TargetLocal.Rotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
 					TargetComponentRotation, Quaternion::Inverse(ParentRotation)));
 
-				if (bInAdditive != FALSE)
+				if (InIsAdditive != FALSE)
 				{
 					const Vector3 SourceScaling = InSourcePose[Binding.SourceBoneIndex].Scaling;
 					const Vector3 SourceReferenceScaling = InSourceReferencePose[Binding.SourceBoneIndex].Scaling;
@@ -593,9 +589,9 @@ namespace PigeonEngine
 							: TargetReferenceScaling.z);
 				}
 
-				const BOOL32 bApplyPosition = ((bInAdditive != FALSE)
-					? (((Binding.bRoot != FALSE) && (m_bRetargetRootMotion == FALSE)) ? FALSE : TRUE)
-					: (((Binding.bRoot != FALSE) && (m_bRetargetRootMotion != FALSE)) ? TRUE : FALSE));
+				const BOOL32 bApplyPosition = ((InIsAdditive != FALSE)
+					? (((Binding.bRoot != FALSE) && (bRetargetRootMotion == FALSE)) ? FALSE : TRUE)
+					: (((Binding.bRoot != FALSE) && (bRetargetRootMotion != FALSE)) ? TRUE : FALSE));
 				if ((bApplyPosition != FALSE) || (Binding.bComponentPosition != FALSE))
 				{
 					const Vector3 SourcePosition = GetMatrixPosition(InSourceComponents[Binding.SourceBoneIndex]);
@@ -603,7 +599,7 @@ namespace PigeonEngine
 						InSourceReferenceComponents[Binding.SourceBoneIndex]);
 					const Vector3 TargetReferencePosition = GetMatrixPosition(
 						InTargetReferenceComponents[TargetIndex]);
-					const Vector3 SourceDelta = QuaternionTransformVector(m_SourceToTargetBasis
+					const Vector3 SourceDelta = QuaternionTransformVector(SourceToTargetBasis
 						, Vector3(SourcePosition.x - SourceReferencePosition.x
 							, SourcePosition.y - SourceReferencePosition.y
 							, SourcePosition.z - SourceReferencePosition.z));
@@ -611,7 +607,7 @@ namespace PigeonEngine
 					// bones (feet) use the automatic proportion scale so an explicit root
 					// multiplier does not stretch them.
 					const FLOAT PositionScale = ((Binding.bRoot != FALSE)
-						? m_EffectiveRootMotionScale : m_AutoRootMotionScale);
+						? EffectiveRootMotionScale : AutoRootMotionScale);
 					const Vector3 TargetPosition = TargetReferencePosition
 						+ (SourceDelta * PositionScale);
 					// Convert the component position back through the parent's rotation/scale
@@ -625,13 +621,13 @@ namespace PigeonEngine
 				}
 			}
 			OutTargetPose[TargetIndex] = TargetLocal;
-			m_TargetComponentRotationsScratch[TargetIndex] = Quaternion::Normalize(
+			TargetComponentRotationsScratch[TargetIndex] = Quaternion::Normalize(
 				Quaternion::MultiplyQuaternion(TargetLocal.Rotation, ParentRotation));
-			m_TargetComponentScalesScratch[TargetIndex] = Vector3(
+			TargetComponentScalesScratch[TargetIndex] = Vector3(
 				TargetLocal.Scaling.x * ParentScaling.x
 				, TargetLocal.Scaling.y * ParentScaling.y
 				, TargetLocal.Scaling.z * ParentScaling.z);
-			m_TargetComponentsScratch[TargetIndex] = TargetLocal.ToMatrix4x4() * ParentComponent;
+			TargetComponentsScratch[TargetIndex] = TargetLocal.ToMatrix4x4() * ParentComponent;
 		}
 		return TRUE;
 	}
@@ -639,15 +635,15 @@ namespace PigeonEngine
 	BOOL32 FAnimRetargeter::RetargetPose(const TArray<EBoneTransform>& InSourcePose
 		, TArray<EBoneTransform>& OutTargetPose) const
 	{
-		if ((m_bValid == FALSE) || (!m_SourceSkeleton) || (!m_TargetSkeleton)
-			|| (InSourcePose.Num() != m_SourceSkeleton->GetBoneCount()))
+		if ((bValid == FALSE) || (!SourceSkeleton) || (!TargetSkeleton)
+			|| (InSourcePose.Num() != SourceSkeleton->GetBoneCount()))
 		{
 			return FALSE;
 		}
-		ComputePoseComponents(*m_SourceSkeleton, m_SourceOrder, InSourcePose, m_SourceComponentsScratch);
-		return RetargetPoseInternal(InSourcePose, m_SourceReferencePose, m_TargetReferencePose
-			, m_SourceComponentsScratch, m_SourceReferenceComponents, m_TargetReferenceComponents
-			, m_SourceReferenceRotations, m_TargetReferenceRotations, FALSE, OutTargetPose);
+		ComputePoseComponents(*SourceSkeleton, SourceOrder, InSourcePose, SourceComponentsScratch);
+		return RetargetPoseInternal(InSourcePose, SourceReferencePose, TargetReferencePose
+			, SourceComponentsScratch, SourceReferenceComponentMatrices, TargetReferenceComponentMatrices
+			, SourceReferenceComponentRotations, TargetReferenceComponentRotations, FALSE, OutTargetPose);
 	}
 
 	BOOL32 FAnimRetargeter::RetargetPoseAdditive(const TArray<EBoneTransform>& InSourcePose
@@ -655,12 +651,12 @@ namespace PigeonEngine
 		, const TArray<EBoneTransform>& InTargetReferencePose
 		, TArray<EBoneTransform>& OutTargetPose) const
 	{
-		if ((m_bValid == FALSE) || (!m_SourceSkeleton) || (!m_TargetSkeleton))
+		if ((bValid == FALSE) || (!SourceSkeleton) || (!TargetSkeleton))
 		{
 			return FALSE;
 		}
-		const INT32 SourceBoneCount = m_SourceSkeleton->GetBoneCount();
-		const INT32 TargetBoneCount = m_TargetSkeleton->GetBoneCount();
+		const INT32 SourceBoneCount = SourceSkeleton->GetBoneCount();
+		const INT32 TargetBoneCount = TargetSkeleton->GetBoneCount();
 		if ((InSourcePose.Num() != SourceBoneCount)
 			|| (InSourceReferencePose.Num() != SourceBoneCount)
 			|| (InTargetReferencePose.Num() != TargetBoneCount))
@@ -672,9 +668,9 @@ namespace PigeonEngine
 		TArray<Matrix4x4> TargetReferenceComponents;
 		TArray<Quaternion> SourceReferenceRotations;
 		TArray<Quaternion> TargetReferenceRotations;
-		ComputePoseComponents(*m_SourceSkeleton, m_SourceOrder, InSourcePose, SourceComponents);
-		ComputePoseComponents(*m_SourceSkeleton, m_SourceOrder, InSourceReferencePose, SourceReferenceComponents);
-		ComputePoseComponents(*m_TargetSkeleton, m_TargetOrder, InTargetReferencePose, TargetReferenceComponents);
+		ComputePoseComponents(*SourceSkeleton, SourceOrder, InSourcePose, SourceComponents);
+		ComputePoseComponents(*SourceSkeleton, SourceOrder, InSourceReferencePose, SourceReferenceComponents);
+		ComputePoseComponents(*TargetSkeleton, TargetOrder, InTargetReferencePose, TargetReferenceComponents);
 		ComputeReferenceRotations(SourceReferenceComponents, SourceReferenceRotations);
 		ComputeReferenceRotations(TargetReferenceComponents, TargetReferenceRotations);
 		return RetargetPoseInternal(InSourcePose, InSourceReferencePose, InTargetReferencePose
@@ -684,22 +680,22 @@ namespace PigeonEngine
 
 	FLOAT FAnimRetargeter::GetAutoRootMotionScale() const
 	{
-		return m_AutoRootMotionScale;
+		return AutoRootMotionScale;
 	}
 
 	FLOAT FAnimRetargeter::GetEffectiveRootMotionScale() const
 	{
-		return m_EffectiveRootMotionScale;
+		return EffectiveRootMotionScale;
 	}
 
 	const TArray<FAnimRetargetBoneMapEntry>& FAnimRetargeter::GetBoneMap() const
 	{
-		return m_BoneMap;
+		return BoneMap;
 	}
 
 	const TArray<INT32>& FAnimRetargeter::GetTargetHierarchyOrder() const
 	{
-		return m_TargetOrder;
+		return TargetOrder;
 	}
 
 	BOOL32 FAnimRetargeter::BuildAutoBoneMap(const ESkeleton& InSourceSkeleton, const ESkeleton& InTargetSkeleton
@@ -712,7 +708,7 @@ namespace PigeonEngine
 		const INT32 TargetBoneCount = InTargetSkeleton.GetBoneCount();
 		if ((SourceBoneCount <= 0) || (TargetBoneCount <= 0))
 		{
-			OutError = EString("Auto Map needs two non-empty skeletons.");
+			OutError = EString(PE_TEXT("Auto Map needs two non-empty skeletons."));
 			return FALSE;
 		}
 
@@ -863,7 +859,7 @@ namespace PigeonEngine
 		}
 		if (OutBoneMap.Num() <= 0)
 		{
-			OutError = EString("Auto Map could not match any bone.");
+			OutError = EString(PE_TEXT("Auto Map could not match any bone."));
 			return FALSE;
 		}
 		return TRUE;

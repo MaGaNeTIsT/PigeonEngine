@@ -3,34 +3,31 @@
 
 namespace PigeonEngine
 {
-	namespace
+	static TUniquePtr<FAnimNode_GraphBase> CreateCompatibilityGraphNode(EAnimGraphNodeType InType)
 	{
-		TUniquePtr<FAnimNode_GraphBase> CreateCompatibilityGraphNode(EAnimGraphNodeType InType)
+		switch (InType)
 		{
-			switch (InType)
-			{
-			case EAnimGraphNodeType::Sequence:
-				return EMemory::MakeUnique<FAnimNode_GraphSequence>();
-			case EAnimGraphNodeType::BlendList:
-				return EMemory::MakeUnique<FAnimNode_GraphBlendList>();
-			case EAnimGraphNodeType::BlendSpace:
-				return EMemory::MakeUnique<FAnimNode_GraphBlendSpace>();
-			case EAnimGraphNodeType::Layer:
-				return EMemory::MakeUnique<FAnimNode_GraphLayer>();
-			case EAnimGraphNodeType::Additive:
-				return EMemory::MakeUnique<FAnimNode_GraphAdditive>();
-			case EAnimGraphNodeType::AimOffset:
-				return EMemory::MakeUnique<FAnimNode_GraphAimOffset>();
-			case EAnimGraphNodeType::Output:
-				return EMemory::MakeUnique<FAnimNode_GraphOutput>();
-			case EAnimGraphNodeType::CachedPoseSave:
-			case EAnimGraphNodeType::CachedPoseRestore:
-				return EMemory::MakeUnique<FAnimNode_GraphCachedPose>();
-			default:
-				break;
-			}
-			return TUniquePtr<FAnimNode_GraphBase>();
+		case EAnimGraphNodeType::Sequence:
+			return EMemory::MakeUnique<FAnimNode_GraphSequence>();
+		case EAnimGraphNodeType::BlendList:
+			return EMemory::MakeUnique<FAnimNode_GraphBlendList>();
+		case EAnimGraphNodeType::BlendSpace:
+			return EMemory::MakeUnique<FAnimNode_GraphBlendSpace>();
+		case EAnimGraphNodeType::Layer:
+			return EMemory::MakeUnique<FAnimNode_GraphLayer>();
+		case EAnimGraphNodeType::Additive:
+			return EMemory::MakeUnique<FAnimNode_GraphAdditive>();
+		case EAnimGraphNodeType::AimOffset:
+			return EMemory::MakeUnique<FAnimNode_GraphAimOffset>();
+		case EAnimGraphNodeType::Output:
+			return EMemory::MakeUnique<FAnimNode_GraphOutput>();
+		case EAnimGraphNodeType::CachedPoseSave:
+		case EAnimGraphNodeType::CachedPoseRestore:
+			return EMemory::MakeUnique<FAnimNode_GraphCachedPose>();
+		default:
+			break;
 		}
+		return TUniquePtr<FAnimNode_GraphBase>();
 	}
 
 	FAnimNode_Graph::FAnimNode_Graph() = default;
@@ -103,12 +100,45 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_Graph::Pause() { if (Impl) { Impl->Pause(); } }
-	void FAnimNode_Graph::Resume() { if (Impl) { Impl->Resume(); } }
-	void FAnimNode_Graph::Stop() { if (Impl) { Impl->Stop(); } }
-	void FAnimNode_Graph::SetPlayRate(FLOAT InPlayRate) { if (Impl) { Impl->SetPlayRate(InPlayRate); } }
-	void FAnimNode_Graph::SetPositionSeconds(FLOAT InPositionSeconds) { if (Impl) { Impl->SetPositionSeconds(InPositionSeconds); } }
-	BOOL32 FAnimNode_Graph::IsPlaying() const { return ((Impl) ? Impl->IsPlaying() : FALSE); }
+	void FAnimNode_Graph::Pause()
+	{
+		if (Impl)
+		{
+			Impl->Pause();
+		}
+	}
+	void FAnimNode_Graph::Resume()
+	{
+		if (Impl)
+		{
+			Impl->Resume();
+		}
+	}
+	void FAnimNode_Graph::Stop()
+	{
+		if (Impl)
+		{
+			Impl->Stop();
+		}
+	}
+	void FAnimNode_Graph::SetPlayRate(FLOAT InPlayRate)
+	{
+		if (Impl)
+		{
+			Impl->SetPlayRate(InPlayRate);
+		}
+	}
+	void FAnimNode_Graph::SetPositionSeconds(FLOAT InPositionSeconds)
+	{
+		if (Impl)
+		{
+			Impl->SetPositionSeconds(InPositionSeconds);
+		}
+	}
+	BOOL32 FAnimNode_Graph::IsPlaying() const
+	{
+		return ((Impl) ? Impl->IsPlaying() : FALSE);
+	}
 
 	void FAnimNode_Graph::GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const
 	{

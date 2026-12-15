@@ -3,28 +3,25 @@
 #include <new>
 
 #if ENGINE_EDITOR_ONLY
-namespace
-{
-	/*
-	* Thread-local allocation accounting used by the animation hot-path checks. It counts
-	* calls into the global operator new on the current thread only; a background loader's
-	* allocations do not pollute the measurement. The increment is a single TLS add.
-	*/
-	thread_local PigeonEngine::UINT64 GThreadAllocationCount = 0u;
-	thread_local PigeonEngine::UINT64 GThreadAllocatedBytes = 0u;
-	thread_local PigeonEngine::UINT64 GThreadNonProxyAllocationCount = 0u;
-	// MSVC debug iterators allocate a 16-byte proxy object for every std::string/container
-	// construction. It is fixed per object, not a buffer the hot paths can avoid.
-	constexpr PigeonEngine::UINT64 GDebugContainerProxySize = 16u;
+/*
+* Thread-local allocation accounting used by the animation hot-path checks. It counts
+* calls into the global operator new on the current thread only; a background loader's
+* allocations do not pollute the measurement. The increment is a single TLS add.
+*/
+static thread_local PigeonEngine::UINT64 GThreadAllocationCount = 0u;
+static thread_local PigeonEngine::UINT64 GThreadAllocatedBytes = 0u;
+static thread_local PigeonEngine::UINT64 GThreadNonProxyAllocationCount = 0u;
+// MSVC debug iterators allocate a 16-byte proxy object for every std::string/container
+// construction. It is fixed per object, not a buffer the hot paths can avoid.
+static constexpr PigeonEngine::UINT64 GDebugContainerProxySize = 16u;
 
-	void RecordThreadAllocation(std::size_t InSize)
+static void RecordThreadAllocation(std::size_t InSize)
+{
+	GThreadAllocationCount += 1u;
+	GThreadAllocatedBytes += static_cast<PigeonEngine::UINT64>(InSize);
+	if (InSize > GDebugContainerProxySize)
 	{
-		GThreadAllocationCount += 1u;
-		GThreadAllocatedBytes += static_cast<PigeonEngine::UINT64>(InSize);
-		if (InSize > GDebugContainerProxySize)
-		{
-			GThreadNonProxyAllocationCount += 1u;
-		}
+		GThreadNonProxyAllocationCount += 1u;
 	}
 }
 #define PE_RECORD_THREAD_ALLOCATION(__Size) RecordThreadAllocation(__Size)

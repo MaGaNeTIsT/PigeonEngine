@@ -672,7 +672,7 @@ namespace PigeonEngine
 				if (FloatCurveNames.ContainsKey(Curve.Name))
 				{
 					Diagnostics.Add(EEditorDiagnosticSeverity::DIAGNOSTIC_WARNING
-						, EString("Duplicate float curve name in clip: ") + Curve.Name.ToString()
+						, EString(PE_TEXT("Duplicate float curve name in clip: ")) + Curve.Name.ToString()
 						, Curve.Name.ToString(), ClipIndex, CurveIndex, EString()
 						, EEditorSelectionType::FLOAT_CURVE);
 				}
@@ -687,7 +687,7 @@ namespace PigeonEngine
 					if ((KeySeconds < 0.0f) || (KeySeconds > Duration))
 					{
 						Diagnostics.Add(EEditorDiagnosticSeverity::DIAGNOSTIC_WARNING
-							, EString("Float curve key is outside the clip range: ") + Curve.Name.ToString()
+							, EString(PE_TEXT("Float curve key is outside the clip range: ")) + Curve.Name.ToString()
 							, Curve.Name.ToString(), ClipIndex, CurveIndex, EString()
 							, EEditorSelectionType::FLOAT_CURVE);
 					}

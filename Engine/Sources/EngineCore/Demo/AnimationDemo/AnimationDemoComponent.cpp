@@ -1092,17 +1092,17 @@ namespace PigeonEngine
 		}
 	}
 
-	BOOL32 PAnimationDemoComponent::SetMotionMatchingEnabled(BOOL32 bInEnabled)
+	BOOL32 PAnimationDemoComponent::SetMotionMatchingEnabled(BOOL32 InIsEnabled)
 	{
 		if (!SkeletalMesh)
 		{
 			return FALSE;
 		}
-		if (bInEnabled == bMotionMatchingEnabled)
+		if (InIsEnabled == bMotionMatchingEnabled)
 		{
 			return TRUE;
 		}
-		if (bInEnabled == FALSE)
+		if (InIsEnabled == FALSE)
 		{
 			SkeletalMesh->ClearMotionMatchingInput();
 			SkeletalMesh->SetRootMotionEnabled(bPreviousRootMotionEnabled);

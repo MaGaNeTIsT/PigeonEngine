@@ -1349,7 +1349,7 @@ namespace PigeonEngine
 		if ((!AnimationAsset) || (!Animation)
 			|| (!Animation->GetAnimationClipMapping().FindValue(FrameClipName, AssetClipIndex)))
 		{
-			m_PreviewError = EString("The selected frame clip could not be resolved: ") + FrameClipName;
+			m_PreviewError = EString(PE_TEXT("The selected frame clip could not be resolved: ")) + FrameClipName;
 			return;
 		}
 		if ((m_BoundAnimationAsset != AnimationAsset) || (m_BoundClipIndex != AssetClipIndex))

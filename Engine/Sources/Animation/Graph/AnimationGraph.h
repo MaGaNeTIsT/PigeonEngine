@@ -147,8 +147,14 @@ namespace PigeonEngine
 		}
 		// Optional authored-node/input introspection used by cached-pose notify propagation.
 		// Only FAnimNode_Graph overrides these.
-		virtual const EAnimGraphNode* GetAuthoredNode() const { return nullptr; }
-		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const { return nullptr; }
+		virtual const EAnimGraphNode* GetAuthoredNode() const
+		{
+			return nullptr;
+		}
+		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const
+		{
+			return nullptr;
+		}
 		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const
 		{
 			(void)InWeight;
@@ -157,7 +163,10 @@ namespace PigeonEngine
 
 		void SetPoseIndex(INT32 InPoseIndex) { PoseIndex = InPoseIndex; }
 		PE_NODISCARD INT32 GetPoseIndex() const { return PoseIndex; }
-		void SetEnabled(BOOL32 bInEnabled) { bEnabled = bInEnabled; }
+		void SetEnabled(BOOL32 InIsEnabled)
+		{
+			bEnabled = InIsEnabled;
+		}
 		PE_NODISCARD BOOL32 IsEnabled() const { return bEnabled; }
 
 	protected:

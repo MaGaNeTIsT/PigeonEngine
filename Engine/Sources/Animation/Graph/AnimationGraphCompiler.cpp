@@ -45,49 +45,49 @@ namespace PigeonEngine
 			}
 			const EAnimGraph* Graph = nullptr;
 		};
+	}
 
-		// Loads a node's source animation asset. Editor builds also import it from
-		// AssetSources when the PAsset is not on disk yet, the same contract as the graph's
-		// own animation and blend-space assets.
-		BOOL32 LoadNodeAnimationAsset(const EString& InAssetName, const ESkeletonAnimationAsset*& OutAsset
-			, TUniquePtr<FAnimationAssetLease>& OutLease)
+	// Loads a node's source animation asset. Editor builds also import it from
+	// AssetSources when the PAsset is not on disk yet, the same contract as the graph's
+	// own animation and blend-space assets.
+	static BOOL32 LoadNodeAnimationAsset(const EString& InAssetName, const ESkeletonAnimationAsset*& OutAsset
+		, TUniquePtr<FAnimationAssetLease>& OutLease)
+	{
+		OutAsset = nullptr;
+		OutLease.reset();
+		if (InAssetName.Length() <= 0u)
 		{
-			OutAsset = nullptr;
-			OutLease.reset();
-			if (InAssetName.Length() <= 0u)
-			{
-				return FALSE;
-			}
-			BOOL32 bLoaded = EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationAsset(
-				EBaseSettings::ENGINE_ANIMATION_PATH, InAssetName, OutAsset, OutLease);
+			return FALSE;
+		}
+		BOOL32 bLoaded = EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationAsset(
+			EBaseSettings::ENGINE_ANIMATION_PATH, InAssetName, OutAsset, OutLease);
 #if ENGINE_EDITOR_ONLY
-			if (!bLoaded)
+		if (!bLoaded)
+		{
+			const EString AssetPath = EString(EBaseSettings::ENGINE_ANIMATION_PATH)
+				+ InAssetName + EString(PE_TEXT(".PAsset"));
+			if (!EFileHelper::IsFileExists(AssetPath))
 			{
-				const EString AssetPath = EString(EBaseSettings::ENGINE_ANIMATION_PATH)
-					+ InAssetName + EString(PE_TEXT(".PAsset"));
-				if (!EFileHelper::IsFileExists(AssetPath))
+				FAssetImportSource ImportSource;
+				if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION, InAssetName, ImportSource))
 				{
-					FAssetImportSource ImportSource;
-					if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION, InAssetName, ImportSource))
+					const EString JsonPath = ImportSource.ImportPath + ImportSource.ImportName
+						+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+					if (EAnimationManager::GetManagerSingleton()->ImportSkeletonAnimation(
+						InAssetName, JsonPath, EBaseSettings::ENGINE_ANIMATION_PATH
+						, ImportSource.SkeletonName, ImportSource.RootBoneName, ImportSource.ClipName
+						, ImportSource.bReduceAnimationKeys, ImportSource.bQuantizeAnimationKeys
+						, ImportSource.Tags, ImportSource.QuantizeBits, ImportSource.bStripRootTranslation
+						, ImportSource.ImportBoneLODDepth, ImportSource.SyncMarkers))
 					{
-						const EString JsonPath = ImportSource.ImportPath + ImportSource.ImportName
-							+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
-						if (EAnimationManager::GetManagerSingleton()->ImportSkeletonAnimation(
-							InAssetName, JsonPath, EBaseSettings::ENGINE_ANIMATION_PATH
-							, ImportSource.SkeletonName, ImportSource.RootBoneName, ImportSource.ClipName
-							, ImportSource.bReduceAnimationKeys, ImportSource.bQuantizeAnimationKeys
-							, ImportSource.Tags, ImportSource.QuantizeBits, ImportSource.bStripRootTranslation
-							, ImportSource.ImportBoneLODDepth, ImportSource.SyncMarkers))
-						{
-							bLoaded = EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationAsset(
-								EBaseSettings::ENGINE_ANIMATION_PATH, InAssetName, OutAsset, OutLease);
-						}
+						bLoaded = EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationAsset(
+							EBaseSettings::ENGINE_ANIMATION_PATH, InAssetName, OutAsset, OutLease);
 					}
 				}
 			}
-#endif
-			return ((bLoaded) && (OutAsset) && (OutAsset->GetStoragedResource())) ? TRUE : FALSE;
 		}
+#endif
+		return ((bLoaded) && (OutAsset) && (OutAsset->GetStoragedResource())) ? TRUE : FALSE;
 	}
 
 	BOOL32 FAnimGraphRuntime::Build(const EAnimGraph* InGraph, const ESkeleton* InSkeleton
@@ -98,7 +98,7 @@ namespace PigeonEngine
 		OutError = EString();
 		if ((!InGraph) || (!InSkeleton))
 		{
-			OutError = EString("AnimGraph resource or skeleton is invalid.");
+			OutError = EString(PE_TEXT("AnimGraph resource or skeleton is invalid."));
 			return FALSE;
 		}
 
@@ -112,7 +112,7 @@ namespace PigeonEngine
 			if ((!LocalPlan) || (!FAnimGraphCompilePlanBuilder::Build(InGraph, *LocalPlan, PlanError)))
 			{
 				OutError = ((PlanError.Length() > 0u) ? PlanError
-					: EString("AnimGraph compile plan could not be built."));
+					: EString(PE_TEXT("AnimGraph compile plan could not be built.")));
 				return FALSE;
 			}
 			Plan = LocalPlan;
@@ -120,22 +120,22 @@ namespace PigeonEngine
 		if ((!Plan) || (Plan->bValid == FALSE))
 		{
 			OutError = ((Plan && Plan->Error.Length() > 0u) ? Plan->Error
-				: EString("AnimGraph compile plan is invalid."));
+				: EString(PE_TEXT("AnimGraph compile plan is invalid.")));
 			return FALSE;
 		}
 
 		Clear();
 		if ((InGraph->OutputNodeIndex < 0) || (InGraph->OutputNodeIndex >= InGraph->Nodes.Num()))
 		{
-			OutError = EString("AnimGraph has no output node.");
+			OutError = EString(PE_TEXT("AnimGraph has no output node."));
 			return FALSE;
 		}
 
 		if ((InParameters.GetNum() <= 0) && (InGraph->Parameters.Num() > 0))
 		{
-			PE_LOG_WARN(EString("AnimGraph '") + InGraph->Name + EString("' declares ")
+			PE_LOG_WARN(EString(PE_TEXT("AnimGraph '")) + InGraph->Name + EString(PE_TEXT("' declares "))
 				+ ToString(InGraph->Parameters.Num())
-				+ EString(" parameter(s) but the shared block is empty."));
+				+ EString(PE_TEXT(" parameter(s) but the shared block is empty.")));
 		}
 		GraphAsset = InGraph;
 		{
@@ -165,7 +165,7 @@ namespace PigeonEngine
 		}
 		if (OutputPoseIndex < 0)
 		{
-			OutError = EString("AnimGraph output node was not compiled.");
+			OutError = EString(PE_TEXT("AnimGraph output node was not compiled."));
 			Clear();
 			return FALSE;
 		}
@@ -180,20 +180,20 @@ namespace PigeonEngine
 		OutOutputPoseIndex = -1;
 		if (!InPlan.RootGraph)
 		{
-			OutError = EString("AnimGraph compile plan has no root graph.");
+			OutError = EString(PE_TEXT("AnimGraph compile plan has no root graph."));
 			return FALSE;
 		}
 		for (INT32 StackIndex = 0; StackIndex < GGraphBuildStack.Num(); StackIndex++)
 		{
 			if (GGraphBuildStack[StackIndex] == InPlan.RootGraph)
 			{
-				OutError = EString("AnimGraph recursive asset cycle: ") + InPlan.RootGraph->Name;
+				OutError = EString(PE_TEXT("AnimGraph recursive asset cycle: ")) + InPlan.RootGraph->Name;
 				return FALSE;
 			}
 		}
 		if (GGraphBuildStack.Num() >= GGraphBuildMaxDepth)
 		{
-			OutError = EString("AnimGraph nesting depth exceeded: ") + InPlan.RootGraph->Name;
+			OutError = EString(PE_TEXT("AnimGraph nesting depth exceeded: ")) + InPlan.RootGraph->Name;
 			return FALSE;
 		}
 		FGraphBuildStackScope BuildScope(InPlan.RootGraph);
@@ -249,7 +249,7 @@ namespace PigeonEngine
 			const FAnimGraphCompilePlanNode& PlanNode = InPlan.Nodes[PlanIndex];
 			if ((PlanNode.ScopeIndex < 0) || (PlanNode.ScopeIndex >= InPlan.Scopes.Num()))
 			{
-				OutError = EString("AnimGraph compile plan node has an invalid scope.");
+				OutError = EString(PE_TEXT("AnimGraph compile plan node has an invalid scope."));
 				return FALSE;
 			}
 			const FAnimGraphCompileScope& Scope = InPlan.Scopes[PlanNode.ScopeIndex];
@@ -280,7 +280,7 @@ namespace PigeonEngine
 			{
 				if (!PlanNode.SourceGraph)
 				{
-					OutError = EString("AnimGraph external SubGraph has no source graph.");
+					OutError = EString(PE_TEXT("AnimGraph external SubGraph has no source graph."));
 					return FALSE;
 				}
 				const EAnimGraph* ChildGraph = nullptr;
@@ -303,14 +303,14 @@ namespace PigeonEngine
 					if ((!LocalChildPlan) || (!FAnimGraphCompilePlanBuilder::Build(ChildGraph, *LocalChildPlan, ChildPlanError)))
 					{
 						OutError = ((ChildPlanError.Length() > 0u) ? ChildPlanError
-							: EString("AnimGraph external SubGraph plan could not be built."));
+							: EString(PE_TEXT("AnimGraph external SubGraph plan could not be built.")));
 						return FALSE;
 					}
 					ChildPlan = LocalChildPlan;
 				}
 				TArray<INT32> ChildNodePoseIndices;
 				INT32 ChildOutputPoseIndex = -1;
-				const EString ChildPrefix = NodePrefix + PlanNode.Node.Name + EString("/");
+				const EString ChildPrefix = NodePrefix + PlanNode.Node.Name + EString(PE_TEXT("/"));
 				if (!CompilePlan(*ChildPlan, ChildPrefix, &ChildParameterToRoot
 					, ChildNodePoseIndices, ChildOutputPoseIndex, OutError))
 				{
@@ -350,7 +350,7 @@ namespace PigeonEngine
 				if ((InputPlanIndex < 0) || (InputPlanIndex >= OutNodePoseIndices.Num())
 					|| (OutNodePoseIndices[InputPlanIndex] < 0))
 				{
-					OutError = EString("AnimGraph input is not compiled before its consumer: ") + RuntimeNode.Name;
+					OutError = EString(PE_TEXT("AnimGraph input is not compiled before its consumer: ")) + RuntimeNode.Name;
 					return FALSE;
 				}
 				InputPoseIndices[InputIndex] = OutNodePoseIndices[InputPlanIndex];
@@ -364,7 +364,7 @@ namespace PigeonEngine
 				{
 					if (CompiledSlotNames[SlotIndex] == RuntimeNode.SlotName)
 					{
-						OutError = EString("AnimGraph has duplicate Slot node name: ") + RuntimeNode.SlotName;
+						OutError = EString(PE_TEXT("AnimGraph has duplicate Slot node name: ")) + RuntimeNode.SlotName;
 						return FALSE;
 					}
 				}
@@ -372,7 +372,7 @@ namespace PigeonEngine
 				TUniquePtr<FAnimNode_GraphSlot> NewNode = EMemory::MakeUnique<FAnimNode_GraphSlot>();
 				if ((!NewNode) || (InputPoseIndices.Num() < 1))
 				{
-					OutError = EString("Could not allocate an AnimGraph Slot node.");
+					OutError = EString(PE_TEXT("Could not allocate an AnimGraph Slot node."));
 					return FALSE;
 				}
 				const INT32 PoseIndex = Graph.AllocatePose();
@@ -391,7 +391,7 @@ namespace PigeonEngine
 				TUniquePtr<FAnimNode_GraphTwoBoneIK> NewNode = EMemory::MakeUnique<FAnimNode_GraphTwoBoneIK>();
 				if ((!NewNode) || (InputPoseIndices.Num() < 1))
 				{
-					OutError = EString("Could not allocate an AnimGraph TwoBoneIK node.");
+					OutError = EString(PE_TEXT("Could not allocate an AnimGraph TwoBoneIK node."));
 					return FALSE;
 				}
 				const INT32 PoseIndex = Graph.AllocatePose();
@@ -409,7 +409,7 @@ namespace PigeonEngine
 				TUniquePtr<FAnimNode_GraphFabrik> NewNode = EMemory::MakeUnique<FAnimNode_GraphFabrik>();
 				if ((!NewNode) || (InputPoseIndices.Num() < 1))
 				{
-					OutError = EString("Could not allocate an AnimGraph FABRIK node.");
+					OutError = EString(PE_TEXT("Could not allocate an AnimGraph FABRIK node."));
 					return FALSE;
 				}
 				const INT32 PoseIndex = Graph.AllocatePose();
@@ -427,7 +427,7 @@ namespace PigeonEngine
 				TUniquePtr<FAnimNode_GraphCurve> NewNode = EMemory::MakeUnique<FAnimNode_GraphCurve>();
 				if ((!NewNode) || (InputPoseIndices.Num() < 1))
 				{
-					OutError = EString("Could not allocate an AnimGraph Curve node.");
+					OutError = EString(PE_TEXT("Could not allocate an AnimGraph Curve node."));
 					return FALSE;
 				}
 				const INT32 PoseIndex = Graph.AllocatePose();
@@ -444,7 +444,7 @@ namespace PigeonEngine
 			{
 				if (!Skeleton)
 				{
-					OutError = EString("AnimGraph retarget node has no target skeleton: ") + RuntimeNode.Name;
+					OutError = EString(PE_TEXT("AnimGraph retarget node has no target skeleton: ")) + RuntimeNode.Name;
 					return FALSE;
 				}
 				const ESkeletonAnimation* SourceAnimation = nullptr;
@@ -460,8 +460,8 @@ namespace PigeonEngine
 					if (!LoadNodeAnimationAsset(RuntimeNode.SourceAnimationAssetName, SourceAnimationAsset
 						, SourceAnimationLease) || (!SourceAnimationAsset))
 					{
-						OutError = EString("AnimGraph retarget source animation missing: ")
-							+ RuntimeNode.SourceAnimationAssetName + EString(" (") + RuntimeNode.Name + EString(")");
+						OutError = EString(PE_TEXT("AnimGraph retarget source animation missing: "))
+							+ RuntimeNode.SourceAnimationAssetName + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 						return FALSE;
 					}
 					AnimationAssets.Add(SourceAnimationAsset);
@@ -473,8 +473,8 @@ namespace PigeonEngine
 				}
 				if (!SourceAnimation)
 				{
-					OutError = EString("AnimGraph retarget source animation is invalid: ")
-						+ RuntimeNode.SourceAnimationAssetName + EString(" (") + RuntimeNode.Name + EString(")");
+					OutError = EString(PE_TEXT("AnimGraph retarget source animation is invalid: "))
+						+ RuntimeNode.SourceAnimationAssetName + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 					return FALSE;
 				}
 				EString SourceSkeletonName = RuntimeNode.SourceSkeletonName;
@@ -485,19 +485,19 @@ namespace PigeonEngine
 				const ESkeleton* SourceSkeleton = nullptr;
 				if (!ResolveSkeletonResource(SourceSkeletonName, SourceSkeleton, OutError))
 				{
-					OutError = OutError + EString(" (") + RuntimeNode.Name + EString(")");
+					OutError = OutError + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 					return FALSE;
 				}
 				const EAnimRetarget* Retarget = nullptr;
 				if (!ResolveRetargetResource(RuntimeNode.RetargetAssetName, Retarget, OutError))
 				{
-					OutError = OutError + EString(" (") + RuntimeNode.Name + EString(")");
+					OutError = OutError + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 					return FALSE;
 				}
 				TUniquePtr<FAnimNode_GraphRetarget> NewNode = EMemory::MakeUnique<FAnimNode_GraphRetarget>();
 				if (!NewNode)
 				{
-					OutError = EString("Could not allocate an AnimGraph Retarget node.");
+					OutError = EString(PE_TEXT("Could not allocate an AnimGraph Retarget node."));
 					return FALSE;
 				}
 				const INT32 PoseIndex = Graph.AllocatePose();
@@ -516,13 +516,13 @@ namespace PigeonEngine
 			{
 				if (!Skeleton)
 				{
-					OutError = EString("AnimGraph retarget pose node has no target skeleton: ") + RuntimeNode.Name;
+					OutError = EString(PE_TEXT("AnimGraph retarget pose node has no target skeleton: ")) + RuntimeNode.Name;
 					return FALSE;
 				}
 				const EAnimRetarget* Retarget = nullptr;
 				if (!ResolveRetargetResource(RuntimeNode.RetargetAssetName, Retarget, OutError))
 				{
-					OutError = OutError + EString(" (") + RuntimeNode.Name + EString(")");
+					OutError = OutError + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 					return FALSE;
 				}
 				EString SourceSkeletonName = RuntimeNode.SourceSkeletonName;
@@ -532,20 +532,20 @@ namespace PigeonEngine
 				}
 				if (SourceSkeletonName.Length() <= 0u)
 				{
-					OutError = EString("AnimGraph retarget pose source skeleton is not named: ")
+					OutError = EString(PE_TEXT("AnimGraph retarget pose source skeleton is not named: "))
 						+ RuntimeNode.Name;
 					return FALSE;
 				}
 				const ESkeleton* SourceSkeleton = nullptr;
 				if (!ResolveSkeletonResource(SourceSkeletonName, SourceSkeleton, OutError))
 				{
-					OutError = OutError + EString(" (") + RuntimeNode.Name + EString(")");
+					OutError = OutError + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 					return FALSE;
 				}
 				TUniquePtr<FAnimNode_GraphRetarget> NewNode = EMemory::MakeUnique<FAnimNode_GraphRetarget>();
 				if (!NewNode)
 				{
-					OutError = EString("Could not allocate an AnimGraph RetargetPose node.");
+					OutError = EString(PE_TEXT("Could not allocate an AnimGraph RetargetPose node."));
 					return FALSE;
 				}
 				const INT32 PoseIndex = Graph.AllocatePose();
@@ -565,7 +565,7 @@ namespace PigeonEngine
 			{
 				if (!Skeleton)
 				{
-					OutError = EString("AnimGraph motion matching node has no target skeleton: ")
+					OutError = EString(PE_TEXT("AnimGraph motion matching node has no target skeleton: "))
 						+ RuntimeNode.Name;
 					return FALSE;
 				}
@@ -584,8 +584,8 @@ namespace PigeonEngine
 						, DatabaseAsset, DatabaseLease)
 						|| (!DatabaseAsset) || (!DatabaseAsset->GetStoragedResource()))
 					{
-						OutError = EString("AnimGraph motion database missing: ")
-							+ RuntimeNode.MotionDatabaseName + EString(" (") + RuntimeNode.Name + EString(")");
+						OutError = EString(PE_TEXT("AnimGraph motion database missing: "))
+							+ RuntimeNode.MotionDatabaseName + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 						return FALSE;
 					}
 					MotionDatabaseAssets.Add(DatabaseAsset);
@@ -597,8 +597,8 @@ namespace PigeonEngine
 				}
 				if (!Database)
 				{
-					OutError = EString("AnimGraph motion database is invalid: ")
-						+ RuntimeNode.MotionDatabaseName + EString(" (") + RuntimeNode.Name + EString(")");
+					OutError = EString(PE_TEXT("AnimGraph motion database is invalid: "))
+						+ RuntimeNode.MotionDatabaseName + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 					return FALSE;
 				}
 				TArray<const ESkeletonAnimation*> Animations;
@@ -618,8 +618,8 @@ namespace PigeonEngine
 						if (!LoadNodeAnimationAsset(AnimationName, AnimationAsset, AnimationLease)
 							|| (!AnimationAsset) || (!AnimationAsset->GetStoragedResource()))
 						{
-							OutError = EString("AnimGraph motion database animation missing: ")
-								+ AnimationName + EString(" (") + RuntimeNode.Name + EString(")");
+							OutError = EString(PE_TEXT("AnimGraph motion database animation missing: "))
+								+ AnimationName + EString(PE_TEXT(" (")) + RuntimeNode.Name + EString(PE_TEXT(")"));
 							return FALSE;
 						}
 						AnimationAssets.Add(AnimationAsset);
@@ -643,18 +643,18 @@ namespace PigeonEngine
 					}
 					if (bBakedNow != FALSE)
 					{
-						PE_LOG_LOG(EString("[MotionMatching] baked database '")
-							+ RuntimeNode.MotionDatabaseName + EString("' frames=")
-							+ EString::FromInt(SharedBakedData->Frames.Num()) + EString(" ms=")
+						PE_LOG_LOG(EString(PE_TEXT("[MotionMatching] baked database '"))
+							+ RuntimeNode.MotionDatabaseName + EString(PE_TEXT("' frames="))
+							+ EString::FromInt(SharedBakedData->Frames.Num()) + EString(PE_TEXT(" ms="))
 							+ EString::FromFloat(BakedMilliseconds)
-							+ EString(" (shared by every node using this asset)."));
+							+ EString(PE_TEXT(" (shared by every node using this asset).")));
 					}
 				}
 				TUniquePtr<FAnimNode_GraphMotionMatching> NewNode
 					= EMemory::MakeUnique<FAnimNode_GraphMotionMatching>();
 				if (!NewNode)
 				{
-					OutError = EString("Could not allocate an AnimGraph MotionMatching node.");
+					OutError = EString(PE_TEXT("Could not allocate an AnimGraph MotionMatching node."));
 					return FALSE;
 				}
 				const INT32 PoseIndex = Graph.AllocatePose();
@@ -689,14 +689,14 @@ namespace PigeonEngine
 				}
 				if (!Machine)
 				{
-					OutError = EString("AnimGraph state machine asset missing: ") + RuntimeNode.StateMachineAssetName;
+					OutError = EString(PE_TEXT("AnimGraph state machine asset missing: ")) + RuntimeNode.StateMachineAssetName;
 					return FALSE;
 				}
 
 				TUniquePtr<FAnimNode_StateMachine> NewNode = EMemory::MakeUnique<FAnimNode_StateMachine>();
 				if (!NewNode)
 				{
-					OutError = EString("Could not allocate an AnimGraph state machine node.");
+					OutError = EString(PE_TEXT("Could not allocate an AnimGraph state machine node."));
 					return FALSE;
 				}
 				const INT32 PoseIndex = Graph.AllocatePose();
@@ -720,7 +720,7 @@ namespace PigeonEngine
 					, ((MachineParameterMap.Num() > 0) ? &MachineParameterMap : nullptr)
 					, OwnerGraph, ExternalContext))
 				{
-					OutError = EString("AnimGraph state machine node did not configure: ") + RuntimeNode.Name;
+					OutError = EString(PE_TEXT("AnimGraph state machine node did not configure: ")) + RuntimeNode.Name;
 					return FALSE;
 				}
 				OutNodePoseIndices[PlanIndex] = PoseIndex;
@@ -735,7 +735,7 @@ namespace PigeonEngine
 			TUniquePtr<EAnimGraphNode> OwnedNode = EMemory::MakeUnique<EAnimGraphNode>(RuntimeNode);
 			if (!OwnedNode)
 			{
-				OutError = EString("Could not allocate an AnimGraph runtime node.");
+				OutError = EString(PE_TEXT("Could not allocate an AnimGraph runtime node."));
 				return FALSE;
 			}
 			OwnedAssetNodes.Add(static_cast<TUniquePtr<EAnimGraphNode>&&>(OwnedNode));
@@ -770,12 +770,12 @@ namespace PigeonEngine
 				NewNode = EMemory::MakeUnique<FAnimNode_GraphCachedPose>();
 				break;
 			default:
-				OutError = EString("AnimGraph node type is not supported by the generic node factory: ") + RuntimeNode.Name;
+				OutError = EString(PE_TEXT("AnimGraph node type is not supported by the generic node factory: ")) + RuntimeNode.Name;
 				return FALSE;
 			}
 			if (!NewNode)
 			{
-				OutError = EString("Could not allocate an AnimGraph node.");
+				OutError = EString(PE_TEXT("Could not allocate an AnimGraph node."));
 				return FALSE;
 			}
 			const INT32 PoseIndex = Graph.AllocatePose();
@@ -794,8 +794,8 @@ namespace PigeonEngine
 					TUniquePtr<FAnimationAssetLease> NodeAssetLease;
 					if (!LoadNodeAnimationAsset(Node->AnimationAssetName, NodeAsset, NodeAssetLease))
 					{
-						OutError = EString("AnimGraph node animation asset missing: ")
-							+ Node->AnimationAssetName + EString(" (") + Node->Name + EString(")");
+						OutError = EString(PE_TEXT("AnimGraph node animation asset missing: "))
+							+ Node->AnimationAssetName + EString(PE_TEXT(" (")) + Node->Name + EString(PE_TEXT(")"));
 						return FALSE;
 					}
 					BOOL32 bAssetKept = FALSE;
@@ -823,7 +823,7 @@ namespace PigeonEngine
 
 			if (!NewNode->Configure(*Node, Skeleton, Binding, Parameters, NodeAnimation, BoneContainer))
 			{
-				OutError = EString("AnimGraph node did not configure: ") + Node->Name;
+				OutError = EString(PE_TEXT("AnimGraph node did not configure: ")) + Node->Name;
 				return FALSE;
 			}
 			NewNode->SetInputPoseIndices(InputPoseIndices);
@@ -859,7 +859,7 @@ namespace PigeonEngine
 #endif
 				if ((!bBlendSpaceLoaded) || (!BlendSpaceAsset) || (!BlendSpaceAsset->GetStoragedResource()))
 				{
-					OutError = EString("AnimGraph blend space asset missing: ") + Node->BlendSpaceName;
+					OutError = EString(PE_TEXT("AnimGraph blend space asset missing: ")) + Node->BlendSpaceName;
 					return FALSE;
 				}
 				const EAnimBlendSpace* BlendSpace = BlendSpaceAsset->GetStoragedResource();
@@ -917,7 +917,7 @@ namespace PigeonEngine
 #endif
 						if ((!bSampleLoaded) || (!SampleAsset))
 						{
-							OutError = EString("AnimGraph blend space sample asset missing: ") + SampleAssetName;
+							OutError = EString(PE_TEXT("AnimGraph blend space sample asset missing: ")) + SampleAssetName;
 							return FALSE;
 						}
 						AnimationAssets.Add(SampleAsset);
@@ -930,7 +930,7 @@ namespace PigeonEngine
 				}
 				if (!NewNode->BindBlendSpace(BlendSpace, SampleAnimations))
 				{
-					OutError = EString("AnimGraph blend space did not bind: ") + Node->BlendSpaceName;
+					OutError = EString(PE_TEXT("AnimGraph blend space did not bind: ")) + Node->BlendSpaceName;
 					return FALSE;
 				}
 				BlendSpaceAssets.Add(BlendSpaceAsset);
@@ -967,7 +967,7 @@ namespace PigeonEngine
 		if ((InPlan.OutputNodePlanIndex < 0) || (InPlan.OutputNodePlanIndex >= OutNodePoseIndices.Num())
 			|| (OutNodePoseIndices[InPlan.OutputNodePlanIndex] < 0))
 		{
-			OutError = EString("AnimGraph output node was not compiled: ") + InPlan.RootGraph->Name;
+			OutError = EString(PE_TEXT("AnimGraph output node was not compiled: ")) + InPlan.RootGraph->Name;
 			return FALSE;
 		}
 		OutOutputPoseIndex = OutNodePoseIndices[InPlan.OutputNodePlanIndex];
@@ -1014,7 +1014,7 @@ namespace PigeonEngine
 		}
 		if (!OutGraph)
 		{
-			OutError = EString("AnimGraph subgraph asset missing: ") + InAssetName;
+			OutError = EString(PE_TEXT("AnimGraph subgraph asset missing: ")) + InAssetName;
 			return FALSE;
 		}
 		return TRUE;
@@ -1032,8 +1032,8 @@ namespace PigeonEngine
 			const FAnimGraphSubGraphParameter& Mapping = InSubGraphNode.SubGraphParameterMap[MappingIndex];
 			if (InChildGraph.FindParameter(Mapping.ChildName) < 0)
 			{
-				OutError = EString("SubGraph parameter map names a missing child parameter: ")
-					+ InSubGraphNode.Name + EString(".") + Mapping.ChildName;
+				OutError = EString(PE_TEXT("SubGraph parameter map names a missing child parameter: "))
+					+ InSubGraphNode.Name + EString(PE_TEXT(".")) + Mapping.ChildName;
 				return FALSE;
 			}
 		}
@@ -1058,23 +1058,23 @@ namespace PigeonEngine
 			const INT32 ParentParameterIndex = InParentGraph.FindParameter(ParentName);
 			if (ParentParameterIndex < 0)
 			{
-				OutError = EString("SubGraph parameter is missing in parent: ")
-					+ ChildParameter.Name + EString(" -> ") + ParentName
-					+ EString(" (") + InSubGraphNode.Name + EString(")");
+				OutError = EString(PE_TEXT("SubGraph parameter is missing in parent: "))
+					+ ChildParameter.Name + EString(PE_TEXT(" -> ")) + ParentName
+					+ EString(PE_TEXT(" (")) + InSubGraphNode.Name + EString(PE_TEXT(")"));
 				return FALSE;
 			}
 			if (InParentGraph.Parameters[ParentParameterIndex].Type != ChildParameter.Type)
 			{
-				OutError = EString("SubGraph parameter type mismatch: ")
-					+ ChildParameter.Name + EString(" -> ") + ParentName
-					+ EString(" (") + InSubGraphNode.Name + EString(")");
+				OutError = EString(PE_TEXT("SubGraph parameter type mismatch: "))
+					+ ChildParameter.Name + EString(PE_TEXT(" -> ")) + ParentName
+					+ EString(PE_TEXT(" (")) + InSubGraphNode.Name + EString(PE_TEXT(")"));
 				return FALSE;
 			}
 			const EString* PlanRootName = InParentToPlanRoot.FindValueAsPtr(ParentName);
 			if (!PlanRootName)
 			{
-				OutError = EString("SubGraph parameter is missing in the plan root: ")
-					+ ParentName + EString(" (") + InSubGraphNode.Name + EString(")");
+				OutError = EString(PE_TEXT("SubGraph parameter is missing in the plan root: "))
+					+ ParentName + EString(PE_TEXT(" (")) + InSubGraphNode.Name + EString(PE_TEXT(")"));
 				return FALSE;
 			}
 			EString RootName = *PlanRootName;
@@ -1096,7 +1096,7 @@ namespace PigeonEngine
 		OutSkeleton = nullptr;
 		if (InSkeletonName.Length() <= 0u)
 		{
-			OutError = EString("AnimGraph source skeleton is not named.");
+			OutError = EString(PE_TEXT("AnimGraph source skeleton is not named."));
 			return FALSE;
 		}
 		if (const ESkeleton* const* Override = SkeletonOverrides.FindValueAsPtr(InSkeletonName))
@@ -1110,7 +1110,7 @@ namespace PigeonEngine
 			EBaseSettings::ENGINE_SKELETON_PATH, InSkeletonName, SkeletonAsset, SkeletonLease)
 			|| (!SkeletonAsset) || (!SkeletonAsset->GetStoragedResource()))
 		{
-			OutError = EString("AnimGraph source skeleton missing: ") + InSkeletonName;
+			OutError = EString(PE_TEXT("AnimGraph source skeleton missing: ")) + InSkeletonName;
 			return FALSE;
 		}
 		SkeletonAssets.Add(SkeletonAsset);
@@ -1128,7 +1128,7 @@ namespace PigeonEngine
 		OutRetarget = nullptr;
 		if (InAssetName.Length() <= 0u)
 		{
-			OutError = EString("AnimGraph retarget asset is not named.");
+			OutError = EString(PE_TEXT("AnimGraph retarget asset is not named."));
 			return FALSE;
 		}
 		if (const EAnimRetarget* const* Override = RetargetOverrides.FindValueAsPtr(InAssetName))
@@ -1142,7 +1142,7 @@ namespace PigeonEngine
 			EBaseSettings::ENGINE_RETARGET_PATH, InAssetName, RetargetAsset, RetargetLease)
 			|| (!RetargetAsset) || (!RetargetAsset->GetStoragedResource()))
 		{
-			OutError = EString("AnimGraph retarget asset missing: ") + InAssetName;
+			OutError = EString(PE_TEXT("AnimGraph retarget asset missing: ")) + InAssetName;
 			return FALSE;
 		}
 		RetargetAssets.Add(RetargetAsset);

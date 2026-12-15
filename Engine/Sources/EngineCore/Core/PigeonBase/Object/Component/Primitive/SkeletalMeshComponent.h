@@ -146,7 +146,7 @@ namespace PigeonEngine
 		PE_NODISCARD FLOAT                          GetEffectiveAnimationUpdateRate() const;
 		// Interpolate between the last two low-rate poses for the render snapshot. Disabling
 		// this gives the cheaper hold-last-pose behavior.
-		void                                        SetInterpolateAnimationUpdates(BOOL32 bInEnabled);
+		void                                        SetInterpolateAnimationUpdates(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32                         IsInterpolatingAnimationUpdates() const;
 		/*
 		* Game thread: binds an already loaded animation asset to this component's skeleton.
@@ -169,8 +169,8 @@ namespace PigeonEngine
 
 		// InFadeSeconds blends from the clip that is currently playing to the new one.
 		// Zero switches immediately; a positive value crossfades over that many seconds.
-		BOOL32                                      PlayAnimation(const EString& InClipName, BOOL32 bInLoop = TRUE, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
-		BOOL32                                      PlayAnimation(INT32 InClipIndex, BOOL32 bInLoop = TRUE, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
+		BOOL32                                      PlayAnimation(const EString& InClipName, BOOL32 InIsLoop = TRUE, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
+		BOOL32                                      PlayAnimation(INT32 InClipIndex, BOOL32 InIsLoop = TRUE, FLOAT InPlayRate = 1.0f, FLOAT InFadeSeconds = 0.0f);
 		/*
 		* Request a named animation asset and, once it is bound, play the named clip with the
 		* exact loop mode. The deferred step runs from TickRender after the actor joined the
@@ -191,7 +191,7 @@ namespace PigeonEngine
 		void                                        StopAnimation();
 		void                                        SetAnimationPlayRate(FLOAT InPlayRate);
 		// Convenience form: TRUE maps to REPEAT, FALSE maps to ONCE.
-		void                                        SetAnimationLoop(BOOL32 bInLoop);
+		void                                        SetAnimationLoop(BOOL32 InIsLoop);
 		void                                        SetAnimationLoopMode(EAnimationLoopMode InLoopMode);
 		PE_NODISCARD EAnimationLoopMode             GetAnimationLoopMode() const;
 		void                                        SetAnimationPositionSeconds(FLOAT InPositionSeconds);
@@ -223,7 +223,7 @@ namespace PigeonEngine
 		void                                        SetBlendSpacePosition(FLOAT InX, FLOAT InY);
 		PE_NODISCARD FLOAT                          GetBlendSpacePositionX() const;
 		PE_NODISCARD FLOAT                          GetBlendSpacePositionY() const;
-		void                                        SetBlendSpaceSyncPhases(BOOL32 bInEnabled);
+		void                                        SetBlendSpaceSyncPhases(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32                         IsBlendSpaceSyncPhasesEnabled() const;
 		// Blend space END
 
@@ -251,7 +251,7 @@ namespace PigeonEngine
 
 		// Parameter-driven procedural aim offset. Angles are degrees; the chain is the parent
 		// chain of AimOffsetBone up to AimOffsetChainLength bones.
-		void                                        SetAimOffsetEnabled(BOOL32 bInEnabled);
+		void                                        SetAimOffsetEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32                         IsAimOffsetEnabled() const;
 		void                                        SetAimOffsetWeight(FLOAT InWeight);
 		PE_NODISCARD FLOAT                          GetAimOffsetWeight() const;
@@ -313,7 +313,7 @@ namespace PigeonEngine
 		// Two-Bone IK START
 	public:
 		BOOL32                                      IsTwoBoneIKEnabled() const;
-		void                                        SetTwoBoneIKEnabled(BOOL32 bInEnabled);
+		void                                        SetTwoBoneIKEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD FLOAT                          GetTwoBoneIKWeight() const;
 		void                                        SetTwoBoneIKWeight(FLOAT InWeight);
 		PE_NODISCARD EString                        GetTwoBoneIKUpperBone() const;
@@ -351,12 +351,12 @@ namespace PigeonEngine
 
 		// Root motion START
 	public:
-		void                                        SetRootMotionEnabled(BOOL32 bInEnabled);
+		void                                        SetRootMotionEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32                         IsRootMotionEnabled() const;
 		void                                        SetRootMotionBoneIndex(INT32 InBoneIndex);
 		PE_NODISCARD INT32                          GetRootMotionBoneIndex() const;
 		// Base clip transition: authored opt-in for inertialized Play(fade) blending.
-		void                                        SetBaseClipInertializationEnabled(BOOL32 bInEnabled);
+		void                                        SetBaseClipInertializationEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32                         IsBaseClipInertializationEnabled() const;
 		// Root motion END
 

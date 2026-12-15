@@ -226,12 +226,12 @@ namespace PigeonEngine
 		bOrderDirty = TRUE;
 	}
 
-	void FWorldTickScheduler::SetEnabled(const FTickHandle& InHandle, const BOOL32& bInEnabled)
+	void FWorldTickScheduler::SetEnabled(const FTickHandle& InHandle, const BOOL32& InIsEnabled)
 	{
 		FTickEntry* Entry = FindEntry(InHandle);
 		if (Entry)
 		{
-			Entry->bEnabled = bInEnabled;
+			Entry->bEnabled = InIsEnabled;
 		}
 	}
 

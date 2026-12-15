@@ -838,13 +838,13 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	{
 		return (AnimInstance ? AnimInstance->GetCurveValue(InName) : 0.0f);
 	}
-	BOOL32 PSkeletalMeshComponent::PlayAnimation(const EString& InClipName, BOOL32 bInLoop, FLOAT InPlayRate, FLOAT InFadeSeconds)
+	BOOL32 PSkeletalMeshComponent::PlayAnimation(const EString& InClipName, BOOL32 InIsLoop, FLOAT InPlayRate, FLOAT InFadeSeconds)
 	{
-		return (AnimInstance ? AnimInstance->Play(InClipName, bInLoop, InPlayRate, InFadeSeconds) : FALSE);
+		return (AnimInstance ? AnimInstance->Play(InClipName, InIsLoop, InPlayRate, InFadeSeconds) : FALSE);
 	}
-	BOOL32 PSkeletalMeshComponent::PlayAnimation(INT32 InClipIndex, BOOL32 bInLoop, FLOAT InPlayRate, FLOAT InFadeSeconds)
+	BOOL32 PSkeletalMeshComponent::PlayAnimation(INT32 InClipIndex, BOOL32 InIsLoop, FLOAT InPlayRate, FLOAT InFadeSeconds)
 	{
-		return (AnimInstance ? AnimInstance->Play(InClipIndex, bInLoop, InPlayRate, InFadeSeconds) : FALSE);
+		return (AnimInstance ? AnimInstance->Play(InClipIndex, InIsLoop, InPlayRate, InFadeSeconds) : FALSE);
 	}
 	void PSkeletalMeshComponent::PauseAnimation()
 	{
@@ -874,11 +874,11 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 			AnimInstance->SetPlayRate(InPlayRate);
 		}
 	}
-	void PSkeletalMeshComponent::SetAnimationLoop(BOOL32 bInLoop)
+	void PSkeletalMeshComponent::SetAnimationLoop(BOOL32 InIsLoop)
 	{
 		if (AnimInstance)
 		{
-			AnimInstance->SetLoop(bInLoop);
+			AnimInstance->SetLoop(InIsLoop);
 		}
 	}
 	void PSkeletalMeshComponent::SetAnimationLoopMode(EAnimationLoopMode InLoopMode)
@@ -945,11 +945,11 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	{
 		return (AnimInstance ? AnimInstance->IsTwoBoneIKEnabled() : FALSE);
 	}
-	void PSkeletalMeshComponent::SetTwoBoneIKEnabled(BOOL32 bInEnabled)
+	void PSkeletalMeshComponent::SetTwoBoneIKEnabled(BOOL32 InIsEnabled)
 	{
 		if (AnimInstance)
 		{
-			AnimInstance->SetTwoBoneIKEnabled(bInEnabled);
+			AnimInstance->SetTwoBoneIKEnabled(InIsEnabled);
 		}
 	}
 	FLOAT PSkeletalMeshComponent::GetTwoBoneIKWeight() const
@@ -1054,9 +1054,9 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	{
 		return (((AnimInstance) && (AnimInstance->HasBlendSpace())) ? AnimInstance->GetBlendSpacePositionY() : RequestedBlendSpaceY);
 	}
-	void PSkeletalMeshComponent::SetBlendSpaceSyncPhases(BOOL32 bInEnabled)
+	void PSkeletalMeshComponent::SetBlendSpaceSyncPhases(BOOL32 InIsEnabled)
 	{
-		bRequestedBlendSpaceSync = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		bRequestedBlendSpaceSync = ((InIsEnabled != FALSE) ? TRUE : FALSE);
 		if (AnimInstance)
 		{
 			AnimInstance->SetBlendSpaceSyncPhases(bRequestedBlendSpaceSync);
@@ -1286,11 +1286,11 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	{
 		return (AnimInstance ? AnimInstance->HasAdditiveAnimationLayer() : FALSE);
 	}
-	void PSkeletalMeshComponent::SetAimOffsetEnabled(BOOL32 bInEnabled)
+	void PSkeletalMeshComponent::SetAimOffsetEnabled(BOOL32 InIsEnabled)
 	{
 		if (AnimInstance)
 		{
-			AnimInstance->SetAimOffsetEnabled(bInEnabled);
+			AnimInstance->SetAimOffsetEnabled(InIsEnabled);
 		}
 	}
 	BOOL32 PSkeletalMeshComponent::IsAimOffsetEnabled() const
@@ -1667,11 +1667,11 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	// Montage END
 
 	// Root motion START
-	void PSkeletalMeshComponent::SetRootMotionEnabled(BOOL32 bInEnabled)
+	void PSkeletalMeshComponent::SetRootMotionEnabled(BOOL32 InIsEnabled)
 	{
 		if (AnimInstance)
 		{
-			AnimInstance->SetRootMotionEnabled(bInEnabled);
+			AnimInstance->SetRootMotionEnabled(InIsEnabled);
 		}
 	}
 	BOOL32 PSkeletalMeshComponent::IsRootMotionEnabled() const
@@ -1689,11 +1689,11 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	{
 		return (AnimInstance ? AnimInstance->GetRootMotionBoneIndex() : 0);
 	}
-	void PSkeletalMeshComponent::SetBaseClipInertializationEnabled(BOOL32 bInEnabled)
+	void PSkeletalMeshComponent::SetBaseClipInertializationEnabled(BOOL32 InIsEnabled)
 	{
 		if (AnimInstance)
 		{
-			AnimInstance->SetBaseClipInertializationEnabled(bInEnabled);
+			AnimInstance->SetBaseClipInertializationEnabled(InIsEnabled);
 		}
 	}
 	BOOL32 PSkeletalMeshComponent::IsBaseClipInertializationEnabled() const
@@ -2027,9 +2027,9 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		MarkBoneMemoryPoolDirty();
 	}
 
-	void PSkeletalMeshComponent::SetInterpolateAnimationUpdates(BOOL32 bInEnabled)
+	void PSkeletalMeshComponent::SetInterpolateAnimationUpdates(BOOL32 InIsEnabled)
 	{
-		bInterpolateAnimationUpdates = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		bInterpolateAnimationUpdates = ((InIsEnabled != FALSE) ? TRUE : FALSE);
 		bHasAnimationPoseHistory = FALSE;
 		PreviousAnimationPose.Empty();
 		CurrentAnimationPose.Empty();

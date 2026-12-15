@@ -17,89 +17,87 @@ namespace PigeonEngine
 		, const FAnimRetargetBakeOptions& InOptions
 		, const ESkeletonAnimation* InTargetReferenceAnimation)
 	{
-		using namespace EAnimationBakeHash;
-		UINT64 Hash = OffsetBasis;
-		HashString(Hash, InDefinition.SourceJson);
-		HashString(Hash, InDefinition.Name);
-		HashString(Hash, InDefinition.SourceSkeletonName);
-		HashString(Hash, InDefinition.TargetSkeletonName);
+		UINT64 Hash = EAnimationBakeHash::OffsetBasis;
+		EAnimationBakeHash::HashString(Hash, InDefinition.SourceJson);
+		EAnimationBakeHash::HashString(Hash, InDefinition.Name);
+		EAnimationBakeHash::HashString(Hash, InDefinition.SourceSkeletonName);
+		EAnimationBakeHash::HashString(Hash, InDefinition.TargetSkeletonName);
 		auto HashProfile = [&Hash](const FAnimRetargetProfile& InProfile) -> void
 		{
-			HashString(Hash, InProfile.SkeletonName);
-			HashU32(Hash, static_cast<UINT32>(InProfile.Bones.Num()));
+			EAnimationBakeHash::HashString(Hash, InProfile.SkeletonName);
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InProfile.Bones.Num()));
 			for (INT32 BoneIndex = 0; BoneIndex < InProfile.Bones.Num(); BoneIndex++)
 			{
-				HashString(Hash, InProfile.Bones[BoneIndex].BoneName);
-				HashString(Hash, InProfile.Bones[BoneIndex].Semantic);
+				EAnimationBakeHash::HashString(Hash, InProfile.Bones[BoneIndex].BoneName);
+				EAnimationBakeHash::HashString(Hash, InProfile.Bones[BoneIndex].Semantic);
 			}
-			HashU32(Hash, static_cast<UINT32>(InProfile.Chains.Num()));
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InProfile.Chains.Num()));
 			for (INT32 ChainIndex = 0; ChainIndex < InProfile.Chains.Num(); ChainIndex++)
 			{
-				HashString(Hash, InProfile.Chains[ChainIndex].Name);
-				HashU32(Hash, static_cast<UINT32>(InProfile.Chains[ChainIndex].BoneNames.Num()));
+				EAnimationBakeHash::HashString(Hash, InProfile.Chains[ChainIndex].Name);
+				EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InProfile.Chains[ChainIndex].BoneNames.Num()));
 				for (INT32 BoneIndex = 0; BoneIndex < InProfile.Chains[ChainIndex].BoneNames.Num(); BoneIndex++)
 				{
-					HashString(Hash, InProfile.Chains[ChainIndex].BoneNames[BoneIndex]);
+					EAnimationBakeHash::HashString(Hash, InProfile.Chains[ChainIndex].BoneNames[BoneIndex]);
 				}
 			}
 		};
 		auto HashRetargetPose = [&Hash](const FAnimRetargetPose& InPose) -> void
 		{
-			HashString(Hash, InPose.SkeletonName);
-			HashU32(Hash, static_cast<UINT32>(InPose.Bones.Num()));
+			EAnimationBakeHash::HashString(Hash, InPose.SkeletonName);
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InPose.Bones.Num()));
 			for (INT32 BoneIndex = 0; BoneIndex < InPose.Bones.Num(); BoneIndex++)
 			{
-				HashString(Hash, InPose.Bones[BoneIndex].BoneName);
-				HashVector3(Hash, InPose.Bones[BoneIndex].Transform.Position);
-				HashQuaternion(Hash, InPose.Bones[BoneIndex].Transform.Rotation);
-				HashVector3(Hash, InPose.Bones[BoneIndex].Transform.Scaling);
+				EAnimationBakeHash::HashString(Hash, InPose.Bones[BoneIndex].BoneName);
+				EAnimationBakeHash::HashVector3(Hash, InPose.Bones[BoneIndex].Transform.Position);
+				EAnimationBakeHash::HashQuaternion(Hash, InPose.Bones[BoneIndex].Transform.Rotation);
+				EAnimationBakeHash::HashVector3(Hash, InPose.Bones[BoneIndex].Transform.Scaling);
 			}
 		};
 		HashProfile(InDefinition.SourceProfile);
 		HashProfile(InDefinition.TargetProfile);
 		HashRetargetPose(InDefinition.SourceRetargetPose);
 		HashRetargetPose(InDefinition.TargetRetargetPose);
-		HashU32(Hash, static_cast<UINT32>(InDefinition.BoneMap.Num()));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDefinition.BoneMap.Num()));
 		for (INT32 BoneIndex = 0; BoneIndex < InDefinition.BoneMap.Num(); BoneIndex++)
 		{
-			HashString(Hash, InDefinition.BoneMap[BoneIndex].SourceBoneName);
-			HashString(Hash, InDefinition.BoneMap[BoneIndex].TargetBoneName);
+			EAnimationBakeHash::HashString(Hash, InDefinition.BoneMap[BoneIndex].SourceBoneName);
+			EAnimationBakeHash::HashString(Hash, InDefinition.BoneMap[BoneIndex].TargetBoneName);
 		}
-		HashU32(Hash, static_cast<UINT32>(InDefinition.bRetargetRootMotion));
-		HashString(Hash, InDefinition.TargetRootMotionBoneName);
-		HashFloat(Hash, InDefinition.RootMotionScale);
-		HashQuaternion(Hash, InDefinition.ComponentBasis);
-		HashU32(Hash, static_cast<UINT32>(InDefinition.ComponentPositionBones.Num()));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDefinition.bRetargetRootMotion));
+		EAnimationBakeHash::HashString(Hash, InDefinition.TargetRootMotionBoneName);
+		EAnimationBakeHash::HashFloat(Hash, InDefinition.RootMotionScale);
+		EAnimationBakeHash::HashQuaternion(Hash, InDefinition.ComponentBasis);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDefinition.ComponentPositionBones.Num()));
 		for (INT32 BoneIndex = 0; BoneIndex < InDefinition.ComponentPositionBones.Num(); BoneIndex++)
 		{
-			HashString(Hash, InDefinition.ComponentPositionBones[BoneIndex]);
+			EAnimationBakeHash::HashString(Hash, InDefinition.ComponentPositionBones[BoneIndex]);
 		}
-		HashU32(Hash, static_cast<UINT32>(InDefinition.bAdditive));
-		HashU32(Hash, static_cast<UINT32>(InDefinition.bSyncReferenceTime));
-		HashString(Hash, InDefinition.SourceReferenceClipName);
-		HashString(Hash, InDefinition.TargetReferenceAnimationAssetName);
-		HashString(Hash, InDefinition.TargetReferenceClipName);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDefinition.bAdditive));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDefinition.bSyncReferenceTime));
+		EAnimationBakeHash::HashString(Hash, InDefinition.SourceReferenceClipName);
+		EAnimationBakeHash::HashString(Hash, InDefinition.TargetReferenceAnimationAssetName);
+		EAnimationBakeHash::HashString(Hash, InDefinition.TargetReferenceClipName);
 
-		HashSkeletonBakeInput(Hash, InSourceSkeleton);
-		HashSkeletonBakeInput(Hash, InTargetSkeleton);
-		HashString(Hash, InSourceAnimation.GetAnimationName());
-		HashString(Hash, InSourceAnimation.GetSkeletonName());
-		HashU32(Hash, static_cast<UINT32>(InSourceAnimation.GetAnimationClipNum()));
+		EAnimationBakeHash::HashSkeletonBakeInput(Hash, InSourceSkeleton);
+		EAnimationBakeHash::HashSkeletonBakeInput(Hash, InTargetSkeleton);
+		EAnimationBakeHash::HashString(Hash, InSourceAnimation.GetAnimationName());
+		EAnimationBakeHash::HashString(Hash, InSourceAnimation.GetSkeletonName());
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InSourceAnimation.GetAnimationClipNum()));
 
 		auto HashClipByName = [&Hash, &InSourceAnimation](const EString& InClipName)
 		{
-			using namespace EAnimationBakeHash;
-			HashString(Hash, InClipName);
+			EAnimationBakeHash::HashString(Hash, InClipName);
 			const ESkeletonAnimationClip* Clip = InSourceAnimation.GetAnimationClip(InClipName);
-			HashU32(Hash, (Clip ? 1u : 0u));
+			EAnimationBakeHash::HashU32(Hash, (Clip ? 1u : 0u));
 			if (Clip)
 			{
-				HashAnimationClipBakeInput(Hash, *Clip);
+				EAnimationBakeHash::HashAnimationClipBakeInput(Hash, *Clip);
 			}
 		};
 		if (InOptions.ClipNames.Num() > 0)
 		{
-			HashU32(Hash, static_cast<UINT32>(InOptions.ClipNames.Num()));
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InOptions.ClipNames.Num()));
 			for (INT32 ClipIndex = 0; ClipIndex < InOptions.ClipNames.Num(); ClipIndex++)
 			{
 				HashClipByName(InOptions.ClipNames[ClipIndex]);
@@ -108,7 +106,7 @@ namespace PigeonEngine
 		else
 		{
 			const TArray<ESkeletonAnimationClip>& Clips = InSourceAnimation.GetAnimationClips();
-			HashU32(Hash, static_cast<UINT32>(Clips.Num()));
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(Clips.Num()));
 			for (INT32 ClipIndex = 0; ClipIndex < Clips.Num(); ClipIndex++)
 			{
 				HashClipByName(Clips[ClipIndex].ClipName);
@@ -120,29 +118,29 @@ namespace PigeonEngine
 		HashClipByName(InDefinition.SourceReferenceClipName);
 		if (InTargetReferenceAnimation)
 		{
-			HashU32(Hash, 1u);
-			HashString(Hash, InTargetReferenceAnimation->GetAnimationName());
-			HashString(Hash, InTargetReferenceAnimation->GetSkeletonName());
-			HashU32(Hash, static_cast<UINT32>(InTargetReferenceAnimation->GetAnimationClipNum()));
+			EAnimationBakeHash::HashU32(Hash, 1u);
+			EAnimationBakeHash::HashString(Hash, InTargetReferenceAnimation->GetAnimationName());
+			EAnimationBakeHash::HashString(Hash, InTargetReferenceAnimation->GetSkeletonName());
+			EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InTargetReferenceAnimation->GetAnimationClipNum()));
 			const ESkeletonAnimationClip* TargetReferenceClip = InTargetReferenceAnimation->GetAnimationClip(
 				InDefinition.TargetReferenceClipName);
-			HashU32(Hash, (TargetReferenceClip ? 1u : 0u));
+			EAnimationBakeHash::HashU32(Hash, (TargetReferenceClip ? 1u : 0u));
 			if (TargetReferenceClip)
 			{
-				HashAnimationClipBakeInput(Hash, *TargetReferenceClip);
+				EAnimationBakeHash::HashAnimationClipBakeInput(Hash, *TargetReferenceClip);
 			}
 		}
 		else
 		{
-			HashU32(Hash, 0u);
+			EAnimationBakeHash::HashU32(Hash, 0u);
 		}
 
-		HashString(Hash, InOptions.OutputAssetName);
-		HashFloat(Hash, InOptions.SampleRate);
-		HashU32(Hash, static_cast<UINT32>(InOptions.bReduceKeys));
-		HashU32(Hash, static_cast<UINT32>(InOptions.bCopyNotifies));
-		HashU32(Hash, static_cast<UINT32>(InOptions.bCopyFloatCurves));
-		HashU32(Hash, static_cast<UINT32>(InOptions.bCopyTags));
+		EAnimationBakeHash::HashString(Hash, InOptions.OutputAssetName);
+		EAnimationBakeHash::HashFloat(Hash, InOptions.SampleRate);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InOptions.bReduceKeys));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InOptions.bCopyNotifies));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InOptions.bCopyFloatCurves));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InOptions.bCopyTags));
 		return Hash;
 	}
 
@@ -156,7 +154,7 @@ namespace PigeonEngine
 		, const ESkeletonAnimationClip* InTargetReferenceClip
 		, const ESkeletonBinding* InTargetReferenceBinding
 		, INT32 InSourceReferenceClipIndex, INT32 InTargetReferenceClipIndex
-		, BOOL32 bInSyncReferenceTime) const
+		, BOOL32 InIsSyncReferenceTime) const
 	{
 		const FLOAT SampleRate = EMath::Max(1.0f, InOptions.SampleRate);
 		const FLOAT SourceTicksPerSecond = (InSourceClip.TicksPerSecond > 0.0f)
@@ -194,23 +192,23 @@ namespace PigeonEngine
 		for (INT32 BoneIndex = 0; BoneIndex < TargetBoneCount; BoneIndex++)
 		{
 			Curves[BoneIndex].BoneName = InTargetSkeleton.GetBonePart()[BoneIndex].Name;
-			Curves[BoneIndex].PreState = ANIMATION_BEHAVIOUR_LINEAR;
-			Curves[BoneIndex].PostState = ANIMATION_BEHAVIOUR_LINEAR;
+			Curves[BoneIndex].PreState = EAnimationBehaviourType::ANIMATION_BEHAVIOUR_LINEAR;
+			Curves[BoneIndex].PostState = EAnimationBehaviourType::ANIMATION_BEHAVIOUR_LINEAR;
 		}
 
 		ESkeletonBinding SourceBinding;
 		if (!SourceBinding.Bind(&InSourceSkeleton, &InSourceAnimation))
 		{
-			OutWarnings.Add(EString("Source animation could not bind to the source skeleton."));
+			OutWarnings.Add(EString(PE_TEXT("Source animation could not bind to the source skeleton.")));
 			return FALSE;
 		}
 		EAnimationClipPlayer Player;
 		Player.SetClip(&InSourceClip, InSourceClipIndex);
-		Player.SetLoopMode(ANIMATION_LOOP_CLAMP);
+		Player.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_CLAMP);
 
 		const BOOL32 bAdditive = ((InSourceReferenceClip) && (InTargetReferenceClip)
 			&& (InTargetReferenceBinding)) ? TRUE : FALSE;
-		const BOOL32 bSyncReferenceTime = ((bAdditive != FALSE) && (bInSyncReferenceTime != FALSE))
+		const BOOL32 bSyncReferenceTime = ((bAdditive != FALSE) && (InIsSyncReferenceTime != FALSE))
 			? TRUE : FALSE;
 		FAnimPose SourceReferencePose;
 		FAnimPose TargetReferencePose;
@@ -220,8 +218,8 @@ namespace PigeonEngine
 		{
 			SourceReferencePlayer.SetClip(InSourceReferenceClip, InSourceReferenceClipIndex);
 			TargetReferencePlayer.SetClip(InTargetReferenceClip, InTargetReferenceClipIndex);
-			SourceReferencePlayer.SetLoopMode(ANIMATION_LOOP_CLAMP);
-			TargetReferencePlayer.SetLoopMode(ANIMATION_LOOP_CLAMP);
+			SourceReferencePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_CLAMP);
+			TargetReferencePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_CLAMP);
 			SourceReferencePlayer.SetPositionSeconds(0.0f);
 			TargetReferencePlayer.SetPositionSeconds(0.0f);
 			if (bSyncReferenceTime == FALSE)
@@ -258,7 +256,7 @@ namespace PigeonEngine
 				: InRetargeter.RetargetPose(SourcePose.LocalTransforms, TargetPose));
 			if (!bSolved)
 			{
-				OutWarnings.Add(EString("Retarget solve failed at time ") + EString::FromFloat(Time) + ".");
+				OutWarnings.Add(EString(PE_TEXT("Retarget solve failed at time ")) + EString::FromFloat(Time) + PE_TEXT("."));
 				return FALSE;
 			}
 			const FLOAT Tick = EMath::Min(TargetDuration, Time * TargetTicksPerSecond);
@@ -274,7 +272,7 @@ namespace PigeonEngine
 		OutClip.ClipName = InSourceClip.ClipName;
 		OutClip.Duration = TargetDuration;
 		OutClip.TicksPerSecond = TargetTicksPerSecond;
-		OutClip.KeyStorage = ANIMATION_KEY_STORAGE_FLOAT;
+		OutClip.KeyStorage = EAnimationKeyStorageType::ANIMATION_KEY_STORAGE_FLOAT;
 		OutClip.AnimationCurves = Curves;
 		OutClip.FloatCurves.Empty();
 		if (InOptions.bCopyFloatCurves != FALSE)
@@ -342,12 +340,12 @@ namespace PigeonEngine
 		OutError = EString();
 		if (InOptions.OutputAssetName.Length() <= 0u)
 		{
-			OutError = EString("Retarget bake needs an output asset name.");
+			OutError = EString(PE_TEXT("Retarget bake needs an output asset name."));
 			return FALSE;
 		}
 		if (!InDefinition.IsValid())
 		{
-			OutError = EString("Retarget asset is not valid.");
+			OutError = EString(PE_TEXT("Retarget asset is not valid."));
 			return FALSE;
 		}
 		FAnimRetargeter Retargeter;
@@ -371,7 +369,7 @@ namespace PigeonEngine
 					, LoadedTargetReferenceAsset, TRUE) || (!LoadedTargetReferenceAsset)
 					|| (!LoadedTargetReferenceAsset->GetStoragedResource()))
 				{
-					OutError = EString("Additive retarget target reference animation missing: ")
+					OutError = EString(PE_TEXT("Additive retarget target reference animation missing: "))
 						+ InDefinition.TargetReferenceAnimationAssetName;
 					return FALSE;
 				}
@@ -380,7 +378,7 @@ namespace PigeonEngine
 			if (!InSourceAnimation.GetAnimationClipMapping().FindValue(
 				InDefinition.SourceReferenceClipName, SourceReferenceClipIndex))
 			{
-				OutError = EString("Additive retarget source reference clip missing: ")
+				OutError = EString(PE_TEXT("Additive retarget source reference clip missing: "))
 					+ InDefinition.SourceReferenceClipName;
 				return FALSE;
 			}
@@ -388,7 +386,7 @@ namespace PigeonEngine
 			if (!TargetReferenceAnimation->GetAnimationClipMapping().FindValue(
 				InDefinition.TargetReferenceClipName, TargetReferenceClipIndex))
 			{
-				OutError = EString("Additive retarget target reference clip missing: ")
+				OutError = EString(PE_TEXT("Additive retarget target reference clip missing: "))
 					+ InDefinition.TargetReferenceClipName;
 				return FALSE;
 			}
@@ -396,7 +394,7 @@ namespace PigeonEngine
 			if ((!SourceReferenceClip) || (!TargetReferenceClip)
 				|| (!TargetReferenceBinding.Bind(&InTargetSkeleton, TargetReferenceAnimation)))
 			{
-				OutError = EString("Additive retarget reference clips could not bind to their skeletons.");
+				OutError = EString(PE_TEXT("Additive retarget reference clips could not bind to their skeletons."));
 				return FALSE;
 			}
 		}
@@ -441,13 +439,13 @@ namespace PigeonEngine
 				, InDefinition.bSyncReferenceTime))
 			{
 				delete Result;
-				OutError = EString("Could not bake clip: ") + SourceClip->ClipName;
+				OutError = EString(PE_TEXT("Could not bake clip: ")) + SourceClip->ClipName;
 				return FALSE;
 			}
 			if (!Result->AddAnimationClip(TargetClip))
 			{
 				delete Result;
-				OutError = EString("Could not add baked clip: ") + SourceClip->ClipName;
+				OutError = EString(PE_TEXT("Could not add baked clip: ")) + SourceClip->ClipName;
 				return FALSE;
 			}
 			OutResult.ClipCount += 1;
@@ -456,16 +454,16 @@ namespace PigeonEngine
 		if (OutResult.ClipCount <= 0)
 		{
 			delete Result;
-			OutError = EString("Retarget bake selected no clips.");
+			OutError = EString(PE_TEXT("Retarget bake selected no clips."));
 			return FALSE;
 		}
 		if ((InDefinition.bAdditive != FALSE) && (TargetReferenceClip))
 		{
 			ESkeletonAnimationClip BaseClip = *TargetReferenceClip;
-			EString BaseClipName = TargetReferenceClip->ClipName + EString("_Base");
+			EString BaseClipName = TargetReferenceClip->ClipName + EString(PE_TEXT("_Base"));
 			while (Result->GetAnimationClip(BaseClipName))
 			{
-				BaseClipName += EString("_Base");
+				BaseClipName += EString(PE_TEXT("_Base"));
 			}
 			BaseClip.ClipName = BaseClipName;
 			BaseClip.ClipId = EAnimationCompression::ComputeClipId(
@@ -474,7 +472,7 @@ namespace PigeonEngine
 			if (!Result->AddAnimationClip(BaseClip))
 			{
 				delete Result;
-				OutError = EString("Could not add the additive target reference clip to the baked asset.");
+				OutError = EString(PE_TEXT("Could not add the additive target reference clip to the baked asset."));
 				return FALSE;
 			}
 			OutResult.ReferenceClipName = BaseClipName;
@@ -490,7 +488,7 @@ namespace PigeonEngine
 		if (!Result->InitResource())
 		{
 			delete Result;
-			OutError = EString("Baked animation resource is invalid.");
+			OutError = EString(PE_TEXT("Baked animation resource is invalid."));
 			return FALSE;
 		}
 		// The additive reference animation is resolved here, so the fingerprint has to be
@@ -528,7 +526,7 @@ namespace PigeonEngine
 		StampPath += InOptions.OutputAssetName;
 		StampPath += EString(PE_TEXT(".bakehash"));
 		CHAR StampText[32] = {};
-		snprintf(StampText, sizeof(StampText), "%016llx"
+		snprintf(StampText, sizeof(StampText), PE_TEXT("%016llx")
 			, static_cast<unsigned long long>(OutResult.Fingerprint));
 		(void)EFileHelper::SaveStringToFile(StampPath, EString(StampText));
 		return TRUE;

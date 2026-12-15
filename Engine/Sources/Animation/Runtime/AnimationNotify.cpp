@@ -115,7 +115,7 @@ namespace PigeonEngine
 	}
 
 	BOOL32 EAnimNotifyRegistry::Register(const EString& InClassName, EAnimNotifyFactory InFactory
-		, BOOL32 bInIsState)
+		, BOOL32 InIsState)
 	{
 		if ((InClassName.Length() <= 0u) || (!InFactory))
 		{
@@ -129,7 +129,7 @@ namespace PigeonEngine
 		}
 		FNotifyRegistryEntry Entry;
 		Entry.Factory = InFactory;
-		Entry.bIsState = bInIsState;
+		Entry.bIsState = InIsState;
 		Registry.Add(InClassName, Entry);
 		return TRUE;
 	}

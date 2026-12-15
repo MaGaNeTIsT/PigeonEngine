@@ -9,19 +9,16 @@
 namespace PigeonEngine
 {
 
-	namespace
+	static INT32 FindMontageIndex(const FAnimNode_Slot& InSlotNode, const EAnimMontageInstance* InMontage)
 	{
-		INT32 FindMontageIndex(const FAnimNode_Slot& InSlotNode, const EAnimMontageInstance* InMontage)
+		for (INT32 Index = 0; Index < InSlotNode.GetMontageNum(); Index++)
 		{
-			for (INT32 Index = 0; Index < InSlotNode.GetMontageNum(); Index++)
+			if (InSlotNode.GetMontageAt(Index) == InMontage)
 			{
-				if (InSlotNode.GetMontageAt(Index) == InMontage)
-				{
-					return Index;
-				}
+				return Index;
 			}
-			return -1;
 		}
+		return -1;
 	}
 
 	void FAnimMontageController::Advance(FLOAT InDeltaSeconds)
@@ -39,9 +36,9 @@ namespace PigeonEngine
 		if ((InInstance.AnimationAsset) && (InMontage->AnimationAssetName.Length() > 0u)
 			&& (InMontage->AnimationAssetName != InInstance.AnimationAsset->GetAssetName()))
 		{
-			PE_LOG_WARN(EString("Montage '") + InMontage->Name + EString("' expects animation asset '")
-				+ InMontage->AnimationAssetName + EString("' but the component has '")
-				+ InInstance.AnimationAsset->GetAssetName() + EString("'."));
+			PE_LOG_WARN(EString(PE_TEXT("Montage '")) + InMontage->Name + EString(PE_TEXT("' expects animation asset '"))
+				+ InMontage->AnimationAssetName + EString(PE_TEXT("' but the component has '"))
+				+ InInstance.AnimationAsset->GetAssetName() + EString(PE_TEXT("'.")));
 			return FALSE;
 		}
 

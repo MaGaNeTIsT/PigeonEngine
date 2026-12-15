@@ -6,22 +6,19 @@
 
 namespace PigeonEngine
 {
-	namespace
+	static BOOL32 AreRetargetSkeletonsCompatible(const ESkeleton* InA, const ESkeleton* InB)
 	{
-		BOOL32 AreRetargetSkeletonsCompatible(const ESkeleton* InA, const ESkeleton* InB)
+		if (InA == InB)
 		{
-			if (InA == InB)
-			{
-				return TRUE;
-			}
-			if ((!InA) || (!InB))
-			{
-				return FALSE;
-			}
-			const EString NameA = InA->GetSkeletonName();
-			const EString NameB = InB->GetSkeletonName();
-			return (((NameA.Length() > 0u) && (NameA == NameB)) ? TRUE : FALSE);
+			return TRUE;
 		}
+		if ((!InA) || (!InB))
+		{
+			return FALSE;
+		}
+		const EString NameA = InA->GetSkeletonName();
+		const EString NameB = InB->GetSkeletonName();
+		return (((NameA.Length() > 0u) && (NameA == NameB)) ? TRUE : FALSE);
 	}
 
 	BOOL32 FAnimNode_GraphRetarget::Configure(const EAnimGraphNode& InNode
@@ -42,37 +39,37 @@ namespace PigeonEngine
 		OutError = EString();
 		if ((!SourceSkeleton) || (!TargetSkeleton) || (!InSourceAnimation) || (!InRetarget))
 		{
-			OutError = EString("Retarget node is missing its source skeleton, target skeleton, animation or asset.");
+			OutError = EString(PE_TEXT("Retarget node is missing its source skeleton, target skeleton, animation or asset."));
 			return FALSE;
 		}
 		if (InRetarget->bAdditive != FALSE)
 		{
-			OutError = EString("Additive RetargetAsset must be baked and consumed by an Additive node; the Retarget source node does not apply additive deltas.");
+			OutError = EString(PE_TEXT("Additive RetargetAsset must be baked and consumed by an Additive node; the Retarget source node does not apply additive deltas."));
 			return FALSE;
 		}
 		if ((InRetarget->TargetSkeletonName.Length() > 0u)
 			&& (TargetSkeleton->GetSkeletonName().Length() > 0u)
 			&& (InRetarget->TargetSkeletonName != TargetSkeleton->GetSkeletonName()))
 		{
-			OutError = EString("Retarget asset target skeleton '") + InRetarget->TargetSkeletonName
-				+ EString("' does not match the graph skeleton '") + TargetSkeleton->GetSkeletonName()
-				+ EString("'.");
+			OutError = EString(PE_TEXT("Retarget asset target skeleton '")) + InRetarget->TargetSkeletonName
+				+ EString(PE_TEXT("' does not match the graph skeleton '")) + TargetSkeleton->GetSkeletonName()
+				+ EString(PE_TEXT("'."));
 			return FALSE;
 		}
 		if (!SourceBinding.Bind(SourceSkeleton, InSourceAnimation))
 		{
-			OutError = EString("Retarget source animation could not bind to the source skeleton.");
+			OutError = EString(PE_TEXT("Retarget source animation could not bind to the source skeleton."));
 			return FALSE;
 		}
 		if (!InSourceAnimation->GetAnimationClipMapping().FindValue(InNode.ClipName, ClipIndex))
 		{
-			OutError = EString("Retarget source clip is missing: ") + InNode.ClipName;
+			OutError = EString(PE_TEXT("Retarget source clip is missing: ")) + InNode.ClipName;
 			return FALSE;
 		}
 		Clip = InSourceAnimation->GetAnimationClip(ClipIndex);
 		if (!Clip)
 		{
-			OutError = EString("Retarget source clip is invalid: ") + InNode.ClipName;
+			OutError = EString(PE_TEXT("Retarget source clip is invalid: ")) + InNode.ClipName;
 			return FALSE;
 		}
 		if (!Retargeter.Build(*SourceSkeleton, *TargetSkeleton, *InRetarget, OutError))
@@ -109,21 +106,21 @@ namespace PigeonEngine
 		OutError = EString();
 		if ((!SourceSkeleton) || (!TargetSkeleton) || (!InRetarget))
 		{
-			OutError = EString("RetargetPose node is missing its source skeleton, target skeleton or asset.");
+			OutError = EString(PE_TEXT("RetargetPose node is missing its source skeleton, target skeleton or asset."));
 			return FALSE;
 		}
 		if (InRetarget->bAdditive != FALSE)
 		{
-			OutError = EString("Additive RetargetAsset cannot be used by a RetargetPose node; bake it and use an Additive node.");
+			OutError = EString(PE_TEXT("Additive RetargetAsset cannot be used by a RetargetPose node; bake it and use an Additive node."));
 			return FALSE;
 		}
 		if ((InRetarget->TargetSkeletonName.Length() > 0u)
 			&& (TargetSkeleton->GetSkeletonName().Length() > 0u)
 			&& (InRetarget->TargetSkeletonName != TargetSkeleton->GetSkeletonName()))
 		{
-			OutError = EString("Retarget asset target skeleton '") + InRetarget->TargetSkeletonName
-				+ EString("' does not match the graph skeleton '") + TargetSkeleton->GetSkeletonName()
-				+ EString("'.");
+			OutError = EString(PE_TEXT("Retarget asset target skeleton '")) + InRetarget->TargetSkeletonName
+				+ EString(PE_TEXT("' does not match the graph skeleton '")) + TargetSkeleton->GetSkeletonName()
+				+ EString(PE_TEXT("'."));
 			return FALSE;
 		}
 		(void)InNode;
@@ -200,10 +197,10 @@ namespace PigeonEngine
 			if (bWarnedSourcePoseMismatch == FALSE)
 			{
 				bWarnedSourcePoseMismatch = TRUE;
-				const EString SourceName = (SourceInput.Skeleton ? SourceInput.Skeleton->GetSkeletonName() : EString("null"));
-				const EString ExpectedName = (SourceSkeleton ? SourceSkeleton->GetSkeletonName() : EString("null"));
-				PE_LOG_WARN(EString("AnimGraph RetargetPose: external pose skeleton '") + SourceName
-					+ EString("' does not match '") + ExpectedName + EString("' or has the wrong bone count."));
+				const EString SourceName = (SourceInput.Skeleton ? SourceInput.Skeleton->GetSkeletonName() : EString(PE_TEXT("null")));
+				const EString ExpectedName = (SourceSkeleton ? SourceSkeleton->GetSkeletonName() : EString(PE_TEXT("null")));
+				PE_LOG_WARN(EString(PE_TEXT("AnimGraph RetargetPose: external pose skeleton '")) + SourceName
+					+ EString(PE_TEXT("' does not match '")) + ExpectedName + EString(PE_TEXT("' or has the wrong bone count.")));
 			}
 			return;
 		}

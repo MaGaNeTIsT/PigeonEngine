@@ -36,7 +36,7 @@ namespace PigeonEngine
 			{
 				if (OutWarnings)
 				{
-					OutWarnings->Add(EString("Retarget pose bone is missing from the skeleton: ")
+					OutWarnings->Add(EString(PE_TEXT("Retarget pose bone is missing from the skeleton: "))
 						+ Bones[PoseIndex].BoneName);
 				}
 				continue;

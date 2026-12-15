@@ -148,7 +148,7 @@ namespace PigeonEngine
 
 	PE_NODISCARD FMotionMatchingSeekDecision ResolveMotionMatchingSameClipSeek(
 		FLOAT InCurrentTimeSeconds, FLOAT InFrameTimeSeconds, FLOAT InClipDurationSeconds
-		, FLOAT InFrameDurationSeconds, FLOAT InSearchIntervalSeconds, BOOL32 bInBlending);
+		, FLOAT InFrameDurationSeconds, FLOAT InSearchIntervalSeconds, BOOL32 InIsBlending);
 
 	// Foot lock chain: the end bone is an ankle, lower is its parent (calf), upper the
 	// grandparent (thigh). Returns FALSE for a broken chain.
@@ -203,7 +203,7 @@ namespace PigeonEngine
 		void UpdateRootMotion() const;
 		void ConsumePendingSeekRootMotion() const;
 		void UpdateFootHistory(FLOAT InDeltaSeconds) const;
-		void UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 bInHistoryValid) const;
+		void UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 InIsHistoryValid) const;
 		void ApplyFootLocksToPose() const;
 		void UpdateFootSlideMetric(FLOAT InDeltaSeconds) const;
 		void ResetFootLockState() const;

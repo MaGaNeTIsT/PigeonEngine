@@ -25,7 +25,7 @@ namespace PigeonEngine
 		TArray<EString>		LayerBoneNames;
 		FLOAT				LayerWeight = 1.0f;
 		FLOAT				LayerPlayRate = 1.0f;
-		EAnimationLoopMode	LayerLoopMode = ANIMATION_LOOP_REPEAT;
+		EAnimationLoopMode	LayerLoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 
 		BOOL32				bAdditiveActive = FALSE;
 		EString				AdditiveClipName;
@@ -59,7 +59,10 @@ namespace PigeonEngine
 	class FAnimNode_BuiltinSourcePose final : public FAnimNode
 	{
 	public:
-		void SetSource(const FAnimNode* InSource) { Source = InSource; }
+		void SetSource(const FAnimNode* InSource)
+		{
+			Source = InSource;
+		}
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override
 		{
 			if (Source)
@@ -155,7 +158,7 @@ namespace PigeonEngine
 
 		EString							ConfiguredLayerClip;
 		TArray<EString>					ConfiguredLayerMask;
-		EAnimationLoopMode				ConfiguredLayerLoopMode = ANIMATION_LOOP_REPEAT;
+		EAnimationLoopMode				ConfiguredLayerLoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
 		FLOAT							ConfiguredLayerPlayRate = 1.0f;
 		EString							ConfiguredAdditiveClip;
 		EString							ConfiguredAdditiveReference;

@@ -64,7 +64,7 @@ namespace PigeonEngine
 				ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
 			}
 			if ((bHovered != FALSE) && (InDefaultFirstHeight >= 0.0f)
-				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != false))
+				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != FALSE))
 			{
 				const FLOAT MaxFirst = EMath::Max(InMinFirstHeight
 					, InTotalHeight - InMinSecondHeight - GetCost());
@@ -118,7 +118,7 @@ namespace PigeonEngine
 				ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
 			}
 			if ((bHovered != FALSE) && (InDefaultSecondHeight >= 0.0f)
-				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != false))
+				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != FALSE))
 			{
 				const FLOAT MaxSecond = EMath::Max(InMinSecondHeight
 					, InTotalHeight - InMinFirstHeight - GetCost());
@@ -164,10 +164,10 @@ namespace PigeonEngine
 		* the center area.
 		*/
 		static FLOAT ResolveVerticalWidth(FLOAT InCurrentWidth, FLOAT InMouseDeltaX
-			, BOOL32 bInSecondPane, FLOAT InMinFirstWidth, FLOAT InMinSecondWidth
+			, BOOL32 InIsSecondPane, FLOAT InMinFirstWidth, FLOAT InMinSecondWidth
 			, FLOAT InTotalWidth)
 		{
-			if (bInSecondPane != FALSE)
+			if (InIsSecondPane != FALSE)
 			{
 				const FLOAT MaxSecond = EMath::Max(InMinSecondWidth
 					, InTotalWidth - InMinFirstWidth - GetVerticalCost());
@@ -190,7 +190,7 @@ namespace PigeonEngine
 				ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
 			}
 			if ((bHovered != FALSE) && (InDefaultFirstWidth >= 0.0f)
-				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != false))
+				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != FALSE))
 			{
 				const FLOAT MaxFirst = EMath::Max(InMinFirstWidth
 					, InTotalWidth - InMinSecondWidth - GetVerticalCost());
@@ -242,7 +242,7 @@ namespace PigeonEngine
 				ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
 			}
 			if ((bHovered != FALSE) && (InDefaultSecondWidth >= 0.0f)
-				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != false))
+				&& (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) != FALSE))
 			{
 				const FLOAT MaxSecond = EMath::Max(InMinSecondWidth
 					, InTotalWidth - InMinFirstWidth - GetVerticalCost());

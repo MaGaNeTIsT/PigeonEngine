@@ -150,7 +150,7 @@ namespace PigeonEngine
 	}
 
 	void FFootPlacementSolver::UpdateLocks(const FFootPlacementContext& Context
-		, FLOAT InDeltaSeconds, BOOL32 bInHistoryValid, FLOAT InRequestedWeight)
+		, FLOAT InDeltaSeconds, BOOL32 InIsHistoryValid, FLOAT InRequestedWeight)
 	{
 		const ESkeleton* Skeleton = Context.Skeleton;
 		const FBoneContainer* BoneContainer = Context.BoneContainer;
@@ -164,7 +164,7 @@ namespace PigeonEngine
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
 			FMotionMatchingFootLockState& Lock = FootLocks[FootIndex];
-			if (bInHistoryValid == FALSE)
+			if (InIsHistoryValid == FALSE)
 			{
 				// Contact is reported for both feet on the first frame after any history reset
 				// (there is no previous pose to measure motion against). Do not latch a target

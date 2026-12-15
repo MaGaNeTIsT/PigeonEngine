@@ -34,8 +34,8 @@ namespace PigeonEngine
 
 		BOOL32 SetSourceSkeleton(const EString& InSkeletonName, EString& OutError);
 		BOOL32 SetTargetSkeleton(const EString& InSkeletonName, EString& OutError);
-		BOOL32 SetRootMotion(BOOL32 bInEnabled, FLOAT InScale, EString& OutError);
-		BOOL32 SetAdditiveSettings(BOOL32 bInEnabled, BOOL32 bInSyncReferenceTime
+		BOOL32 SetRootMotion(BOOL32 InIsEnabled, FLOAT InScale, EString& OutError);
+		BOOL32 SetAdditiveSettings(BOOL32 InIsEnabled, BOOL32 InIsSyncReferenceTime
 			, const EString& InSourceReferenceClip, const EString& InTargetReferenceAnimation
 			, const EString& InTargetReferenceClip, EString& OutError);
 		BOOL32 SetBoneMap(const TArray<FAnimRetargetBoneMapEntry>& InBoneMap, EString& OutError);
