@@ -660,14 +660,14 @@ namespace PigeonEngine
 			? Vector3::Normalize(InGroundAxisX) : Vector3::XVector());
 		const Vector3 AxisY = ((InGroundAxisY.Length() > 1.0e-4f)
 			? Vector3::Normalize(InGroundAxisY) : Vector3::YVector());
-		OutQuery.Features[0] = Vector3::Dot(InTrajectory.DesiredVelocity, AxisX);
-		OutQuery.Features[1] = Vector3::Dot(InTrajectory.DesiredVelocity, AxisY);
-		OutQuery.Features[20] = EMath::RadiansToDegrees(InTrajectory.DesiredYawRate);
+		OutQuery.Features[MotionDatabaseFeatureRootVelocityXIndex] = Vector3::Dot(InTrajectory.DesiredVelocity, AxisX);
+		OutQuery.Features[MotionDatabaseFeatureRootVelocityYIndex] = Vector3::Dot(InTrajectory.DesiredVelocity, AxisY);
+		OutQuery.Features[MotionDatabaseFeatureYawRateDegreesIndex] = EMath::RadiansToDegrees(InTrajectory.DesiredYawRate);
 		for (INT32 SampleIndex = 0; (SampleIndex < 3) && (SampleIndex < InTrajectory.Samples.Num()); SampleIndex++)
 		{
-			OutQuery.Features[2 + SampleIndex * 2 + 0] = Vector3::Dot(
+			OutQuery.Features[MotionDatabaseFeatureTrajectoryBaseIndex + SampleIndex * 2 + 0] = Vector3::Dot(
 				InTrajectory.Samples[SampleIndex].Position, AxisX);
-			OutQuery.Features[2 + SampleIndex * 2 + 1] = Vector3::Dot(
+			OutQuery.Features[MotionDatabaseFeatureTrajectoryBaseIndex + SampleIndex * 2 + 1] = Vector3::Dot(
 				InTrajectory.Samples[SampleIndex].Position, AxisY);
 		}
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
@@ -675,16 +675,16 @@ namespace PigeonEngine
 			if (FootIndex < InFootPositionsRelativeRoot.Num())
 			{
 				const Vector3& Position = InFootPositionsRelativeRoot[FootIndex];
-				OutQuery.Features[8 + FootIndex * 3 + 0] = Position.x;
-				OutQuery.Features[8 + FootIndex * 3 + 1] = Position.y;
-				OutQuery.Features[8 + FootIndex * 3 + 2] = Position.z;
+				OutQuery.Features[MotionDatabaseFeatureFootPositionBaseIndex + FootIndex * 3 + 0] = Position.x;
+				OutQuery.Features[MotionDatabaseFeatureFootPositionBaseIndex + FootIndex * 3 + 1] = Position.y;
+				OutQuery.Features[MotionDatabaseFeatureFootPositionBaseIndex + FootIndex * 3 + 2] = Position.z;
 			}
 			if (FootIndex < InFootVelocities.Num())
 			{
 				const Vector3& Velocity = InFootVelocities[FootIndex];
-				OutQuery.Features[14 + FootIndex * 3 + 0] = Velocity.x;
-				OutQuery.Features[14 + FootIndex * 3 + 1] = Velocity.y;
-				OutQuery.Features[14 + FootIndex * 3 + 2] = Velocity.z;
+				OutQuery.Features[MotionDatabaseFeatureFootVelocityBaseIndex + FootIndex * 3 + 0] = Velocity.x;
+				OutQuery.Features[MotionDatabaseFeatureFootVelocityBaseIndex + FootIndex * 3 + 1] = Velocity.y;
+				OutQuery.Features[MotionDatabaseFeatureFootVelocityBaseIndex + FootIndex * 3 + 2] = Velocity.z;
 			}
 		}
 		// Raw policy inputs stay in physical units; Features[] below become normalized scores.

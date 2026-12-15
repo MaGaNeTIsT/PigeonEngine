@@ -7,6 +7,19 @@
 
 namespace PigeonEngine
 {
+	// Tuning defaults for clip switching and same-clip correction. They stay conservative
+	// so small steady-state cost differences do not restart a gait every search interval.
+	constexpr FLOAT MotionMatchingSameClipSeekDeadbandFrameScale = 0.5f;
+	constexpr FLOAT MotionMatchingSameClipSeekIntervalScale = 1.5f;
+	constexpr FLOAT MotionMatchingSameClipSeekFrameScale = 2.0f;
+	constexpr FLOAT MotionMatchingSameClipSeekMaxAheadSeconds = 0.25f;
+	constexpr FLOAT MotionMatchingClipSwitchCostRatio = 0.8f;
+	constexpr FLOAT MotionMatchingClipSwitchCooldownSeconds = 0.35f;
+	constexpr UINT32 MotionMatchingDebugLogSearchInterval = 10u;
+	// Foot contact comparison and diagnostic smoothing rates are authored defaults for the
+	// contact heuristic, independent of display frame rate.
+	constexpr FLOAT MotionMatchingFootMinHeightRelaxRate = 0.5f;
+	constexpr FLOAT MotionMatchingFootSlideSmoothingRate = 10.0f;
 
 	FMotionMatchingSeekDecision ResolveMotionMatchingSameClipSeek(FLOAT InCurrentTimeSeconds
 		, FLOAT InFrameTimeSeconds, FLOAT InClipDurationSeconds, FLOAT InFrameDurationSeconds
@@ -34,9 +47,11 @@ namespace PigeonEngine
 		// Ignore the frame the clip is already standing on (or half a sample around it). The upper
 		// bound keeps a mismatched query from teleporting across the clip; the search interval sets
 		// the normal correction budget and the cap covers unusually long intervals.
-		const FLOAT Deadband = InFrameDurationSeconds * 0.5f;
+		const FLOAT Deadband = InFrameDurationSeconds * MotionMatchingSameClipSeekDeadbandFrameScale;
 		const FLOAT MaxAhead = EMath::Min(
-			EMath::Max(InSearchIntervalSeconds * 1.5f, InFrameDurationSeconds * 2.0f), 0.25f);
+			EMath::Max(InSearchIntervalSeconds * MotionMatchingSameClipSeekIntervalScale
+				, InFrameDurationSeconds * MotionMatchingSameClipSeekFrameScale)
+			, MotionMatchingSameClipSeekMaxAheadSeconds);
 		if ((Delta <= Deadband) || (Delta > MaxAhead))
 		{
 			return Decision;
@@ -66,7 +81,7 @@ namespace PigeonEngine
 		// The threshold is deliberately conservative: on steady input the demo's WalkF/Idle
 		// costs differ by only a few percent, while a genuinely wrong clip differs by much more.
 		// A cooldown on top prevents search-cost noise from restarting the gait every interval.
-		return (InBestCost < (InCurrentClipBestCost * 0.8f)) ? TRUE : FALSE;
+		return (InBestCost < (InCurrentClipBestCost * MotionMatchingClipSwitchCostRatio)) ? TRUE : FALSE;
 	}
 
 
@@ -450,7 +465,8 @@ namespace PigeonEngine
 			, CurrentBindingIndex, Intent);
 		auto ResolveHandoffMask = [&]() -> UINT32
 		{
-			const FLOAT DesiredYawRate = ((Query.Features.Num() > 20) ? Query.Features[20] : 0.0f);
+			const FLOAT DesiredYawRate = ((Query.Features.Num() > MotionDatabaseFeatureYawRateDegreesIndex)
+				? Query.Features[MotionDatabaseFeatureYawRateDegreesIndex] : 0.0f);
 			if (bPendingLandHandoff != FALSE)
 			{
 				return MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Land);
@@ -509,7 +525,8 @@ namespace PigeonEngine
 		}
 		LastSearchResult = Result;
 		LastSearchMilliseconds = Result.SearchMilliseconds;
-		if ((bDebugLog != FALSE) && (Result.bFound != FALSE) && ((SearchSerial % 10u) == 0u))
+		if ((bDebugLog != FALSE) && (Result.bFound != FALSE)
+			&& ((SearchSerial % MotionMatchingDebugLogSearchInterval) == 0u))
 		{
 			const FMotionDatabaseFrame& BestFrame = BakedData->Frames[Result.FrameIndex];
 			const FLOAT LeftFootHeight = ((LastPoseFootPositions.Num() > 0)
@@ -627,7 +644,7 @@ namespace PigeonEngine
 			return;
 		}
 		SelectFrame(Result.FrameIndex, Result);
-		ClipSwitchCooldownRemaining = 0.35f;
+		ClipSwitchCooldownRemaining = MotionMatchingClipSwitchCooldownSeconds;
 		if (bDebugLog != FALSE)
 		{
 			PE_LOG_LOG(EString("[MotionMatching] clip=") + GetMotionDatabaseFrameClipName(*BakedData, CandidateFrameIndex)
@@ -996,7 +1013,7 @@ namespace PigeonEngine
 				else
 				{
 					MinPoseFootHeights[FootIndex] += (FootHeight - MinPoseFootHeights[FootIndex])
-						* EMath::Clamp(InDeltaSeconds * 0.5f, 0.0f, 1.0f);
+						* EMath::Clamp(InDeltaSeconds * MotionMatchingFootMinHeightRelaxRate, 0.0f, 1.0f);
 				}
 				const BOOL32 bSlow = ((bHasFootMotion == FALSE)
 					|| (InstantMotion <= Database->FootContactSpeed)) ? TRUE : FALSE;
@@ -1108,7 +1125,7 @@ namespace PigeonEngine
 			AdvanceFootLockTarget(ExpectedPosition, CurrentPose.RootMotion);
 			const FLOAT InstantSlide = Vector3::Distance(FootPosition, ExpectedPosition) / InDeltaSeconds;
 			FootSlideSpeeds[FootIndex] += (InstantSlide - FootSlideSpeeds[FootIndex])
-				* EMath::Clamp(InDeltaSeconds * 10.0f, 0.0f, 1.0f);
+				* EMath::Clamp(InDeltaSeconds * MotionMatchingFootSlideSmoothingRate, 0.0f, 1.0f);
 		}
 		LastLockedFootPositions = LockedPositions;
 		bHasLastLockedFootPositions = TRUE;

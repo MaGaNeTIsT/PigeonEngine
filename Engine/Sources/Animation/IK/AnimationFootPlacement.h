@@ -43,7 +43,6 @@ namespace PigeonEngine
 	};
 
 
-	class ESkeleton;
 	class FBoneContainer;
 	class EAnimMotionDatabase;
 	struct FAnimGraphExternalContext;

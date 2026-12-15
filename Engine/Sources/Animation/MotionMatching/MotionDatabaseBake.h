@@ -14,6 +14,15 @@ namespace PigeonEngine
 	struct FMotionDatabaseFeatureWeights;
 
 	constexpr INT32 MotionDatabaseFeatureNum = 21;
+	// Feature channel layout: [0..1] desired root velocity XY, [2..7] three trajectory samples
+	// XY, [8..13] two foot positions XYZ, [14..19] two foot velocities XYZ, [20] desired yaw
+	// rate in degrees.
+	constexpr INT32 MotionDatabaseFeatureRootVelocityXIndex = 0;
+	constexpr INT32 MotionDatabaseFeatureRootVelocityYIndex = 1;
+	constexpr INT32 MotionDatabaseFeatureTrajectoryBaseIndex = 2;
+	constexpr INT32 MotionDatabaseFeatureFootPositionBaseIndex = 8;
+	constexpr INT32 MotionDatabaseFeatureFootVelocityBaseIndex = 14;
+	constexpr INT32 MotionDatabaseFeatureYawRateDegreesIndex = 20;
 	// Frames per feature block for the search AABB lower bound. 64 keeps the block table small
 	// while still skipping useful amounts of work on large databases.
 	constexpr INT32 MotionDatabaseFeatureBlockSize = 64;
@@ -172,7 +181,8 @@ namespace PigeonEngine
 		// Role policy speed inputs (cm/s). Zero leaves the transition direction filter disabled.
 		FLOAT			CurrentClipSpeed = 0.0f;
 		FLOAT			DesiredSpeed = 0.0f;
-		// Raw signed yaw rate for role thresholds; Features[20] is a normalized score.
+		// Raw signed yaw rate for role thresholds; the feature channel at
+		// MotionDatabaseFeatureYawRateDegreesIndex is the normalized score.
 		FLOAT			DesiredYawRateDegrees = 0.0f;
 		// Optional role filter for start/stop/transition intent. All roles by default so editor
 		// previews and legacy recipes keep the flat search behavior.

@@ -10,6 +10,44 @@
 
 namespace PigeonEngine
 {
+	// Frame-rate-independent pelvis height smoothing rate (Hz). Keeps foot placement response
+	// stable across display rates while still tracking ground height within a few frames.
+	constexpr FLOAT FootPlacementPelvisSmoothingRate = 10.0f;
+	// Default ankle roll cap: 30 degrees is enough to follow slopes without letting a steep
+	// ground normal twist the foot visibly.
+	constexpr FLOAT FootPlacementMaxRollRadians = 0.5235988f;
+
+	static INT32 ResolveFootCompactBoneIndex(const FBoneContainer* InBoneContainer, INT32 InSkeletonIndex)
+	{
+		if ((InBoneContainer) && (InBoneContainer->IsValid()))
+		{
+			return InBoneContainer->GetCompactBoneIndex(InSkeletonIndex);
+		}
+		return InSkeletonIndex;
+	}
+
+	static Vector3 GetFootPoseBonePosition(const ESkeleton* InSkeleton
+		, const FBoneContainer* InBoneContainer, const FAnimPose& InPose, INT32 InSkeletonIndex)
+	{
+		if ((!InSkeleton) || (InSkeletonIndex < 0))
+		{
+			return Vector3::Zero();
+		}
+		if ((InBoneContainer) && (InBoneContainer->IsValid()))
+		{
+			const INT32 CompactIndex = InBoneContainer->GetCompactBoneIndex(InSkeletonIndex);
+			if ((CompactIndex < 0) || (CompactIndex >= InPose.LocalTransforms.Num()))
+			{
+				return Vector3::Zero();
+			}
+			return EAnimPoseMath::GetBoneComponentPosition(*InBoneContainer, InPose.LocalTransforms, CompactIndex);
+		}
+		if (InSkeletonIndex >= InPose.LocalTransforms.Num())
+		{
+			return Vector3::Zero();
+		}
+		return EAnimPoseMath::GetBoneComponentPosition(*InSkeleton, InPose.LocalTransforms, InSkeletonIndex);
+	}
 
 	BOOL32 ResolveFootLockChain(const ESkeleton& InSkeleton, INT32 InEndBoneIndex
 		, INT32& OutUpperBoneIndex, INT32& OutLowerBoneIndex, INT32& OutEndBoneIndex)
@@ -101,7 +139,6 @@ namespace PigeonEngine
 		return Quaternion::Normalize(Delta);
 	}
 
-
 	void FFootPlacementSolver::Reset()
 	{
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
@@ -109,12 +146,11 @@ namespace PigeonEngine
 			FootLocks[FootIndex] = FMotionMatchingFootLockState();
 			FootLockTargetErrors[FootIndex] = 0.0f;
 		}
-
-
 		PelvisOffsetSmoothed = 0.0f;
-		}
+	}
 
-	void FFootPlacementSolver::UpdateLocks(const FFootPlacementContext& Context, FLOAT InDeltaSeconds, BOOL32 bInHistoryValid, FLOAT InRequestedWeight)
+	void FFootPlacementSolver::UpdateLocks(const FFootPlacementContext& Context
+		, FLOAT InDeltaSeconds, BOOL32 bInHistoryValid, FLOAT InRequestedWeight)
 	{
 		const ESkeleton* Skeleton = Context.Skeleton;
 		const FBoneContainer* BoneContainer = Context.BoneContainer;
@@ -123,35 +159,6 @@ namespace PigeonEngine
 		FAnimPose& CurrentPose = *Context.Pose;
 		const INT32* FootBoneIndices = Context.FootBoneIndices;
 		const UINT8 LastFootContactMask = Context.LastFootContactMask;
-		auto ResolveCompactBoneIndex = [&](INT32 InSkeletonIndex) -> INT32
-		{
-			if ((BoneContainer) && (BoneContainer->IsValid()))
-			{
-				return BoneContainer->GetCompactBoneIndex(InSkeletonIndex);
-			}
-			return InSkeletonIndex;
-		};
-		auto GetPoseBonePosition = [&](const FAnimPose& InPose, INT32 InSkeletonIndex) -> Vector3
-		{
-			if ((!Skeleton) || (InSkeletonIndex < 0))
-			{
-				return Vector3::Zero();
-			}
-			if ((BoneContainer) && (BoneContainer->IsValid()))
-			{
-				const INT32 CompactIndex = BoneContainer->GetCompactBoneIndex(InSkeletonIndex);
-				if ((CompactIndex < 0) || (CompactIndex >= InPose.LocalTransforms.Num()))
-				{
-					return Vector3::Zero();
-				}
-				return EAnimPoseMath::GetBoneComponentPosition(*BoneContainer, InPose.LocalTransforms, CompactIndex);
-			}
-			if (InSkeletonIndex >= InPose.LocalTransforms.Num())
-			{
-				return Vector3::Zero();
-			}
-			return EAnimPoseMath::GetBoneComponentPosition(*Skeleton, InPose.LocalTransforms, InSkeletonIndex);
-		};
 
 		const FLOAT RequestedWeight = InRequestedWeight;
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
@@ -192,13 +199,16 @@ namespace PigeonEngine
 				Lock.bActive = TRUE;
 				if (FootBoneIndices[FootIndex] >= 0)
 				{
-					Lock.TargetBall = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
+					Lock.TargetBall = GetFootPoseBonePosition(Skeleton, BoneContainer
+						, CurrentPose, FootBoneIndices[FootIndex]);
 				}
 				else
 				{
-					Lock.TargetBall = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
+					Lock.TargetBall = GetFootPoseBonePosition(Skeleton, BoneContainer
+						, CurrentPose, FootLockEndBone[FootIndex]);
 				}
-				Lock.TargetEnd = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
+				Lock.TargetEnd = GetFootPoseBonePosition(Skeleton, BoneContainer
+					, CurrentPose, FootLockEndBone[FootIndex]);
 				Lock.bGroundValid = FALSE;
 				if ((ExternalContext != nullptr) && (ExternalContext->FootGround[FootIndex].bValid != FALSE))
 				{
@@ -216,27 +226,29 @@ namespace PigeonEngine
 					}
 				}
 			}
-				else if ((bContact == FALSE) && (Lock.bActive != FALSE))
+			else if ((bContact == FALSE) && (Lock.bActive != FALSE))
+			{
+				// The authored foot is lifting, but the lock target must keep following root
+				// motion while its weight fades; freezing it in component space would drag
+				// the foot backward through the world during the blend-out.
+				AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
+				if (FootBoneIndices[FootIndex] >= 0)
 				{
-					// The authored foot is lifting, but the lock target must keep following root
-					// motion while its weight fades; freezing it in component space would drag
-					// the foot backward through the world during the blend-out.
-					AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
-					if (FootBoneIndices[FootIndex] >= 0)
-					{
-						const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-						const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
-						Lock.TargetEnd = Lock.TargetBall - (Ball - Foot);
-					}
-					else
-					{
-						Lock.TargetEnd = Lock.TargetBall;
-					}
+					const Vector3 Ball = GetFootPoseBonePosition(Skeleton, BoneContainer
+						, CurrentPose, FootBoneIndices[FootIndex]);
+					const Vector3 Foot = GetFootPoseBonePosition(Skeleton, BoneContainer
+						, CurrentPose, FootLockEndBone[FootIndex]);
+					Lock.TargetEnd = Lock.TargetBall - (Ball - Foot);
 				}
-				else if ((bContact != FALSE) && (Lock.bActive != FALSE))
+				else
 				{
-					AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
-					Lock.bGroundValid = FALSE;
+					Lock.TargetEnd = Lock.TargetBall;
+				}
+			}
+			else if ((bContact != FALSE) && (Lock.bActive != FALSE))
+			{
+				AdvanceFootLockTarget(Lock.TargetBall, CurrentPose.RootMotion);
+				Lock.bGroundValid = FALSE;
 				if ((ExternalContext != nullptr) && (ExternalContext->FootGround[FootIndex].bValid != FALSE))
 				{
 					const Vector3 UpAxis = Database->FootContactUpAxis;
@@ -254,8 +266,10 @@ namespace PigeonEngine
 				// the current offset so the IK target keeps the contact point planted, not the ankle.
 				if (FootBoneIndices[FootIndex] >= 0)
 				{
-					const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-					const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
+					const Vector3 Ball = GetFootPoseBonePosition(Skeleton, BoneContainer
+						, CurrentPose, FootBoneIndices[FootIndex]);
+					const Vector3 Foot = GetFootPoseBonePosition(Skeleton, BoneContainer
+						, CurrentPose, FootLockEndBone[FootIndex]);
 					Lock.TargetEnd = Lock.TargetBall - (Ball - Foot);
 				}
 				else
@@ -296,7 +310,8 @@ namespace PigeonEngine
 				if ((Lock.bActive != FALSE) && (Lock.bGroundValid != FALSE) && (Lock.Weight > 1.0e-4f)
 					&& (FootBoneIndices[FootIndex] >= 0))
 				{
-					const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
+					const Vector3 Ball = GetFootPoseBonePosition(Skeleton, BoneContainer
+						, CurrentPose, FootBoneIndices[FootIndex]);
 					DesiredOffset += Vector3::Dot(Lock.TargetBall - Ball, UpAxis);
 					ContactCount += 1;
 				}
@@ -312,13 +327,13 @@ namespace PigeonEngine
 				DesiredOffset = 0.0f;
 			}
 			PelvisOffsetSmoothed += (DesiredOffset - PelvisOffsetSmoothed)
-				* EMath::Clamp(InDeltaSeconds * 10.0f, 0.0f, 1.0f);
+				* EMath::Clamp(InDeltaSeconds * FootPlacementPelvisSmoothingRate, 0.0f, 1.0f);
 		}
 		else
 		{
 			PelvisOffsetSmoothed = 0.0f;
 		}
-		}
+	}
 
 	void FFootPlacementSolver::ApplyToPose(const FFootPlacementContext& InFootContext)
 	{
@@ -327,35 +342,6 @@ namespace PigeonEngine
 		const EAnimMotionDatabase* Database = InFootContext.Database;
 		FAnimPose& CurrentPose = *InFootContext.Pose;
 		const INT32* FootBoneIndices = InFootContext.FootBoneIndices;
-		auto ResolveCompactBoneIndex = [&](INT32 InSkeletonIndex) -> INT32
-		{
-			if ((BoneContainer) && (BoneContainer->IsValid()))
-			{
-				return BoneContainer->GetCompactBoneIndex(InSkeletonIndex);
-			}
-			return InSkeletonIndex;
-		};
-		auto GetPoseBonePosition = [&](const FAnimPose& InPose, INT32 InSkeletonIndex) -> Vector3
-		{
-			if ((!Skeleton) || (InSkeletonIndex < 0))
-			{
-				return Vector3::Zero();
-			}
-			if ((BoneContainer) && (BoneContainer->IsValid()))
-			{
-				const INT32 CompactIndex = BoneContainer->GetCompactBoneIndex(InSkeletonIndex);
-				if ((CompactIndex < 0) || (CompactIndex >= InPose.LocalTransforms.Num()))
-				{
-					return Vector3::Zero();
-				}
-				return EAnimPoseMath::GetBoneComponentPosition(*BoneContainer, InPose.LocalTransforms, CompactIndex);
-			}
-			if (InSkeletonIndex >= InPose.LocalTransforms.Num())
-			{
-				return Vector3::Zero();
-			}
-			return EAnimPoseMath::GetBoneComponentPosition(*Skeleton, InPose.LocalTransforms, InSkeletonIndex);
-		};
 
 		if ((Skeleton == nullptr) || (CurrentPose.bValid == FALSE))
 		{
@@ -367,7 +353,7 @@ namespace PigeonEngine
 		if ((bFootPlacementEnabled != FALSE) && (Database != nullptr) && (PelvisBoneIndex >= 0)
 			&& (EMath::Abs(PelvisOffsetSmoothed) > 1.0e-4f))
 		{
-			const INT32 PelvisLocal = ResolveCompactBoneIndex(PelvisBoneIndex);
+			const INT32 PelvisLocal = ResolveFootCompactBoneIndex(BoneContainer, PelvisBoneIndex);
 			if ((PelvisLocal >= 0) && (PelvisLocal < CurrentPose.LocalTransforms.Num()))
 			{
 				const Vector3 ComponentDelta = Database->FootContactUpAxis * PelvisOffsetSmoothed;
@@ -418,14 +404,15 @@ namespace PigeonEngine
 			Settings.TargetLocation = Lock.TargetEnd;
 			// The current knee is a stable bend-plane hint for a foot that is already near its
 			// animated position; the solver projects it perpendicular to the target direction.
-			Settings.PoleLocation = GetPoseBonePosition(CurrentPose, FootLockLowerBone[FootIndex]);
+			Settings.PoleLocation = GetFootPoseBonePosition(Skeleton, BoneContainer
+				, CurrentPose, FootLockLowerBone[FootIndex]);
 			Settings.bUsePole = TRUE;
 			BOOL32 bSolved = ApplyTwoBoneIKToPose(Context, Settings, Lock.Weight, CurrentPose);
 			// Align the ankle before the ball-offset solve: the second pass then sees the rolled
 			// foot and can keep the contact point planted.
 			if ((bSolved != FALSE) && (FootRollWeight > 1.0e-4f) && (Lock.bGroundValid != FALSE))
 			{
-				const INT32 EndLocal = ResolveCompactBoneIndex(FootLockEndBone[FootIndex]);
+				const INT32 EndLocal = ResolveFootCompactBoneIndex(BoneContainer, FootLockEndBone[FootIndex]);
 				if ((EndLocal >= 0) && (EndLocal < CurrentPose.LocalTransforms.Num()))
 				{
 					Quaternion ComponentRotation = Quaternion::Identity();
@@ -441,10 +428,10 @@ namespace PigeonEngine
 					}
 					const Vector3 CurrentUp = QuaternionTransformVector(ComponentRotation
 						, FootRollBoneUpAxis[FootIndex]);
-					constexpr FLOAT MaxRollRadians = 0.5235988f; // 30 degrees
 					const Quaternion Delta = ResolveFootRollDelta(CurrentUp, Lock.GroundNormal
-						, MaxRollRadians);
-					const Vector3 Pivot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
+						, FootPlacementMaxRollRadians);
+					const Vector3 Pivot = GetFootPoseBonePosition(Skeleton, BoneContainer
+						, CurrentPose, FootLockEndBone[FootIndex]);
 					Quaternion RolledLocal = Quaternion::Identity();
 					if ((BoneContainer) && (BoneContainer->IsValid()))
 					{
@@ -466,12 +453,14 @@ namespace PigeonEngine
 			// (ball) closer to the latched target instead of only the ankle.
 			if ((bSolved != FALSE) && (FootBoneIndices[FootIndex] >= 0))
 			{
-				const Vector3 Ball = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-				const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootLockEndBone[FootIndex]);
+				const Vector3 Ball = GetFootPoseBonePosition(Skeleton, BoneContainer
+					, CurrentPose, FootBoneIndices[FootIndex]);
+				const Vector3 Foot = GetFootPoseBonePosition(Skeleton, BoneContainer
+					, CurrentPose, FootLockEndBone[FootIndex]);
 				Settings.TargetLocation = Lock.TargetBall - (Ball - Foot);
-				Settings.PoleLocation = GetPoseBonePosition(CurrentPose, FootLockLowerBone[FootIndex]);
+				Settings.PoleLocation = GetFootPoseBonePosition(Skeleton, BoneContainer
+					, CurrentPose, FootLockLowerBone[FootIndex]);
 				Settings.bUsePole = TRUE;
-			Settings.bUsePole = TRUE;
 				bSolved = ApplyTwoBoneIKToPose(Context, Settings, Lock.Weight, CurrentPose);
 			}
 			if (bSolved != FALSE)
@@ -479,9 +468,10 @@ namespace PigeonEngine
 				const INT32 ContactBone = ((FootBoneIndices[FootIndex] >= 0)
 					? FootBoneIndices[FootIndex] : FootLockEndBone[FootIndex]);
 				FootLockTargetErrors[FootIndex] = Vector3::Distance(
-					GetPoseBonePosition(CurrentPose, ContactBone), Lock.TargetBall);
+					GetFootPoseBonePosition(Skeleton, BoneContainer, CurrentPose, ContactBone)
+					, Lock.TargetBall);
 			}
 		}
-		}
+	}
 
 }
