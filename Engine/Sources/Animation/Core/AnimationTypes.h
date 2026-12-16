@@ -23,6 +23,22 @@ namespace PigeonEngine
 	};
 
 	/*
+	* Which reference transform the motion bone is locked to in the rendered pose.
+	*
+	* ANIMATION_ROOT_LOCK_FIRST_FRAME keeps the actor at its current transform when a clip
+	* starts and locks the pose motion bone to the first sampled animation transform (the
+	* usual choice for non-root motion bones such as pelvis). REF_POSE locks the motion bone
+	* to the skeleton bind pose (requires applying the bind-to-first-pose offset to the actor).
+	* ZERO locks the motion bone local transform to identity.
+	*/
+	enum class EAnimationRootMotionRootLockType : UINT8
+	{
+		ANIMATION_ROOT_LOCK_FIRST_FRAME = 0,
+		ANIMATION_ROOT_LOCK_REF_POSE = 1,
+		ANIMATION_ROOT_LOCK_ZERO = 2
+	};
+
+	/*
 	* The root motion one evaluated frame asks the game thread to move the owner by.
 	*
 	* EvaluatePose can compute this from the pose alone, but it must not touch the actor: the

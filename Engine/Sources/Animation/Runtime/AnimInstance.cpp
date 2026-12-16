@@ -1905,6 +1905,17 @@ namespace PigeonEngine
 		return Proxy.RootMotionController.BoneIndex;
 	}
 
+	void EAnimInstance::SetRootMotionRootLock(EAnimationRootMotionRootLockType InLockType)
+	{
+		Proxy.RootMotionController.RootMotionRootLock = InLockType;
+		ResetRootMotionState();
+	}
+
+	EAnimationRootMotionRootLockType EAnimInstance::GetRootMotionRootLock() const
+	{
+		return Proxy.RootMotionController.RootMotionRootLock;
+	}
+
 	void EAnimInstance::OnSkeletonChanged()
 	{
 		EndNotifyStates(NotifyDispatcher.ActiveBaseNotifyStates);

@@ -26,6 +26,7 @@ namespace PigeonEngine
 		UINT64						AppliedRootMotionVersion = 0u;
 		BOOL32						bEnabled = FALSE;
 		INT32						BoneIndex = 0;
+		EAnimationRootMotionRootLockType	RootMotionRootLock = EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_FIRST_FRAME;
 		mutable FAnimRootMotionExtractor	RootMotionExtractor;
 		// Initial component world transform for the current root-motion reference. Pose deltas
 		// are component-space rigid transforms; converting them through the initial world

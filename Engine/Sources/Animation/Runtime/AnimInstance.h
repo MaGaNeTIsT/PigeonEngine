@@ -350,14 +350,17 @@ namespace PigeonEngine
 		// Root motion START
 	public:
 		/*
-		* Opt-in root motion. When enabled, the root bone's per-frame delta is applied to
-		* the owner actor (or to this component when there is no owner), and the root bone
-		* is reset to its bind transform so the mesh is not displaced twice.
+		* Opt-in root motion. When enabled, the motion bone's per-frame delta is applied to
+		* the owner actor (or to this component when there is no owner), and the motion bone
+		* is locked to the configured reference transform (first animation frame by default;
+		* SetRootMotionRootLock selects RefPose/Zero instead) so the mesh is not displaced twice.
 		*/
 		void SetRootMotionEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsRootMotionEnabled() const;
 		void SetRootMotionBoneIndex(INT32 InBoneIndex);
 		PE_NODISCARD INT32 GetRootMotionBoneIndex() const;
+		void SetRootMotionRootLock(EAnimationRootMotionRootLockType InLockType);
+		PE_NODISCARD EAnimationRootMotionRootLockType GetRootMotionRootLock() const;
 		/*
 		* The last world-space root delta actually applied by ApplyRootMotionDelta. A movement
 		* component consumes it by version so animation-driven translation can be forwarded to

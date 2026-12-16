@@ -885,13 +885,36 @@ namespace PigeonEngine
 
 		if (RootMotionExtractor.HasReference() == FALSE)
 		{
-			EBoneTransform BindLocal;
-			Vector3 BindPosition = Vector3::Zero();
-			Quaternion BindRotation = Quaternion::Identity();
-			if (EAnimRootMotion::GetBoneBindComponentTransform(*Skeleton, RootBoneIndex
-				, BindLocal, BindPosition, BindRotation))
+			switch (RootMotionRootLock)
 			{
-				RootMotionExtractor.Begin(BindLocal, BindPosition, BindRotation);
+			case EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_REF_POSE:
+			{
+				EBoneTransform BindLocal;
+				Vector3 BindPosition = Vector3::Zero();
+				Quaternion BindRotation = Quaternion::Identity();
+				if (EAnimRootMotion::GetBoneBindComponentTransform(*Skeleton, RootBoneIndex
+					, BindLocal, BindPosition, BindRotation))
+				{
+					RootMotionExtractor.Begin(BindLocal, BindPosition, BindRotation);
+				}
+				break;
+			}
+			case EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_ZERO:
+			{
+				const EBoneTransform ZeroLocal(Vector3::Zero(), Quaternion::Identity(), Vector3::One());
+				Vector3 ZeroPosition = Vector3::Zero();
+				Quaternion ZeroRotation = Quaternion::Identity();
+				if (EAnimRootMotion::GetBoneComponentTransformFromLocal(*Skeleton, RootBoneIndex
+					, ZeroLocal, ZeroPosition, ZeroRotation))
+				{
+					RootMotionExtractor.Begin(ZeroLocal, ZeroPosition, ZeroRotation);
+				}
+				break;
+			}
+			case EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_FIRST_FRAME:
+			default:
+				RootMotionExtractor.Begin(CurrentLocal, CurrentComponentPosition, CurrentComponentRotation);
+				break;
 			}
 		}
 		EBoneTransform LockedLocal;

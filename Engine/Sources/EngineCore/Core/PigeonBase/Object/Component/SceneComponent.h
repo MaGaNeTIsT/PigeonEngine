@@ -190,7 +190,7 @@ namespace PigeonEngine
 		PE_NODISCARD const EBoundAABB&  GetLocalBound() const;
 		void                            SetLocalBound(const EBoundAABB& InNewBound);
 		// children components WILL be involved
-		PE_NODISCARD const EBoundAABB  GetComponentBound() const;
+		PE_NODISCARD virtual const EBoundAABB GetComponentBound() const;
 
 	protected:
 		EBoundAABB  LocalBound = EBoundAABB(Vector3(0.f,0.f,0.f), Vector3(0.f,0.f,0.f), TRUE);

@@ -264,6 +264,7 @@ namespace PigeonEngine
 		mutable EBoneTransform					PreviousRootTransform;
 		mutable BOOL32							bHasPreviousRoot = FALSE;
 		mutable FAnimRootMotionExtractor		RootMotionExtractor;
+		EAnimationRootMotionRootLockType		RootMotionRootLock = EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_FIRST_FRAME;
 		mutable TArray<Vector3>					LastFootPositions;
 		mutable TArray<Vector3>					LastFootVelocities;
 		mutable BOOL32							bHasLastFootPositions = FALSE;

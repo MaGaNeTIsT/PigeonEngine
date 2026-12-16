@@ -231,7 +231,7 @@ namespace PigeonEngine
 			TargetDepths.Reserve(ComponentNum);
 			for (UINT32 i = 0u; i < ComponentNum; i++)
 			{
-				EBoundAABB TempComponentBound(InComponents[i]->GetLocalBound());
+				EBoundAABB TempComponentBound(InComponents[i]->GetComponentBound());
 				if (!(TempComponentBound.IsValid))
 				{
 					continue;

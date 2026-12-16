@@ -11,6 +11,8 @@
 namespace PigeonEngine
 {
 
+	class EMesh;
+	class ESkinnedMesh;
 	class ESkinnedMeshAsset;
 	class ESkeletonAsset;
 	class ESkeletonAnimationAsset;
@@ -69,6 +71,12 @@ namespace PigeonEngine
 		void                            SetSkeletonAsset(const ESkeletonAsset* InSkeletonAsset);
 		const ESkeletonBoneMemoryPool&  GetBoneMemoryPool() const;
 		ESkeletonBoneMemoryPool&        GetBoneMemoryPool();
+		/*
+		* Current-pose component-local AABB for editor bounds/picking. Skinning the mesh
+		* bind bound per bone keeps the box centered/oriented with the rendered pose instead
+		* of with the static bind AABB when a non-root motion bone moves the actor.
+		*/
+		PE_NODISCARD virtual const EBoundAABB GetComponentBound() const override;
 		// Call this after writing the bone matrices, which is what the animation update does.
 		// Nothing else can see that they moved, so without this call the render side keeps the
 		// previous pose.
@@ -355,6 +363,8 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL32                         IsRootMotionEnabled() const;
 		void                                        SetRootMotionBoneIndex(INT32 InBoneIndex);
 		PE_NODISCARD INT32                          GetRootMotionBoneIndex() const;
+		void                                        SetRootMotionRootLock(EAnimationRootMotionRootLockType InLockType);
+		PE_NODISCARD EAnimationRootMotionRootLockType GetRootMotionRootLock() const;
 		// Base clip transition: authored opt-in for inertialized Play(fade) blending.
 		void                                        SetBaseClipInertializationEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32                         IsBaseClipInertializationEnabled() const;
@@ -369,6 +379,16 @@ namespace PigeonEngine
 		const ESkeletonAsset*           SkeletonAsset;
 		EAnimInstance*                  AnimInstance;
 		ESkeletonBoneMemoryPool         BoneMemoryPool;
+		struct FBoneBindBoundCacheEntry
+		{
+			EBoundAABB	BindBound;
+			Matrix4x4	InverseBind;
+			BOOL32		bHasBindBound = FALSE;
+		};
+		mutable const ESkinnedMesh*					BindBoundCacheMesh = nullptr;
+		mutable const ESkeleton*					BindBoundCacheSkeleton = nullptr;
+		mutable TArray<FBoneBindBoundCacheEntry>	BindBoundCache;
+		void BuildBoneBindBoundCache() const;
 		// Kept separately from the loaded assets because asset loading is asynchronous.
 		EString                         RequestedMeshAssetName;
 		EString                         RequestedSkeletonAssetName;

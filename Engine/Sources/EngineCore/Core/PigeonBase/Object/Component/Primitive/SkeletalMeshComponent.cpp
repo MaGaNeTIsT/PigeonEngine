@@ -1689,6 +1689,18 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	{
 		return (AnimInstance ? AnimInstance->GetRootMotionBoneIndex() : 0);
 	}
+	void PSkeletalMeshComponent::SetRootMotionRootLock(EAnimationRootMotionRootLockType InLockType)
+	{
+		if (AnimInstance)
+		{
+			AnimInstance->SetRootMotionRootLock(InLockType);
+		}
+	}
+	EAnimationRootMotionRootLockType PSkeletalMeshComponent::GetRootMotionRootLock() const
+	{
+		return (AnimInstance ? AnimInstance->GetRootMotionRootLock()
+			: EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_FIRST_FRAME);
+	}
 	void PSkeletalMeshComponent::SetBaseClipInertializationEnabled(BOOL32 InIsEnabled)
 	{
 		if (AnimInstance)
@@ -1709,6 +1721,161 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	ESkeletonBoneMemoryPool& PSkeletalMeshComponent::GetBoneMemoryPool()
 	{
 		return BoneMemoryPool;
+	}
+
+	void PSkeletalMeshComponent::BuildBoneBindBoundCache() const
+	{
+		const ESkinnedMesh* SkinnedMesh = ((MeshAsset) ? MeshAsset->GetStoragedResource() : nullptr);
+		const ESkeleton* Skeleton = ((SkeletonAsset) ? SkeletonAsset->GetStoragedResource() : nullptr);
+		BindBoundCacheMesh = SkinnedMesh;
+		BindBoundCacheSkeleton = Skeleton;
+		BindBoundCache.Empty();
+		if ((!SkinnedMesh) || (!Skeleton) || (Skeleton->GetBoneCount() <= 0))
+		{
+			return;
+		}
+		const ESkeleton::EBonePart& Bones = Skeleton->GetBonePart();
+		const TMap<EString, USHORT>& SkeletonMapping = Skeleton->GetBoneMapping();
+		const ESkinnedMesh::EBindPoseValue& BindPoses = SkinnedMesh->GetBindPoseValue();
+		const ESkinnedMesh::EBindPoseIndex& BindPoseIndex = SkinnedMesh->GetBindPoseIndex();
+		TMap<USHORT, INT32> SlotToSkeletonBone;
+		for (ESkinnedMesh::EBindPoseIndex::TConstIterator It = BindPoseIndex.Begin(); It != BindPoseIndex.End(); It++)
+		{
+			const USHORT* SkeletonBone = SkeletonMapping.FindValueAsPtr(It->first);
+			if (SkeletonBone && (*SkeletonBone < Bones.Num()))
+			{
+				SlotToSkeletonBone.Add(It->second, static_cast<INT32>(*SkeletonBone));
+			}
+		}
+		BindBoundCache.SetNum(Bones.Num());
+		for (ESkinnedMesh::EBindPoseIndex::TConstIterator It = BindPoseIndex.Begin(); It != BindPoseIndex.End(); It++)
+		{
+			const USHORT* SkeletonBone = SkeletonMapping.FindValueAsPtr(It->first);
+			const Matrix4x4* BindPose = BindPoses.FindValueAsPtr(It->first);
+			if ((!SkeletonBone) || (!BindPose) || (*SkeletonBone >= Bones.Num()))
+			{
+				continue;
+			}
+			// BindPose is stored in the transposed/column layout used by the skinning
+			// palette; transposing it gives the row-vector inverse bind matrix.
+			BindBoundCache[*SkeletonBone].InverseBind = BindPose->Transpose();
+		}
+		const EVertexData* VertexData = nullptr;
+		const ESkinData* SkinData = nullptr;
+		if ((!SkinnedMesh->GetVertexElement(EVertexLayoutType::MESH_VERTEX, 0u, VertexData))
+			|| (!VertexData) || (!VertexData->Datas) || (VertexData->ElementNum <= 0u)
+			|| (!SkinnedMesh->GetSkinElement(0u, SkinData)) || (!SkinData)
+			|| (!SkinData->Indices) || (!SkinData->Weights) || (SkinData->Stride <= 0u))
+		{
+			return;
+		}
+		const UINT32 VertexFloatCount = VertexData->Stride / sizeof(FLOAT);
+		const UINT32 WeightSlotCount = SkinData->Stride / sizeof(FLOAT);
+		if ((VertexFloatCount < 3u) || (WeightSlotCount <= 0u))
+		{
+			return;
+		}
+		const UINT32 VertexCount = VertexData->ElementNum;
+		for (UINT32 VertexIndex = 0u; VertexIndex < VertexCount; VertexIndex++)
+		{
+			const FLOAT* Vertex = VertexData->Datas + (VertexIndex * VertexFloatCount);
+			const Vector3 BindPosition(Vertex[0], Vertex[1], Vertex[2]);
+			const UINT32* Indices = SkinData->Indices + (VertexIndex * WeightSlotCount);
+			const FLOAT* Weights = SkinData->Weights + (VertexIndex * WeightSlotCount);
+			for (UINT32 SlotIndex = 0u; SlotIndex < WeightSlotCount; SlotIndex++)
+			{
+				if (Weights[SlotIndex] <= 0.0f)
+				{
+					continue;
+				}
+				const INT32* SkeletonBone = SlotToSkeletonBone.FindValueAsPtr(static_cast<USHORT>(Indices[SlotIndex]));
+				if ((!SkeletonBone) || (*SkeletonBone < 0) || (*SkeletonBone >= BindBoundCache.Num()))
+				{
+					continue;
+				}
+				FBoneBindBoundCacheEntry& Entry = BindBoundCache[*SkeletonBone];
+				if (Entry.bHasBindBound == FALSE)
+				{
+					Entry.BindBound = EBoundAABB(BindPosition, BindPosition, TRUE);
+					Entry.bHasBindBound = TRUE;
+				}
+				else
+				{
+					Entry.BindBound.AABBMin = MinVector3(Entry.BindBound.AABBMin, BindPosition);
+					Entry.BindBound.AABBMax = MaxVector3(Entry.BindBound.AABBMax, BindPosition);
+				}
+			}
+		}
+	}
+
+	const EBoundAABB PSkeletalMeshComponent::GetComponentBound() const
+	{
+		const ESkinnedMesh* SkinnedMesh = ((MeshAsset) ? MeshAsset->GetStoragedResource() : nullptr);
+		const ESkeleton* Skeleton = ((SkeletonAsset) ? SkeletonAsset->GetStoragedResource() : nullptr);
+		if ((BindBoundCacheMesh != SkinnedMesh) || (BindBoundCacheSkeleton != Skeleton))
+		{
+			BuildBoneBindBoundCache();
+		}
+		EBoundAABB ResultBound = GetLocalBound();
+		if ((Skeleton) && (BindBoundCacheMesh == SkinnedMesh) && (BindBoundCacheSkeleton == Skeleton))
+		{
+			const TArray<Matrix4x4>& BoneToRootTransforms = BoneMemoryPool.GetBoneToRootTransforms();
+			const INT32 BoneNum = EMath::Min(BoneToRootTransforms.Num(), BindBoundCache.Num());
+			BOOL32 bHasAnimatedBound = FALSE;
+			Vector3 Min(PE_FLOAT32_MAX, PE_FLOAT32_MAX, PE_FLOAT32_MAX);
+			Vector3 Max(-PE_FLOAT32_MAX, -PE_FLOAT32_MAX, -PE_FLOAT32_MAX);
+			for (INT32 BoneIndex = 0; BoneIndex < BoneNum; BoneIndex++)
+			{
+				const FBoneBindBoundCacheEntry& Entry = BindBoundCache[BoneIndex];
+				if (Entry.bHasBindBound == FALSE)
+				{
+					continue;
+				}
+				// BoneToRootTransforms stores transposed component matrices; transpose back
+				// to the row-vector pose matrix, then apply inverse bind to reach the
+				// bind-mesh -> animated-component skinning transform.
+				const Matrix4x4 PoseMatrix = BoneToRootTransforms[BoneIndex].Transpose();
+				const Matrix4x4 SkinMatrix = Entry.InverseBind * PoseMatrix;
+				for (UINT32 CornerIndex = 0u; CornerIndex < 8u; CornerIndex++)
+				{
+					const Vector3 Corner(
+						((CornerIndex & 1u) != 0u) ? Entry.BindBound.AABBMax.x : Entry.BindBound.AABBMin.x,
+						((CornerIndex & 2u) != 0u) ? Entry.BindBound.AABBMax.y : Entry.BindBound.AABBMin.y,
+						((CornerIndex & 4u) != 0u) ? Entry.BindBound.AABBMax.z : Entry.BindBound.AABBMin.z);
+					const Vector3 SkinnedCorner = Matrix4x4TransformPosition(SkinMatrix, Corner);
+					if ((!EMath::IsFinite(SkinnedCorner.x)) || (!EMath::IsFinite(SkinnedCorner.y))
+						|| (!EMath::IsFinite(SkinnedCorner.z)))
+					{
+						continue;
+					}
+					Min = MinVector3(Min, SkinnedCorner);
+					Max = MaxVector3(Max, SkinnedCorner);
+					bHasAnimatedBound = TRUE;
+				}
+			}
+			if (bHasAnimatedBound != FALSE)
+			{
+				ResultBound = EBoundAABB(Min, Max, TRUE);
+			}
+		}
+		for (PSceneComponent* ChildComponent : ChildrenComponents)
+		{
+			if (!ChildComponent)
+			{
+				continue;
+			}
+			EBoundAABB ChildBound = ChildComponent->GetComponentBound();
+			TArray<Vector3> ChildBoundPoints;
+			ChildBound.CalculateBoundWithSpace(ChildComponent->GetComponentLocalLocation()
+				, ChildComponent->GetComponentLocalRotation()
+				, ChildComponent->GetComponentLocalScale(), ChildBoundPoints);
+			for (INT32 PointIndex = 0; PointIndex < ChildBoundPoints.Num(); PointIndex++)
+			{
+				ResultBound.AABBMin = MinVector3(ChildBoundPoints[PointIndex], ResultBound.AABBMin);
+				ResultBound.AABBMax = MaxVector3(ChildBoundPoints[PointIndex], ResultBound.AABBMax);
+			}
+		}
+		return ResultBound;
 	}
 	void PSkeletalMeshComponent::MarkBoneMemoryPoolDirty()
 	{

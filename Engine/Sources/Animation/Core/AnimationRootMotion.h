@@ -11,12 +11,16 @@ namespace PigeonEngine
 	/*
 	* Component-space root-motion extraction shared by the legacy clip path and graph nodes.
 	*
-	* The motion bone is locked to its reference local transform and the actor carries the
-	* extracted delta, so a non-root motion bone (pelvis) is not double-applied. Deltas are
-	* accumulated in component space; the caller converts them into world/parent space.
-	* Callers initialise the reference from the skeleton bind pose (Begin) before the first
-	* Advance: keeping the bind transform in the pose while the actor carries the motion-bone
-	* motion keeps actor bounds, pivot and transform aligned with the rendered mesh.
+	* The motion bone is locked to a caller-selected reference local transform and the actor
+	* carries the extracted delta, so a non-root motion bone (pelvis) is not double-applied.
+	* Deltas are accumulated in component space; the caller converts them into world/parent
+	* space. Supported reference locks mirror the usual root-motion root-lock modes:
+	*
+	*   FIRST_FRAME: lock the pose motion bone to the first sampled animation transform and
+	*                start actor motion at zero delta (no static bind-to-pose teleport).
+	*   REF_POSE:    lock the pose motion bone to the skeleton bind local transform; the first
+	*                delta includes bind-to-first-pose motion, matching bind-mesh bounds.
+	*   ZERO:        lock the pose motion bone local transform to identity.
 	*
 	* On a REPEAT wrap the caller supplies the clip's final component transform. The seam
 	* interval is then split into (previous -> end) + (start -> current), so a loop frame loses
@@ -24,23 +28,18 @@ namespace PigeonEngine
 	*/
 	namespace EAnimRootMotion
 	{
-		/*
-		* Builds the bind-pose reference for a motion bone: its local transform and the
-		* matching component-space position/rotation accumulated through the parent chain.
-		*/
-		inline BOOL32 GetBoneBindComponentTransform(const ESkeleton& InSkeleton, INT32 InBoneIndex
-			, EBoneTransform& OutLocal, Vector3& OutComponentPosition, Quaternion& OutComponentRotation)
+		inline BOOL32 GetBoneComponentTransformFromLocal(const ESkeleton& InSkeleton, INT32 InBoneIndex
+			, const EBoneTransform& InLocal, Vector3& OutComponentPosition
+			, Quaternion& OutComponentRotation)
 		{
 			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
 			if ((InBoneIndex < 0) || (InBoneIndex >= Bones.Num()))
 			{
 				return FALSE;
 			}
-			const EBoneData& Bone = Bones[InBoneIndex];
-			OutLocal = EBoneTransform(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
-			Matrix4x4 ComponentMatrix = Matrix4x4::Identity();
-			Quaternion Rotation = Quaternion::Identity();
-			INT32 Current = InBoneIndex;
+			Matrix4x4 ComponentMatrix = MakeMatrix4x4(InLocal.Position, InLocal.Rotation, InLocal.Scaling);
+			Quaternion Rotation = InLocal.Rotation;
+			INT32 Current = static_cast<INT32>(Bones[InBoneIndex].Parent);
 			INT32 Guard = 0;
 			while ((Current >= 0) && (Current < Bones.Num()) && (Guard++ < 1024))
 			{
@@ -53,6 +52,20 @@ namespace PigeonEngine
 			OutComponentPosition = Vector3(ComponentMatrix._41, ComponentMatrix._42, ComponentMatrix._43);
 			OutComponentRotation = Quaternion::Normalize(Rotation);
 			return TRUE;
+		}
+
+		inline BOOL32 GetBoneBindComponentTransform(const ESkeleton& InSkeleton, INT32 InBoneIndex
+			, EBoneTransform& OutLocal, Vector3& OutComponentPosition, Quaternion& OutComponentRotation)
+		{
+			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
+			if ((InBoneIndex < 0) || (InBoneIndex >= Bones.Num()))
+			{
+				return FALSE;
+			}
+			const EBoneData& Bone = Bones[InBoneIndex];
+			OutLocal = EBoneTransform(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
+			return GetBoneComponentTransformFromLocal(InSkeleton, InBoneIndex, OutLocal
+				, OutComponentPosition, OutComponentRotation);
 		}
 	}
 
@@ -82,9 +95,12 @@ namespace PigeonEngine
 		}
 
 		/*
-		* Advances one frame. Returns FALSE on the first sample (no delta yet); OutLockedLocal
-		* is still filled so the caller can keep the pose in place. InLooped takes the final
-		* component transform for a REPEAT wrap; otherwise those arguments are ignored.
+		* Advances one frame from the reference selected by Begin. When the reference is the
+		* current pose the first sample has no delta and returns FALSE; when the reference is a
+		* different lock transform (RefPose/Zero) the first sample carries the lock-to-current
+		* delta. OutLockedLocal is always filled from the reference local transform. InLooped
+		* takes the final component transform for a REPEAT wrap; otherwise those arguments are
+		* ignored.
 		*/
 		BOOL32 Advance(const EBoneTransform& InLocal, const Vector3& InComponentPosition
 			, const Quaternion& InComponentRotation, BOOL32 InLooped
