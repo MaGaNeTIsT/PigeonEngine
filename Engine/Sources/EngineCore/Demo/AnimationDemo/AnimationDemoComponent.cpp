@@ -15,53 +15,62 @@
 #include <PigeonBase/Object/Controller/Controller.h>
 #include <PigeonBase/Object/World/World.h>
 #include <PigeonBase/Object/Component/Primitive/SkeletalMeshComponent.h>
+#include <PigeonBase/Object/Component/SceneComponent.h>
 #include <Reflection/Property.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 
 namespace PigeonEngine
 {
+	const EString& GetAnimationDemoModeName(EAnimationDemoMode InMode)
+	{
+		static const EString ClipSwitch(PE_TEXT("Clip Switching"));
+		static const EString Locomotion(PE_TEXT("Locomotion"));
+		static const EString StateMachine(PE_TEXT("State Machine"));
+		static const EString BlendSpace(PE_TEXT("Blend Space"));
+		static const EString AnimGraph(PE_TEXT("Anim Graph"));
+		static const EString Montage(PE_TEXT("Montage"));
+		static const EString Layers(PE_TEXT("Layers + Aim"));
+		static const EString IK(PE_TEXT("Two-Bone IK"));
+		static const EString Curves(PE_TEXT("Float Curves"));
+		static const EString MovingGraph(PE_TEXT("Moving AnimGraph"));
+		static const EString RootMotion(PE_TEXT("Root Motion"));
+		static const EString RootMotionAttack(PE_TEXT("Root Motion Attack"));
+		static const EString LODSweep(PE_TEXT("LOD / Compact Sweep"));
+		static const EString Retarget(PE_TEXT("Retarget (Goblin)"));
+		static const EString SourceReview(PE_TEXT("Source Review"));
+		static const EString RetargetPose(PE_TEXT("Retarget Pose"));
+		static const EString MotionMatching(PE_TEXT("Motion Matching"));
+		switch (InMode)
+		{
+		case EAnimationDemoMode::Locomotion:	return Locomotion;
+		case EAnimationDemoMode::StateMachine:	return StateMachine;
+		case EAnimationDemoMode::BlendSpace:	return BlendSpace;
+		case EAnimationDemoMode::AnimGraph:		return AnimGraph;
+		case EAnimationDemoMode::Montage:		return Montage;
+		case EAnimationDemoMode::Layers:		return Layers;
+		case EAnimationDemoMode::IK:			return IK;
+		case EAnimationDemoMode::Curves:		return Curves;
+		case EAnimationDemoMode::MovingGraph:	return MovingGraph;
+		case EAnimationDemoMode::RootMotion:	return RootMotion;
+		case EAnimationDemoMode::RootMotionAttack: return RootMotionAttack;
+		case EAnimationDemoMode::LODSweep:		return LODSweep;
+		case EAnimationDemoMode::Retarget:		return Retarget;
+		case EAnimationDemoMode::SourceReview:	return SourceReview;
+		case EAnimationDemoMode::RetargetPose:	return RetargetPose;
+		case EAnimationDemoMode::MotionMatching: return MotionMatching;
+		case EAnimationDemoMode::ClipSwitch:
+		default:								return ClipSwitch;
+		}
+	}
+
+	BOOL32 IsAnimationDemoMovementMode(EAnimationDemoMode InMode)
+	{
+		return ((InMode == EAnimationDemoMode::MovingGraph)
+			|| (InMode == EAnimationDemoMode::MotionMatching)) ? TRUE : FALSE;
+	}
+
 	namespace
 	{
-		const EString& GetModeText(EAnimationDemoMode InMode)
-		{
-			static const EString ClipSwitch(PE_TEXT("Clip Switching"));
-			static const EString Locomotion(PE_TEXT("Locomotion"));
-			static const EString StateMachine(PE_TEXT("State Machine"));
-			static const EString BlendSpace(PE_TEXT("Blend Space"));
-			static const EString AnimGraph(PE_TEXT("Anim Graph"));
-			static const EString Montage(PE_TEXT("Montage"));
-			static const EString Layers(PE_TEXT("Layers + Aim"));
-			static const EString IK(PE_TEXT("Two-Bone IK"));
-			static const EString Curves(PE_TEXT("Float Curves"));
-			static const EString MovingGraph(PE_TEXT("Moving AnimGraph"));
-			static const EString RootMotion(PE_TEXT("Root Motion"));
-			static const EString RootMotionAttack(PE_TEXT("Root Motion Attack"));
-			static const EString LODSweep(PE_TEXT("LOD / Compact Sweep"));
-			static const EString Retarget(PE_TEXT("Retarget (Goblin)"));
-			static const EString SourceReview(PE_TEXT("Source Review"));
-			static const EString RetargetPose(PE_TEXT("Retarget Pose"));
-			switch (InMode)
-			{
-			case EAnimationDemoMode::Locomotion:	return Locomotion;
-			case EAnimationDemoMode::StateMachine:	return StateMachine;
-			case EAnimationDemoMode::BlendSpace:	return BlendSpace;
-			case EAnimationDemoMode::AnimGraph:		return AnimGraph;
-			case EAnimationDemoMode::Montage:		return Montage;
-			case EAnimationDemoMode::Layers:		return Layers;
-			case EAnimationDemoMode::IK:			return IK;
-			case EAnimationDemoMode::Curves:		return Curves;
-			case EAnimationDemoMode::MovingGraph:	return MovingGraph;
-			case EAnimationDemoMode::RootMotion:	return RootMotion;
-			case EAnimationDemoMode::RootMotionAttack: return RootMotionAttack;
-			case EAnimationDemoMode::LODSweep:		return LODSweep;
-			case EAnimationDemoMode::Retarget:		return Retarget;
-			case EAnimationDemoMode::SourceReview:	return SourceReview;
-			case EAnimationDemoMode::RetargetPose:	return RetargetPose;
-			case EAnimationDemoMode::ClipSwitch:
-			default:								return ClipSwitch;
-			}
-		}
-
 		void RegisterClassProperties()
 		{
 			const size_t ClassHash = GetClassHashCode<PAnimationDemoComponent>();
@@ -69,6 +78,10 @@ namespace PigeonEngine
 			AddClassPropertyAccessors<PAnimationDemoComponent, EString>(ClassHash, PE_TEXT("Label"),
 				[](const PAnimationDemoComponent* Component) -> EString { return Component->GetLabel(); },
 				[](PAnimationDemoComponent* Component, const EString& Value) -> void { Component->SetLabel(Value); },
+				EditFlags);
+			AddClassPropertyAccessors<PAnimationDemoComponent, EString>(ClassHash, PE_TEXT("ProbeId"),
+				[](const PAnimationDemoComponent* Component) -> EString { return Component->GetProbeId(); },
+				[](PAnimationDemoComponent* Component, const EString& Value) -> void { Component->SetProbeId(Value); },
 				EditFlags);
 			AddClassPropertyAccessors<PAnimationDemoComponent, INT32>(ClassHash, PE_TEXT("Mode"),
 				[](const PAnimationDemoComponent* Component) -> INT32 { return Component->GetModeValue(); },
@@ -178,9 +191,9 @@ namespace PigeonEngine
 				[](const PAnimationDemoComponent* Component) -> EString { return Component->GetMotionMatchingGraphName(); },
 				[](PAnimationDemoComponent* Component, const EString& Value) -> void { Component->SetMotionMatchingGraphName(Value); },
 				EditFlags);
-			AddClassPropertyAccessors<PAnimationDemoComponent, EString>(ClassHash, PE_TEXT("RetargetSourceLabel"),
-				[](const PAnimationDemoComponent* Component) -> EString { return Component->GetRetargetSourceLabel(); },
-				[](PAnimationDemoComponent* Component, const EString& Value) -> void { Component->SetRetargetSourceLabel(Value); },
+			AddClassPropertyAccessors<PAnimationDemoComponent, EString>(ClassHash, PE_TEXT("RetargetSourceProbeId"),
+				[](const PAnimationDemoComponent* Component) -> EString { return Component->GetRetargetSourceProbeId(); },
+				[](PAnimationDemoComponent* Component, const EString& Value) -> void { Component->SetRetargetSourceProbeId(Value); },
 				EditFlags);
 			AddClassBoolPropertyAccessors<PAnimationDemoComponent>(ClassHash, PE_TEXT("StartMotionMatching"),
 				[](const PAnimationDemoComponent* Component) -> BOOL32 { return Component->IsStartMotionMatching(); },
@@ -222,10 +235,6 @@ namespace PigeonEngine
 				[](const PAnimationDemoComponent* Component) -> EString { return Component->GetRootMotionRunClip(); },
 				[](PAnimationDemoComponent* Component, const EString& Value) -> void { Component->SetRootMotionRunClip(Value); },
 				EditFlags);
-			AddClassPropertyAccessors<PAnimationDemoComponent, EString>(ClassHash, PE_TEXT("RootMotionBone"),
-				[](const PAnimationDemoComponent* Component) -> EString { return Component->GetRootMotionBone(); },
-				[](PAnimationDemoComponent* Component, const EString& Value) -> void { Component->SetRootMotionBone(Value); },
-				EditFlags);
 			AddClassPropertyAccessors<PAnimationDemoComponent, EString>(ClassHash, PE_TEXT("RootMotionAttackAsset"),
 				[](const PAnimationDemoComponent* Component) -> EString { return Component->GetRootMotionAttackAsset(); },
 				[](PAnimationDemoComponent* Component, const EString& Value) -> void { Component->SetRootMotionAttackAsset(Value); },
@@ -255,14 +264,97 @@ namespace PigeonEngine
 	{
 	}
 
+	void PAnimationDemoComponent::ResolveProbeSetup()
+	{
+		ProbeRoot = nullptr;
+		SkeletalMesh = nullptr;
+		bProbeSetupValid = FALSE;
+		ProbeSetupIssue = EString();
+		PActor* OwnerActor = GetOwnerActor();
+		if (!OwnerActor)
+		{
+			ProbeSetupIssue = EString(PE_TEXT("Probe component has no owning actor."));
+			return;
+		}
+		PSceneComponent* Root = OwnerActor->GetRootComponent();
+		if (!Root)
+		{
+			ProbeSetupIssue = EString(PE_TEXT("Probe actor has no root scene component."));
+			return;
+		}
+		ProbeRoot = Root;
+		const auto AppendIssue = [this](const EString& InIssue) -> void
+		{
+			if (ProbeSetupIssue.Length() > 0u)
+			{
+				ProbeSetupIssue += EString(PE_TEXT(" "));
+			}
+			ProbeSetupIssue += InIssue;
+		};
+		const PActor* AttachedParent = OwnerActor->GetAttachedParentActor();
+		// Top-level world actors are attached to the world root, which has no actor parent.
+		// Any attached parent that itself has a parent is a gameplay actor hierarchy.
+		if ((AttachedParent) && (AttachedParent->GetAttachedParentActor() != nullptr))
+		{
+			AppendIssue(EString(PE_TEXT("Probe actor must not be parented to another gameplay actor.")));
+		}
+		if (Vector3::Distance(Root->GetComponentLocalScale(), Vector3::One()) > 1.0e-3f)
+		{
+			AppendIssue(EString(PE_TEXT("Probe actor root scale must be (1,1,1).")));
+		}
+		const TArray<PSkeletalMeshComponent*> MeshComponents =
+			OwnerActor->GetComponents<PSkeletalMeshComponent>();
+		if (MeshComponents.Num() != 1)
+		{
+			AppendIssue(EString(PE_TEXT("Probe actor must own exactly one PSkeletalMeshComponent.")));
+			bProbeSetupValid = (ProbeSetupIssue.Length() == 0u) ? TRUE : FALSE;
+			return;
+		}
+		PSkeletalMeshComponent* Mesh = MeshComponents[0];
+		if ((!Mesh) || (Mesh->GetParentComponent() != Root))
+		{
+			AppendIssue(EString(PE_TEXT("Skeletal mesh must be a direct child of the probe root.")));
+			bProbeSetupValid = (ProbeSetupIssue.Length() == 0u) ? TRUE : FALSE;
+			return;
+		}
+		if (Vector3::Distance(Mesh->GetComponentLocalLocation(), Vector3::Zero()) > 1.0e-3f)
+		{
+			AppendIssue(EString(PE_TEXT("Skeletal mesh local location must be zero.")));
+		}
+		SkeletalMesh = Mesh;
+		bProbeSetupValid = (ProbeSetupIssue.Length() == 0u) ? TRUE : FALSE;
+	}
+
+	void PAnimationDemoComponent::ResetProbeToStart()
+	{
+		if ((GetOwnerActor()) && (bStartCaptured))
+		{
+			GetOwnerActor()->SetActorLocation(StartLocation);
+			GetOwnerActor()->SetActorRotation(StartRotation);
+			bHasFollowCameraSmoothedLocation = FALSE;
+		}
+	}
+
+	Vector3 PAnimationDemoComponent::GetProbeWorldLocation() const
+	{
+		const PActor* OwnerActor = GetOwnerActor();
+		return (OwnerActor ? OwnerActor->GetActorWorldLocation() : StartLocation);
+	}
+
+	Quaternion PAnimationDemoComponent::GetProbeWorldRotation() const
+	{
+		const PActor* OwnerActor = GetOwnerActor();
+		return (OwnerActor ? OwnerActor->GetActorWorldRotation() : StartRotation);
+	}
+
 	void PAnimationDemoComponent::Init()
 	{
 		PActorComponent::Init();
-		SkeletalMesh = (GetOwnerActor() ? GetOwnerActor()->FindComponent<PSkeletalMeshComponent>() : nullptr);
+		ResolveProbeSetup();
 		if ((GetOwnerActor()) && (!bStartCaptured))
 		{
-			StartLocation = GetOwnerActor()->GetActorLocation();
-			StartRotation = GetOwnerActor()->GetActorRotation();
+			StartLocation = GetOwnerActor()->GetActorWorldLocation();
+			StartRotation = GetOwnerActor()->GetActorWorldRotation();
 			FollowCameraForward = GetOwnerActor()->GetActorForwardVector();
 			FollowCameraRight = GetOwnerActor()->GetActorRightVector();
 			bStartCaptured = TRUE;
@@ -271,9 +363,15 @@ namespace PigeonEngine
 		BindNotifyListener();
 		if (!SkeletalMesh)
 		{
-			LastError = EString(PE_TEXT("No PSkeletalMeshComponent on the owning actor."));
+			LastError = ((ProbeSetupIssue.Length() > 0u) ? ProbeSetupIssue
+				: EString(PE_TEXT("No usable PSkeletalMeshComponent on the owning actor.")));
 			PE_LOG_WARN(EString(PE_TEXT("AnimationDemo: '")) + (Label.Length() > 0u ? Label : GetModeName())
-				+ EString(PE_TEXT("' has no skeletal mesh component.")));
+				+ EString(PE_TEXT("' has no usable skeletal mesh component: ")) + LastError);
+		}
+		else if (ProbeSetupIssue.Length() > 0u)
+		{
+			PE_LOG_WARN(EString(PE_TEXT("AnimationDemo: '")) + (Label.Length() > 0u ? Label : GetModeName())
+				+ EString(PE_TEXT("' probe setup warning: ")) + ProbeSetupIssue);
 		}
 	}
 
@@ -284,7 +382,10 @@ namespace PigeonEngine
 			SkeletalMesh->RemoveAnimNotifyListener(NotifyListenerHandle);
 			NotifyListenerHandle = 0u;
 		}
+		ProbeRoot = nullptr;
 		SkeletalMesh = nullptr;
+		bProbeSetupValid = FALSE;
+		ProbeSetupIssue = EString();
 		MontageAsset = nullptr;
 		PActorComponent::Uninit();
 	}
@@ -306,7 +407,7 @@ namespace PigeonEngine
 
 	EString PAnimationDemoComponent::GetModeName() const
 	{
-		return GetModeText(Mode);
+		return GetAnimationDemoModeName(Mode);
 	}
 
 	PSkeletalMeshComponent* PAnimationDemoComponent::GetSkeletalMeshComponent() const
@@ -319,22 +420,28 @@ namespace PigeonEngine
 		PActorComponent::Tick(InDeltaTime);
 		if (!SkeletalMesh)
 		{
-			SkeletalMesh = (GetOwnerActor() ? GetOwnerActor()->FindComponent<PSkeletalMeshComponent>() : nullptr);
-		}
-		if (!SkeletalMesh)
-		{
 			return;
 		}
 		if (NotifyListenerHandle == 0u)
 		{
 			BindNotifyListener();
 		}
+		if (!bInitialized)
+		{
+			ApplyInitialState();
+		}
+		if (!bInitialized)
+		{
+			// Graph and asset binding can finish asynchronously. Do not drive controls or
+			// actions against a half-bound probe; retry ApplyInitialState on the next tick.
+			return;
+		}
 
-		if ((Mode == EAnimationDemoMode::MovingGraph) && ((bInputFocus != FALSE) || (bAutoMoveForward != FALSE)))
+		if ((IsAnimationDemoMovementMode(Mode) != FALSE) && ((bInputFocus != FALSE) || (bAutoMoveForward != FALSE)))
 		{
 			ProcessMovement(InDeltaTime);
 		}
-		if ((bAutoDemo) && (Mode != EAnimationDemoMode::MovingGraph) && (bPaused == FALSE))
+		if ((bAutoDemo) && (IsAnimationDemoMovementMode(Mode) == FALSE) && (bPaused == FALSE))
 		{
 			AutoTime += InDeltaTime * AutoSpeed;
 			AutoActionTimer += InDeltaTime * AutoSpeed;
@@ -368,8 +475,7 @@ namespace PigeonEngine
 				if (AutoActionTimer >= 3.0f)
 				{
 					AutoActionTimer = 0.0f;
-					PlayMontageSection(((AutoMontageIndex++ % 2) == 0)
-						? EString(PE_TEXT("Swing")) : EString(PE_TEXT("Charged")));
+					AdvanceAutoMontageSection();
 				}
 				break;
 			case EAnimationDemoMode::IK:
@@ -405,10 +511,6 @@ namespace PigeonEngine
 			}
 		}
 
-		if (!bInitialized)
-		{
-			ApplyInitialState();
-		}
 		if (Mode == EAnimationDemoMode::Curves)
 		{
 			UpdateCurveDrivenAim();
@@ -448,7 +550,7 @@ namespace PigeonEngine
 		if ((Mode != EAnimationDemoMode::StateMachine) && (Mode != EAnimationDemoMode::BlendSpace)
 			&& (Mode != EAnimationDemoMode::AnimGraph) && (Mode != EAnimationDemoMode::RootMotion)
 			&& (Mode != EAnimationDemoMode::RootMotionAttack) && (Mode != EAnimationDemoMode::Retarget)
-			&& (Mode != EAnimationDemoMode::RetargetPose) && (Mode != EAnimationDemoMode::MovingGraph)
+			&& (Mode != EAnimationDemoMode::RetargetPose) && (IsAnimationDemoMovementMode(Mode) == FALSE)
 			&& (!Animation))
 		{
 			return;
@@ -521,7 +623,12 @@ namespace PigeonEngine
 			SkeletalMesh->SetTwoBoneIKUpperBone(IKUpperBone);
 			SkeletalMesh->SetTwoBoneIKLowerBone(IKLowerBone);
 			SkeletalMesh->SetTwoBoneIKEndBone(IKEndBone);
-			SkeletalMesh->SetTwoBoneIKPole(Vector3(0.0f, 40.0f, 0.0f));
+			if (GetOwnerActor())
+			{
+				const Vector3 PoleWorldOffset = QuaternionTransformVector(
+					GetOwnerActor()->GetActorWorldRotation(), Vector3(0.0f, 40.0f, 0.0f));
+				SkeletalMesh->SetTwoBoneIKPole(GetProbeWorldLocation() + PoleWorldOffset);
+			}
 			SkeletalMesh->SetTwoBoneIKWeight(1.0f);
 			SkeletalMesh->SetTwoBoneIKEnabled(TRUE);
 			SetIKTargetOffset(IKTargetOffset);
@@ -602,17 +709,6 @@ namespace PigeonEngine
 				SkeletalMesh->SetAnimationBoneLODLevel(0);
 				SkeletalMesh->SetAnimationBoneLODDistance(0.0f);
 				SkeletalMesh->SetAnimationUpdateRate(0.0f);
-				if (RootMotionBone.Length() > 0u && SkeletalMesh->GetSkeletonAsset()
-					&& SkeletalMesh->GetSkeletonAsset()->GetStoragedResource())
-				{
-					const USHORT* RootBone = SkeletalMesh->GetSkeletonAsset()->GetStoragedResource()
-						->GetBoneMapping().FindValueAsPtr(RootMotionBone);
-					if (RootBone)
-					{
-						SkeletalMesh->SetRootMotionBoneIndex(static_cast<INT32>(*RootBone));
-						SkeletalMesh->SetRootMotionEnabled(TRUE);
-					}
-				}
 				break;
 			}
 		case EAnimationDemoMode::RetargetPose:
@@ -622,6 +718,7 @@ namespace PigeonEngine
 			}
 			break;
 		case EAnimationDemoMode::MovingGraph:
+		case EAnimationDemoMode::MotionMatching:
 			if (bStartMotionMatching != FALSE)
 			{
 				// The level's AnimGraphAsset binds asynchronously. Wait for that bind instead
@@ -650,9 +747,12 @@ namespace PigeonEngine
 				{
 					return;
 				}
-				SetFloatParam(EString(PE_TEXT("Moving")), 0.0f);
-				SetFloatParam(EString(PE_TEXT("Right")), 0.0f);
-				SetFloatParam(EString(PE_TEXT("Forward")), 1.0f);
+				if (HasParameter(EString(PE_TEXT("Moving"))))
+				{
+					SetFloatParam(EString(PE_TEXT("Moving")), 0.0f);
+					SetFloatParam(EString(PE_TEXT("Right")), 0.0f);
+					SetFloatParam(EString(PE_TEXT("Forward")), 1.0f);
+				}
 			}
 			MovementSpeed = 0.0f;
 			GraphMovingWeight = 0.0f;
@@ -727,6 +827,10 @@ namespace PigeonEngine
 
 	void PAnimationDemoComponent::SelectClip(INT32 InIndex)
 	{
+		if (!bInitialized)
+		{
+			return;
+		}
 		const EString& Clip = GetClipForIndex(InIndex);
 		if (Clip.Length() <= 0u)
 		{
@@ -755,6 +859,10 @@ namespace PigeonEngine
 
 	void PAnimationDemoComponent::SetPrimary(FLOAT InValue)
 	{
+		if (!bInitialized)
+		{
+			return;
+		}
 		Primary = EMath::Clamp(InValue, 0.0f, 1.0f);
 		switch (Mode)
 		{
@@ -763,18 +871,25 @@ namespace PigeonEngine
 			UpdateLocomotionClip();
 			break;
 		case EAnimationDemoMode::StateMachine:
-			SetFloatParam(EString(PE_TEXT("Speed")), Primary * 2.0f);
+			if (HasParameter(EString(PE_TEXT("Speed"))))
+			{
+				SetFloatParam(EString(PE_TEXT("Speed")), Primary * 2.0f);
+			}
 			break;
 		case EAnimationDemoMode::BlendSpace:
 			SetBlendPosition((Primary * 2.0f - 1.0f) * 10.0f, (Secondary * 2.0f - 1.0f) * 10.0f);
 			break;
 		case EAnimationDemoMode::AnimGraph:
-			SetFloatParam(EString(PE_TEXT("HitWeight")), Primary);
+			if (HasParameter(EString(PE_TEXT("HitWeight"))))
+			{
+				SetFloatParam(EString(PE_TEXT("HitWeight")), Primary);
+			}
 			break;
 		case EAnimationDemoMode::Layers:
 			SetLayerWeight(Primary);
 			break;
 		case EAnimationDemoMode::MovingGraph:
+		case EAnimationDemoMode::MotionMatching:
 			break;
 		default:
 			break;
@@ -783,6 +898,10 @@ namespace PigeonEngine
 
 	void PAnimationDemoComponent::SetSecondary(FLOAT InValue)
 	{
+		if (!bInitialized)
+		{
+			return;
+		}
 		Secondary = EMath::Clamp(InValue, 0.0f, 1.0f);
 		switch (Mode)
 		{
@@ -790,13 +909,17 @@ namespace PigeonEngine
 			SetBlendPosition((Primary * 2.0f - 1.0f) * 10.0f, (Secondary * 2.0f - 1.0f) * 10.0f);
 			break;
 		case EAnimationDemoMode::AnimGraph:
-			SetFloatParam(EString(PE_TEXT("HitX")), (Secondary - 0.5f) * 2.0f);
-			SetFloatParam(EString(PE_TEXT("HitY")), Primary);
+			if (HasParameter(EString(PE_TEXT("HitX"))))
+			{
+				SetFloatParam(EString(PE_TEXT("HitX")), (Secondary - 0.5f) * 2.0f);
+				SetFloatParam(EString(PE_TEXT("HitY")), Primary);
+			}
 			break;
 		case EAnimationDemoMode::IK:
 			SetIKTargetOffset(Vector3(IKTargetOffset.x, Secondary * 80.0f, IKTargetOffset.z));
 			break;
 		case EAnimationDemoMode::MovingGraph:
+		case EAnimationDemoMode::MotionMatching:
 			break;
 		default:
 			break;
@@ -805,6 +928,10 @@ namespace PigeonEngine
 
 	void PAnimationDemoComponent::TriggerAction()
 	{
+		if (!bInitialized)
+		{
+			return;
+		}
 		switch (Mode)
 		{
 		case EAnimationDemoMode::ClipSwitch:
@@ -815,13 +942,19 @@ namespace PigeonEngine
 			UpdateLocomotionClip();
 			break;
 		case EAnimationDemoMode::StateMachine:
-			TriggerParam(EString(PE_TEXT("Hit")));
+			if (HasParameter(EString(PE_TEXT("Hit"))))
+			{
+				TriggerParam(EString(PE_TEXT("Hit")));
+			}
 			break;
 		case EAnimationDemoMode::BlendSpace:
 			SetBlendPosition(0.0f, 0.0f);
 			break;
 		case EAnimationDemoMode::AnimGraph:
-			SetFloatParam(EString(PE_TEXT("HitWeight")), (Primary > 0.5f) ? 0.0f : 1.0f);
+			if (HasParameter(EString(PE_TEXT("HitWeight"))))
+			{
+				SetFloatParam(EString(PE_TEXT("HitWeight")), (Primary > 0.5f) ? 0.0f : 1.0f);
+			}
 			break;
 		case EAnimationDemoMode::Montage:
 			PlayMontageSection(MontageSection);
@@ -844,6 +977,7 @@ namespace PigeonEngine
 		case EAnimationDemoMode::RetargetPose:
 			break;
 		case EAnimationDemoMode::MovingGraph:
+		case EAnimationDemoMode::MotionMatching:
 			SetRunToggled((bRunToggle != FALSE) ? FALSE : TRUE);
 			break;
 		case EAnimationDemoMode::RootMotion:
@@ -897,9 +1031,9 @@ namespace PigeonEngine
 		LastNotifyPhase = 0;
 		if ((GetOwnerActor()) && (bStartCaptured))
 		{
-			GetOwnerActor()->SetActorLocation(StartLocation);
-			GetOwnerActor()->SetActorRotation(StartRotation);
-			if ((Mode == EAnimationDemoMode::MovingGraph) && (bMotionMatchingEnabled == FALSE))
+			ResetProbeToStart();
+			if ((bInitialized != FALSE) && (IsAnimationDemoMovementMode(Mode) != FALSE)
+				&& (bMotionMatchingEnabled == FALSE) && HasParameter(EString(PE_TEXT("Moving"))))
 			{
 				SetFloatParam(EString(PE_TEXT("Moving")), 0.0f);
 				SetFloatParam(EString(PE_TEXT("Right")), 0.0f);
@@ -951,6 +1085,16 @@ namespace PigeonEngine
 		}
 	}
 
+	BOOL32 PAnimationDemoComponent::HasParameter(const EString& InName) const
+	{
+		if (!SkeletalMesh)
+		{
+			return FALSE;
+		}
+		const EAnimInstance* Instance = SkeletalMesh->GetAnimInstance();
+		return ((Instance) && (Instance->HasAnimationParameter(InName) != FALSE)) ? TRUE : FALSE;
+	}
+
 	BOOL32 PAnimationDemoComponent::SetFloatParam(const EString& InName, FLOAT InValue)
 	{
 		if (!SkeletalMesh)
@@ -997,6 +1141,27 @@ namespace PigeonEngine
 		BOOL32 bLoaded = EAnimMontageManager::GetManagerSingleton()->LoadMontageAsset(
 			EBaseSettings::ENGINE_MONTAGE_PATH, MontageAssetName, LoadedAsset);
 #if ENGINE_EDITOR_ONLY
+		if (bLoaded && LoadedAsset && LoadedAsset->GetStoragedResource() && (MontageSourcePath.Length() > 0u))
+		{
+			const EString JsonPath = EString(EBaseSettings::ENGINE_ASSET_DIRECTORY) + MontageSourcePath;
+			EString CurrentJson;
+			if ((EFileHelper::IsFileExists(JsonPath))
+				&& EFileHelper::ReadFileAsString(JsonPath, CurrentJson)
+				&& (CurrentJson != LoadedAsset->GetStoragedResource()->SourceJson))
+			{
+				if (EAnimMontageManager::GetManagerSingleton()->ImportMontage(
+					MontageAssetName, JsonPath, EBaseSettings::ENGINE_MONTAGE_PATH))
+				{
+					EString ReloadError;
+					const EAnimMontageAsset* Reloaded = nullptr;
+					if (EAnimMontageManager::GetManagerSingleton()->ReloadMontageAsset(
+						EBaseSettings::ENGINE_MONTAGE_PATH, MontageAssetName, Reloaded, ReloadError))
+					{
+						LoadedAsset = Reloaded;
+					}
+				}
+			}
+		}
 		if (!bLoaded)
 		{
 			// JSON-only montage content is imported on demand. The level supplies the source
@@ -1053,6 +1218,34 @@ namespace PigeonEngine
 		}
 	}
 
+	void PAnimationDemoComponent::GetMontageSectionNames(TArray<EString>& OutSections)
+	{
+		OutSections.Empty();
+		EnsureMontageAsset();
+		if ((!MontageAsset) || (!MontageAsset->GetStoragedResource()))
+		{
+			return;
+		}
+		const EAnimMontage* Montage = MontageAsset->GetStoragedResource();
+		for (INT32 SectionIndex = 0; SectionIndex < Montage->Sections.Num(); SectionIndex++)
+		{
+			OutSections.Add(Montage->Sections[SectionIndex].Name);
+		}
+	}
+
+	void PAnimationDemoComponent::AdvanceAutoMontageSection()
+	{
+		TArray<EString> Sections;
+		GetMontageSectionNames(Sections);
+		if (Sections.Num() <= 0)
+		{
+			return;
+		}
+		const INT32 SectionIndex = AutoMontageIndex % Sections.Num();
+		AutoMontageIndex += 1;
+		PlayMontageSection(Sections[SectionIndex]);
+	}
+
 	void PAnimationDemoComponent::SetBlendPosition(FLOAT InX, FLOAT InY)
 	{
 		if (SkeletalMesh)
@@ -1076,7 +1269,10 @@ namespace PigeonEngine
 		{
 			return;
 		}
-		SkeletalMesh->SetTwoBoneIKTarget(GetOwnerActor()->GetActorLocation() + InOffset);
+		const Quaternion ActorRotation = ((GetOwnerActor())
+			? GetOwnerActor()->GetActorWorldRotation() : Quaternion::Identity());
+		SkeletalMesh->SetTwoBoneIKTarget(GetProbeWorldLocation()
+			+ QuaternionTransformVector(ActorRotation, InOffset));
 	}
 
 	void PAnimationDemoComponent::SetLayerWeight(FLOAT InWeight)
@@ -1156,11 +1352,6 @@ namespace PigeonEngine
 			// restore. Clearing the fallback lets the base animation asset resume when MM is off.
 			PreviousAnimGraph = nullptr;
 		}
-		const ESkeletonAsset* SkeletonAsset = SkeletalMesh->GetSkeletonAsset();
-		const ESkeleton* Skeleton = (SkeletonAsset ? SkeletonAsset->GetStoragedResource() : nullptr);
-		const USHORT* RootBone = ((Skeleton) && (RootMotionBone.Length() > 0u)
-			? Skeleton->GetBoneMapping().FindValueAsPtr(RootMotionBone) : nullptr);
-		SkeletalMesh->SetRootMotionBoneIndex(RootBone ? static_cast<INT32>(*RootBone) : 0);
 		SkeletalMesh->SetRootMotionEnabled(TRUE);
 			SkeletalMesh->SetMotionMatchingInput(Vector3::Zero());
 			bMotionMatchingEnabled = TRUE;
@@ -1361,9 +1552,9 @@ namespace PigeonEngine
 			}
 			else if (CycleTime < TurnPhaseEnd)
 			{
-				// Turning while moving keeps the root velocity in the same range as the baked
-				// walk/run turn clips; a stopped character only has idle-turn candidates.
-				MoveInput = 1.0f;
+				// The CC0 database authors its turn clips in place (pelvis yaw, no translation),
+				// so the turn phase requests rotation without forward velocity.
+				MoveInput = 0.0f;
 				RequestedTurn = ((CycleIndex % 2) == 0) ? 1.0f : -1.0f;
 				ExercisePhase = ((RequestedTurn > 0.0f) ? 1 : 3);
 			}
@@ -1402,19 +1593,17 @@ namespace PigeonEngine
 		}
 		const FLOAT TurnInput = RequestedTurn * TurnSign;
 
-		// With MM on, a moving turn is handed to the turn-rate search and the selected clip's
-		// root rotation owns the heading. A pure turn in place has no matching root-motion turn
-		// clip here, so the demo keeps direct yaw for that case. A target rig whose turn lives on
-		// a body bone (not the motion root) can opt into direct yaw while moving as well.
-		const BOOL32 bDirectTurnInPlace = ((bMotionMatchingEnabled == FALSE)
-			|| (MoveInput == 0.0f)) ? TRUE : FALSE;
+		// With MM on, turning is handed to the turn-rate search (both in place and while moving)
+		// and the selected clip's root rotation owns the heading. A target rig whose turn lives
+		// on a body bone (not the motion root) can opt into direct yaw while moving.
+		const BOOL32 bDirectTurnInPlace = (bMotionMatchingEnabled == FALSE) ? TRUE : FALSE;
 		const BOOL32 bDirectTurn = ((TurnInput != 0.0f)
 			&& ((bDirectTurnInPlace != FALSE) || (bDirectTurnWhileMoving != FALSE))) ? TRUE : FALSE;
 		if (bDirectTurn != FALSE)
 		{
 			const FLOAT TurnRadians = EMath::DegreesToRadians(TurnRateDegrees * TurnInput * InDeltaTime);
 			const Quaternion Turn = MakeQuaternion(World->GetUpVector(), TurnRadians);
-			Actor->SetActorRotation(Quaternion::MultiplyQuaternion(Turn, Actor->GetActorRotation()));
+			Actor->SetActorRotation(Quaternion::MultiplyQuaternion(Turn, Actor->GetActorWorldRotation()));
 		}
 
 		const FLOAT TargetSpeed = ((SpeedOverride >= 0.0f)
@@ -1424,15 +1613,13 @@ namespace PigeonEngine
 		MovementSpeed = MovementSpeed + ((TargetSpeed - MovementSpeed) * Blend);
 		if (bMotionMatchingEnabled != FALSE)
 		{
-			// Desired velocity is in component space; root motion moves and turns the actor.
-			// Use the target speed, not the smoothed MovementSpeed: the selected Start/Transition
-			// clip owns the acceleration ramp, and the search must see the destination gait.
-			const Vector3 WorldVelocity = Actor->GetActorForwardVector() * (TargetSpeed * MoveInput);
-			const Quaternion ComponentRotation = SkeletalMesh->GetComponentWorldRotation();
-			const Vector3 LocalVelocity = QuaternionTransformVector(Quaternion::Inverse(ComponentRotation), WorldVelocity);
+			// Desired velocity follows the skeletal rig's authored facing; the mesh component
+			// converts it into animation local space (including calibration scale).
+			const Vector3 WorldVelocity = SkeletalMesh->GetAnimationForwardVector()
+				* (TargetSpeed * MoveInput);
 			const FLOAT DesiredYawRate = ((bDirectTurnInPlace != FALSE)
 				? 0.0f : (EMath::DegreesToRadians(TurnRateDegrees) * TurnInput));
-			SkeletalMesh->SetMotionMatchingInput(LocalVelocity, DesiredYawRate);
+			SkeletalMesh->SetMotionMatchingInputFromWorldVelocity(WorldVelocity, DesiredYawRate);
 			if (EAnimInstance* Instance = SkeletalMesh->GetAnimInstance())
 			{
 				FMotionMatchingDebugSnapshot Snapshot;
@@ -1448,8 +1635,8 @@ namespace PigeonEngine
 		}
 		else if ((MoveInput != 0.0f) && (MovementSpeed > 0.01f))
 		{
-			const Vector3 Forward = Actor->GetActorForwardVector();
-			Actor->SetActorLocation(Actor->GetActorLocation() + (Forward * (MovementSpeed * MoveInput * InDeltaTime)));
+			const Vector3 Forward = SkeletalMesh->GetAnimationForwardVector();
+			Actor->SetActorLocation(Actor->GetActorWorldLocation() + (Forward * (MovementSpeed * MoveInput * InDeltaTime)));
 		}
 		const FLOAT TargetMoving = (bMoving != FALSE) ? 1.0f : 0.0f;
 		const FLOAT MovingBlend = EMath::Clamp(InDeltaTime * 10.0f, 0.0f, 1.0f);
@@ -1459,12 +1646,15 @@ namespace PigeonEngine
 		const FLOAT GraphRight = RequestedTurn * ((MoveInput != 0.0f) ? 0.5f : 1.0f);
 		const FLOAT GraphForward = ((MoveInput > 0.0f)
 			? ((bRun != FALSE) ? 2.0f : 1.0f) : ((MoveInput < 0.0f) ? -1.0f : 0.0f));
-		if (bMotionMatchingEnabled == FALSE)
-		{
-			SetFloatParam(EString(PE_TEXT("Moving")), GraphMovingWeight);
-			SetFloatParam(EString(PE_TEXT("Right")), GraphRight);
-			SetFloatParam(EString(PE_TEXT("Forward")), GraphForward);
-		}
+			if (bMotionMatchingEnabled == FALSE)
+			{
+				if (HasParameter(EString(PE_TEXT("Moving"))))
+				{
+					SetFloatParam(EString(PE_TEXT("Moving")), GraphMovingWeight);
+					SetFloatParam(EString(PE_TEXT("Right")), GraphRight);
+					SetFloatParam(EString(PE_TEXT("Forward")), GraphForward);
+				}
+			}
 		const BOOL32 bNowMoving = (MovementSpeed > 1.0f) ? TRUE : FALSE;
 		if (bNowMoving != bMovementLogActive)
 		{
@@ -1475,7 +1665,7 @@ namespace PigeonEngine
 		}
 		if ((bFollowCamera != FALSE) && (bInputFocus != FALSE) && (bMoving != FALSE))
 		{
-			FollowCamera();
+			FollowCamera(InDeltaTime);
 		}
 		if ((bSpeedLadder == FALSE) && (bTurnStopExercise == FALSE)
 			&& (bAutoMoveForward != FALSE) && (AutoForwardResetDistance > 0.0f)
@@ -1504,11 +1694,11 @@ namespace PigeonEngine
 		}
 		if ((bFollowCamera != FALSE) && (bInputFocus != FALSE))
 		{
-			FollowCamera();
+			FollowCamera(InDeltaTime);
 		}
 		// The RM clips keep traveling in their authored direction. Loop the review probe back
 		// to its start once it has crossed the visible floor area.
-		if (GetRootMotionDistance() > 700.0f)
+		if ((AutoForwardResetDistance > 0.0f) && (GetRootMotionDistance() > AutoForwardResetDistance))
 		{
 			if (PActor* Actor = GetOwnerActor())
 			{
@@ -1554,6 +1744,13 @@ namespace PigeonEngine
 			PE_LOG_WARN(EString(PE_TEXT("AnimationDemo: ")) + LastError);
 			return FALSE;
 		}
+		// The level's skeleton asset can still be resolving on the first ticks. Retry quietly
+		// instead of reporting a persistent bind failure in the review panel.
+		const ESkeletonAsset* SkeletonAsset = SkeletalMesh->GetSkeletonAsset();
+		if ((!SkeletonAsset) || (!SkeletonAsset->GetStoragedResource()))
+		{
+			return FALSE;
+		}
 		if (!SkeletalMesh->SetAnimationAsset(LoadedAsset))
 		{
 			LastError = EString(PE_TEXT("Root motion asset did not bind: ")) + InAssetName;
@@ -1586,22 +1783,6 @@ namespace PigeonEngine
 				return FALSE;
 			}
 		}
-		INT32 BoneIndex = 0;
-		if (const ESkeletonAsset* SkeletonAsset = SkeletalMesh->GetSkeletonAsset())
-		{
-			if (const ESkeleton* Skeleton = SkeletonAsset->GetStoragedResource())
-			{
-				if (const USHORT* Bone = Skeleton->GetBoneMapping().FindValueAsPtr(RootMotionBone))
-				{
-					BoneIndex = static_cast<INT32>(*Bone);
-				}
-				else
-				{
-					PE_LOG_WARN(EString(PE_TEXT("AnimationDemo: root motion bone not found: ")) + RootMotionBone);
-				}
-			}
-		}
-		SkeletalMesh->SetRootMotionBoneIndex(BoneIndex);
 		SkeletalMesh->SetRootMotionEnabled(TRUE);
 		if (!SkeletalMesh->PlayAnimation(ClipIndex, (bLoop != FALSE), 1.0f, 0.0f))
 		{
@@ -1617,9 +1798,7 @@ namespace PigeonEngine
 		}
 		LastError = EString();
 		PE_LOG_LOG(EString(PE_TEXT("AnimationDemo: root motion -> ")) + InAssetName
-			+ EString(PE_TEXT("/")) + InClipName
-			+ EString(PE_TEXT(" (bone ")) + RootMotionBone + EString(PE_TEXT("=")) + ToString(BoneIndex)
-			+ EString(PE_TEXT(").")));
+			+ EString(PE_TEXT("/")) + InClipName + EString(PE_TEXT(".")));
 		return TRUE;
 	}
 
@@ -1651,10 +1830,10 @@ namespace PigeonEngine
 		{
 			return 0.0f;
 		}
-		return Vector3::Distance(GetOwnerActor()->GetActorLocation(), StartLocation);
+		return Vector3::Distance(GetOwnerActor()->GetActorWorldLocation(), StartLocation);
 	}
 
-	void PAnimationDemoComponent::FollowCamera()
+	void PAnimationDemoComponent::FollowCamera(FLOAT InDeltaTime)
 	{
 		PActor* Actor = GetOwnerActor();
 		PWorld* World = (Actor ? Actor->GetWorld() : nullptr);
@@ -1669,8 +1848,25 @@ namespace PigeonEngine
 		// target offset keeps the actor in the part of the viewport not covered by the demo panel.
 		const Vector3 Forward = FollowCameraForward;
 		const Vector3 Right = FollowCameraRight;
-		const Vector3 CameraPosition = Actor->GetActorLocation() - (Forward * 480.0f) + (Up * 240.0f);
-		const Vector3 LookTarget = Actor->GetActorLocation() + (Up * 100.0f) - (Right * 160.0f);
+		const Vector3 ActorLocation = Actor->GetActorWorldLocation();
+		// Root-motion clip switches transfer the clip start reference offset to the actor root
+		// in one frame (several centimetres). Following the raw root would turn that internal
+		// correction into a visible camera snap, while the posed character itself stays in
+		// place; ease the follow point so reference transfers stay imperceptible. Deferred
+		// probe resets and mode resets teleport far enough to bypass the easing.
+		if ((bHasFollowCameraSmoothedLocation == FALSE)
+			|| (Vector3::Distance(FollowCameraSmoothedLocation, ActorLocation) > 200.0f))
+		{
+			FollowCameraSmoothedLocation = ActorLocation;
+			bHasFollowCameraSmoothedLocation = TRUE;
+		}
+		else if (InDeltaTime > 0.0f)
+		{
+			const FLOAT Blend = EMath::Clamp(1.0f - ::expf(-InDeltaTime * 24.0f), 0.0f, 1.0f);
+			FollowCameraSmoothedLocation = Vector3::Lerp(FollowCameraSmoothedLocation, ActorLocation, Blend);
+		}
+		const Vector3 CameraPosition = FollowCameraSmoothedLocation - (Forward * 480.0f) + (Up * 240.0f);
+		const Vector3 LookTarget = FollowCameraSmoothedLocation + (Up * 100.0f) - (Right * 160.0f);
 		Controller->SetActorLocation(CameraPosition);
 		Controller->SetActorRotation(LookAtTargetQuaternionRotation(LookTarget, CameraPosition, Up));
 	}
@@ -1706,7 +1902,7 @@ namespace PigeonEngine
 			{
 				Status += EString(PE_TEXT(" | curve ")) + ToString(GetDemoCurveValue());
 			}
-			if (Mode == EAnimationDemoMode::MovingGraph)
+			if (IsAnimationDemoMovementMode(Mode) != FALSE)
 			{
 				Status += EString(PE_TEXT(" | speed ")) + ToString(MovementSpeed)
 					+ ((bRunToggle != FALSE) ? EString(PE_TEXT(" | run")) : EString(PE_TEXT(" | walk")))
@@ -1743,7 +1939,7 @@ namespace PigeonEngine
 			}
 			if (Mode == EAnimationDemoMode::RetargetPose)
 			{
-				Status += EString(PE_TEXT(" | source ")) + RetargetSourceLabel
+				Status += EString(PE_TEXT(" | source ")) + RetargetSourceProbeId
 					+ EString(PE_TEXT(" | graph ")) + SkeletalMesh->GetAnimGraphAssetName();
 			}
 			if (SkeletalMesh->IsMontagePlaying())

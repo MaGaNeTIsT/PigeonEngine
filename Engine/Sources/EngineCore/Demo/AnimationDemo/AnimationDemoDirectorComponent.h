@@ -3,6 +3,7 @@
 #include <CoreMinimal.h>
 #include <Base/DataStructure/ObjectBase.h>
 #include <PigeonBase/Object/Component/ActorComponent.h>
+#include "AnimationDemoProbeSetup.h"
 
 namespace PigeonEngine
 {
@@ -56,6 +57,8 @@ namespace PigeonEngine
 		PE_NODISCARD INT32 GetSelectedIndex() const { return SelectedIndex; }
 		PE_NODISCARD PAnimationDemoComponent* GetSelectedComponent() const;
 		PE_NODISCARD const TArray<PAnimationDemoComponent*>& GetDemoComponents() const { return DemoComponents; }
+		PE_NODISCARD const FAnimationDemoProbeSetupReport& GetSetupReport() const { return SetupReport; }
+		PE_NODISCARD INT32 GetSetupErrorCount() const { return SetupReport.ErrorCount; }
 		void Refresh();
 
 		// Review helpers used by the panel's global buttons.
@@ -95,8 +98,9 @@ namespace PigeonEngine
 		INT32 RequestedDemoMode = -1;
 		BOOL32 bPanelRequested = FALSE;
 		BOOL32 bSelectionInitialized = FALSE;
+		FAnimationDemoProbeSetupReport SetupReport;
+		TArray<EString> SetupIssuesLogged;
 		FAnimationDemoStressSettings StressSettings;
-		FObjectHandle StressRootHandle;
 		TArray<FObjectHandle> StressActorHandles;
 		TArray<Vector3> StressSpawnLocations;
 		TArray<Quaternion> StressSpawnRotations;

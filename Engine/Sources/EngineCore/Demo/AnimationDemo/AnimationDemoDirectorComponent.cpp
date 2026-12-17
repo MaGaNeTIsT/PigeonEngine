@@ -1,6 +1,7 @@
 #include "AnimationDemoDirectorComponent.h"
 
 #include "AnimationDemoComponent.h"
+#include "AnimationDemoProbeSetup.h"
 
 #include <AnimGraphAsset/AnimGraphAsset.h>
 #include <Animation/Runtime/AnimInstance.h>
@@ -59,6 +60,8 @@ namespace PigeonEngine
 		bStressAutoStarted = FALSE;
 		bStressAutoFailureLogged = FALSE;
 		RequestedDemoMode = -1;
+		SetupReport.Reset();
+		SetupIssuesLogged.Empty();
 #if defined(_WIN32)
 		char* DemoModeValue = nullptr;
 		size_t DemoModeValueLength = 0u;
@@ -126,7 +129,8 @@ namespace PigeonEngine
 			bInputRegistered = FALSE;
 		}
 		DemoComponents.Empty();
-		StressRootHandle = FObjectHandle();
+		SetupReport.Reset();
+		SetupIssuesLogged.Empty();
 		StressActorHandles.Empty();
 		StressSpawnLocations.Empty();
 		StressSpawnRotations.Empty();
@@ -140,29 +144,39 @@ namespace PigeonEngine
 		PWorld* World = (OwningActor ? OwningActor->GetWorld() : nullptr);
 		if (!World)
 		{
+			SetupReport.Reset();
 			SelectedIndex = 0;
 			return;
 		}
-		const TArray<PActor*> Actors = World->GetAllActors();
-		for (INT32 ActorIndex = 0; ActorIndex < Actors.Num(); ActorIndex++)
+		EAnimationDemoProbeSetup::CollectProbes(World, DemoComponents);
+		SetupReport.Reset();
+		if (DemoComponents.Num() > 0)
 		{
-			PActor* Actor = Actors[ActorIndex];
-			if (!Actor)
+			EAnimationDemoProbeSetup::ValidateWorldProbes(World, DemoComponents, SetupReport);
+			for (INT32 IssueIndex = 0; IssueIndex < SetupReport.Issues.Num(); IssueIndex++)
 			{
-				continue;
-			}
-			const TArray<PAnimationDemoComponent*> Components = Actor->GetComponents<PAnimationDemoComponent>();
-			for (INT32 ComponentIndex = 0; ComponentIndex < Components.Num(); ComponentIndex++)
-			{
-				if (Components[ComponentIndex])
+				const FAnimationDemoProbeSetupIssue& Issue = SetupReport.Issues[IssueIndex];
+				const EString Warning = EString(PE_TEXT("AnimationDemo: probe setup: [")) + Issue.Subject
+					+ EString(PE_TEXT("] ")) + Issue.Message;
+				BOOL32 bAlreadyLogged = FALSE;
+				for (INT32 LoggedIndex = 0; LoggedIndex < SetupIssuesLogged.Num(); LoggedIndex++)
 				{
-					DemoComponents.Add(Components[ComponentIndex]);
+					if (SetupIssuesLogged[LoggedIndex] == Warning)
+					{
+						bAlreadyLogged = TRUE;
+						break;
+					}
+				}
+				if (bAlreadyLogged == FALSE)
+				{
+					SetupIssuesLogged.Add(Warning);
+					PE_LOG_WARN(Warning);
 				}
 			}
 		}
 		PruneStressHandles();
 		SelectedIndex = ((DemoComponents.Num() > 0) ? EMath::Clamp(SelectedIndex, 0, DemoComponents.Num() - 1) : 0);
-		if (!bSelectionInitialized)
+		if ((!bSelectionInitialized) && (DemoComponents.Num() > 0))
 		{
 			bSelectionInitialized = TRUE;
 			for (INT32 Index = 0; Index < DemoComponents.Num(); Index++)
@@ -183,7 +197,7 @@ namespace PigeonEngine
 		}
 		if (PAnimationDemoComponent* Current = GetSelectedComponent())
 		{
-			Current->SetInputFocus((Current->GetMode() == EAnimationDemoMode::MovingGraph) ? TRUE : FALSE);
+			Current->SetInputFocus(IsAnimationDemoMovementMode(Current->GetMode()));
 		}
 		RefreshCountdown = 30;
 	}
@@ -240,15 +254,27 @@ namespace PigeonEngine
 		}
 		if ((bAutoMotionMatchingRequested != FALSE) && (bAutoMotionMatchingApplied == FALSE))
 		{
-			if (PAnimationDemoComponent* Current = GetSelectedComponent())
+			PAnimationDemoComponent* Candidate = GetSelectedComponent();
+			if ((!Candidate) || (Candidate->HasMotionMatchingGraph() == FALSE))
 			{
-				PSkeletalMeshComponent* Mesh = Current->GetSkeletalMeshComponent();
-				if ((Current->GetMode() == EAnimationDemoMode::MovingGraph) && (Mesh)
-					&& (Mesh->GetAnimGraph()) && (Current->HasMotionMatchingGraph() != FALSE)
-					&& (Current->SetMotionMatchingEnabled(TRUE) != FALSE))
+				for (INT32 ComponentIndex = 0; ComponentIndex < DemoComponents.Num(); ComponentIndex++)
 				{
-					bAutoMotionMatchingApplied = TRUE;
+					PAnimationDemoComponent* Probe = DemoComponents[ComponentIndex];
+					if ((Probe) && ((Probe->GetMode() == EAnimationDemoMode::MotionMatching)
+						|| (Probe->HasMotionMatchingGraph() != FALSE)))
+					{
+						SelectIndex(ComponentIndex);
+						Candidate = Probe;
+						break;
+					}
 				}
+			}
+			PSkeletalMeshComponent* Mesh = (Candidate ? Candidate->GetSkeletalMeshComponent() : nullptr);
+			if ((Candidate) && (Mesh) && (Mesh->GetAnimGraph()) && (Candidate->HasMotionMatchingGraph() != FALSE)
+				&& ((Candidate->IsMotionMatchingEnabled() != FALSE)
+					|| (Candidate->SetMotionMatchingEnabled(TRUE) != FALSE)))
+			{
+				bAutoMotionMatchingApplied = TRUE;
 			}
 		}
 		if ((StressAutoCount > 0) && (bStressAutoStarted == FALSE))
@@ -304,23 +330,87 @@ namespace PigeonEngine
 						}
 					}
 				}
-				const BOOL32 bProbeCountOk = (DemoComponents.Num() > 0) ? TRUE : FALSE;
+				PActor* AcceptanceOwner = GetOwnerActor();
+				PWorld* AcceptanceWorld = (AcceptanceOwner ? AcceptanceOwner->GetWorld() : nullptr);
+				if (AcceptanceWorld)
+				{
+					EAnimationDemoProbeSetup::ValidateWorldProbes(AcceptanceWorld, DemoComponents, SetupReport);
+				}
+				const INT32 ExpectedProbeCount = static_cast<INT32>(EAnimationDemoMode::Count);
+				const BOOL32 bProbeCountOk = ((DemoComponents.Num() == ExpectedProbeCount)
+					&& (SetupReport.UniqueModeCount == ExpectedProbeCount)
+					&& (SetupReport.UniqueIdCount == ExpectedProbeCount)
+					&& (SetupReport.RetargetLinkCount >= 1)) ? TRUE : FALSE;
 				// At least one probe must configure a Motion Matching graph, and every configured
 				// probe must report a live node/current clip. The count comes from the level.
 				const BOOL32 bMmReady = ((MmProbeNum >= 1) && (MmReadyNum == MmProbeNum)) ? TRUE : FALSE;
+				const BOOL32 bSetupOk = (SetupReport.ErrorCount == 0) ? TRUE : FALSE;
 				FLOAT MaxRootMotionDistance = 0.0f;
+				FLOAT MinRootMotionDistance = 100000.0f;
+				INT32 RootMotionProbeNum = 0;
+				BOOL32 bRootMotionChecksOk = TRUE;
+				EString RootMotionFailure;
+				const Vector3 WorldUp = (AcceptanceWorld ? AcceptanceWorld->GetUpVector() : Vector3::YVector());
 				for (INT32 ComponentIndex = 0; ComponentIndex < DemoComponents.Num(); ComponentIndex++)
 				{
 					PAnimationDemoComponent* Component = DemoComponents[ComponentIndex];
-					if (Component)
+					if ((!Component) || (!AcceptanceWorld))
 					{
-						MaxRootMotionDistance = EMath::Max(MaxRootMotionDistance, Component->GetRootMotionDistance());
+						continue;
+					}
+					const EAnimationDemoMode Mode = Component->GetMode();
+					if ((Mode != EAnimationDemoMode::RootMotion) && (Mode != EAnimationDemoMode::RootMotionAttack)
+						&& (Mode != EAnimationDemoMode::MotionMatching))
+					{
+						continue;
+					}
+					PActor* Actor = Component->GetOwnerActor();
+					if (!Actor)
+					{
+						bRootMotionChecksOk = FALSE;
+						RootMotionFailure = Component->GetModeName() + EString(PE_TEXT(" has no actor."));
+						continue;
+					}
+					RootMotionProbeNum++;
+					const FLOAT Distance = Component->GetRootMotionDistance();
+					MaxRootMotionDistance = EMath::Max(MaxRootMotionDistance, Distance);
+					MinRootMotionDistance = EMath::Min(MinRootMotionDistance, Distance);
+					const Vector3 Up = QuaternionTransformVector(Actor->GetActorWorldRotation(), Vector3::YVector());
+					const Vector3 Displacement = Actor->GetActorWorldLocation() - Component->GetStartLocation();
+					const FLOAT VerticalDrift = Vector3::Dot(Displacement, WorldUp);
+					const BOOL32 bUpright = (Vector3::Dot(Up, WorldUp) >= 0.99f) ? TRUE : FALSE;
+					const BOOL32 bGrounded = (EMath::Abs(VerticalDrift) <= 2.0f) ? TRUE : FALSE;
+					const BOOL32 bTraveled = (Distance >= 1.0f) ? TRUE : FALSE;
+					if ((bUpright == FALSE) || (bGrounded == FALSE) || (bTraveled == FALSE))
+					{
+						bRootMotionChecksOk = FALSE;
+						RootMotionFailure = Component->GetModeName()
+							+ EString(PE_TEXT(" failed (travel=")) + EString::FromFloat(Distance)
+							+ EString(PE_TEXT(" up=")) + EString::FromFloat(Vector3::Dot(Up, WorldUp))
+							+ EString(PE_TEXT(" drift=")) + EString::FromFloat(VerticalDrift) + EString(PE_TEXT(")."));
 					}
 				}
+				if (RootMotionProbeNum <= 0)
+				{
+					bRootMotionChecksOk = FALSE;
+					RootMotionFailure = EString(PE_TEXT("no root-motion probes were checked."));
+				}
+				if (bRootMotionChecksOk == FALSE)
+				{
+					PE_LOG_WARN(EString("AnimationDemo acceptance failure: ") + RootMotionFailure);
+				}
 				PE_LOG_LOG(EString("AnimationDemo acceptance: probes=") + ToString(DemoComponents.Num())
+					+ EString(" expectedProbes=") + ToString(ExpectedProbeCount)
+					+ EString(" setupErrors=") + ToString(SetupReport.ErrorCount)
+					+ EString(" uniqueModes=") + ToString(SetupReport.UniqueModeCount)
+					+ EString("/") + ToString(ExpectedProbeCount)
 					+ EString(" mmReady=") + ToString(MmReadyNum) + EString("/") + ToString(MmProbeNum)
+					+ EString(" rootMotionProbes=") + ToString(RootMotionProbeNum)
+					+ EString(" minRootMotion=") + EString::FromFloat(
+						((RootMotionProbeNum > 0) ? MinRootMotionDistance : 0.0f))
 					+ EString(" maxRootMotion=") + EString::FromFloat(MaxRootMotionDistance)
-					+ EString(" result=") + ((bProbeCountOk && bMmReady) ? EString("PASS") : EString("FAIL")));
+					+ EString(" result=") + ((bProbeCountOk && bMmReady && (bSetupOk != FALSE)
+						&& (bRootMotionChecksOk != FALSE)) ? EString("PASS") : EString("FAIL")));
 			}
 		}
 	}
@@ -351,18 +441,18 @@ namespace PigeonEngine
 			{
 				continue;
 			}
-			const EString& SourceLabel = Target->GetRetargetSourceLabel();
-			if (SourceLabel.Length() <= 0u)
+			const EString& SourceProbeId = Target->GetRetargetSourceProbeId();
+			if (SourceProbeId.Length() <= 0u)
 			{
 				WarnOnce(EString(PE_TEXT("AnimationDemo: RetargetPose probe '"))
-					+ Target->GetLabel() + EString(PE_TEXT("' has no RetargetSourceLabel.")));
+					+ Target->GetLabel() + EString(PE_TEXT("' has no RetargetSourceProbeId.")));
 				continue;
 			}
 			PAnimationDemoComponent* Source = nullptr;
 			for (INT32 SourceIndex = 0; SourceIndex < DemoComponents.Num(); SourceIndex++)
 			{
 				PAnimationDemoComponent* Candidate = DemoComponents[SourceIndex];
-				if ((Candidate) && (Candidate != Target) && (Candidate->GetLabel() == SourceLabel))
+				if ((Candidate) && (Candidate != Target) && (Candidate->GetProbeId() == SourceProbeId))
 				{
 					Source = Candidate;
 					break;
@@ -399,7 +489,7 @@ namespace PigeonEngine
 			{
 				WarnOnce(EString(PE_TEXT("AnimationDemo: RetargetPose probe '"))
 					+ Target->GetLabel() + EString(PE_TEXT("' rejected the source pose from '"))
-					+ SourceLabel + EString(PE_TEXT("'.")));
+					+ SourceProbeId + EString(PE_TEXT("'.")));
 			}
 		}
 	}
@@ -421,7 +511,7 @@ namespace PigeonEngine
 		SelectedIndex = EMath::Clamp(InIndex, 0, DemoComponents.Num() - 1);
 		if (PAnimationDemoComponent* Current = GetSelectedComponent())
 		{
-			Current->SetInputFocus((Current->GetMode() == EAnimationDemoMode::MovingGraph) ? TRUE : FALSE);
+			Current->SetInputFocus(IsAnimationDemoMovementMode(Current->GetMode()));
 		}
 		LogSelection();
 	}
@@ -475,18 +565,28 @@ namespace PigeonEngine
 			StressLastError = EString(PE_TEXT("Stress donor mesh/skeleton is not loaded."));
 			return FALSE;
 		}
+		const EString& DonorSkeletonName = DonorMesh->GetSkeletonAssetName();
 		const BOOL32 bMotionMatching = InSettings.bMotionMatching;
 		const EAnimGraphAsset* MotionMatchingGraph = nullptr;
 		if (bMotionMatching != FALSE)
 		{
 			EString MotionMatchingGraphName;
-			for (INT32 ComponentIndex = 0; ComponentIndex < DemoComponents.Num(); ComponentIndex++)
+			if ((Donor) && (Donor->HasMotionMatchingGraph() != FALSE))
 			{
-				PAnimationDemoComponent* Component = DemoComponents[ComponentIndex];
-				if ((Component) && (Component->HasMotionMatchingGraph() != FALSE))
+				MotionMatchingGraphName = Donor->GetMotionMatchingGraphName();
+			}
+			if (MotionMatchingGraphName.Length() <= 0u)
+			{
+				for (INT32 ComponentIndex = 0; ComponentIndex < DemoComponents.Num(); ComponentIndex++)
 				{
-					MotionMatchingGraphName = Component->GetMotionMatchingGraphName();
-					break;
+					PAnimationDemoComponent* Component = DemoComponents[ComponentIndex];
+					PSkeletalMeshComponent* ProbeMesh = (Component ? Component->GetSkeletalMeshComponent() : nullptr);
+					if ((Component) && (ProbeMesh) && (Component->HasMotionMatchingGraph() != FALSE)
+						&& (ProbeMesh->GetSkeletonAssetName() == DonorSkeletonName))
+					{
+						MotionMatchingGraphName = Component->GetMotionMatchingGraphName();
+						break;
+					}
 				}
 			}
 			if ((MotionMatchingGraphName.Length() <= 0u)
@@ -494,7 +594,7 @@ namespace PigeonEngine
 					EBaseSettings::ENGINE_ANIM_GRAPH_PATH, MotionMatchingGraphName, MotionMatchingGraph))
 				|| (!MotionMatchingGraph) || (!MotionMatchingGraph->GetStoragedResource()))
 			{
-				StressLastError = EString(PE_TEXT("Motion Matching stress graph is not loaded."));
+				StressLastError = EString(PE_TEXT("Motion Matching stress graph is not available for the donor skeleton."));
 				return FALSE;
 			}
 		}
@@ -505,7 +605,7 @@ namespace PigeonEngine
 			{
 				PAnimationDemoComponent* Component = DemoComponents[ComponentIndex];
 				PSkeletalMeshComponent* Mesh = (Component ? Component->GetSkeletalMeshComponent() : nullptr);
-				if (Mesh)
+				if ((Mesh) && (Mesh->GetSkeletonAssetName() == DonorSkeletonName))
 				{
 					AnimationAsset = Mesh->GetAnimationAsset();
 				}
@@ -514,7 +614,7 @@ namespace PigeonEngine
 		const ESkeletonAnimation* Animation = (AnimationAsset ? AnimationAsset->GetStoragedResource() : nullptr);
 		if (!Animation)
 		{
-			StressLastError = EString(PE_TEXT("Stress donor animation asset is not loaded."));
+			StressLastError = EString(PE_TEXT("Stress donor animation asset is not loaded for the donor skeleton."));
 			return FALSE;
 		}
 		EString ClipName = EString(PE_TEXT("MotionMatching"));
@@ -573,16 +673,6 @@ namespace PigeonEngine
 		StressActorHandles.Empty();
 		StressSpawnLocations.Empty();
 		StressSpawnRotations.Empty();
-		StressRootHandle = FObjectHandle();
-
-		PActor* Anchor = new PActor();
-		Anchor->SetIsTickable(FALSE);
-		Anchor->SetIsTransientForLevel(TRUE);
-		POBJ_DEBUGNAME_SET(Anchor, "AnimDemo_StressRoot");
-		World->AddActor(Anchor);
-		Anchor->SetActorLocation(OwnerActor->GetActorWorldLocation() + StressSettings.Origin);
-		OwnerActor->AttachActorTo(Anchor, EAttachmentRuleType::KEEP_WORLD);
-		StressRootHandle = MakeObjectHandle(Anchor);
 
 		const FLOAT DurationSeconds = ((Clip)
 			? ((Clip->TicksPerSecond > 1.0e-3f)
@@ -590,27 +680,29 @@ namespace PigeonEngine
 				: (Clip->Duration / EEngineSettings::ENGINE_ANIMATION_DEFAULT_TICKS_PER_SECOND))
 			: 0.0f);
 		const INT32 Columns = StressSettings.Columns;
+		const Vector3 StressWorldOrigin = OwnerActor->GetActorWorldLocation() + StressSettings.Origin;
+		const Quaternion SpawnRotation = OwnerActor->GetActorWorldRotation();
+		const ETransform MeshLocalTransform = DonorMesh->GetTransform();
 		for (INT32 Index = 0; Index < StressSettings.Count; Index++)
 		{
-			PActor* Actor = new PActor();
-			Actor->SetIsTickable(FALSE);
-			Actor->SetIsTransientForLevel(TRUE);
-			const EString ActorDebugName = EString(PE_TEXT("AnimDemo_Stress_")) + ToString(Index);
-			POBJ_DEBUGNAME_SET(Actor, *ActorDebugName);
-			World->AddActor(Actor);
-
 			const FLOAT LocalX = static_cast<FLOAT>(Index % Columns) * StressSettings.Spacing.x;
 			const FLOAT LocalZ = static_cast<FLOAT>(Index / Columns) * StressSettings.Spacing.z;
-			const Vector3 SpawnLocation = Anchor->GetActorWorldLocation() + Vector3(LocalX, 0.0f, LocalZ);
-			Actor->SetActorLocation(SpawnLocation);
-			Actor->SetActorRotation(OwnerActor->GetActorRotation());
-			Anchor->AttachActorTo(Actor, EAttachmentRuleType::KEEP_WORLD);
-
-			PSkeletalMeshComponent* Mesh = new PSkeletalMeshComponent();
-			Actor->AddComponent(Mesh);
+			const Vector3 SpawnLocation = StressWorldOrigin + Vector3(LocalX, 0.0f, LocalZ);
+			const EString ActorDebugName = EString(PE_TEXT("AnimDemo_Stress_")) + ToString(Index);
+			PSkeletalMeshComponent* Mesh = nullptr;
+			PActor* Actor = EAnimationDemoProbeSetup::CreateStandardSkeletalActor(World, ActorDebugName
+				, SpawnLocation, SpawnRotation, MeshLocalTransform, Mesh);
+			if ((!Actor) || (!Mesh))
+			{
+				StressSpawnFailures++;
+				if (StressLastError.Length() <= 0u)
+				{
+					StressLastError = EString(PE_TEXT("A stress actor could not be created."));
+				}
+				continue;
+			}
 			Mesh->SetMeshAsset(MeshAsset);
 			Mesh->SetSkeletonAsset(SkeletonAsset);
-			Mesh->SetComponentTransform(DonorMesh->GetTransform());
 			Mesh->SetCastShadow(StressSettings.bCastShadows);
 			if (!Mesh->SetAnimationAsset(AnimationAsset))
 			{
@@ -630,12 +722,9 @@ namespace PigeonEngine
 						StressLastError = EString(PE_TEXT("A stress actor could not bind the Motion Matching graph."));
 					}
 				}
-					const ESkeleton* Skeleton = (SkeletonAsset ? SkeletonAsset->GetStoragedResource() : nullptr);
-					const USHORT* RootBone = ((Skeleton) && (Donor->GetRootMotionBone().Length() > 0u)
-						? Skeleton->GetBoneMapping().FindValueAsPtr(Donor->GetRootMotionBone()) : nullptr);
-				Mesh->SetRootMotionBoneIndex(RootBone ? static_cast<INT32>(*RootBone) : 0);
 				Mesh->SetRootMotionEnabled(TRUE);
-				Mesh->SetMotionMatchingInput(Vector3(StressSettings.MotionMatchingSpeed, 0.0f, 0.0f));
+				Mesh->SetMotionMatchingInputFromWorldVelocity(
+					Vector3(StressSettings.MotionMatchingSpeed, 0.0f, 0.0f));
 			}
 			else if (!Mesh->PlayAnimation(ClipName, TRUE, 1.0f, 0.0f))
 			{
@@ -651,7 +740,7 @@ namespace PigeonEngine
 			}
 			StressActorHandles.Add(MakeObjectHandle(Actor));
 			StressSpawnLocations.Add(SpawnLocation);
-			StressSpawnRotations.Add(OwnerActor->GetActorRotation());
+			StressSpawnRotations.Add(SpawnRotation);
 		}
 		ApplyStressLodSettings(StressSettings);
 		PE_LOG_LOG(EString(PE_TEXT("AnimationDemo: stress mode spawned ")) + ToString(StressActorHandles.Num())
@@ -688,7 +777,7 @@ namespace PigeonEngine
 				continue;
 			}
 			const BOOL32 bOutside = ((StressSettings.MotionMatchingResetDistance > 0.0f)
-				&& (Vector3::Distance(Actor->GetActorLocation(), StressSpawnLocations[Index])
+				&& (Vector3::Distance(Actor->GetActorWorldLocation(), StressSpawnLocations[Index])
 					> StressSettings.MotionMatchingResetDistance)) ? TRUE : FALSE;
 			if ((bResetAll != FALSE) || (bOutside != FALSE))
 			{
@@ -699,9 +788,11 @@ namespace PigeonEngine
 			const FLOAT Speed = EMath::Max(StressSettings.MotionMatchingSpeed
 				* (0.75f + 0.25f * EMath::Sin(Phase * 0.8f)), 10.0f);
 			const FLOAT DirectionAngle = (Phase * 0.45f) + (static_cast<FLOAT>(Index) * 0.11f);
-			const Vector3 LocalVelocity(EMath::Cos(DirectionAngle) * Speed
+			const Vector3 LocalDirection(EMath::Cos(DirectionAngle) * Speed
 				, EMath::Sin(DirectionAngle) * Speed, 0.0f);
-			Mesh->SetMotionMatchingInput(LocalVelocity);
+			const Vector3 WorldVelocity = QuaternionTransformVector(Mesh->GetComponentWorldRotation()
+				, LocalDirection);
+			Mesh->SetMotionMatchingInputFromWorldVelocity(WorldVelocity);
 		}
 	}
 
@@ -710,12 +801,16 @@ namespace PigeonEngine
 		const INT32 ClearedActorNum = StressActorHandles.Num();
 		PActor* OwnerActor = GetOwnerActor();
 		PWorld* World = (OwnerActor ? OwnerActor->GetWorld() : nullptr);
-		PActor* Anchor = (World ? World->ResolveActor(StressRootHandle) : nullptr);
-		if (Anchor && World)
+		if (World)
 		{
-			World->DestroyActor(Anchor);
+			for (INT32 Index = 0; Index < StressActorHandles.Num(); Index++)
+			{
+				if (PActor* Actor = World->ResolveActor(StressActorHandles[Index]))
+				{
+					World->DestroyActor(Actor);
+				}
+			}
 		}
-		StressRootHandle = FObjectHandle();
 		StressActorHandles.Empty();
 		StressSpawnLocations.Empty();
 		StressSpawnRotations.Empty();
@@ -791,7 +886,7 @@ namespace PigeonEngine
 
 	BOOL32 PAnimationDemoDirectorComponent::IsStressModeActive() const
 	{
-		return ((StressRootHandle.IsValid()) && (StressActorHandles.Num() > 0)) ? TRUE : FALSE;
+		return (StressActorHandles.Num() > 0) ? TRUE : FALSE;
 	}
 
 	INT32 PAnimationDemoDirectorComponent::GetStressActorCount() const
@@ -941,15 +1036,6 @@ namespace PigeonEngine
 		PWorld* World = (OwnerActor ? OwnerActor->GetWorld() : nullptr);
 		if (!World)
 		{
-			StressRootHandle = FObjectHandle();
-			StressActorHandles.Empty();
-			StressSpawnLocations.Empty();
-			StressSpawnRotations.Empty();
-			return;
-		}
-		if (!World->ResolveActor(StressRootHandle))
-		{
-			StressRootHandle = FObjectHandle();
 			StressActorHandles.Empty();
 			StressSpawnLocations.Empty();
 			StressSpawnRotations.Empty();

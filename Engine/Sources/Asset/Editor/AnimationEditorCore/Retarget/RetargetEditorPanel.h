@@ -107,6 +107,7 @@ namespace PigeonEngine
 		TUniquePtr<class ESkeletonAnimationAsset>	m_PreviewBakedAsset;
 		UINT64					m_PreviewBakeRevision = 0xFFFFFFFFFFFFFFFFull;
 		EString					m_PreviewBakeClipName;
+		UINT64					m_PreviewBakeFingerprint = 0u;
 
 		FAnimRetargeter			m_Retargeter;
 		UINT64					m_RetargeterRevision = 0xFFFFFFFFFFFFFFFFull;

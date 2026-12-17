@@ -373,8 +373,7 @@
       "Asset": "Goblin_Male_Skeleton",
       "Path": "EngineModels/SceneModels/UltimateAnimatedCharacterPack/",
       "Name": "Goblin_Male",
-      "Type": "FBX",
-      "PreviewRotation": [0.0, 1.0, 0.0, 0.0]
+      "Type": "FBX"
     },
     {
       "Family": "TextureCube",

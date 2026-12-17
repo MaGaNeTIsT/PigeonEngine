@@ -652,7 +652,7 @@ namespace PigeonEngine
 			{
 				ImGui::TextDisabled("No clips.");
 			}
-				else if (ImGui::BeginTable("##motion_db_clips", 6
+				else if (ImGui::BeginTable("##motion_db_clips", 7
 					, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
 				{
 					ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 24.0f);

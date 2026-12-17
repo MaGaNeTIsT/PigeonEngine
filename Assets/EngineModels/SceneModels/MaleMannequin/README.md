@@ -22,7 +22,9 @@ All nine GLBs contain the same 70-node / 65-joint Y-up skeleton (`root`, `pelvis
 `spine_01..03`, `neck_01`, `Head`, clavicles/arms/hands/fingers, thighs/calves/feet/
 balls), two skinned meshes (`Mannequin_1`, `Mannequin_2`) and no textures. The
 imported skeleton asset is `MaleMannequin_Skeleton`; animation clips bind by bone
-name.
+name. In component space the raw skeletal rig faces `-Z` (left on `+X`); use
+`PSkeletalMeshComponent::GetAnimationForwardVector()` when converting gameplay
+forward intent into animation-local Motion Matching input.
 
 The GLB is authored in metres (about 1.83 units tall), while the engine levels use
 centimetres. The Demo/AnimationDemo skeletal components therefore carry a uniform
@@ -53,6 +55,11 @@ output asset uses the corrected name.
 ## Root motion
 
 The authored `root` node is constant in every clip. Clips named `... Root Motion`
-carry their translation/rotation on `pelvis`; the engine's motion-bone support
-extracts the delta from the configured motion bone while preserving the remaining
-pose. Do not assume `root` carries the displacement.
+carry their translation/rotation on `pelvis`. Each source that contains them has a
+`.rootmotion.json` sidecar next to the `.glb` (`Male mannequin-Movement.rootmotion.json`,
+`Male mannequin-Combat.rootmotion.json`, `Male mannequin-JumpAndTraversal.rootmotion.json`).
+The sidecar enables a per-clip root motion profile with source bone `pelvis`,
+`GroundPlane` translation and `Yaw` rotation around component `+Y`; in-place clips are
+not listed and stay root-motion disabled. The importer stores this profile in the clip
+PAsset. Do not assume `root` carries the displacement, and do not enable root motion on
+in-place clips because their pelvis sway/bob is authored pose motion.

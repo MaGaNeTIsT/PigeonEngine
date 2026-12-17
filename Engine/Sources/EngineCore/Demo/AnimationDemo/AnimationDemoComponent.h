@@ -7,6 +7,7 @@
 namespace PigeonEngine
 {
 	class PSkeletalMeshComponent;
+	class PSceneComponent;
 	class EAnimMontageAsset;
 	class EAnimGraph;
 
@@ -34,8 +35,12 @@ namespace PigeonEngine
 		Retarget,
 		SourceReview,
 		RetargetPose,
+		MotionMatching,
 		Count
 	};
+
+	PE_NODISCARD const EString& GetAnimationDemoModeName(EAnimationDemoMode InMode);
+	PE_NODISCARD BOOL32 IsAnimationDemoMovementMode(EAnimationDemoMode InMode);
 
 	class PAnimationDemoComponent : public PActorComponent
 	{
@@ -46,6 +51,11 @@ namespace PigeonEngine
 		virtual void Uninit() override;
 
 		PE_NODISCARD PSkeletalMeshComponent* GetSkeletalMeshComponent() const;
+		PE_NODISCARD PSceneComponent* GetProbeRootComponent() const { return ProbeRoot; }
+		PE_NODISCARD BOOL32 IsProbeSetupValid() const { return bProbeSetupValid; }
+		PE_NODISCARD const EString& GetProbeSetupIssue() const { return ProbeSetupIssue; }
+		PE_NODISCARD const EString& GetProbeId() const { return ProbeId; }
+		void SetProbeId(const EString& InId) { ProbeId = InId; }
 		PE_NODISCARD EAnimationDemoMode GetMode() const;
 		PE_NODISCARD EString GetModeName() const;
 		PE_NODISCARD const EString& GetLabel() const { return Label; }
@@ -105,9 +115,9 @@ namespace PigeonEngine
 		PE_NODISCARD const EString& GetMotionMatchingGraphName() const { return MotionMatchingGraph; }
 		void SetMotionMatchingGraphName(const EString& InName) { MotionMatchingGraph = InName; }
 		PE_NODISCARD BOOL32 HasMotionMatchingGraph() const { return (MotionMatchingGraph.Length() > 0u) ? TRUE : FALSE; }
-		// Label of the probe that owns the source skeleton pose for RetargetPose modes.
-		PE_NODISCARD const EString& GetRetargetSourceLabel() const { return RetargetSourceLabel; }
-		void SetRetargetSourceLabel(const EString& InLabel) { RetargetSourceLabel = InLabel; }
+		// Stable ProbeId of the probe that owns the source skeleton pose for RetargetPose modes.
+		PE_NODISCARD const EString& GetRetargetSourceProbeId() const { return RetargetSourceProbeId; }
+		void SetRetargetSourceProbeId(const EString& InProbeId) { RetargetSourceProbeId = InProbeId; }
 		PE_NODISCARD BOOL32 IsStartMotionMatching() const { return bStartMotionMatching; }
 		void SetStartMotionMatching(BOOL32 bInStart) { bStartMotionMatching = (bInStart != FALSE); }
 		PE_NODISCARD BOOL32 IsAutoMoveForward() const { return bAutoMoveForward; }
@@ -149,14 +159,14 @@ namespace PigeonEngine
 		void SetRootMotionRunAsset(const EString& InName) { RootMotionRunAsset = InName; }
 		PE_NODISCARD const EString& GetRootMotionRunClip() const { return RootMotionRunClip; }
 		void SetRootMotionRunClip(const EString& InName) { RootMotionRunClip = InName; }
-		PE_NODISCARD const EString& GetRootMotionBone() const { return RootMotionBone; }
-		void SetRootMotionBone(const EString& InBone) { RootMotionBone = InBone; }
 		PE_NODISCARD const EString& GetRootMotionAttackAsset() const { return RootMotionAttackAsset; }
 		void SetRootMotionAttackAsset(const EString& InName) { RootMotionAttackAsset = InName; }
 		PE_NODISCARD const EString& GetRootMotionAttackClip() const { return RootMotionAttackClip; }
 		void SetRootMotionAttackClip(const EString& InName) { RootMotionAttackClip = InName; }
 		PE_NODISCARD BOOL32 IsRootMotionRun() const { return bRootMotionRun; }
 		PE_NODISCARD FLOAT GetRootMotionDistance() const;
+		PE_NODISCARD const Vector3& GetStartLocation() const { return StartLocation; }
+		PE_NODISCARD const Quaternion& GetStartRotation() const { return StartRotation; }
 		// Arrow-key movement only runs while the director/panel has this probe selected.
 		void SetInputFocus(BOOL32 bInFocus) { bInputFocus = (bInFocus != FALSE); }
 		PE_NODISCARD BOOL32 IsInputFocused() const { return bInputFocus; }
@@ -171,9 +181,11 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL32 IsPaused() const { return bPaused; }
 
 		BOOL32 PlayClipByName(const EString& InClipName, FLOAT InFadeSeconds = -1.0f);
+		PE_NODISCARD BOOL32 HasParameter(const EString& InName) const;
 		BOOL32 SetFloatParam(const EString& InName, FLOAT InValue);
 		BOOL32 TriggerParam(const EString& InName);
 		BOOL32 PlayMontageSection(const EString& InSectionName);
+		void GetMontageSectionNames(TArray<EString>& OutSections);
 		void StopMontage();
 		void SetBlendPosition(FLOAT InX, FLOAT InY);
 		void SetAimAngles(FLOAT InYaw, FLOAT InPitch);
@@ -216,16 +228,22 @@ namespace PigeonEngine
 		BOOL32 ApplyRootMotionClip(BOOL32 bRun);
 		BOOL32 ApplyRootMotionAsset(const EString& InAssetName, const EString& InClipName, BOOL32 bLoop);
 		void UpdateLODSweep(FLOAT InDeltaTime);
-		void FollowCamera();
+		void FollowCamera(FLOAT InDeltaTime);
 		void UpdateLocomotionClip();
 		void AdvanceReviewClip();
 		void UpdateCurveDrivenAim();
+		void ResolveProbeSetup();
+		void ResetProbeToStart();
+		PE_NODISCARD Vector3 GetProbeWorldLocation() const;
+		PE_NODISCARD Quaternion GetProbeWorldRotation() const;
+		void AdvanceAutoMontageSection();
 		PE_NODISCARD FLOAT GetLocomotionSpeed() const;
 		PE_NODISCARD const EString& GetClipForIndex(INT32 InIndex) const;
 		PE_NODISCARD BOOL32 HasClip(const EString& InClipName) const;
 
 	private:
 		EString			Label;
+		EString			ProbeId;
 		EString			Description;
 		EAnimationDemoMode Mode = EAnimationDemoMode::ClipSwitch;
 		EString			ClipA;
@@ -259,13 +277,15 @@ namespace PigeonEngine
 		EString			RootMotionWalkClip;
 		EString			RootMotionRunAsset;
 		EString			RootMotionRunClip;
-		EString			RootMotionBone;
 		EString			RootMotionAttackAsset;
 		EString			RootMotionAttackClip;
 		EString			MotionMatchingGraph;
-		EString			RetargetSourceLabel;
+		EString			RetargetSourceProbeId;
 
+		PSceneComponent* ProbeRoot = nullptr;
 		PSkeletalMeshComponent* SkeletalMesh = nullptr;
+		BOOL32			bProbeSetupValid = FALSE;
+		EString			ProbeSetupIssue;
 		const EAnimMontageAsset* MontageAsset = nullptr;
 		FLOAT	Primary = 0.0f;
 		FLOAT	Secondary = 0.0f;
@@ -310,6 +330,8 @@ namespace PigeonEngine
 		Quaternion StartRotation = Quaternion::Identity();
 		Vector3	FollowCameraForward = Vector3::ZVector();
 		Vector3	FollowCameraRight = Vector3::XVector();
+		Vector3	FollowCameraSmoothedLocation = Vector3::Zero();
+		BOOL32	bHasFollowCameraSmoothedLocation = FALSE;
 		BOOL32	bMontageMissingLogged = FALSE;
 		EString	ActiveClipName;
 		EString	LastMotionMatchingClipName;

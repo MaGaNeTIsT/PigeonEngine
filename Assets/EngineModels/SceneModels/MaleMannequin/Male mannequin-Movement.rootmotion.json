@@ -1,0 +1,64 @@
+{
+  "Clips": [
+    {
+      "Name": "Dodge Left Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Dodge Right Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Roll Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Turn180 Left Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Turn180 Right Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    }
+  ]
+}

@@ -4,6 +4,7 @@
 
 #include "AnimationDemoComponent.h"
 #include "AnimationDemoDirectorComponent.h"
+#include "AnimationDemoProbeSetup.h"
 
 #include <Animation/Runtime/AnimInstance.h>
 #include <Animation/Graph/AnimationGraph.h>
@@ -28,77 +29,10 @@ namespace PigeonEngine
 	{
 		namespace
 		{
-			const CHAR* GetModeLabel(EAnimationDemoMode InMode)
-			{
-				switch (InMode)
-				{
-				case EAnimationDemoMode::ClipSwitch:	return "Clip Switching";
-				case EAnimationDemoMode::Locomotion:	return "Locomotion";
-				case EAnimationDemoMode::StateMachine:	return "State Machine";
-				case EAnimationDemoMode::BlendSpace:	return "Blend Space";
-				case EAnimationDemoMode::AnimGraph:		return "Anim Graph";
-				case EAnimationDemoMode::Montage:		return "Montage";
-				case EAnimationDemoMode::Layers:		return "Layers + Aim";
-				case EAnimationDemoMode::IK:			return "Two-Bone IK";
-				case EAnimationDemoMode::Curves:		return "Float Curves";
-				case EAnimationDemoMode::MovingGraph:	return "Moving AnimGraph";
-				case EAnimationDemoMode::RootMotion:	return "Root Motion";
-				case EAnimationDemoMode::RootMotionAttack: return "Root Motion Attack";
-				case EAnimationDemoMode::LODSweep:		return "LOD / Compact Sweep";
-				case EAnimationDemoMode::Retarget:		return "Retarget (Goblin)";
-				case EAnimationDemoMode::SourceReview:	return "Source Review";
-				case EAnimationDemoMode::RetargetPose:	return "Retarget Pose";
-				default:								return "Unknown";
-				}
-			}
-
 			PWorld* GetReviewedWorld()
 			{
 				EWorldManager* Manager = EWorldManager::GetManagerSingleton();
 				return (Manager ? Manager->GetWorld() : nullptr);
-			}
-
-			PAnimationDemoDirectorComponent* FindDirector(PWorld* InWorld)
-			{
-				if (!InWorld)
-				{
-					return nullptr;
-				}
-				const TArray<PActor*> Actors = InWorld->GetAllActors();
-				for (INT32 ActorIndex = 0; ActorIndex < Actors.Num(); ActorIndex++)
-				{
-					if ((Actors[ActorIndex]) && (Actors[ActorIndex]->FindComponent<PAnimationDemoDirectorComponent>()))
-					{
-						return Actors[ActorIndex]->FindComponent<PAnimationDemoDirectorComponent>();
-					}
-				}
-				return nullptr;
-			}
-
-			void CollectDemoComponents(PWorld* InWorld, TArray<PAnimationDemoComponent*>& OutComponents)
-			{
-				OutComponents.Empty();
-				if (!InWorld)
-				{
-					return;
-				}
-				const TArray<PActor*> Actors = InWorld->GetAllActors();
-				for (INT32 ActorIndex = 0; ActorIndex < Actors.Num(); ActorIndex++)
-				{
-					PActor* Actor = Actors[ActorIndex];
-					if (!Actor)
-					{
-						continue;
-					}
-					const TArray<PAnimationDemoComponent*> Components = Actor->GetComponents<PAnimationDemoComponent>();
-					for (INT32 ComponentIndex = 0; ComponentIndex < Components.Num(); ComponentIndex++)
-					{
-						if (Components[ComponentIndex])
-						{
-							OutComponents.Add(Components[ComponentIndex]);
-						}
-					}
-				}
 			}
 
 			FLOAT GetReviewClipLengthSeconds(const PSkeletalMeshComponent* InComponent)
@@ -179,22 +113,27 @@ namespace PigeonEngine
 			void DrawStateMachine(PAnimationDemoComponent& InComponent)
 			{
 				PSkeletalMeshComponent* Mesh = InComponent.GetSkeletalMeshComponent();
-				FLOAT Speed = 0.0f;
-				if ((Mesh) && (Mesh->GetAnimInstance()))
+				EAnimInstance* Instance = (Mesh ? Mesh->GetAnimInstance() : nullptr);
+				if ((!Instance) || (!Instance->HasAnimationParameter(EString(PE_TEXT("Speed")))))
 				{
-					Speed = Mesh->GetAnimInstance()->GetFloat(EString(PE_TEXT("Speed")));
+					ImGui::TextDisabled("State machine is not bound.");
+					return;
 				}
+				FLOAT Speed = Instance->GetFloat(EString(PE_TEXT("Speed")));
 				if (ImGui::SliderFloat("Speed", &Speed, 0.0f, 2.0f, "%.2f"))
 				{
 					InComponent.SetFloatParam(EString(PE_TEXT("Speed")), Speed);
 				}
 				if (ImGui::Button("Trigger Hit"))
 				{
-					InComponent.TriggerParam(EString(PE_TEXT("Hit")));
+					if (Instance->HasAnimationParameter(EString(PE_TEXT("Hit"))) != FALSE)
+					{
+						InComponent.TriggerParam(EString(PE_TEXT("Hit")));
+					}
 				}
-				if ((Mesh) && (Mesh->GetAnimInstance()->GetGraphStateMachineInstance()))
+				if (Instance->GetGraphStateMachineInstance())
 				{
-					ImGui::Text("Current state index: %d", Mesh->GetAnimInstance()->GetGraphStateMachineInstance()->GetCurrentStateIndex());
+					ImGui::Text("Current state index: %d", Instance->GetGraphStateMachineInstance()->GetCurrentStateIndex());
 				}
 				else
 				{
@@ -207,17 +146,24 @@ namespace PigeonEngine
 				PSkeletalMeshComponent* Mesh = InComponent.GetSkeletalMeshComponent();
 				FLOAT X = (Mesh ? Mesh->GetBlendSpacePositionX() : 0.0f);
 				FLOAT Y = (Mesh ? Mesh->GetBlendSpacePositionY() : 0.0f);
-				if (ImGui::SliderFloat("Hit X", &X, -10.0f, 10.0f, "%.2f"))
+				const EAnimBlendSpace* BlendSpace = (Mesh ? Mesh->GetBlendSpace() : nullptr);
+				const FLOAT MinX = (BlendSpace ? BlendSpace->MinX : -1.0f);
+				const FLOAT MaxX = (BlendSpace ? BlendSpace->MaxX : 1.0f);
+				const FLOAT MinY = (BlendSpace ? BlendSpace->MinY : -1.0f);
+				const FLOAT MaxY = (BlendSpace ? BlendSpace->MaxY : 1.0f);
+				if (ImGui::SliderFloat("Hit X", &X, MinX, MaxX, "%.2f"))
 				{
 					InComponent.SetBlendPosition(X, Y);
 				}
-				if (ImGui::SliderFloat("Hit Y", &Y, -10.0f, 10.0f, "%.2f"))
+				if (ImGui::SliderFloat("Hit Y", &Y, MinY, MaxY, "%.2f"))
 				{
 					InComponent.SetBlendPosition(X, Y);
 				}
+				const FLOAT CenterX = (BlendSpace ? BlendSpace->ClampAxisX(0.0f) : 0.0f);
+				const FLOAT CenterY = (BlendSpace ? BlendSpace->ClampAxisY(0.0f) : 0.0f);
 				if (ImGui::Button("Center##blend"))
 				{
-					InComponent.SetBlendPosition(0.0f, 0.0f);
+					InComponent.SetBlendPosition(CenterX, CenterY);
 				}
 				if (Mesh)
 				{
@@ -231,7 +177,7 @@ namespace PigeonEngine
 			{
 				PSkeletalMeshComponent* Mesh = InComponent.GetSkeletalMeshComponent();
 				EAnimInstance* Instance = (Mesh ? Mesh->GetAnimInstance() : nullptr);
-				if (!Instance)
+				if ((!Instance) || (!Instance->HasAnimationParameter(EString(PE_TEXT("HitWeight")))))
 				{
 					ImGui::TextDisabled("Anim graph is not bound.");
 					return;
@@ -267,19 +213,27 @@ namespace PigeonEngine
 
 			void DrawMontage(PAnimationDemoComponent& InComponent)
 			{
-				if (ImGui::Button("Swing"))
+				TArray<EString> Sections;
+				InComponent.GetMontageSectionNames(Sections);
+				if (Sections.Num() <= 0)
 				{
-					InComponent.PlayMontageSection(EString(PE_TEXT("Swing")));
+					ImGui::TextDisabled("Montage sections are not loaded yet.");
 				}
-				ImGui::SameLine();
-				if (ImGui::Button("Charged"))
+				else
 				{
-					InComponent.PlayMontageSection(EString(PE_TEXT("Charged")));
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Recover"))
-				{
-					InComponent.PlayMontageSection(EString(PE_TEXT("Recover")));
+					for (INT32 SectionIndex = 0; SectionIndex < Sections.Num(); SectionIndex++)
+					{
+						if (SectionIndex > 0)
+						{
+							ImGui::SameLine();
+						}
+						const EString ButtonLabel = Sections[SectionIndex]
+							+ EString(PE_TEXT("##montage_section_")) + ToString(SectionIndex);
+						if (ImGui::Button(*ButtonLabel))
+						{
+							InComponent.PlayMontageSection(Sections[SectionIndex]);
+						}
+					}
 				}
 				if (ImGui::Button("Stop montage"))
 				{
@@ -287,7 +241,11 @@ namespace PigeonEngine
 				}
 				if (PSkeletalMeshComponent* Mesh = InComponent.GetSkeletalMeshComponent())
 				{
-					ImGui::Text("AttackPower curve: %.2f", Mesh->GetAnimationCurveValue(EString(PE_TEXT("AttackPower"))));
+					if (InComponent.GetCurveName().Length() > 0u)
+					{
+						ImGui::Text("Curve %s: %.2f", *InComponent.GetCurveName()
+							, Mesh->GetAnimationCurveValue(InComponent.GetCurveName()));
+					}
 				}
 				if (InComponent.GetLastNotifyName().Length() > 0u)
 				{
@@ -301,7 +259,7 @@ namespace PigeonEngine
 					ImGui::TextDisabled("No animation event received yet.");
 				}
 				ImGui::TextDisabled("Notify events are also written to the Output Log.");
-				ImGui::TextDisabled("The montage clip's AttackPower curve is composited into the final pose.");
+				ImGui::TextDisabled("The configured curve is sampled from the evaluated pose.");
 			}
 
 			void DrawLayers(PAnimationDemoComponent& InComponent)
@@ -377,10 +335,17 @@ namespace PigeonEngine
 				{
 					if (EAnimInstance* Instance = Mesh->GetAnimInstance())
 					{
-						ImGui::Text("Graph: Moving %.2f  Right %.2f  Forward %.2f"
-							, Instance->GetFloat(EString(PE_TEXT("Moving")))
-							, Instance->GetFloat(EString(PE_TEXT("Right")))
-							, Instance->GetFloat(EString(PE_TEXT("Forward"))));
+						if (Instance->HasAnimationParameter(EString(PE_TEXT("Moving"))) != FALSE)
+						{
+							ImGui::Text("Graph: Moving %.2f  Right %.2f  Forward %.2f"
+								, Instance->GetFloat(EString(PE_TEXT("Moving")))
+								, Instance->GetFloat(EString(PE_TEXT("Right")))
+								, Instance->GetFloat(EString(PE_TEXT("Forward"))));
+						}
+						else if (InComponent.IsMotionMatchingEnabled() != FALSE)
+						{
+							ImGui::TextDisabled("Graph: Motion Matching query input");
+						}
 					}
 				}
 				FLOAT Walk = InComponent.GetWalkSpeed();
@@ -439,9 +404,12 @@ namespace PigeonEngine
 					InComponent.SetFollowCamera(bFollow);
 				}
 				BOOL32 bMotionMatching = InComponent.IsMotionMatchingEnabled();
-				if (ImGui::Checkbox("Motion Matching", &bMotionMatching))
+				if (InComponent.HasMotionMatchingGraph() != FALSE)
 				{
-					InComponent.SetMotionMatchingEnabled(bMotionMatching);
+					if (ImGui::Checkbox("Motion Matching", &bMotionMatching))
+					{
+						InComponent.SetMotionMatchingEnabled(bMotionMatching);
+					}
 				}
 				if (bMotionMatching != FALSE)
 				{
@@ -727,14 +695,13 @@ namespace PigeonEngine
 				}
 				ImGui::TextDisabled("Up/Down move, Left/Right turn, hold Shift to run.");
 				ImGui::TextDisabled("Moving blends Idle with the directional walk/run blend space; Right/Forward select the clip.");
-				ImGui::TextDisabled("The pack has no dedicated turn clips: pivots use Walk_L/Walk_R in place.");
+				ImGui::TextDisabled("Turn in place synthesizes pivots from the graph's side-step samples.");
 			}
 
 			void DrawRootMotion(PAnimationDemoComponent& InComponent)
 			{
 				ImGui::Text("Walk asset: %s", *InComponent.GetRootMotionWalkAsset());
 				ImGui::Text("Run asset:  %s", *InComponent.GetRootMotionRunAsset());
-				ImGui::Text("Root bone:  %s", *InComponent.GetRootMotionBone());
 				if (PSkeletalMeshComponent* Mesh = InComponent.GetSkeletalMeshComponent())
 				{
 					if (EAnimInstance* Instance = Mesh->GetAnimInstance())
@@ -742,22 +709,21 @@ namespace PigeonEngine
 						ImGui::Text("Root motion: %s  |  clip %s"
 							, (Instance->IsRootMotionEnabled() != FALSE) ? "enabled" : "disabled"
 							, *Mesh->GetAnimationClipName());
-						ImGui::Text("Bone index: %d  |  traveled %.1f units"
-							, Instance->GetRootMotionBoneIndex(), InComponent.GetRootMotionDistance());
+						ImGui::Text("Traveled %.1f units", InComponent.GetRootMotionDistance());
 					}
 				}
 				if (ImGui::Button((InComponent.IsRootMotionRun() != FALSE) ? "Play walk clip" : "Play run clip"))
 				{
 					InComponent.TriggerAction();
 				}
-				ImGui::TextDisabled("The actor is displaced by the clip's root bone; there is no manual movement.");
-				ImGui::TextDisabled("The probe loops back to its start after 700 units so it stays on the floor.");
+				ImGui::Text("Reset distance: %.0f units", InComponent.GetAutoForwardResetDistance());
+				ImGui::TextDisabled("The actor is displaced by the clip's root motion profile; there is no manual movement.");
+				ImGui::TextDisabled("The probe resets to its start after the configured distance (0 disables).");
 			}
 
 			void DrawRootMotionAttack(PAnimationDemoComponent& InComponent)
 			{
 				ImGui::Text("Attack asset: %s", *InComponent.GetRootMotionAttackAsset());
-				ImGui::Text("Root bone:   %s", *InComponent.GetRootMotionBone());
 				if (PSkeletalMeshComponent* Mesh = InComponent.GetSkeletalMeshComponent())
 				{
 					if (EAnimInstance* Instance = Mesh->GetAnimInstance())
@@ -771,7 +737,8 @@ namespace PigeonEngine
 				{
 					InComponent.TriggerAction();
 				}
-				ImGui::TextDisabled("Uses the registered attack _RM clips; the actor loops back after 700 units.");
+				ImGui::Text("Reset distance: %.0f units", InComponent.GetAutoForwardResetDistance());
+				ImGui::TextDisabled("The actor resets to its start after the configured distance (0 disables).");
 			}
 
 			void DrawLODSweep(PAnimationDemoComponent& InComponent)
@@ -853,7 +820,7 @@ namespace PigeonEngine
 					ImGui::TextDisabled("No skeletal mesh.");
 					return;
 				}
-				ImGui::Text("Source: %s", *InComponent.GetRetargetSourceLabel());
+				ImGui::Text("Source probe id: %s", *InComponent.GetRetargetSourceProbeId());
 				ImGui::Text("Graph: %s", *Mesh->GetAnimGraphAssetName());
 				if (const ESkeletonAsset* SkeletonAsset = Mesh->GetSkeletonAsset())
 				{
@@ -1199,6 +1166,7 @@ namespace PigeonEngine
 			case EAnimationDemoMode::IK:			DrawIK(InComponent); break;
 			case EAnimationDemoMode::Curves:		DrawCurves(InComponent); break;
 			case EAnimationDemoMode::MovingGraph:	DrawMovingGraph(InComponent); break;
+			case EAnimationDemoMode::MotionMatching: DrawMovingGraph(InComponent); break;
 			case EAnimationDemoMode::RootMotion:	DrawRootMotion(InComponent); break;
 			case EAnimationDemoMode::RootMotionAttack: DrawRootMotionAttack(InComponent); break;
 			case EAnimationDemoMode::LODSweep:		DrawLODSweep(InComponent); break;
@@ -1263,14 +1231,18 @@ namespace PigeonEngine
 			{
 				return;
 			}
-			const ImGuiViewport* Viewport = ImGui::GetMainViewport();
-			if (!Viewport)
+			const ImGuiViewport* MainViewport = ImGui::GetMainViewport();
+			const ImGuiViewport* WindowViewport = ImGui::GetWindowViewport();
+			// A window dragged out of the main window owns a platform viewport and is allowed
+			// to live on any monitor; clamping it to the main work area every frame pulled it
+			// back to the primary monitor and shrank detached review panels.
+			if ((!MainViewport) || (!WindowViewport) || (WindowViewport != MainViewport))
 			{
 				return;
 			}
-			const ImVec2 WorkMin = Viewport->WorkPos;
-			const ImVec2 WorkMax = ImVec2(Viewport->WorkPos.x + Viewport->WorkSize.x
-				, Viewport->WorkPos.y + Viewport->WorkSize.y);
+			const ImVec2 WorkMin = MainViewport->WorkPos;
+			const ImVec2 WorkMax = ImVec2(MainViewport->WorkPos.x + MainViewport->WorkSize.x
+				, MainViewport->WorkPos.y + MainViewport->WorkSize.y);
 			ImVec2 Size = ImGui::GetWindowSize();
 			ImVec2 Pos = ImGui::GetWindowPos();
 			const FLOAT MaxWidth = EMath::Max(WorkMax.x - WorkMin.x - 16.0f, 320.0f);
@@ -1301,12 +1273,12 @@ namespace PigeonEngine
 				ImGui::TextDisabled("No world.");
 				return;
 			}
-			PAnimationDemoDirectorComponent* Director = FindDirector(World);
+			PAnimationDemoDirectorComponent* Director = EAnimationDemoProbeSetup::FindDirector(World);
 			TArray<PAnimationDemoComponent*> Components = (Director
 				? Director->GetDemoComponents() : TArray<PAnimationDemoComponent*>());
 			if (Components.Num() <= 0)
 			{
-				CollectDemoComponents(World, Components);
+				EAnimationDemoProbeSetup::CollectProbes(World, Components);
 			}
 			if (Components.Num() <= 0)
 			{
@@ -1380,9 +1352,10 @@ namespace PigeonEngine
 						return;
 					}
 					ImGui::SeparatorText("Animation Demo");
-					ImGui::TextDisabled("%d probes | stress %d actors | failures %d"
-						, Director->GetDemoComponents().Num(), Director->GetStressActorCount()
-						, Director->GetStressSpawnFailures());
+					ImGui::TextDisabled("Control actor only: no skeletal mesh component by design.");
+					ImGui::TextDisabled("%d probes | setup errors %d | stress %d actors | failures %d"
+						, Director->GetDemoComponents().Num(), Director->GetSetupErrorCount()
+						, Director->GetStressActorCount(), Director->GetStressSpawnFailures());
 					if (ImGui::Button("Open Animation Demo"))
 					{
 						EEditorWindowRegistry::SetWindowVisible(EString(PE_TEXT("AnimationDemo")), TRUE);

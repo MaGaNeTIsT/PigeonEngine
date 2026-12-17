@@ -7,13 +7,13 @@ panel, or launch with:
 PIGEON_START_LEVEL=AnimationDemo ./PigeonEngine.exe
 ```
 
-The `Animation Demo` window opens on the first tick. It lists the feature probes; the same
-selection is driven by the keyboard:
+The `Animation Demo` window opens on the first tick. It lists the 17 feature probes in
+label order; the same selection is driven by the keyboard:
 
 | Input | Action |
 |---|---|
 | `1`..`9`, `0` | select one of the first ten probes |
-| `Tab` | next probe (cycles all probes) |
+| `Tab` | next probe (cycles all 17 probes) |
 | Probe combo / Prev / Next | select any probe by its full label |
 | `Space` | feature action (switch clip, hit, play montage, ...) |
 | Up/Down | primary value (speed/weight/blend X) |
@@ -31,184 +31,215 @@ into the main viewport. Selecting the director or a probe in the World Details p
 editor review surface (not a level-owned component), because the probe collection, keyboard focus
 and docking/persistence are managed by `EEditorWindowRegistry`.
 
-## Features
+## Actor roles and structure
 
-| # | Actor | What it shows |
-|---|---|---|
-| 1 | `AnimDemo_ClipSwitch` | clip A/B/C playback with crossfade; auto toggles every 2s |
-| 2 | `AnimDemo_Locomotion` | speed-driven idle/walk/run clip switching and play rate |
-| 3 | `AnimDemo_StateMachine` | `Boss_StateMachine` parameters, Idle/IdleAlt/Hit transitions; Hit uses a clip from another animation asset |
-| 4 | `AnimDemo_BlendSpace` | `Boss_HitBlendSpace` 2D hit reaction blending |
-| 5 | `AnimDemo_AnimGraph` | `Boss_AnimGraph` HitWeight/HitX/HitY/aim parameters, plus `CurveYaw` driven by the idle breath curve |
-| 6 | `AnimDemo_Montage` | `Boss_AnimationDemo_Montage` sections with crossfades + slot notifies; `AttackPower` curve and the last gameplay event are shown |
-| 7 | `AnimDemo_Layers` | absolute layer, additive layer, procedural aim |
-| 8 | `AnimDemo_IK` | two-bone right-arm IK target |
-| 9 | `AnimDemo_Curves` | `Boss_Idle_Breath` from the sidecar drives aim |
-| 10 | `AnimDemo_MoveGraph` | controllable character: `Boss_LocomotionAnimGraph` blends Idle with a directional Walk/Run blend space; clip `Sync` curves align the samples |
-| 11 | `AnimDemo_RootMotion` | `Boss_Walk_F_RM`/`Boss_Run_F_RM` displace the actor through the clip's root bone; auto walk/run loop |
-| 12 | `AnimDemo_RootMotionAttack` | root-motion attack clips drive a one-shot displacement |
-| 13 | `AnimDemo_LODSweep` | cycles bone LOD levels 0/3/6/9/12 every 2s and logs active/total bones |
-| 14 | `AnimDemo_Retarget` | Goblin retarget review with torso-height diagnostics |
-| 15 | `AnimDemo_UEFNMannequin` | UEFN Mannequin source review; auto-cycles the merged `UEFN_DemoAnimSet` |
-| 16 | `AnimDemo_UEFNToUE5Manny` | UEFN pose -> `RetargetPose` graph -> UE5 Manny skeleton |
-| 17 | `AnimDemo_UEFNMotionMatching` | UEFN source-native MM graph on `UEFN_Mannequin_Mesh/Skeleton` |
-| 18 | `AnimDemo_UEFNToBoss` | UEFN pose -> `RetargetPose` graph -> Boss UE4 Mannequin skeleton |
-| 19 | `AnimDemo_UEFNToGoblin` | UEFN pose -> `RetargetPose` graph -> Goblin skeleton |
-| 20 | `AnimDemo_UE5MannyMotionMatching` | target-native MM on the retargeted `UEFN_MM_UE5Manny` clips |
-| 21 | `AnimDemo_BossMotionMatching` | target-native MM on the retargeted `UEFN_MM_Boss` clips |
-| 22 | `AnimDemo_GoblinMotionMatching` | target-native MM on the retargeted `UEFN_MM_Goblin` clips |
+Every actor in the level belongs to one of three categories. Only **probe actors** carry a
+`PAnimationDemoComponent` and appear in the panel.
 
-The review opens on the first `MovingGraph` probe. Focus the scene viewport and use Up/Down to move,
-Left/Right to turn, and either hold Shift or tick the panel's `Run` box to run. `Moving`,
-`Right` and `Forward` are graph parameters: turning in place selects `Walk_L`/`Walk_R`;
-moving and turning together blends the side step in at half strength. The mesh actor was
-exported facing the opposite direction from the engine's actor forward, so its skeletal mesh
-carries an extra 180-degree yaw; without it the character moonwalks while moving forward.
+### Probe actors
 
-The pack has no dedicated turn clips, so pivots reuse the in-place walk side steps. Adding
-`Turn_L`/`Turn_R` FBX files and samples at `Right = -1/+1, Forward = 0` in
-`Boss_LocomotionBlendSpace.json` upgrades the pivot without code changes. The review camera
-keeps the level's initial heading and follows position only, so a turn in place stays
-readable; uncheck `Follow camera` to keep the editor camera free.
+Probe actors use the fixed name prefix `AnimDemo_Probe_<Feature>` and the fixed hierarchy:
 
-The root-motion probe (11) plays a single `_RM` asset at a time, enables root motion on the
-skeletal mesh, resolves the `root` bone by name, and lets the clip move the actor; there is
-no manual displacement. `Auto demo` toggles walk/run every four seconds, and the probe loops
-back to its start after 700 units so it stays on the floor. Its camera is left at the level
-default; use `Tab` or the panel to select it and watch the character travel.
+```text
+PActor AnimDemo_Probe_<Feature>          untracked top-level world actor, root scale (1,1,1)
+└─ PSceneComponent (root)                logical world location and heading; faces +Z
+   ├─ PSkeletalMeshComponent             one direct child; local location (0,0,0)
+   └─ PAnimationDemoComponent (sibling)  non-scene data component; ParentComponentIndex 0
+```
 
-The UEFN review probe (15) plays the merged `UEFN_DemoAnimSet` and auto-advances one clip every
-two seconds. Probes 16, 18 and 19 are `RetargetPose` consumers: the director injects probe 15's
-full local pose into their graph each tick, so changing the source clip changes UE5 Manny, Boss
-and Goblin together without baking a review clip per target. Their graphs are
-`UEFN_To_*_RetargetPoseGraph`.
+- The actor root is the logical/gameplay transform. Manual movement, root motion, reset, camera
+  following and IK target placement read and update the actor root in world space. Probes are
+  not parented to another gameplay actor.
+- The skeletal mesh is always a direct child of the root at local location `(0,0,0)`. Its local
+  rotation and scale are **asset display calibration only**; they never carry gameplay motion.
+- All probes sharing a mesh/skeleton pair must use the same calibration:
+  - `MaleMannequin_Mesh` / `MaleMannequin_Skeleton`: rotation identity, scale `(100,100,100)`
+    (the GLB source is authored in smaller units; see `Assets/EngineModels/SceneModels/MaleMannequin/README.md`).
+  - `Goblin_Male_Mesh` / `Goblin_Male_Skeleton`: rotation identity, scale `(1,1,1)`. Both
+    skeletons share the same raw component axes (Y-up, left on `+X`), so Goblin uses no extra
+    yaw calibration relative to the Mannequin probes.
+- Do not move the mesh calibration onto the actor root and do not collapse the root and mesh
+  into one component: actor root units and heading stay independent of asset source units and
+  axis conventions.
+- Probe roots sit on a uniform four-column XZ grid inside the physics floor (`X = -480/-160/
+  160/480`; `Z = -640/-320/0/320/640`, spacing 320). Moving probes use the front row (`Z = -640`)
+  so their reset paths stay on the floor. All probe roots keep rotation identity and scale 1.
 
-The UEFN motion-matching probe (17) binds the source-native `UEFN_MotionMatchingGraph` on
-`UEFN_Mannequin_Mesh/Skeleton` and starts it during `ApplyInitialState`. `UEFN_LocomotionMotionDB`
-uses the source clips directly (no retarget bake), `RootBone: root`, `TurnBone: root`, and 47
-clips: idle, walk/run/sprint loops, directional Walk/Run starts, Sprint/Crouch starts,
-Walk↔Run/Run↔Sprint transitions, stops, the eight Walk/Run turn clips, and crouch/jump/fall/land
-clips. Every clip carries a `Role`
-(Locomotion/Start/Stop/Transition/Turn/Crouch/Jump/Fall/Land/CrouchEnter/CrouchExit) and a
-`Stance` (Standing/Crouching, or Any on stance transitions); the search only considers the role
-family and stance matching the current speed/crouch/ground intent. Turn and one-shot clips are
-marked `"Loop": false`; Start/Stop/Transition/Jump/Land/CrouchEnter/CrouchExit are committed
-from their first frame and hand off when finished. The handoff frame forces
-`Locomotion|Turn` (or `Crouch|Turn`, plus `CrouchEnter/CrouchExit` when the stance changed), so a
-stop/transition whose sampled end speed is still non-zero cannot re-select its own one-shot role.
-The probe is graph-only (empty component animation asset). `EAnimInstance::ComputeRootMotion`
-now consumes the explicit `FAnimPose.RootMotion` before the legacy `Proxy.Binding` guard, so the
-MM node's root delta reaches the actor without a base animation binding. `Run_Loop_F` moves
-continuously and the auto-forward reset loops the probe.
+Each probe has reflected configuration fields `Label`, `ProbeId`, `Mode`, and optional mode
+data. `ProbeId` is the stable identity used by links such as `RetargetSourceProbeId`; `Label`
+is the display title (`N. Name`) and is also the deterministic panel order.
 
-The probe enables `Turn/stop exercise`: a 5s forward, 3s turn (alternating right/left) and 5s stop
-cycle. The component feeds `TurnInput * TurnRateDegrees` as the desired yaw rate and does not
-rotate the actor directly while MM is on; the selected turn clip's root rotation owns the heading.
-`Speed transition exercise` (panel toggle or `PIGEON_ANIM_MM_SPEED_LADDER=1`) cycles idle → walk
-→ run → sprint → run → walk → stop using the probe's ladder speeds. The component feeds the
-target speed directly to MM so the selected Start/Transition clip owns the acceleration ramp.
-The panel shows roles, committed one-shot state and the best candidate's `turn`/`entry` cost terms.
+### Director
 
-`Auto demo` is enabled by default on most review probes; uncheck it to take manual control
-(the movement probe is always manual, and probe 17 uses `Auto Move Forward` instead).
+`AnimDemo_Director` is a control actor, not a probe:
+
+```text
+PActor AnimDemo_Director
+└─ PSceneComponent (root)
+   └─ PAnimationDemoDirectorComponent
+```
+
+It intentionally has no skeletal mesh component. It owns probe discovery/validation, keyboard
+selection, panel state, `RetargetPose` source-pose injection and transient stress spawning.
+
+### Environment actors
+
+`AnimDemo_Env_SkyLight`, `AnimDemo_Env_Plane`, `AnimDemo_Env_PhysicsFloor` and
+`AnimDemo_Env_DirectionalLight` provide lighting, review floor and collision. They carry no
+`PAnimationDemoComponent` and are not probes. On `AnimDemo_Env_PhysicsFloor`, the step mesh is
+a direct child of the root and the floor/step physics components are non-scene components.
+
+### Validation and discovery
+
+`AnimationDemoProbeSetup.h/.cpp` is the shared source for Director and panel discovery, label
+ordering and structure checks. `PAnimationDemoDirectorComponent::Refresh()` validates the
+probe set and logs each issue once:
+
+- top-level actor, root scale `(1,1,1)`, exactly one direct-child skeletal mesh, mesh local
+  location zero, matching calibration for probes sharing a mesh/skeleton;
+- non-empty unique `ProbeId`, unique contiguous `N.` labels, unique modes;
+- `RetargetSourceProbeId` resolves to another probe's `ProbeId`.
+
+`PAnimationDemoComponent` resolves and caches its root and mesh once in `Init()` and exposes
+`IsProbeSetupValid()`/`GetProbeSetupIssue()`. If the actor was created manually without running
+the level validator, calling `Init()` logs one explicit probe-setup warning instead of silently
+picking an arbitrary mesh.
+
+## Probe list
+
+Modes are unique per probe: `ClipSwitch=0`, `Locomotion=1`, `StateMachine=2`, `BlendSpace=3`,
+`AnimGraph=4`, `Montage=5`, `Layers=6`, `IK=7`, `Curves=8`, `MovingGraph=9`, `RootMotion=10`,
+`RootMotionAttack=11`, `LODSweep=12`, `Retarget=13`, `SourceReview=14`, `RetargetPose=15`,
+`MotionMatching=16`. Use `PIGEON_ANIM_DEMO_MODE=<0..16>` to select one probe by its unique mode.
+
+| # | Actor | Label | ProbeId | Mode | What it shows |
+|---:|---|---|---|---:|---|
+| 1 | `AnimDemo_Probe_ClipSwitch` | 1. Clip Switch | `ClipSwitch` | 0 | `MaleMannequin_RestPoseAndIdles` clips A/B/C (`Idle`, `Idle Fold Arms`, `Idle Look Around`) with crossfade; auto toggles every 2s; base inertialization toggle |
+| 2 | `AnimDemo_Probe_Locomotion` | 2. Locomotion | `Locomotion` | 1 | `MaleMannequin_Movement` clip switching (`Walk`, `Jog Forward`, `Sprint`) by speed with play rate |
+| 3 | `AnimDemo_Probe_StateMachine` | 3. State Machine | `StateMachine` | 2 | `MaleMannequin_StateMachine`: Idle/Walk/Jog/Sprint/Hit parameters and inertialized transitions |
+| 4 | `AnimDemo_Probe_BlendSpace` | 4. Blend Space | `BlendSpace` | 3 | `MaleMannequin_HitBlendSpace` 2D hit-reaction blending; Hit X/Y controls |
+| 5 | `AnimDemo_Probe_AnimGraph` | 5. Anim Graph | `AnimGraph` | 4 | `MaleMannequin_AnimGraph`: HitWeight/HitX/HitY/AimYaw/AimPitch, `CurveYaw` from the authored `Breath` curve |
+| 6 | `AnimDemo_Probe_Montage` | 6. Montage | `Montage` | 5 | `MaleMannequin_ActionAndInteractions` base clip `Bandage` + `MaleMannequin_ActionMontage`: section buttons/auto cycle are read from `EAnimMontage::Sections` (currently Bandage/Drink/Interact), crossfades, notifies, configured curve value |
+| 7 | `AnimDemo_Probe_Layers` | 7. Layers + Aim | `Layers` | 6 | absolute layer (`Idle Fold Arms`), additive layer (`Idle Tired` relative to `Idle`) and procedural aim yaw/pitch |
+| 8 | `AnimDemo_Probe_IK` | 8. Two-Bone IK | `IK` | 7 | two-bone IK on `upperarm_r -> lowerarm_r -> hand_r` with adjustable target offset |
+| 9 | `AnimDemo_Probe_Curves` | 9. Float Curves | `Curves` | 8 | authored `Breath` curve from `MaleMannequin_RestPoseAndIdles` `Idle` drives procedural aim |
+| 10 | `AnimDemo_Probe_MoveGraph` | 10. Move (AnimGraph) | `MovingGraph` | 9 | `MaleMannequin_LocomotionAnimGraph`: Moving/Right/Forward drive the directional locomotion blend space; manual arrow movement |
+| 11 | `AnimDemo_Probe_RootMotion` | 11. Root Motion | `RootMotion` | 10 | `MaleMannequin_Movement` clips `Dodge Left Root Motion` / `Roll Root Motion`; root motion profile from clip metadata; auto alternates every 4s |
+| 12 | `AnimDemo_Probe_RootMotionAttack` | 12. Root Motion Attack | `RootMotionAttack` | 11 | `MaleMannequin_Combat` clip `Sword Attack Root Motion`; root motion profile from clip metadata; one-shot displacement, auto retriggers every 5s |
+| 13 | `AnimDemo_Probe_LODSweep` | 13. LOD / Compact Sweep | `LODSweep` | 12 | `Walk` with bone LOD levels 0/3/6/9/12 every 2s and active/total bone logging |
+| 14 | `AnimDemo_Probe_Retarget` | 14. Retarget (Goblin) | `Retarget` | 13 | `Goblin_Male_Mesh/Skeleton` + `Goblin_RetargetGraph`: Male Mannequin locomotion retargeted to the Goblin rig |
+| 15 | `AnimDemo_Probe_SourceReview` | 15. Source Review | `SourceReview` | 14 | `MaleMannequin_RestPoseAndIdles` clips auto-cycle every 2s; serves as the source pose for RetargetPose |
+| 16 | `AnimDemo_Probe_MotionMatching` | 16. MM (Root Motion) | `MotionMatching` | 16 | `MaleMannequin_RootMotionMotionGraph` + `MaleMannequin_RootMotionMotionDB`: graph-driven Motion Matching with root motion; turn/stop exercise and speed ladder |
+| 17 | `AnimDemo_Probe_RetargetPoseGoblin` | 17. Retarget Pose (Goblin) | `RetargetPoseGoblin` | 15 | `MaleMannequin_To_Goblin_RetargetPoseGraph`; `RetargetSourceProbeId=SourceReview` injects probe 15's full local pose into the Goblin rig |
+
+The review opens on the first `MovingGraph` probe (`AnimDemo_Probe_MoveGraph`). Focus the scene
+viewport and use Up/Down to move, Left/Right to turn, and either hold Shift or tick the panel's
+`Run` box to run. `Moving` blends Idle with the directional walk/run blend space; `Right` and
+`Forward` select the graph samples.
+
+### Motion Matching probe
+
+`AnimDemo_Probe_MotionMatching` uses distinct mode `MotionMatching` (`16`) with
+`MotionMatchingGraph: MaleMannequin_RootMotionMotionGraph`. It starts
+the Motion Matching graph in `ApplyInitialState`, runs the turn/stop exercise, and cycles
+idle/roll/idle plus in-place `Turn180 Right/Left Root Motion` transitions through the configured
+speed fields. The panel shows the selected clip, frame/timing, search diagnostics, top candidates,
+foot contact/lock/placement and trajectory input. World-space movement intent follows the
+authoritative skeletal rig forward (`GetAnimationForwardVector`, `-Z` in component space before
+the mesh calibration) and is converted into animation-local units with the component rotation and
+scale before querying. `PIGEON_ANIM_MM_FORWARD=1` enables auto-forward without holding arrow keys;
+`PIGEON_ANIM_MM_SPEED_LADDER=1` enables the speed ladder. `PIGEON_ANIM_MOTION_MATCHING=1` selects
+the MotionMatching probe automatically when the initially selected probe has no MotionMatching
+graph.
+In Motion Matching mode, turning is always sent to the search as `DesiredYawRate` (both in place
+and while moving); the selected clip's root rotation owns the actor heading. Completed one-shot
+clips hand off to a looping clip (or Idle in this database) instead of chaining or restarting
+themselves. At clip switches the root-relative reference offset is transferred through one
+horizontal/yaw root-motion delta with the outgoing pose rebased to the incoming frame, and the
+handoff frame is chosen by actual pose distance inside the looping clip so the character does
+not slide or snap when a one-shot ends.
+
+All probe components wait for their skeleton/graph/animation assets to finish asynchronous
+binding before running controls, auto-demo actions or movement updates. Panel parameter widgets
+are only shown when the bound graph exposes that parameter (for example `Moving/Right/Forward`
+are not present on the MotionMatching graph), and `RootMotion` probes quietly retry their asset
+bind while the skeleton resource is still resolving, so the review panel does not show stale
+`Parameter not available` / `Root motion asset did not bind` errors.
+
+### Root motion probes
+
+The CC0 clips keep `root` constant and author motion on `pelvis`. A per-clip
+`<source>.rootmotion.json` sidecar (imported into each `ESkeletonAnimationClip`) enables the
+root motion profile only for authored `... Root Motion` clips: source bone `pelvis`,
+`GroundPlane` translation and `Yaw` rotation around component `+Y`. In-place clips stay
+disabled, so pelvis sway does not become locomotion. `ApplyRootMotionAsset` resolves the clip by
+name and plays it one-shot; clip setup no longer selects a runtime root-motion bone or root lock.
+
+For grounded profiles the actor root receives only the extracted ground-plane translation and
+yaw (staying upright on the floor); vertical movement, pitch and roll remain in the
+root-relative mesh pose, so the rendered mesh keeps the authored preview trajectory. The
+generated clip metadata is loaded from `Build/Temp/AnimationAssets` and editor sessions
+automatically re-import stale or missing animation PAssets from `Assets/AssetSources.json`.
+
+Actor reset uses the probe's reflected `AutoForwardResetDistance` (default `700`; `0` disables
+the reset); both the root-motion probes and the auto-forward/retarget review probes use this
+value. Root-motion movement updates the actor root and the panel reports the live root-motion
+distance.
+
+### Montage, curves and notifies
+
+`PAnimationDemoComponent::GetMontageSectionNames()` reads the loaded montage asset's section list,
+so the panel buttons and the auto-demo cycle follow the authored content instead of hardcoded
+section names. The selected probe's `CurveName` is sampled from the evaluated pose and shown in
+the panel; notifies are subscribed through `AddAnimNotifyListener`, written to the Output Log,
+and summarized as last event/phase/time in the Montage panel.
+
+## Environment variables and acceptance
+
+| Variable | Effect |
+|---|---|
+| `PIGEON_START_LEVEL=AnimationDemo` | start directly in the review level |
+| `PIGEON_ANIM_DEMO_MODE=<0..16>` | select one probe by its unique mode |
+| `PIGEON_ANIM_MOTION_MATCHING=1` | select/enable the Motion Matching probe if needed |
+| `PIGEON_ANIM_STRESS=<1..300>` | spawn that many transient stress actors from the selected probe's donor content |
+| `PIGEON_ANIM_MM_STRESS=<1..100>` | spawn graph-driven Motion Matching stress actors |
+| `PIGEON_ANIM_MM_FORWARD=1` | run the Motion Matching turn/stop probe forward without arrow keys |
+| `PIGEON_ANIM_MM_SPEED_LADDER=1` | run the automatic idle/walk/run/sprint/stop ladder |
+| `PIGEON_ANIM_DEMO_ACCEPTANCE=1` | log the acceptance report after 3 seconds |
+
+Acceptance run:
+
+```bash
+PIGEON_START_LEVEL=AnimationDemo PIGEON_ANIM_DEMO_ACCEPTANCE=1 ./PigeonEngine.exe
+```
+
+Expected acceptance line:
+
+```text
+AnimationDemo acceptance: probes=17 expectedProbes=17 setupErrors=0 uniqueModes=17/17 mmReady=1/1 rootMotionProbes=3 minRootMotion=... maxRootMotion=... result=PASS
+```
+
+`setupErrors` counts probe structure issues (unique IDs/modes, hierarchy, calibration, retarget
+link). `uniqueModes` must equal the probe count because every probe owns a distinct mode.
+`mmReady` counts live Motion Matching probes; at least one must configure a graph and every
+configured probe must report a live node and current clip. `result=PASS` requires the complete 17-mode probe set, zero setup errors, all configured Motion Matching probes ready, and every root-motion/MM probe traveling with upright grounded actor roots.
 
 ## Stress test
 
-The panel's `Stress test: 150 characters` section spawns a transient crowd from the selected
-probe's mesh, skeleton and animation clip (falling back to `Boss_DemoAnimSet` / `Boss_Idle`
-for probes without a bound clip). `F9` toggles the same mode.
+The panel has two collapsible sections: `Stress test: <count> characters` (clip/stress LOD crowd,
+default 150, `F9` toggles it) and `Motion Matching stress: <count> characters` (graph-driven
+crowd, default 50). The crowd is transient and never written to the level.
 
-- Default layout: 15 columns x 10 rows, anchored behind the demo probes.
-- Every actor gets its own `PSkeletalMeshComponent`; phase offsets desynchronize the clips.
-- The panel applies update-rate, distance LOD, bone depth/far depth, hysteresis and
-  interpolation per actor. `Row tiers` additionally lowers rate/depth for the back rows.
-- The crowd is transient: it is not written to the level, is parented under the director, and
-  `Disable & clear` destroys the whole subtree.
-- Closing the panel does not clear the crowd; use `F9` or reopen the panel to disable it.
-
-## Content
-
-`Boss_DemoAnimSet` is built on the first editor/cook run by merging the single-clip
-`Boss_*_InP` animation assets (`EAnimationManager::MergeAnimationAssets`). It contains the
-idle, walk, run and attack clips used by the clip-switch/locomotion/layer/montage probes.
-`Boss_LocomotionAnimGraph` + `Boss_LocomotionBlendSpace` are the graph-driven locomotion
-used by the movement actor; they are normal JSON assets registered in `AssetSources.json`.
-The blend space is directional: `Walk_F/B/L/R` sit on the four cardinal axes and `Run_F` is
-at `Forward = 2`, so `Right`/`Forward` can select any of the five samples. Each locomotion
-clip carries a `Sync` curve whose key times act as phase markers; `SyncCurve` in the blend
-space JSON selects it, with normalized phase as the fallback.
-The root-motion probe uses the separate `Boss_Walk_F_RM` and `Boss_Run_F_RM` assets from
-`Assets/EngineModels/SceneModels/UnrealCharacter/RootMotion/Movement/`; they are ordinary
-single-clip animation assets registered in `AssetSources.json`.
-`UEFN_DemoAnimSet` is built from every registered `Animation` entry tagged `UEFN` under
-`Assets/EngineModels/SceneModels/UnrealCharacter/UEFN/`. The curated source is the UEFN
-Game Animation Sample export: 74 neutral clips covering stand/crouch idle, walk/run/sprint
-loops and diagonals, starts/stops, turns, crouch transitions and jump start/fall/land. The
-mesh is `UEFN_Mannequin_Mesh`; its skeleton is `UEFN_Mannequin_Skeleton` (91 imported nodes,
-including UE5 twist/finger/IK helper bones). The source export has no textures/materials, so
-the mesh renders with fallback materials.
-
-`UEFN_LocomotionMotionDB` + `UEFN_MotionMatchingGraph` are the source-native MM pair used by
-probe 17. It uses individual `UEFN_M_Neutral_*` clips, not the merged set, so the database
-resolves the source skeleton directly and does not consume any Retarget bake.
-
-`UEFN_MM`-tagged clips are baked by the editor-only `EnsureUefnRetargetBakes()` from the
-`UEFNMannequin_To_*` retarget assets. Each target gets one target-native animation asset
-(`UEFN_MM_UE5Manny`, `UEFN_MM_Boss`, `UEFN_MM_Goblin`, 47 clips each) and a matching DB/graph.
-Probes 20/21/22 consume those assets directly; they are graph-only and use the target skeleton's
-root motion. The bake pass verifies the expected clip set and rebuilds an existing output when
-the `UEFN_MM` tags changed. The generated assets live under `Build/Temp`, are not committed, and
-are rebuilt by ContentCook or the first editor run that loads the demo level.
-
-The target DB recipes mirror the source role schema: `TurnBone: root` for UE5Manny/Boss,
-`TurnBone: RootNode` for Goblin, `TurnRate: 0.5`, `OneShotEntry: 100`, roles on every clip, and
-`Loop:false` on the 8 turn/2 stop/9 start/4 transition clips. Goblin uses
-`GroundAxisX: [1,0,0]`, `GroundAxisY: [0,0,1]` and `TurnUpAxis: [0,-1,0]` because its
-retargeted Y-up rig has a -Z-forward / -Y-yaw component frame. The diagonal mesh workaround and
-`DirectTurnWhileMoving` are gone; root motion owns the heading.
-
-Goblin retarget assets use an explicit `ComponentBasis: [0.7071,0,0,0.7071]` (X+90) so the
-source -Z-up/-Y-forward root motion is baked into the Goblin +Y-up/-Z-forward basis. They also
-list `ComponentPositionBones: ["Foot.L","Foot.R"]`: the Goblin FBX parents its skinned feet to
-the IK helper `Bone`, so the retarget bakes component-space foot positions from the source feet
-instead of leaving the feet at the reference local translation. Review probes 14/19/22 use the
-true 180-degree yaw `(0,1,0,0)` (not the old `(0,0,1,0)`, which is a Z roll).
-
-The retarget assets under `Assets/Retargets/` map source `root` to the target's animated `root`
-bone for UE4/UE5 Mannequin targets (`TargetRootMotionBone: root`) and to `RootNode` for Goblin.
-Review probes 16/18/19 inject poses through `RetargetPose`; they do not consume the baked
-root-motion database. Probe 17 uses the UEFN source skeleton and is graph-only; its explicit
-RootMotion is consumed without a legacy base animation binding.
-
-`Boss_AnimGraph` also binds `CurveYaw` to the `Boss_Idle_Breath` float curve (scale 24,
-offset -12), so the idle pose drives a second head aim offset. The graph editor shows the
-binding as read-only for now; author it in the graph JSON's `CurveBindings` array.
-
-The Clip Editor's Curves tab now edits the named float curves: add/delete a curve, edit key
-time/value, add a key at the playhead, then Save. Saving also writes the source FBX's
-`.curves.json` when the asset is registered in `AssetSources.json`, so a later reimport keeps
-the authored curve.
-The source FBX files and their registry entries live under
-`Assets/EngineModels/SceneModels/UnrealCharacter/InPlace/` and `AssetSources.json`.
-
-New UEFN clips can be added by:
-
-1. putting the FBX under `Assets/EngineModels/SceneModels/UnrealCharacter/UEFN/` and adding
-   an `Animation` entry to `Assets/AssetSources.json` with `Tags: ["UEFN"]` (add `"UEFN_MM"`
-   if the clip belongs in the target-native MM bake);
-2. deleting `Build/Temp/AnimationAssets/UEFN_DemoAnimSet.PAsset` so the merged review set is
-   rebuilt (and the `UEFN_MM_*` bakes if the MM tags changed);
-3. optionally pointing `ClipA/B/C`, `LayerClip`, `AdditiveClip` or the montage JSON at the
-   new clip names.
-
-Boss clips still use the hand-written `EnsureDemoAnimationSet()` list; only the UEFN set is
-registry/tag driven.
-
-The demo montage is `Assets/EngineModels/SceneModels/UnrealCharacter/Boss_AnimationDemo_Montage.json`
-and is imported on demand by the montage probe. It uses the `UpperBody` bone mask and has
-Swing/Charged/Recover sections with Log notifies. Playing another section of the same
-montage crossfades the old and new section poses over the target section's `BlendIn` time.
-The attack source clips carry an `AttackPower` float curve through their `.curves.json`
-sidecars; the montage panel shows the value recovered from the final pose while a section
-plays. The demo also subscribes to `OnAnimNotify` and reports the last event name/phase/time,
-which exercises the gameplay-facing instant and state notify callbacks.
+- Stress actors use the standard probe hierarchy through
+  `EAnimationDemoProbeSetup::CreateStandardSkeletalActor`: an unparented world actor with a
+  unit-scale root and one direct-child skeletal mesh that copies the donor mesh's local
+  calibration.
+- Spawn locations are stored and compared in world space; reset/loop checks use
+  `GetActorWorldLocation()` and reset unparented actors in place.
+- Regular stress uses the selected probe's mesh/skeleton and animation asset. If the selected
+  probe has no animation asset (for example a graph-only probe), the fallback only accepts an
+  animation asset from another probe with the same skeleton asset name.
+- Motion Matching stress prefers the selected probe's MotionMatching graph; if none is configured
+  it only borrows a graph from a probe with the same skeleton.
+- LOD/update-rate/bone-depth settings are applied per spawned actor; row tiers are optional.
+  `Disable & clear` destroys every spawned actor through its saved handle.

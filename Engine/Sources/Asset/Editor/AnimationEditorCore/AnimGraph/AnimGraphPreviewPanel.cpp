@@ -65,6 +65,8 @@ namespace PigeonEngine
 		const EAnimGraph* Graph = InDocument.GetValidatedPreviewGraph();
 		const EString PreferredSkeleton = (Graph ? Graph->SkeletonName : EString());
 		m_PreviewView.RefreshForSkeleton(PreferredSkeleton, TRUE);
+		// Rebind before Tick and parameter UI so both operate on the current draft graph.
+		RebindPreview(InDocument);
 		m_PreviewView.Tick(ImGui::GetIO().DeltaTime);
 
 		DrawControls(InDocument);
@@ -75,7 +77,6 @@ namespace PigeonEngine
 				DrawParameters(Graph);
 			}
 		}
-		RebindPreview(InDocument);
 		m_PreviewView.DrawViewport("AnimGraph");
 	}
 

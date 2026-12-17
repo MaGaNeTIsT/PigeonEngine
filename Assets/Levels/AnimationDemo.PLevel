@@ -57,7 +57,7 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoDirectorComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {}
         },
         "Count": 2
@@ -66,7 +66,7 @@
     "1": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_SkyLightActor",
+      "Name": "AnimDemo_Env_SkyLight",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -140,7 +140,7 @@
     "2": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_PlaneActor",
+      "Name": "AnimDemo_Env_Plane",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -234,7 +234,7 @@
     "3": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_PhysicsFloorActor",
+      "Name": "AnimDemo_Env_PhysicsFloor",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -292,7 +292,7 @@
           "ClassVersion": 1,
           "Name": "FootPlacementStepMesh",
           "Root": false,
-          "ParentComponentIndex": 0,
+          "ParentComponentIndex": 1,
           "Properties": {
             "Transform": {
               "Location": {
@@ -362,1085 +362,7 @@
     "4": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_ClipSwitch",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": -360.0,
-                "Y": 0,
-                "Z": -240.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "MaleMannequin_RestPoseAndIdles",
-              "Clip": "Idle",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
-            "BaseClipInertialization": true,
-            "AnimGraphAsset": ""
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "1. Clip Switch",
-            "Mode": 0,
-            "ClipA": "Idle",
-            "ClipB": "Idle Fold Arms",
-            "ClipC": "Idle Look Around",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "5": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_Locomotion",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0,
-                "Z": -240.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "MaleMannequin_Movement",
-              "Clip": "Walk",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
-            "AnimGraphAsset": ""
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "2. Locomotion",
-            "Mode": 1,
-            "ClipA": "Walk",
-            "ClipB": "Jog Forward",
-            "ClipC": "Sprint",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "6": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_StateMachine",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 360.0,
-                "Y": 0,
-                "Z": -240.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "MaleMannequin_RestPoseAndIdles",
-              "Clip": "Idle",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "AnimGraphAsset": "MaleMannequin_StateMachine",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "3. State Machine",
-            "Mode": 2,
-            "ClipA": "Idle",
-            "ClipB": "",
-            "ClipC": "",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "7": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_BlendSpace",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": -360.0,
-                "Y": 0,
-                "Z": 40.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "",
-              "Clip": "",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
-            "BlendSpaceAsset": "MaleMannequin_HitBlendSpace",
-            "BlendSpacePosition": {
-              "X": 0.0,
-              "Y": 0.0
-            },
-            "BlendSpaceSyncPhases": true,
-            "AnimGraphAsset": ""
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "4. Blend Space",
-            "Mode": 3,
-            "ClipA": "Hit Chest",
-            "ClipB": "Hit Stomach",
-            "ClipC": "Hit Shoulder Right",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "8": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_AnimGraph",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0,
-                "Z": 40.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "MaleMannequin_RestPoseAndIdles",
-              "Clip": "Idle",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
-            "AnimGraphAsset": "MaleMannequin_AnimGraph"
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "5. Anim Graph",
-            "Mode": 4,
-            "ClipA": "Idle",
-            "ClipB": "",
-            "ClipC": "",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "9": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_Montage",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 360.0,
-                "Y": 0,
-                "Z": 40.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "MaleMannequin_RestPoseAndIdles",
-              "Clip": "Idle",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
-            "AnimGraphAsset": ""
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "6. Montage",
-            "Mode": 5,
-            "ClipA": "Idle",
-            "ClipB": "",
-            "ClipC": "",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "10": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_Layers",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": -360.0,
-                "Y": 0,
-                "Z": 320.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "MaleMannequin_RestPoseAndIdles",
-              "Clip": "Idle",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
-            "AnimGraphAsset": ""
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "7. Layers + Aim",
-            "Mode": 6,
-            "ClipA": "Idle",
-            "ClipB": "Idle Fold Arms",
-            "ClipC": "Idle Tired",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "11": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_IK",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0,
-                "Z": 320.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "MaleMannequin_RestPoseAndIdles",
-              "Clip": "Idle",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
-            "AnimGraphAsset": ""
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "8. Two-Bone IK",
-            "Mode": 7,
-            "ClipA": "Idle",
-            "ClipB": "",
-            "ClipC": "",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "12": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_Curves",
-      "ParentActorID": 0,
-      "Properties": {},
-      "Components": {
-        "0": {
-          "Class": "PSceneComponent",
-          "ClassVersion": 1,
-          "Name": "SceneComponent(Root)",
-          "Root": true,
-          "ParentComponentIndex": 0,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 360.0,
-                "Y": 0,
-                "Z": 320.0
-              },
-              "Rotation": {
-                "X": 0,
-                "Y": 0,
-                "Z": 0,
-                "W": 1
-              },
-              "Scaling": {
-                "X": 1,
-                "Y": 1,
-                "Z": 1
-              }
-            },
-            "Mobility": "EMT_DYNAMIC"
-          }
-        },
-        "1": {
-          "Class": "PSkeletalMeshComponent",
-          "ClassVersion": 1,
-          "Name": "SkeletalMeshComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Transform": {
-              "Location": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0
-              },
-              "Rotation": {
-                "X": 0.0,
-                "Y": 0.0,
-                "Z": 0.0,
-                "W": 1.0
-              },
-              "Scaling": {
-                "X": 100.0,
-                "Y": 100.0,
-                "Z": 100.0
-              }
-            },
-            "Mobility": "EMT_DYNAMIC",
-            "CastShadow": true,
-            "ReceiveShadow": true,
-            "AffectsNavigation": true,
-            "MaterialSlots": {
-              "Count": 0
-            },
-            "MeshAssets": {
-              "Mesh": "MaleMannequin_Mesh",
-              "Skeleton": "MaleMannequin_Skeleton"
-            },
-            "Animation": {
-              "Asset": "MaleMannequin_RestPoseAndIdles",
-              "Clip": "Idle",
-              "LoopMode": "REPEAT",
-              "PlayRate": 1.0
-            },
-            "StateMachineAsset": "",
-            "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
-            "AnimGraphAsset": ""
-          }
-        },
-        "2": {
-          "Class": "PAnimationDemoComponent",
-          "ClassVersion": 1,
-          "Name": "AnimationDemoComponent",
-          "Root": false,
-          "ParentComponentIndex": 1,
-          "Properties": {
-            "Label": "9. Float Curves",
-            "Mode": 8,
-            "ClipA": "Idle",
-            "ClipB": "",
-            "ClipC": "",
-            "BlendSeconds": 0.25,
-            "MontageAsset": "MaleMannequin_ActionMontage",
-            "MontageSection": "Bandage",
-            "CurveName": "Breath",
-            "CurveAimScale": 30.0,
-            "LayerClip": "Idle Fold Arms",
-            "AdditiveClip": "Idle Tired",
-            "AdditiveReference": "Idle",
-            "IKUpperBone": "upperarm_r",
-            "IKLowerBone": "lowerarm_r",
-            "IKEndBone": "hand_r",
-            "IKTargetOffset": {
-              "X": 45.0,
-              "Y": 20.0,
-              "Z": 55.0
-            },
-            "AutoDemo": true,
-            "AutoSpeed": 0.6,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
-          }
-        },
-        "Count": 3
-      }
-    },
-    "13": {
-      "Class": "PActor",
-      "ClassVersion": 1,
-      "Name": "AnimDemo_DirectionalLight",
+      "Name": "AnimDemo_Env_DirectionalLight",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -1529,10 +451,10 @@
         }
       }
     },
-    "14": {
+    "5": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_MoveGraph",
+      "Name": "AnimDemo_Probe_ClipSwitch",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -1545,9 +467,9 @@
           "Properties": {
             "Transform": {
               "Location": {
-                "X": 0.0,
+                "X": -480.0,
                 "Y": 0.0,
-                "Z": -450.0
+                "Z": -320.0
               },
               "Rotation": {
                 "X": 0,
@@ -1608,7 +530,1084 @@
             },
             "StateMachineAsset": "",
             "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
+            "BaseClipInertialization": true,
+            "AnimGraphAsset": ""
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "1. Clip Switch",
+            "ProbeId": "ClipSwitch",
+            "Mode": 0,
+            "ClipA": "Idle",
+            "ClipB": "Idle Fold Arms",
+            "ClipC": "Idle Look Around",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "6": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_Locomotion",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": -160.0,
+                "Y": 0.0,
+                "Z": -320.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "MaleMannequin_Movement",
+              "Clip": "Walk",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "RootMotionEnabled": false,
+            "AnimGraphAsset": ""
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "2. Locomotion",
+            "ProbeId": "Locomotion",
+            "Mode": 1,
+            "ClipA": "Walk",
+            "ClipB": "Jog Forward",
+            "ClipC": "Sprint",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "7": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_StateMachine",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 160.0,
+                "Y": 0.0,
+                "Z": -320.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "MaleMannequin_RestPoseAndIdles",
+              "Clip": "Idle",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "AnimGraphAsset": "MaleMannequin_StateMachine",
+            "RootMotionEnabled": false
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "3. State Machine",
+            "ProbeId": "StateMachine",
+            "Mode": 2,
+            "ClipA": "Idle",
+            "ClipB": "",
+            "ClipC": "",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "8": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_BlendSpace",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 480.0,
+                "Y": 0.0,
+                "Z": -320.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "",
+              "Clip": "",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "RootMotionEnabled": false,
+            "BlendSpaceAsset": "MaleMannequin_HitBlendSpace",
+            "BlendSpacePosition": {
+              "X": 0.0,
+              "Y": 0.0
+            },
+            "BlendSpaceSyncPhases": true,
+            "AnimGraphAsset": ""
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "4. Blend Space",
+            "ProbeId": "BlendSpace",
+            "Mode": 3,
+            "ClipA": "Hit Chest",
+            "ClipB": "Hit Stomach",
+            "ClipC": "Hit Shoulder Right",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "9": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_AnimGraph",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": -480.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "MaleMannequin_RestPoseAndIdles",
+              "Clip": "Idle",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "RootMotionEnabled": false,
+            "AnimGraphAsset": "MaleMannequin_AnimGraph"
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "5. Anim Graph",
+            "ProbeId": "AnimGraph",
+            "Mode": 4,
+            "ClipA": "Idle",
+            "ClipB": "",
+            "ClipC": "",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "10": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_Montage",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": -160.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "MaleMannequin_ActionAndInteractions",
+              "Clip": "Bandage",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "RootMotionEnabled": false,
+            "AnimGraphAsset": ""
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "6. Montage",
+            "ProbeId": "Montage",
+            "Mode": 5,
+            "ClipA": "Bandage",
+            "ClipB": "",
+            "ClipC": "",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "11": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_Layers",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 160.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "MaleMannequin_RestPoseAndIdles",
+              "Clip": "Idle",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "RootMotionEnabled": false,
+            "AnimGraphAsset": ""
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "7. Layers + Aim",
+            "ProbeId": "Layers",
+            "Mode": 6,
+            "ClipA": "Idle",
+            "ClipB": "Idle Fold Arms",
+            "ClipC": "Idle Tired",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "12": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_IK",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 480.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "MaleMannequin_RestPoseAndIdles",
+              "Clip": "Idle",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "RootMotionEnabled": false,
+            "AnimGraphAsset": ""
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "8. Two-Bone IK",
+            "ProbeId": "IK",
+            "Mode": 7,
+            "ClipA": "Idle",
+            "ClipB": "",
+            "ClipC": "",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "13": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_Curves",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": -480.0,
+                "Y": 0.0,
+                "Z": 320.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "MaleMannequin_RestPoseAndIdles",
+              "Clip": "Idle",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "RootMotionEnabled": false,
+            "AnimGraphAsset": ""
+          }
+        },
+        "2": {
+          "Class": "PAnimationDemoComponent",
+          "ClassVersion": 1,
+          "Name": "AnimationDemoComponent",
+          "Root": false,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Label": "9. Float Curves",
+            "ProbeId": "Curves",
+            "Mode": 8,
+            "ClipA": "Idle",
+            "ClipB": "",
+            "ClipC": "",
+            "BlendSeconds": 0.25,
+            "MontageAsset": "MaleMannequin_ActionMontage",
+            "MontageSection": "Bandage",
+            "CurveName": "Breath",
+            "CurveAimScale": 30.0,
+            "LayerClip": "Idle Fold Arms",
+            "AdditiveClip": "Idle Tired",
+            "AdditiveReference": "Idle",
+            "IKUpperBone": "upperarm_r",
+            "IKLowerBone": "lowerarm_r",
+            "IKEndBone": "hand_r",
+            "IKTargetOffset": {
+              "X": 45.0,
+              "Y": 20.0,
+              "Z": 55.0
+            },
+            "AutoDemo": true,
+            "AutoSpeed": 0.6,
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+          }
+        },
+        "Count": 3
+      }
+    },
+    "14": {
+      "Class": "PActor",
+      "ClassVersion": 1,
+      "Name": "AnimDemo_Probe_MoveGraph",
+      "ParentActorID": 0,
+      "Properties": {},
+      "Components": {
+        "0": {
+          "Class": "PSceneComponent",
+          "ClassVersion": 1,
+          "Name": "SceneComponent(Root)",
+          "Root": true,
+          "ParentComponentIndex": 0,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": -480.0,
+                "Y": 0.0,
+                "Z": -640.0
+              },
+              "Rotation": {
+                "X": 0,
+                "Y": 0,
+                "Z": 0,
+                "W": 1
+              },
+              "Scaling": {
+                "X": 1,
+                "Y": 1,
+                "Z": 1
+              }
+            },
+            "Mobility": "EMT_DYNAMIC"
+          }
+        },
+        "1": {
+          "Class": "PSkeletalMeshComponent",
+          "ClassVersion": 1,
+          "Name": "SkeletalMeshComponent",
+          "Root": false,
+          "ParentComponentIndex": 1,
+          "Properties": {
+            "Transform": {
+              "Location": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0
+              },
+              "Rotation": {
+                "X": 0.0,
+                "Y": 0.0,
+                "Z": 0.0,
+                "W": 1.0
+              },
+              "Scaling": {
+                "X": 100.0,
+                "Y": 100.0,
+                "Z": 100.0
+              }
+            },
+            "Mobility": "EMT_DYNAMIC",
+            "CastShadow": true,
+            "ReceiveShadow": true,
+            "AffectsNavigation": true,
+            "MaterialSlots": {
+              "Count": 0
+            },
+            "MeshAssets": {
+              "Mesh": "MaleMannequin_Mesh",
+              "Skeleton": "MaleMannequin_Skeleton"
+            },
+            "Animation": {
+              "Asset": "MaleMannequin_RestPoseAndIdles",
+              "Clip": "Idle",
+              "LoopMode": "REPEAT",
+              "PlayRate": 1.0
+            },
+            "StateMachineAsset": "",
+            "RootMotionEnabled": false,
             "AnimGraphAsset": "MaleMannequin_LocomotionAnimGraph"
           }
         },
@@ -1617,9 +1616,10 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {
             "Label": "10. Move (AnimGraph)",
+            "ProbeId": "MovingGraph",
             "Mode": 9,
             "ClipA": "Idle",
             "ClipB": "",
@@ -1656,7 +1656,7 @@
     "15": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_RootMotion",
+      "Name": "AnimDemo_Probe_RootMotion",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -1669,9 +1669,9 @@
           "Properties": {
             "Transform": {
               "Location": {
-                "X": -360.0,
+                "X": -160.0,
                 "Y": 0.0,
-                "Z": -450.0
+                "Z": -640.0
               },
               "Rotation": {
                 "X": 0,
@@ -1732,7 +1732,6 @@
             },
             "StateMachineAsset": "",
             "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
             "AnimGraphAsset": ""
           }
         },
@@ -1741,9 +1740,10 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {
             "Label": "11. Root Motion",
+            "ProbeId": "RootMotion",
             "Mode": 10,
             "ClipA": "Dodge Left Root Motion",
             "ClipB": "",
@@ -1772,7 +1772,6 @@
             "FollowCamera": false,
             "RootMotionWalkAsset": "MaleMannequin_Movement",
             "RootMotionRunAsset": "MaleMannequin_Movement",
-            "RootMotionBone": "pelvis",
             "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json",
             "RootMotionWalkClip": "Dodge Left Root Motion",
             "RootMotionRunClip": "Roll Root Motion"
@@ -1784,7 +1783,7 @@
     "16": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_RootMotionAttack",
+      "Name": "AnimDemo_Probe_RootMotionAttack",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -1797,9 +1796,9 @@
           "Properties": {
             "Transform": {
               "Location": {
-                "X": 360.0,
+                "X": 160.0,
                 "Y": 0.0,
-                "Z": -450.0
+                "Z": -640.0
               },
               "Rotation": {
                 "X": 0.0,
@@ -1860,7 +1859,6 @@
             },
             "StateMachineAsset": "",
             "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
             "AnimGraphAsset": ""
           }
         },
@@ -1869,9 +1867,10 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {
             "Label": "12. Root Motion Attack",
+            "ProbeId": "RootMotionAttack",
             "Mode": 11,
             "ClipA": "Sword Attack Root Motion",
             "ClipB": "",
@@ -1901,7 +1900,6 @@
             "RootMotionWalkAsset": "MaleMannequin_Movement",
             "RootMotionRunAsset": "MaleMannequin_Movement",
             "RootMotionAttackAsset": "MaleMannequin_Combat",
-            "RootMotionBone": "pelvis",
             "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json",
             "RootMotionWalkClip": "Dodge Left Root Motion",
             "RootMotionRunClip": "Roll Root Motion",
@@ -1914,7 +1912,7 @@
     "17": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_LODSweep",
+      "Name": "AnimDemo_Probe_LODSweep",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -1927,9 +1925,9 @@
           "Properties": {
             "Transform": {
               "Location": {
-                "X": 0.0,
+                "X": -160.0,
                 "Y": 0.0,
-                "Z": -600.0
+                "Z": 320.0
               },
               "Rotation": {
                 "X": 0.0,
@@ -1990,7 +1988,6 @@
             },
             "StateMachineAsset": "",
             "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
             "AnimGraphAsset": ""
           }
         },
@@ -1999,9 +1996,10 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {
             "Label": "13. LOD / Compact Sweep",
+            "ProbeId": "LODSweep",
             "Mode": 12,
             "ClipA": "Walk",
             "ClipB": "",
@@ -2030,7 +2028,6 @@
             "FollowCamera": false,
             "RootMotionWalkAsset": "",
             "RootMotionRunAsset": "",
-            "RootMotionBone": "",
             "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
           }
         },
@@ -2040,7 +2037,7 @@
     "18": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_Retarget",
+      "Name": "AnimDemo_Probe_Retarget",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -2053,9 +2050,9 @@
           "Properties": {
             "Transform": {
               "Location": {
-                "X": 360.0,
+                "X": 160.0,
                 "Y": 0.0,
-                "Z": -600.0
+                "Z": 320.0
               },
               "Rotation": {
                 "X": 0.0,
@@ -2087,9 +2084,9 @@
               },
               "Rotation": {
                 "X": 0.0,
-                "Y": 1.0,
+                "Y": 0.0,
                 "Z": 0.0,
-                "W": 0.0
+                "W": 1.0
               },
               "Scaling": {
                 "X": 1.0,
@@ -2116,7 +2113,6 @@
             },
             "StateMachineAsset": "",
             "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
             "AnimGraphAsset": "Goblin_RetargetGraph"
           }
         },
@@ -2125,9 +2121,10 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {
             "Label": "14. Retarget (Goblin)",
+            "ProbeId": "Retarget",
             "Mode": 13,
             "ClipA": "",
             "ClipB": "",
@@ -2156,7 +2153,6 @@
             "FollowCamera": false,
             "RootMotionWalkAsset": "",
             "RootMotionRunAsset": "",
-            "RootMotionBone": "",
             "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
           }
         },
@@ -2166,7 +2162,7 @@
     "19": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_SourceReview",
+      "Name": "AnimDemo_Probe_SourceReview",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -2179,9 +2175,9 @@
           "Properties": {
             "Transform": {
               "Location": {
-                "X": -360.0,
-                "Y": 0,
-                "Z": -750.0
+                "X": 480.0,
+                "Y": 0.0,
+                "Z": 320.0
               },
               "Rotation": {
                 "X": 0,
@@ -2242,7 +2238,6 @@
             },
             "StateMachineAsset": "",
             "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
             "BaseClipInertialization": true,
             "AnimGraphAsset": ""
           }
@@ -2252,9 +2247,10 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {
             "Label": "15. Source Review",
+            "ProbeId": "SourceReview",
             "Mode": 14,
             "ClipA": "Idle",
             "ClipB": "",
@@ -2278,8 +2274,6 @@
             "AutoDemo": true,
             "AutoSpeed": 1.0,
             "FollowCamera": false,
-            "RootMotionBone": "",
-            "RetargetSourceLabel": "",
             "AutoForwardResetDistance": 700.0,
             "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
           }
@@ -2290,7 +2284,7 @@
     "20": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_RootMotionMotionMatching",
+      "Name": "AnimDemo_Probe_MotionMatching",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -2303,9 +2297,9 @@
           "Properties": {
             "Transform": {
               "Location": {
-                "X": 720.0,
-                "Y": 0,
-                "Z": -750.0
+                "X": 480.0,
+                "Y": 0.0,
+                "Z": -640.0
               },
               "Rotation": {
                 "X": 0,
@@ -2366,7 +2360,6 @@
             },
             "StateMachineAsset": "",
             "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
             "AnimGraphAsset": "MaleMannequin_RootMotionMotionGraph"
           }
         },
@@ -2375,10 +2368,11 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {
             "Label": "16. MM (Root Motion)",
-            "Mode": 9,
+            "ProbeId": "MotionMatching",
+            "Mode": 16,
             "ClipA": "",
             "ClipB": "",
             "ClipC": "",
@@ -2414,8 +2408,6 @@
             "TurnStopExercise": true,
             "RootMotionWalkAsset": "",
             "RootMotionRunAsset": "",
-            "RootMotionBone": "pelvis",
-            "RetargetSourceLabel": "",
             "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
           }
         },
@@ -2425,7 +2417,7 @@
     "21": {
       "Class": "PActor",
       "ClassVersion": 1,
-      "Name": "AnimDemo_RetargetPoseGoblin",
+      "Name": "AnimDemo_Probe_RetargetPoseGoblin",
       "ParentActorID": 0,
       "Properties": {},
       "Components": {
@@ -2438,9 +2430,9 @@
           "Properties": {
             "Transform": {
               "Location": {
-                "X": 360.0,
-                "Y": 0,
-                "Z": -900.0
+                "X": -160.0,
+                "Y": 0.0,
+                "Z": 640.0
               },
               "Rotation": {
                 "X": 0,
@@ -2472,9 +2464,9 @@
               },
               "Rotation": {
                 "X": 0.0,
-                "Y": 1.0,
+                "Y": 0.0,
                 "Z": 0.0,
-                "W": 0.0
+                "W": 1.0
               },
               "Scaling": {
                 "X": 1.0,
@@ -2501,7 +2493,6 @@
             },
             "StateMachineAsset": "",
             "RootMotionEnabled": false,
-            "RootMotionBoneIndex": 0,
             "AnimGraphAsset": "MaleMannequin_To_Goblin_RetargetPoseGraph"
           }
         },
@@ -2510,9 +2501,10 @@
           "ClassVersion": 1,
           "Name": "AnimationDemoComponent",
           "Root": false,
-          "ParentComponentIndex": 1,
+          "ParentComponentIndex": 0,
           "Properties": {
             "Label": "17. Retarget Pose (Goblin)",
+            "ProbeId": "RetargetPoseGoblin",
             "Mode": 15,
             "ClipA": "",
             "ClipB": "",
@@ -2541,10 +2533,9 @@
             "FollowCamera": false,
             "RootMotionWalkAsset": "",
             "RootMotionRunAsset": "",
-            "RootMotionBone": "",
-            "RetargetSourceLabel": "15. Source Review",
             "AutoForwardResetDistance": 700.0,
-            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json"
+            "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json",
+            "RetargetSourceProbeId": "SourceReview"
           }
         },
         "Count": 3

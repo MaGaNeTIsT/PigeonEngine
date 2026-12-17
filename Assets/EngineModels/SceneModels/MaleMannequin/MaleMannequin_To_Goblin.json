@@ -18,9 +18,59 @@
     "Bones": []
   },
   "TargetRetargetPose": {
-    "Bones": []
+    "Skeleton": "Goblin_Male_Skeleton",
+    "Bones": [
+      {
+        "Bone": "Shoulder.L",
+        "Position": [0.1434188, 0.14012396, -0.01361322],
+        "Rotation": [0.01652962, 0.00707659, -0.70708327, 0.70690165],
+        "Scaling": [1.0, 1.0, 1.0]
+      },
+      {
+        "Bone": "UpperArm.L",
+        "Position": [0.0, 0.25953165, 0.0],
+        "Rotation": [0.0, 0.0, 0.0, 1.0],
+        "Scaling": [1.0, 1.0, 1.0]
+      },
+      {
+        "Bone": "LowerArm.L",
+        "Position": [0.0, 0.52827132, 0.0],
+        "Rotation": [-0.01718229, 0.00002035, 0.00000037, 0.99985237],
+        "Scaling": [1.0, 1.0, 1.0]
+      },
+      {
+        "Bone": "Fist.L",
+        "Position": [0.0, 0.42534742, 0.0],
+        "Rotation": [0.00861968, 0.00000042, 0.0, 0.99996285],
+        "Scaling": [1.0, 1.0, 1.0]
+      },
+      {
+        "Bone": "Shoulder.R",
+        "Position": [-0.14684451, 0.13979052, -0.01349428],
+        "Rotation": [0.01918472, -0.00442113, 0.70708163, 0.70685781],
+        "Scaling": [1.0, 1.0, 1.0]
+      },
+      {
+        "Bone": "UpperArm.R",
+        "Position": [0.0, 0.25953186, 0.0],
+        "Rotation": [0.0, 0.0, 0.0, 1.0],
+        "Scaling": [1.0, 1.0, 1.0]
+      },
+      {
+        "Bone": "LowerArm.R",
+        "Position": [0.0, 0.52827096, 0.0],
+        "Rotation": [-0.01718231, -0.00002035, -0.00000037, 0.99985237],
+        "Scaling": [1.0, 1.0, 1.0]
+      },
+      {
+        "Bone": "Fist.R",
+        "Position": [0.0, 0.42534724, 0.0],
+        "Rotation": [0.00861968, -0.00000054, 0.0, 0.99996285],
+        "Scaling": [1.0, 1.0, 1.0]
+      }
+    ]
   },
-  "ComponentBasis": [0.70710678, 0.0, 0.0, 0.70710678],
+  "ComponentBasis": [0.0, 0.0, 0.0, 1.0],
   "BoneMap": [
     { "Source": "pelvis", "Target": "Hips" },
     { "Source": "neck_01", "Target": "Neck" },

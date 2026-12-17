@@ -1,0 +1,76 @@
+{
+  "Clips": [
+    {
+      "Name": "Hit Knockback Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Shield Dash Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Sword Attack Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Sword Dash Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Sword Ground Pound Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Sword Upper Cut Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    }
+  ]
+}

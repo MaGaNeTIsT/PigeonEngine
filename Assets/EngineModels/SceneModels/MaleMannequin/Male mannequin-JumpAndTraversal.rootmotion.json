@@ -1,0 +1,124 @@
+{
+  "Clips": [
+    {
+      "Name": "Climb Ledge Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Climb Left Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Climb Right Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Climb Up 1m Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Climb Up 2m Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Get Off Wall 2m Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Lift Air Fall Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Lift Air Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Safety Vault Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    },
+    {
+      "Name": "Step Up Root Motion",
+      "SourceBone": "pelvis",
+      "Translation": "GroundPlane",
+      "Rotation": "Yaw",
+      "GroundAxis": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "Scale": 1.0
+    }
+  ]
+}

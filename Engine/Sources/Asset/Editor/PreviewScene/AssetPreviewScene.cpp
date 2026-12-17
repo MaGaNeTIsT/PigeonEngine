@@ -1088,9 +1088,9 @@ namespace PigeonEngine
 			m_PreviewActor->AddComponent(m_SkeletalMeshComponent);
 			m_SkeletalMeshComponent->SetMeshAsset(m_SkinnedMeshAsset);
 			m_SkeletalMeshComponent->SetSkeletonAsset(m_SkeletonAsset);
-			// Root motion is extracted so the animation itself stays in place, but the preview
-			// actor must not accumulate the delta: Tick resets it to the framed rest location.
-			m_SkeletalMeshComponent->SetRootMotionEnabled(TRUE);
+			// The preview shows the authored pose; root motion extraction is a runtime actor
+			// behavior and is disabled here so the framed preview actor stays fixed.
+			m_SkeletalMeshComponent->SetRootMotionEnabled(FALSE);
 			m_SkeletalMeshComponent->SetComponentRotation(GetPreviewMeshRotation());
 			BindPreviewAnimation();
 		}

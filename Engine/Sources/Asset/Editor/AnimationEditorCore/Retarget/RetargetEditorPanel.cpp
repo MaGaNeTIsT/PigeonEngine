@@ -6,6 +6,7 @@
 #include <AnimGraphAsset/AnimGraphAsset.h>
 #include <Editor/AnimationEditorCore/Common/TransportBar.h>
 #include <AnimRetargetAsset/AnimRetargetAsset.h>
+#include <Animation/Retarget/AnimRetargetBaker.h>
 #include <MeshAsset/MeshAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <Asset/AssetSourceRegistry.h>
@@ -417,6 +418,7 @@ namespace PigeonEngine
 		m_PreviewBakedAsset.reset();
 		m_PreviewBakeRevision = 0xFFFFFFFFFFFFFFFFull;
 		m_PreviewBakeClipName = EString();
+		m_PreviewBakeFingerprint = 0u;
 	}
 
 	void FRetargetEditorPanel::RefreshRetargeter(FRetargetDocument& InDocument)
@@ -1263,6 +1265,9 @@ namespace PigeonEngine
 		m_PreviewBakedAsset.reset(PreviewAsset);
 		m_PreviewBakeRevision = InDocument.GetDraftRevision();
 		m_PreviewBakeClipName = m_SourceClipNames[ClipIndex];
+		m_PreviewBakeFingerprint = ComputeRetargetBakeFingerprint(*Draft
+			, *m_SourceSkeleton, *m_TargetSkeleton, *m_SourceAnimationAsset->GetStoragedResource()
+			, Options, nullptr);
 		m_PreviewMode = ERetargetPreviewMode::TargetBaked;
 		m_PreviewKey = EString();
 		m_PreviewTransport.Time = 0.0f;
@@ -1489,10 +1494,32 @@ namespace PigeonEngine
 		{
 			ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Runtime preview: %s", *m_RuntimePreviewError);
 		}
-		else if ((m_PreviewMode == ERetargetPreviewMode::TargetBaked) && (m_PreviewBakeRevision != InDocument.GetDraftRevision()))
+		else if (m_PreviewMode == ERetargetPreviewMode::TargetBaked)
 		{
-			ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f)
-				, "Preview bake is stale; click Preview Bake again.");
+			const EAnimRetarget* Draft = InDocument.GetDraftRetarget();
+			UINT64 CurrentFingerprint = 0u;
+			const INT32 SelectedClip = ((m_SourceClipIndex >= 0) && (m_SourceClipIndex < m_SourceClipNames.Num()))
+				? m_SourceClipIndex : -1;
+			if ((Draft) && (m_SourceSkeleton) && (m_TargetSkeleton) && (m_SourceAnimationAsset)
+				&& (SelectedClip >= 0))
+			{
+				FAnimRetargetBakeOptions CurrentOptions;
+				CurrentOptions.OutputAssetName = EString("RetargetPreview");
+				CurrentOptions.SampleRate = m_SampleRate;
+				CurrentOptions.bReduceKeys = m_bReduceKeys;
+				CurrentOptions.bCopyNotifies = m_bCopyNotifies;
+				CurrentOptions.bCopyFloatCurves = m_bCopyFloatCurves;
+				CurrentOptions.bCopyTags = m_bCopyTags;
+				CurrentOptions.ClipNames.Add(m_SourceClipNames[SelectedClip]);
+				CurrentFingerprint = ComputeRetargetBakeFingerprint(*Draft, *m_SourceSkeleton
+					, *m_TargetSkeleton, *m_SourceAnimationAsset->GetStoragedResource(), CurrentOptions, nullptr);
+			}
+			if ((m_PreviewBakeRevision != InDocument.GetDraftRevision())
+				|| (m_PreviewBakeFingerprint == 0u) || (CurrentFingerprint != m_PreviewBakeFingerprint))
+			{
+				ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f)
+					, "Preview bake is stale; click Preview Bake again.");
+			}
 		}
 		else if ((m_PreviewMode == ERetargetPreviewMode::TargetBindPose)
 			&& (!m_PreviewBakedAsset))

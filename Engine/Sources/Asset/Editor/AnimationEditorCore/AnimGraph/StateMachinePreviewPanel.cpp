@@ -88,9 +88,8 @@ namespace PigeonEngine
 		const EString PreferredSkeleton = (Machine->SkeletonName.Length() > 0u)
 			? Machine->SkeletonName : (OwnerGraph ? OwnerGraph->SkeletonName : EString());
 		m_PreviewView.RefreshForSkeleton(PreferredSkeleton, TRUE);
-		m_PreviewView.Tick(ImGui::GetIO().DeltaTime);
 
-		// A document edit deletes and rebuilds the draft machine. Rebind before any UI reads
+		// A document edit deletes and rebuilds the draft machine. Rebind before Tick and any UI reads
 		// the preview instance: otherwise the old instance still points at freed machine data
 		// and parameter access can corrupt the STL container.
 		const UINT64 Revision = InDocument.GetDraftRevision();
@@ -104,6 +103,7 @@ namespace PigeonEngine
 			m_BoundAnimationAsset = nullptr;
 		}
 		RebindPreview(InDocument);
+		m_PreviewView.Tick(ImGui::GetIO().DeltaTime);
 
 		DrawControls(InDocument);
 		if (ImGui::CollapsingHeader("Parameters"))
