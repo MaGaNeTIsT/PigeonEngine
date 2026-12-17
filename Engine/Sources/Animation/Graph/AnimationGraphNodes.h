@@ -17,9 +17,13 @@ namespace PigeonEngine
 	{
 	public:
 		void Initialize(EAnimationClipPlayer& InPlayer, const ESkeletonBinding& InBinding);
+		// Optional component-space pose rebase for an outgoing clip during a reference-transfer
+		// crossfade. Null keeps the sampled pose unchanged.
+		void SetPoseRebaseTransform(const Matrix4x4* InTransform) const;
 		virtual void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
 			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override;
 		virtual BOOL32 SupportsPhaseSync() const override;
 		virtual FLOAT GetPhaseDurationSeconds() const override;
 		virtual FLOAT GetNormalizedPhase() const override;
@@ -28,6 +32,7 @@ namespace PigeonEngine
 	private:
 		EAnimationClipPlayer*		Player = nullptr;
 		const ESkeletonBinding*		Binding = nullptr;
+		mutable const Matrix4x4*	PoseRebaseTransform = nullptr;
 	};
 
 	/*

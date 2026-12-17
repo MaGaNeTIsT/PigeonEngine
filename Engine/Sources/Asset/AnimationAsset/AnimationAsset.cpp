@@ -2412,7 +2412,7 @@ namespace PigeonEngine
 		, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
 		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
 	{
-		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, nullptr, nullptr, FALSE, OutAsset, OutError);
+		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, nullptr, nullptr, nullptr, FALSE, OutAsset, OutError);
 	}
 
 	BOOL32 EAnimationManager::ApplySkeletonAnimationAsset(const ESkeletonAnimationAsset* InAsset
@@ -2420,14 +2420,14 @@ namespace PigeonEngine
 		, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
 		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
 	{
-		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, nullptr, InFloatCurves, FALSE, OutAsset, OutError);
+		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, nullptr, InFloatCurves, nullptr, FALSE, OutAsset, OutError);
 	}
 
 	BOOL32 EAnimationManager::SaveSkeletonAnimationAssetCopyOnWrite(const ESkeletonAnimationAsset* InAsset
 		, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
 		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
 	{
-		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, nullptr, nullptr, TRUE, OutAsset, OutError);
+		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, nullptr, nullptr, nullptr, TRUE, OutAsset, OutError);
 	}
 
 	BOOL32 EAnimationManager::SaveSkeletonAnimationAssetCopyOnWrite(const ESkeletonAnimationAsset* InAsset
@@ -2435,7 +2435,7 @@ namespace PigeonEngine
 		, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
 		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
 	{
-		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, nullptr, InFloatCurves, TRUE, OutAsset, OutError);
+		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, nullptr, InFloatCurves, nullptr, TRUE, OutAsset, OutError);
 	}
 
 	BOOL32 EAnimationManager::ApplySkeletonAnimationAsset(const ESkeletonAnimationAsset* InAsset
@@ -2444,24 +2444,47 @@ namespace PigeonEngine
 		, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
 		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
 	{
-		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, InTags, InFloatCurves
+		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, InTags, InFloatCurves, nullptr
 			, FALSE, OutAsset, OutError);
 	}
 
+	BOOL32 EAnimationManager::ApplySkeletonAnimationAsset(const ESkeletonAnimationAsset* InAsset
+		, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
+		, const TArray<TArray<EString>>* InTags
+		, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
+		, const TArray<FAnimationRootMotionProfile>* InRootMotions
+		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
+	{
+		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, InTags, InFloatCurves
+			, InRootMotions, FALSE, OutAsset, OutError);
+	}
+
 	BOOL32 EAnimationManager::SaveSkeletonAnimationAssetCopyOnWrite(const ESkeletonAnimationAsset* InAsset
 		, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
 		, const TArray<TArray<EString>>* InTags
 		, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
 		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
 	{
-		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, InTags, InFloatCurves
+		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, InTags, InFloatCurves, nullptr
 			, TRUE, OutAsset, OutError);
+	}
+
+	BOOL32 EAnimationManager::SaveSkeletonAnimationAssetCopyOnWrite(const ESkeletonAnimationAsset* InAsset
+		, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
+		, const TArray<TArray<EString>>* InTags
+		, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
+		, const TArray<FAnimationRootMotionProfile>* InRootMotions
+		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
+	{
+		return BuildAndPublishSkeletonAnimationAsset(InAsset, InNotifies, InTags, InFloatCurves
+			, InRootMotions, TRUE, OutAsset, OutError);
 	}
 
 	BOOL32 EAnimationManager::BuildAndPublishSkeletonAnimationAsset(const ESkeletonAnimationAsset* InAsset
 		, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
 		, const TArray<TArray<EString>>* InTags
-		, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves, BOOL32 bInSaveToDisk
+		, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
+		, const TArray<FAnimationRootMotionProfile>* InRootMotions, BOOL32 bInSaveToDisk
 		, const ESkeletonAnimationAsset*& OutAsset, EString& OutError)
 	{
 		OutAsset = nullptr;
@@ -2492,6 +2515,11 @@ namespace PigeonEngine
 			OutError = EString("Tag draft clip count does not match the animation asset.");
 			return FALSE;
 		}
+		if ((InRootMotions) && (InRootMotions->Num() != SourceResource->GetAnimationClipNum()))
+		{
+			OutError = EString("Root-motion draft clip count does not match the animation asset.");
+			return FALSE;
+		}
 
 		// Deep-copy the resource so the published asset owns its curves while live instances
 		// keep the previous object pointer until they rebind.
@@ -2515,6 +2543,10 @@ namespace PigeonEngine
 			if (InFloatCurves)
 			{
 				NewResource->AnimationClips[ClipIndex].FloatCurves = (*InFloatCurves)[ClipIndex];
+			}
+			if (InRootMotions)
+			{
+				NewResource->AnimationClips[ClipIndex].RootMotion = (*InRootMotions)[ClipIndex];
 			}
 		}
 		NewResource->RebuildWholeMapping();

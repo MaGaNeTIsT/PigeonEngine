@@ -6,6 +6,7 @@
 #include <Asset/AssetSourceRegistry.h>
 #include <Base/DataStructure/Text/Path.h>
 #include <Config/EngineConfig.h>
+#include <SkeletonAsset/SkeletonAsset.h>
 #include <Development/EditorLogManager.h>
 #include <IO/FileHelper.h>
 #include <RapidJson/Headers/JsonObject.h>
@@ -40,6 +41,103 @@ namespace PigeonEngine
 				: EEngineSettings::ENGINE_ANIMATION_DEFAULT_TICKS_PER_SECOND;
 			return ((TicksPerSecond > 0.0f) ? (InClip.Duration / TicksPerSecond) : 0.0f);
 		}
+
+		EString RootMotionTranslationText(EAnimationRootMotionTranslation InMode)
+		{
+			switch (InMode)
+			{
+			case EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_FULL3D:
+				return EString(PE_TEXT("Full3D"));
+			case EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE:
+				return EString(PE_TEXT("GroundPlane"));
+			default:
+				return EString(PE_TEXT("None"));
+			}
+		}
+
+		EString RootMotionRotationText(EAnimationRootMotionRotation InMode)
+		{
+			switch (InMode)
+			{
+			case EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_FULL3D:
+				return EString(PE_TEXT("Full3D"));
+			case EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW:
+				return EString(PE_TEXT("Yaw"));
+			default:
+				return EString(PE_TEXT("None"));
+			}
+		}
+
+		EAnimationRootMotionTranslation ParseRootMotionTranslationText(const EString& InText)
+		{
+			if (InText == EString(PE_TEXT("Full3D")))
+			{
+				return EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_FULL3D;
+			}
+			if (InText == EString(PE_TEXT("GroundPlane")))
+			{
+				return EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE;
+			}
+			return EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE;
+		}
+
+		EAnimationRootMotionRotation ParseRootMotionRotationText(const EString& InText)
+		{
+			if (InText == EString(PE_TEXT("Full3D")))
+			{
+				return EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_FULL3D;
+			}
+			if (InText == EString(PE_TEXT("Yaw")))
+			{
+				return EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW;
+			}
+			return EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE;
+		}
+
+		void ParseRootMotionFields(CJsonObject& InObject, FAnimationRootMotionProfile& OutProfile)
+		{
+			OutProfile = FAnimationRootMotionProfile();
+			InObject.GetStringField(PE_TEXT("SourceBone"), OutProfile.SourceBoneName);
+			EString TranslationText;
+			EString RotationText;
+			InObject.GetStringField(PE_TEXT("Translation"), TranslationText);
+			InObject.GetStringField(PE_TEXT("Rotation"), RotationText);
+			OutProfile.TranslationMode = ParseRootMotionTranslationText(TranslationText);
+			OutProfile.RotationMode = ParseRootMotionRotationText(RotationText);
+			TArray<FLOAT> AxisValues;
+			if (InObject.GetFloatArrayField(PE_TEXT("GroundAxis"), AxisValues) && (AxisValues.Num() >= 3))
+			{
+				OutProfile.GroundAxis = Vector3(AxisValues[0], AxisValues[1], AxisValues[2]);
+			}
+			InObject.GetFloatField(PE_TEXT("Scale"), OutProfile.Scale);
+			if (OutProfile.Scale <= 0.0f)
+			{
+				OutProfile.Scale = 1.0f;
+			}
+			BOOL8 bEnabled = FALSE;
+			if (InObject.GetBoolField(PE_TEXT("Enabled"), bEnabled) != FALSE)
+			{
+				OutProfile.bEnabled = (bEnabled != FALSE) ? TRUE : FALSE;
+			}
+			else
+			{
+				OutProfile.bEnabled = OutProfile.IsEnabled();
+			}
+		}
+
+		void WriteRootMotionFields(CJsonObject& InOutObject, const FAnimationRootMotionProfile& InProfile)
+		{
+			InOutObject.SetBoolField(PE_TEXT("Enabled"), (InProfile.bEnabled != FALSE) ? TRUE : FALSE);
+			InOutObject.SetStringField(PE_TEXT("SourceBone"), InProfile.SourceBoneName);
+			InOutObject.SetStringField(PE_TEXT("Translation"), RootMotionTranslationText(InProfile.TranslationMode));
+			InOutObject.SetStringField(PE_TEXT("Rotation"), RootMotionRotationText(InProfile.RotationMode));
+			TArray<FLOAT> AxisValues;
+			AxisValues.Add(InProfile.GroundAxis.x);
+			AxisValues.Add(InProfile.GroundAxis.y);
+			AxisValues.Add(InProfile.GroundAxis.z);
+			InOutObject.SetFloatArrayField(PE_TEXT("GroundAxis"), AxisValues);
+			InOutObject.SetFloatField(PE_TEXT("Scale"), InProfile.Scale);
+		}
 	}
 
 	BOOL32 FClipDocument::Initialize(const EString& InAssetPath, const EString& InAssetName
@@ -72,6 +170,7 @@ namespace PigeonEngine
 		m_DraftNotifies.SetNum(Animation->GetAnimationClipNum());
 		m_DraftFloatCurves.SetNum(Animation->GetAnimationClipNum());
 		m_DraftTags.SetNum(Animation->GetAnimationClipNum());
+		m_DraftRootMotions.SetNum(Animation->GetAnimationClipNum());
 		for (INT32 ClipIndex = 0; ClipIndex < Animation->GetAnimationClipNum(); ClipIndex++)
 		{
 			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(ClipIndex);
@@ -80,6 +179,7 @@ namespace PigeonEngine
 				m_DraftNotifies[ClipIndex] = Clip->Notifies;
 				m_DraftFloatCurves[ClipIndex] = Clip->FloatCurves;
 				m_DraftTags[ClipIndex] = Clip->Tags;
+				m_DraftRootMotions[ClipIndex] = Clip->RootMotion;
 			}
 		}
 		DraftJson = SerializeNotifies();
@@ -111,6 +211,11 @@ namespace PigeonEngine
 	const TArray<TArray<EString>>& FClipDocument::GetDraftTags()const
 	{
 		return m_DraftTags;
+	}
+
+	const TArray<FAnimationRootMotionProfile>& FClipDocument::GetDraftRootMotions()const
+	{
+		return m_DraftRootMotions;
 	}
 
 	EString FClipDocument::SerializeNotifies()const
@@ -180,6 +285,9 @@ namespace PigeonEngine
 			{
 				delete CurveObjects[CurveIndex];
 			}
+			CJsonObject RootMotionObject;
+			WriteRootMotionFields(RootMotionObject, m_DraftRootMotions[ClipIndex]);
+			ClipObject->SetObjectField(PE_TEXT("RootMotion"), &RootMotionObject);
 			ClipObjects.Add(ClipObject);
 		}
 		Root.SetObjectArrayField(PE_TEXT("Clips"), ClipObjects);
@@ -258,15 +366,156 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
+	BOOL32 FClipDocument::WriteRootMotionSidecarFile(const EString& InSidecarPath
+		, const ESkeletonAnimation* InAnimation
+		, const TArray<FAnimationRootMotionProfile>& InRootMotions, EString& OutError)
+	{
+		OutError = EString();
+		const ESkeletonAnimation* Animation = InAnimation;
+		if (!Animation)
+		{
+			OutError = EString("Animation asset has no parsed resource.");
+			return FALSE;
+		}
+		const EString& SidecarPath = InSidecarPath;
+		struct FRootMotionSidecarEntry
+		{
+			EString						Name;
+			FAnimationRootMotionProfile	Profile;
+		};
+		TArray<FRootMotionSidecarEntry> Entries;
+		if (EFileHelper::IsFileExists(SidecarPath))
+		{
+			EString ExistingText;
+			if (EFileHelper::ReadFileAsString(SidecarPath, ExistingText))
+			{
+				CJsonObject ExistingRoot(*ExistingText);
+				if (ExistingRoot.IsValid())
+				{
+					TArray<CJsonObject*> ExistingClipObjects;
+					if (ExistingRoot.GetObjectArrayField(PE_TEXT("Clips"), ExistingClipObjects))
+					{
+						FJsonObjectArrayOwner ExistingOwner(ExistingClipObjects);
+						for (INT32 ExistingIndex = 0; ExistingIndex < ExistingClipObjects.Num(); ExistingIndex++)
+						{
+							CJsonObject* ExistingClipObject = ExistingClipObjects[ExistingIndex];
+							if (!ExistingClipObject)
+							{
+								continue;
+							}
+							FRootMotionSidecarEntry Entry;
+							ExistingClipObject->GetStringField(PE_TEXT("Name"), Entry.Name);
+							if (Entry.Name.Length() <= 0u)
+							{
+								continue;
+							}
+							ParseRootMotionFields(*ExistingClipObject, Entry.Profile);
+							Entries.Add(Entry);
+						}
+					}
+				}
+			}
+		}
+		for (INT32 ClipIndex = 0; ClipIndex < InRootMotions.Num(); ClipIndex++)
+		{
+			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(ClipIndex);
+			if (!Clip)
+			{
+				continue;
+			}
+			INT32 ExistingEntryIndex = -1;
+			for (INT32 EntryIndex = 0; EntryIndex < Entries.Num(); EntryIndex++)
+			{
+				if (Entries[EntryIndex].Name == Clip->ClipName)
+				{
+					ExistingEntryIndex = EntryIndex;
+					break;
+				}
+			}
+			if (InRootMotions[ClipIndex].IsEnabled() == FALSE)
+			{
+				if (ExistingEntryIndex >= 0)
+				{
+					Entries.RemoveAt(ExistingEntryIndex);
+				}
+				continue;
+			}
+			FRootMotionSidecarEntry NewEntry;
+			NewEntry.Name = Clip->ClipName;
+			NewEntry.Profile = InRootMotions[ClipIndex];
+			if (ExistingEntryIndex >= 0)
+			{
+				Entries[ExistingEntryIndex] = NewEntry;
+			}
+			else
+			{
+				Entries.Add(NewEntry);
+			}
+		}
+		CJsonObject Root;
+		TArray<CJsonObject*> ClipObjects;
+		for (INT32 EntryIndex = 0; EntryIndex < Entries.Num(); EntryIndex++)
+		{
+			const FRootMotionSidecarEntry& Entry = Entries[EntryIndex];
+			CJsonObject* ClipObject = new CJsonObject();
+			ClipObject->SetStringField(PE_TEXT("Name"), Entry.Name);
+			ClipObject->SetStringField(PE_TEXT("SourceBone"), Entry.Profile.SourceBoneName);
+			ClipObject->SetStringField(PE_TEXT("Translation"), RootMotionTranslationText(Entry.Profile.TranslationMode));
+			ClipObject->SetStringField(PE_TEXT("Rotation"), RootMotionRotationText(Entry.Profile.RotationMode));
+			TArray<FLOAT> AxisValues;
+			AxisValues.Add(Entry.Profile.GroundAxis.x);
+			AxisValues.Add(Entry.Profile.GroundAxis.y);
+			AxisValues.Add(Entry.Profile.GroundAxis.z);
+			ClipObject->SetFloatArrayField(PE_TEXT("GroundAxis"), AxisValues);
+			ClipObject->SetFloatField(PE_TEXT("Scale"), Entry.Profile.Scale);
+			ClipObjects.Add(ClipObject);
+		}
+		Root.SetObjectArrayField(PE_TEXT("Clips"), ClipObjects);
+		for (INT32 ClipIndex = 0; ClipIndex < ClipObjects.Num(); ClipIndex++)
+		{
+			delete ClipObjects[ClipIndex];
+		}
+		const EString Text = Root.ToString();
+		if (!EFileHelper::SaveBytesToFileAtomic(SidecarPath, *Text
+			, static_cast<ULONG>(Text.Length())))
+		{
+			OutError = EString("Failed to write ") + SidecarPath;
+			return FALSE;
+		}
+		return TRUE;
+	}
+
+
+	BOOL32 FClipDocument::SaveRootMotionSidecar(EString& OutError) const
+	{
+		OutError = EString();
+		const ESkeletonAnimation* Animation = (m_Asset ? m_Asset->GetStoragedResource() : nullptr);
+		if (!Animation)
+		{
+			OutError = EString("Animation asset has no parsed resource.");
+			return FALSE;
+		}
+		FAssetImportSource Source;
+		if (!EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION, AssetName, Source))
+		{
+			OutError = EString("Animation asset is not registered in AssetSources: ") + AssetName;
+			return FALSE;
+		}
+		const EString SidecarPath = Source.ImportPath + Source.ImportName + EString(PE_TEXT(".rootmotion.json"));
+		return WriteRootMotionSidecarFile(SidecarPath, Animation, m_DraftRootMotions, OutError);
+	}
+
 	BOOL32 FClipDocument::ParseNotifies(const EString& InJsonText
 		, TArray<TArray<FAnimNotifyEvent>>& OutNotifies
 		, TArray<TArray<EFloatAnimationCurve>>& OutFloatCurves
-		, TArray<TArray<EString>>& OutTags, EString& OutError)const
+		, TArray<TArray<EString>>& OutTags
+		, TArray<FAnimationRootMotionProfile>& OutRootMotions, EString& OutError)const
 	{
 		OutError = EString();
 		OutNotifies.Empty();
 		OutFloatCurves.Empty();
 		OutTags.Empty();
+		OutRootMotions.Empty();
 		const ESkeletonAnimation* Animation = (m_Asset ? m_Asset->GetStoragedResource() : nullptr);
 		if (!Animation)
 		{
@@ -294,6 +543,15 @@ namespace PigeonEngine
 		OutNotifies.SetNum(ClipObjects.Num());
 		OutFloatCurves.SetNum(ClipObjects.Num());
 		OutTags.SetNum(ClipObjects.Num());
+		OutRootMotions.SetNum(ClipObjects.Num());
+		for (INT32 ClipIndex = 0; ClipIndex < ClipObjects.Num(); ClipIndex++)
+		{
+			const ESkeletonAnimationClip* LiveClip = Animation->GetAnimationClip(ClipIndex);
+			if (LiveClip)
+			{
+				OutRootMotions[ClipIndex] = LiveClip->RootMotion;
+			}
+		}
 		for (INT32 ClipIndex = 0; ClipIndex < ClipObjects.Num(); ClipIndex++)
 		{
 			CJsonObject* ClipObject = ClipObjects[ClipIndex];
@@ -302,6 +560,11 @@ namespace PigeonEngine
 				continue;
 			}
 			ClipObject->GetStringArrayField(PE_TEXT("Tags"), OutTags[ClipIndex]);
+			CJsonObject RootMotionObject;
+			if (ClipObject->GetObjectField(PE_TEXT("RootMotion"), RootMotionObject) != FALSE)
+			{
+				ParseRootMotionFields(RootMotionObject, OutRootMotions[ClipIndex]);
+			}
 			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(ClipIndex);
 			const FLOAT TicksPerSecond = ((Clip) && (Clip->TicksPerSecond > 1.0e-3f))
 				? Clip->TicksPerSecond : EEngineSettings::ENGINE_ANIMATION_DEFAULT_TICKS_PER_SECOND;
@@ -460,19 +723,133 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
+	BOOL32 FClipDocument::CommitRootMotion(INT32 InClipIndex, const FAnimationRootMotionProfile& InProfile
+		, EString& OutError)
+	{
+		OutError = EString();
+		if ((InClipIndex < 0) || (InClipIndex >= m_DraftRootMotions.Num()))
+		{
+			OutError = EString("Root motion clip index is out of range.");
+			LastError = OutError;
+			return FALSE;
+		}
+		if (!ValidateRootMotion(InClipIndex, InProfile, OutError))
+		{
+			LastError = OutError;
+			return FALSE;
+		}
+		m_DraftRootMotions[InClipIndex] = InProfile;
+		DraftJson = SerializeNotifies();
+		LastError = EString();
+		RebuildDiagnostics();
+		return TRUE;
+	}
+
+	BOOL32 FClipDocument::CommitRootMotions(const TArray<FAnimationRootMotionProfile>& InRootMotions
+		, EString& OutError)
+	{
+		OutError = EString();
+		const ESkeletonAnimation* Animation = (m_Asset ? m_Asset->GetStoragedResource() : nullptr);
+		if ((!Animation) || (InRootMotions.Num() != Animation->GetAnimationClipNum()))
+		{
+			OutError = EString("Root motion draft clip count does not match the animation asset.");
+			LastError = OutError;
+			return FALSE;
+		}
+		for (INT32 ClipIndex = 0; ClipIndex < InRootMotions.Num(); ClipIndex++)
+		{
+			if (!ValidateRootMotion(ClipIndex, InRootMotions[ClipIndex], OutError))
+			{
+				LastError = OutError;
+				return FALSE;
+			}
+		}
+		m_DraftRootMotions = InRootMotions;
+		DraftJson = SerializeNotifies();
+		LastError = EString();
+		RebuildDiagnostics();
+		return TRUE;
+	}
+
+	BOOL32 FClipDocument::ValidateRootMotion(INT32 InClipIndex
+		, const FAnimationRootMotionProfile& InProfile, EString& OutError)const
+	{
+		OutError = EString();
+		const ESkeletonAnimation* Animation = (m_Asset ? m_Asset->GetStoragedResource() : nullptr);
+		const ESkeletonAnimationClip* Clip = ((Animation)
+			? Animation->GetAnimationClip(InClipIndex) : nullptr);
+		const EString ClipLabel = ((Clip) ? Clip->ClipName : EString("?"));
+		if (InProfile.bEnabled == FALSE)
+		{
+			return TRUE;
+		}
+		if (InProfile.SourceBoneName.Length() <= 0u)
+		{
+			OutError = EString("Clip '") + ClipLabel + EString("' root motion needs a source bone.");
+			return FALSE;
+		}
+		if ((InProfile.TranslationMode == EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE)
+			&& (InProfile.RotationMode == EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE))
+		{
+			OutError = EString("Clip '") + ClipLabel
+				+ EString("' root motion needs at least one non-None channel.");
+			return FALSE;
+		}
+		if (!(InProfile.Scale > 0.0f))
+		{
+			OutError = EString("Clip '") + ClipLabel + EString("' root motion scale must be positive.");
+			return FALSE;
+		}
+		if (InProfile.GroundAxis.Length() <= 1.0e-5f)
+		{
+			OutError = EString("Clip '") + ClipLabel + EString("' root motion ground axis must be non-zero.");
+			return FALSE;
+		}
+		const EString SkeletonName = ((Animation) ? Animation->GetSkeletonName() : EString());
+		if (SkeletonName.Length() > 0u)
+		{
+			const ESkeletonAsset* SkeletonAsset = nullptr;
+			if ((ESkeletonAssetManager::GetManagerSingleton()->LoadSkeletonAsset(
+				EBaseSettings::ENGINE_SKELETON_PATH, SkeletonName, SkeletonAsset, TRUE) != FALSE)
+				&& (SkeletonAsset))
+			{
+				const ESkeleton* Skeleton = SkeletonAsset->GetStoragedResource();
+				if ((Skeleton) && (Skeleton->GetBoneCount() > 0)
+					&& (Skeleton->GetBoneMapping().FindValueAsPtr(InProfile.SourceBoneName) == nullptr))
+				{
+					OutError = EString("Clip '") + ClipLabel + EString("' root motion source bone '")
+						+ InProfile.SourceBoneName + EString("' does not exist in skeleton '")
+						+ SkeletonName + EString("'.");
+					return FALSE;
+				}
+			}
+		}
+		return TRUE;
+	}
+
 	BOOL32 FClipDocument::CommitSourceText(const EString& InJsonText, EString& OutError)
 	{
 		TArray<TArray<FAnimNotifyEvent>> NewNotifies;
 		TArray<TArray<EFloatAnimationCurve>> NewFloatCurves;
 		TArray<TArray<EString>> NewTags;
-		if (!ParseNotifies(InJsonText, NewNotifies, NewFloatCurves, NewTags, OutError))
+		TArray<FAnimationRootMotionProfile> NewRootMotions;
+		if (!ParseNotifies(InJsonText, NewNotifies, NewFloatCurves, NewTags, NewRootMotions, OutError))
 		{
 			LastError = OutError;
 			return FALSE;
 		}
+		for (INT32 ClipIndex = 0; ClipIndex < NewRootMotions.Num(); ClipIndex++)
+		{
+			if (!ValidateRootMotion(ClipIndex, NewRootMotions[ClipIndex], OutError))
+			{
+				LastError = OutError;
+				return FALSE;
+			}
+		}
 		m_DraftNotifies = NewNotifies;
 		m_DraftFloatCurves = NewFloatCurves;
 		m_DraftTags = NewTags;
+		m_DraftRootMotions = NewRootMotions;
 		DraftJson = InJsonText;
 		LastError = EString();
 		RebuildDiagnostics();
@@ -483,7 +860,7 @@ namespace PigeonEngine
 	{
 		const ESkeletonAnimationAsset* NewAsset = nullptr;
 		if (!EAnimationManager::GetManagerSingleton()->ApplySkeletonAnimationAsset(
-			m_Asset, m_DraftNotifies, &m_DraftTags, &m_DraftFloatCurves, NewAsset, OutError))
+			m_Asset, m_DraftNotifies, &m_DraftTags, &m_DraftFloatCurves, &m_DraftRootMotions, NewAsset, OutError))
 		{
 			LastError = OutError;
 			return FALSE;
@@ -500,7 +877,7 @@ namespace PigeonEngine
 	{
 		const ESkeletonAnimationAsset* NewAsset = nullptr;
 		if (!EAnimationManager::GetManagerSingleton()->SaveSkeletonAnimationAssetCopyOnWrite(
-			m_Asset, m_DraftNotifies, &m_DraftTags, &m_DraftFloatCurves, NewAsset, OutError))
+			m_Asset, m_DraftNotifies, &m_DraftTags, &m_DraftFloatCurves, &m_DraftRootMotions, NewAsset, OutError))
 		{
 			LastError = OutError;
 			return FALSE;
@@ -513,6 +890,10 @@ namespace PigeonEngine
 		{
 			PE_LOG_WARN(EString("Animation curves sidecar was not written: ") + SidecarError);
 		}
+		if (!SaveRootMotionSidecar(SidecarError))
+		{
+			PE_LOG_WARN(EString("Animation root motion sidecar was not written: ") + SidecarError);
+		}
 		m_Asset = NewAsset;
 		PublishedAsset = NewAsset;
 		BaselineJson = DraftJson;
@@ -520,6 +901,32 @@ namespace PigeonEngine
 		LastError = EString();
 		RebuildDiagnostics();
 		return TRUE;
+	}
+
+	BOOL32 FClipDocument::Reimport(EString& OutError)
+	{
+		OutError = EString();
+		FAssetImportSource Source;
+		if (!EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION, AssetName, Source))
+		{
+			OutError = EString("Animation asset is not registered in AssetSources: ") + AssetName;
+			LastError = OutError;
+			return FALSE;
+		}
+		const EString ImportFullPath = Source.ImportPath + Source.ImportName
+			+ EString(PE_TEXT(".")) + Source.ImportFileType;
+		if (!EAnimationManager::GetManagerSingleton()->ImportSkeletonAnimation(
+			AssetName, ImportFullPath, EBaseSettings::ENGINE_ANIMATION_PATH
+			, Source.SkeletonName, Source.RootBoneName, Source.ClipName
+			, Source.bReduceAnimationKeys, Source.bQuantizeAnimationKeys
+			, Source.Tags, Source.QuantizeBits, Source.bStripRootTranslation
+			, Source.ImportBoneLODDepth, Source.SyncMarkers))
+		{
+			OutError = EString("Failed to re-import animation source: ") + ImportFullPath;
+			LastError = OutError;
+			return FALSE;
+		}
+		return Reload(OutError);
 	}
 
 	BOOL32 FClipDocument::Reload(EString& OutError)
@@ -543,6 +950,7 @@ namespace PigeonEngine
 		m_DraftNotifies.SetNum(Animation->GetAnimationClipNum());
 		m_DraftFloatCurves.SetNum(Animation->GetAnimationClipNum());
 		m_DraftTags.SetNum(Animation->GetAnimationClipNum());
+		m_DraftRootMotions.SetNum(Animation->GetAnimationClipNum());
 		for (INT32 ClipIndex = 0; ClipIndex < Animation->GetAnimationClipNum(); ClipIndex++)
 		{
 			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(ClipIndex);
@@ -551,6 +959,7 @@ namespace PigeonEngine
 				m_DraftNotifies[ClipIndex] = Clip->Notifies;
 				m_DraftFloatCurves[ClipIndex] = Clip->FloatCurves;
 				m_DraftTags[ClipIndex] = Clip->Tags;
+				m_DraftRootMotions[ClipIndex] = Clip->RootMotion;
 			}
 		}
 		DraftJson = SerializeNotifies();
@@ -572,8 +981,9 @@ namespace PigeonEngine
 		TArray<TArray<FAnimNotifyEvent>> NewNotifies;
 		TArray<TArray<EFloatAnimationCurve>> NewFloatCurves;
 		TArray<TArray<EString>> NewTags;
+		TArray<FAnimationRootMotionProfile> NewRootMotions;
 		EString Error;
-		if (!ParseNotifies(DraftJson, NewNotifies, NewFloatCurves, NewTags, Error))
+		if (!ParseNotifies(DraftJson, NewNotifies, NewFloatCurves, NewTags, NewRootMotions, Error))
 		{
 			LastError = Error;
 			Diagnostics.Clear();
@@ -584,6 +994,7 @@ namespace PigeonEngine
 		m_DraftNotifies = NewNotifies;
 		m_DraftFloatCurves = NewFloatCurves;
 		m_DraftTags = NewTags;
+		m_DraftRootMotions = NewRootMotions;
 		LastError = EString();
 		RebuildDiagnostics();
 	}
@@ -607,6 +1018,15 @@ namespace PigeonEngine
 				continue;
 			}
 			const FLOAT Duration = GetClipDurationSeconds(*Clip);
+			if (ClipIndex < m_DraftRootMotions.Num())
+			{
+				EString RootMotionError;
+				if (!ValidateRootMotion(ClipIndex, m_DraftRootMotions[ClipIndex], RootMotionError))
+				{
+					Diagnostics.Add(EEditorDiagnosticSeverity::DIAGNOSTIC_ERROR, RootMotionError
+						, Clip->ClipName, ClipIndex, -1, EString(), EEditorSelectionType::CLIP);
+				}
+			}
 			TMap<EString, INT32> NotifyNames;
 			const TArray<FAnimNotifyEvent>& Notifies = m_DraftNotifies[ClipIndex];
 			for (INT32 NotifyIndex = 0; NotifyIndex < Notifies.Num(); NotifyIndex++)

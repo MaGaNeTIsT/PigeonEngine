@@ -248,6 +248,11 @@ namespace PigeonEngine
 		bSectionInertiaPending = FALSE;
 		if (bCanCrossFade)
 		{
+			bSectionAlignmentPending = TRUE;
+			bHasSectionAlignment = FALSE;
+			SectionAlignmentDelta = FAnimRootMotionDelta();
+			OutgoingSectionPoseRebaseTransform = Matrix4x4::Identity();
+			SectionAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
 			OutgoingClipPlayer = ClipPlayer;
 			OutgoingSectionIndex = SectionIndex;
 			OutgoingSectionAnimation = CurrentSectionAnimation;
@@ -337,10 +342,16 @@ namespace PigeonEngine
 		SectionCrossFadeDuration = 0.0f;
 		SectionInertia.Reset();
 		bSectionInertiaPending = FALSE;
+		SectionAlignmentDelta = FAnimRootMotionDelta();
+		OutgoingSectionPoseRebaseTransform = Matrix4x4::Identity();
+		bSectionAlignmentPending = FALSE;
+		bHasSectionAlignment = FALSE;
+		SectionAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
 	}
 
 	BOOL32 EAnimMontageInstance::Update(FLOAT InDeltaSeconds)
 	{
+		EvaluationSerial += 1u;
 		LastUpdateDeltaSeconds = InDeltaSeconds;
 		bClipAdvancedThisFrame = FALSE;
 		if ((!Montage) || (SectionIndex < 0) || (SectionIndex >= Montage->Sections.Num()) || (bFinished))
@@ -512,6 +523,8 @@ namespace PigeonEngine
 		LayerPose.bValid = TRUE;
 
 		FLOAT SectionAlpha = 1.0f;
+		const BOOL32 bOwnsRootMotion = ((bApplyRootMotion != FALSE) && (bAdditive == FALSE)
+			&& (bFullBody != FALSE)) ? TRUE : FALSE;
 		// Inertia owns the outgoing pose after it starts, but it still needs this block to
 		// apply; it no longer needs a live sample of the outgoing player.
 		const BOOL32 bInertiaActive = SectionInertia.IsActive();
@@ -558,6 +571,34 @@ namespace PigeonEngine
 				{
 					OutgoingLayerPose.bValid = TRUE;
 				}
+				if (bSectionAlignmentPending != FALSE)
+				{
+					bSectionAlignmentPending = FALSE;
+					if ((bOwnsRootMotion != FALSE) && (bSampleOutgoing != FALSE) && (BoundSkeleton)
+						&& (OutgoingLayerPose.bValid != FALSE) && (LayerPose.bValid != FALSE))
+					{
+						const ESkeletonAnimationClip* OutgoingClip = OutgoingClipPlayer.GetClip();
+						const ESkeletonAnimationClip* CurrentClip = ClipPlayer.GetClip();
+						FAnimRootMotionDelta AlignmentDelta;
+						Matrix4x4 RebaseTransform = Matrix4x4::Identity();
+						if (EAnimRootMotion::ComputeClipSwitchRootAlignmentForClips(*BoundSkeleton
+							, InBoneContainer, OutgoingClip, CurrentClip, OutgoingLayerPose, LayerPose
+							, AlignmentDelta, RebaseTransform, TRUE))
+						{
+							SectionAlignmentDelta = AlignmentDelta;
+							OutgoingSectionPoseRebaseTransform = RebaseTransform;
+							bHasSectionAlignment = TRUE;
+							SectionAlignmentUpdateSerial = EvaluationSerial;
+							EAnimRootMotion::ApplyPoseComponentTransform(*BoundSkeleton
+								, InBoneContainer, OutgoingLayerPose, OutgoingSectionPoseRebaseTransform);
+						}
+					}
+				}
+				else if ((bHasSectionAlignment != FALSE) && (bSampleOutgoing != FALSE))
+				{
+					EAnimRootMotion::ApplyPoseComponentTransform(*BoundSkeleton, InBoneContainer
+						, OutgoingLayerPose, OutgoingSectionPoseRebaseTransform);
+				}
 				if (bSectionInertiaPending)
 				{
 					bSectionInertiaPending = FALSE;
@@ -571,13 +612,19 @@ namespace PigeonEngine
 						PreviousOutgoingPoseScratch.bValid = TRUE;
 						if (SampleClip(PreviousOutgoingPlayer, OutgoingBinding, PreviousOutgoingPoseScratch, bApplyRootMotion))
 						{
+							if ((bHasSectionAlignment != FALSE) && (BoundSkeleton))
+							{
+								EAnimRootMotion::ApplyPoseComponentTransform(*BoundSkeleton
+									, InBoneContainer, PreviousOutgoingPoseScratch
+									, OutgoingSectionPoseRebaseTransform);
+							}
 							EAnimPoseMath::ComputePoseVelocity(PreviousOutgoingPoseScratch.LocalTransforms
 								, OutgoingLayerPose.LocalTransforms, LastUpdateDeltaSeconds
 								, InertiaVelocityScratch, InertiaAngularVelocityScratch);
 						}
 					}
 					InertiaExcludedBonesScratch.SetNum(0);
-					if (InBoneContainer)
+					if ((InBoneContainer) && (bHasSectionAlignment == FALSE))
 					{
 						for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)
 						{
@@ -587,7 +634,8 @@ namespace PigeonEngine
 							}
 						}
 					}
-					else if ((BoundSkeleton) && (PoseBoneNum == BoundSkeleton->GetBoneCount()))
+					else if ((bHasSectionAlignment == FALSE) && (BoundSkeleton)
+						&& (PoseBoneNum == BoundSkeleton->GetBoneCount()))
 					{
 						const ESkeleton::EBonePart& Bones = BoundSkeleton->GetBonePart();
 						for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
@@ -600,7 +648,7 @@ namespace PigeonEngine
 					}
 					// Start the inertia clock at the remaining linear time; Update may already
 					// have advanced the crossfade before this first Evaluate.
-					if (BoundSkeleton)
+					if ((BoundSkeleton) && (bHasSectionAlignment == FALSE))
 					{
 						EAnimRootMotion::AppendSkeletonRootBoneIndices(BoundSkeleton
 							, InBoneContainer, InertiaExcludedBonesScratch);
@@ -634,8 +682,6 @@ namespace PigeonEngine
 		}
 
 		FAnimRootMotionDelta MontageRootMotion;
-		const BOOL32 bOwnsRootMotion = ((bApplyRootMotion != FALSE) && (bAdditive == FALSE)
-			&& (bFullBody != FALSE)) ? TRUE : FALSE;
 		if (bOwnsRootMotion != FALSE)
 		{
 			MontageRootMotion = LayerPose.RootMotion;
@@ -643,6 +689,11 @@ namespace PigeonEngine
 			{
 				EAnimRootMotion::BlendPoseRootMotion(OutgoingLayerPose.RootMotion
 					, LayerPose.RootMotion, SectionAlpha, MontageRootMotion);
+			}
+			if ((bHasSectionAlignment != FALSE) && (SectionAlignmentUpdateSerial == EvaluationSerial))
+			{
+				MontageRootMotion = EAnimRootMotion::ComposeDeltas(
+					SectionAlignmentDelta, MontageRootMotion);
 			}
 		}
 		for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)

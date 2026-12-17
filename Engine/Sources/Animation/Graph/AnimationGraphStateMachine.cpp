@@ -49,6 +49,7 @@ namespace PigeonEngine
 		bRestartPending = ((CurrentStateIndex >= 0) ? TRUE : FALSE);
 		RebuildInertializationExcludedBones();
 		ResetInertialization();
+		ResetRootMotionAlignment();
 	}
 
 	void FAnimNode_StateMachine::SetGraphOverride(const EString& InName, const EAnimGraph* InGraph)
@@ -214,6 +215,7 @@ namespace PigeonEngine
 		bPreviousPoseValid = FALSE;
 		bInertializationEnabled = FALSE;
 		ResetInertialization();
+		ResetRootMotionAlignment();
 	}
 
 	BOOL32 FAnimNode_StateMachine::Update(FLOAT InDeltaSeconds)
@@ -320,6 +322,7 @@ namespace PigeonEngine
 		CrossFadeWeight = 1.0f;
 		bPreviousPoseValid = FALSE;
 		bRestartPending = FALSE;
+		ResetRootMotionAlignment();
 		return TRUE;
 	}
 
@@ -454,6 +457,7 @@ namespace PigeonEngine
 		CrossFadeWeight = 1.0f;
 		bPreviousPoseValid = FALSE;
 		ResetInertialization();
+		ResetRootMotionAlignment();
 		for (INT32 StateIndex = 0; StateIndex < StateRuntimes.Num(); StateIndex++)
 		{
 			FStateRuntime* Runtime = GetRuntime(StateIndex);
@@ -495,6 +499,7 @@ namespace PigeonEngine
 		CrossFadeWeight = 1.0f;
 		bPreviousPoseValid = FALSE;
 		ResetInertialization();
+		ResetRootMotionAlignment();
 		for (INT32 StateIndex = 0; StateIndex < StateRuntimes.Num(); StateIndex++)
 		{
 			FStateRuntime* Runtime = GetRuntime(StateIndex);
@@ -657,12 +662,21 @@ namespace PigeonEngine
 				&& ((bTransitionedThisAdvance != FALSE) || (bRestartedThisAdvance != FALSE))
 				&& (InertializationSourceScratch.bValid != FALSE) && (CrossFadeDuration > 1.0e-5f))
 			{
+				const TArray<INT32>* ExcludedBones = &InertializationExcludedBones;
+				TArray<INT32> FilteredExclusions;
+				if ((bHasTransitionAlignment != FALSE) && (Skeleton))
+				{
+					FilteredExclusions = InertializationExcludedBones;
+					EAnimRootMotion::RemoveSkeletonRootBoneIndices(*Skeleton, BoneContainer
+						, FilteredExclusions);
+					ExcludedBones = ((FilteredExclusions.Num() > 0) ? &FilteredExclusions : nullptr);
+				}
 				Inertialization.Begin(InertializationSourceScratch, CurrentPose, InertializationVelocityScratch
-					, CrossFadeDuration, &InertializationExcludedBones
+					, CrossFadeDuration, ExcludedBones
 					, &InertializationAngularVelocityScratch);
 				if (Inertialization.IsActive() != FALSE)
 				{
-					// The snapshot owns the outgoing pose; stop the live previous state and its
+					// The snapshot now owns the outgoing pose; stop the live previous state and its
 					// notify weight so only the targeted state continues.
 					PreviousStateIndex = -1;
 					CrossFadeRemaining = 0.0f;
@@ -683,6 +697,12 @@ namespace PigeonEngine
 		{
 			SampleStateSource(PreviousStateIndex, PreviousPose, InContext.bRootMotionEnabled);
 			bPreviousPoseValid = ((PreviousPose.bValid) ? TRUE : FALSE);
+			if ((bPreviousPoseValid != FALSE) && (bHasTransitionAlignment != FALSE)
+				&& (InContext.bRootMotionEnabled != FALSE) && (Skeleton))
+			{
+				EAnimRootMotion::ApplyPoseComponentTransform(*Skeleton, BoneContainer
+					, PreviousPose, TransitionPreviousPoseRebaseTransform);
+			}
 		}
 		else
 		{
@@ -735,9 +755,17 @@ namespace PigeonEngine
 		if ((CrossFadeRemaining > 0.0f) && (bPreviousPoseValid) && (CrossFadeWeight < 1.0f))
 		{
 			BlendPose(PreviousPose, CurrentPose, CrossFadeWeight, OutPose);
-			return;
 		}
-		OutPose.CopyFrom(CurrentPose);
+		else
+		{
+			OutPose.CopyFrom(CurrentPose);
+		}
+		if ((InContext.bRootMotionEnabled != FALSE) && (bHasTransitionAlignment != FALSE)
+			&& (TransitionAlignmentUpdateSequence == UpdateSequence))
+		{
+			OutPose.RootMotion = EAnimRootMotion::ComposeDeltas(
+				TransitionAlignmentDelta, OutPose.RootMotion);
+		}
 	}
 
 	BOOL32 FAnimNode_StateMachine::IsPlaybackReady() const
@@ -785,6 +813,45 @@ namespace PigeonEngine
 		}
 
 		const INT32 OutgoingStateIndex = CurrentStateIndex;
+		ResetRootMotionAlignment();
+		if ((bLastRootMotionEnabled != FALSE) && (Skeleton) && (OutgoingStateIndex >= 0)
+			&& (OutgoingStateIndex != NewStateIndex))
+		{
+			const FStateRuntime* OutgoingRuntime = GetRuntime(OutgoingStateIndex);
+			const ESkeletonAnimationClip* OutgoingClip = ((OutgoingRuntime)
+				? ((OutgoingRuntime->Clip) ? OutgoingRuntime->Clip
+					: ((OutgoingRuntime->GraphRuntime)
+						? OutgoingRuntime->GraphRuntime->GetRootMotionClip() : nullptr))
+				: nullptr);
+			const ESkeletonAnimationClip* IncomingClip = ((NewRuntime->Clip)
+				? NewRuntime->Clip
+				: ((NewRuntime->GraphRuntime)
+					? NewRuntime->GraphRuntime->GetRootMotionClip() : nullptr));
+			if ((OutgoingClip) && (IncomingClip))
+			{
+				FAnimPose OutgoingPose;
+				FAnimPose IncomingPose;
+				SampleStateSource(OutgoingStateIndex, OutgoingPose, TRUE);
+				SampleStateSource(NewStateIndex, IncomingPose, TRUE);
+				FAnimRootMotionDelta AlignmentDelta;
+				Matrix4x4 RebaseTransform = Matrix4x4::Identity();
+				if (EAnimRootMotion::ComputeClipSwitchRootAlignmentForClips(*Skeleton
+					, BoneContainer, OutgoingClip, IncomingClip, OutgoingPose, IncomingPose
+					, AlignmentDelta, RebaseTransform, TRUE))
+				{
+					TransitionAlignmentDelta = AlignmentDelta;
+					TransitionPreviousPoseRebaseTransform = RebaseTransform;
+					TransitionAlignmentUpdateSequence = UpdateSequence;
+					bHasTransitionAlignment = TRUE;
+					if ((InertializationSourceScratch.bValid != FALSE)
+						&& (InertializationSourceScratch.LocalTransforms.Num() > 0))
+					{
+						EAnimRootMotion::ApplyPoseComponentTransform(*Skeleton, BoneContainer
+							, InertializationSourceScratch, RebaseTransform);
+					}
+				}
+			}
+		}
 		CurrentStateIndex = NewStateIndex;
 		PreviousStateIndex = -1;
 		CrossFadeDuration = 0.0f;
@@ -1244,6 +1311,14 @@ namespace PigeonEngine
 		CurrentPoseVelocity.SetNum(0);
 		CurrentPoseAngularVelocity.SetNum(0);
 		bHasLastCurrentPose = FALSE;
+	}
+
+	void FAnimNode_StateMachine::ResetRootMotionAlignment()
+	{
+		TransitionAlignmentDelta = FAnimRootMotionDelta();
+		TransitionPreviousPoseRebaseTransform = Matrix4x4::Identity();
+		TransitionAlignmentUpdateSequence = 0xFFFFFFFFu;
+		bHasTransitionAlignment = FALSE;
 	}
 
 	void FAnimNode_StateMachine::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton

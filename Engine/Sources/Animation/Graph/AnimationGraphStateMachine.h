@@ -80,6 +80,10 @@ namespace PigeonEngine
 		PE_NODISCARD FLOAT GetPositionSeconds() const;
 		virtual BOOL32 IsPlaying() const override;
 		PE_NODISCARD const ESkeletonAnimationClip* GetCurrentClip() const;
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override
+		{
+			return GetCurrentClip();
+		}
 		PE_NODISCARD INT32 GetCurrentClipIndex() const;
 		// Playing players from the active state (and the outgoing one during a crossfade).
 		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
@@ -126,6 +130,7 @@ namespace PigeonEngine
 		void SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose, BOOL32 bInApplyRootMotion = FALSE) const;
 		void BlendPose(const FAnimPose& InFrom, const FAnimPose& InTo, FLOAT InWeight, FAnimPose& OutPose) const;
 		void ResetInertialization();
+		void ResetRootMotionAlignment();
 		void RebuildInertializationExcludedBones();
 
 	private:
@@ -183,6 +188,13 @@ namespace PigeonEngine
 		mutable UINT32			LastEvaluatedUpdateSequence = 0xFFFFFFFFu;
 		mutable BOOL32			bLastRootMotionEnabled = FALSE;
 		TArray<INT32>			InertializationExcludedBones;
+		// One-shot clip-reference transfer at a state switch: the outgoing state pose is
+		// rebased into the incoming state's frame and the alignment delta is emitted once on
+		// the update that started the transition.
+		FAnimRootMotionDelta	TransitionAlignmentDelta;
+		Matrix4x4				TransitionPreviousPoseRebaseTransform = Matrix4x4::Identity();
+		UINT32					TransitionAlignmentUpdateSequence = 0xFFFFFFFFu;
+		BOOL32					bHasTransitionAlignment = FALSE;
 	};
 
 	/*

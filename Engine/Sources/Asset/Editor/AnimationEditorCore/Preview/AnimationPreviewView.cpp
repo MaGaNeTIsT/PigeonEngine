@@ -225,6 +225,16 @@ namespace PigeonEngine
 			}
 			ImGui::SameLine();
 		}
+		BOOL32 bRootMotion = m_Scene.IsPreviewRootMotionEnabled();
+		if (ImGui::Checkbox("Root Motion", &bRootMotion))
+		{
+			m_Scene.SetPreviewRootMotionEnabled(bRootMotion);
+		}
+		if (ImGui::IsItemHovered())
+		{
+			ImGui::SetTooltip("Preview-only: apply clip root motion to the preview actor and follow it with the camera.");
+		}
+		ImGui::SameLine();
 		BOOL32 bAutoRotate = (m_bAutoRotate != FALSE) ? TRUE : FALSE;
 		if (ImGui::Checkbox("Auto Rotate", &bAutoRotate))
 		{

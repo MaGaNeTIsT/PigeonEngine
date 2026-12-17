@@ -93,6 +93,11 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL8 IsMontageMode()const;
 		void SetAutoRotate(BOOL8 InAutoRotate);
 		PE_NODISCARD BOOL8 IsAutoRotate() const { return m_AutoRotate; }
+		// Preview-only root motion: when enabled, root-motion clips move the preview actor
+		// root and the camera follows it; when disabled the actor stays pinned at the zone
+		// origin. Toggling resets the actor transform and the instance root-motion state.
+		void SetPreviewRootMotionEnabled(BOOL32 bInEnabled);
+		PE_NODISCARD BOOL32 IsPreviewRootMotionEnabled() const;
 		// Editor viewport controls. Orbit/pan are additive; zoom is a multiplier on the
 		// auto-framed distance so changing the mesh does not require re-tuning the view.
 		void SetPreviewCameraZoom(FLOAT InZoom);
@@ -154,6 +159,7 @@ namespace PigeonEngine
 		void EnsureCameraActor();
 		void RecreatePreviewActor();
 		void DestroyPreviewActor();
+		void ResetPreviewActorMotion();
 		void UpdatePreviewPlacement();
 		void UpdateCameraTransform();
 		// Preview-only clip planes: they follow the framing distance so assets authored at
@@ -181,6 +187,8 @@ namespace PigeonEngine
 		BOOL8					m_bRenderRequested = FALSE;
 		BOOL8					m_AutoRotate = TRUE;
 		BOOL8					m_PlayAnimation = TRUE;
+		BOOL8					m_PreviewRootMotion = FALSE;
+		Vector3					m_RootMotionCameraOffset = Vector3::Zero();
 		UINT32				m_ViewportWidth = 512u;
 		UINT32				m_ViewportHeight = 512u;
 		FLOAT				m_PlaybackRate = 1.0f;

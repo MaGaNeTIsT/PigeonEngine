@@ -9,6 +9,7 @@ namespace PigeonEngine
 
 	class ESkeleton;
 	class ESkeletonAnimation;
+	struct ESkeletonAnimationClip;
 	class EAnimBlendSpace;
 	struct EAnimGraphNode;
 
@@ -41,6 +42,8 @@ namespace PigeonEngine
 		{
 			return Node;
 		}
+		// Default: follow the first pose input; composite nodes override with their active branch.
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override;
 		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const override
 		{
 			return &InputPoseIndices;

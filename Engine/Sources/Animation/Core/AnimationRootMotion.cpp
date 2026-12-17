@@ -5,6 +5,7 @@
 #include <Animation/Core/AnimationPoseMath.h>
 #include <Animation/Core/SkeletonBinding.h>
 #include <AnimationAsset/AnimationAsset.h>
+#include <Development/EditorLogManager.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 
 namespace PigeonEngine
@@ -510,6 +511,14 @@ namespace PigeonEngine
 			{
 				return;
 			}
+			ApplyBoneTransformsComponentTransform(InSkeleton, InBoneContainer
+				, InOutPose.LocalTransforms, InTransform);
+		}
+
+		void ApplyBoneTransformsComponentTransform(const ESkeleton& InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<EBoneTransform>& InOutTransforms
+			, const Matrix4x4& InTransform)
+		{
 			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
 			for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
 			{
@@ -522,16 +531,101 @@ namespace PigeonEngine
 				{
 					PoseIndex = InBoneContainer->GetCompactBoneIndex(BoneIndex);
 				}
-				if ((PoseIndex < 0) || (PoseIndex >= InOutPose.LocalTransforms.Num()))
+				if ((PoseIndex < 0) || (PoseIndex >= InOutTransforms.Num()))
 				{
 					continue;
 				}
-				EBoneTransform& Local = InOutPose.LocalTransforms[PoseIndex];
+				EBoneTransform& Local = InOutTransforms[PoseIndex];
 				const Matrix4x4 LocalMatrix = MakeMatrix4x4(Local.Position, Local.Rotation, Local.Scaling);
 				const ETransform Rebased = ETransform::FromMatrix(LocalMatrix * InTransform);
 				Local.Position = Rebased.GetLocation_Local();
 				Local.Rotation = Quaternion::Normalize(Rebased.GetRotation_Local());
 				Local.Scaling = Rebased.GetScaling_Local();
+			}
+		}
+
+		BOOL32 ComputeClipSwitchRootAlignmentForClips(const ESkeleton& InSkeleton
+			, const FBoneContainer* InBoneContainer
+			, const ESkeletonAnimationClip* InPreviousClip
+			, const ESkeletonAnimationClip* InCurrentClip
+			, const FAnimPose& InPreviousPose, const FAnimPose& InCurrentPose
+			, FAnimRootMotionDelta& OutDelta, Matrix4x4& OutPreviousPoseRebaseTransform
+			, BOOL32 bInLogMismatch)
+		{
+			OutDelta = FAnimRootMotionDelta();
+			OutPreviousPoseRebaseTransform = Matrix4x4::Identity();
+			if ((!InPreviousClip) || (!InCurrentClip))
+			{
+				return FALSE;
+			}
+			const BOOL32 bPreviousEnabled = InPreviousClip->RootMotion.IsEnabled();
+			const BOOL32 bCurrentEnabled = InCurrentClip->RootMotion.IsEnabled();
+			if ((bPreviousEnabled == FALSE) && (bCurrentEnabled == FALSE))
+			{
+				return FALSE;
+			}
+			if ((bPreviousEnabled != FALSE) && (bCurrentEnabled != FALSE))
+			{
+				const Vector3 PreviousUpAxis = NormalizeGroundAxis(InPreviousClip->RootMotion.GroundAxis);
+				const Vector3 CurrentUpAxis = NormalizeGroundAxis(InCurrentClip->RootMotion.GroundAxis);
+				if ((InPreviousClip->RootMotion.SourceBoneName != InCurrentClip->RootMotion.SourceBoneName)
+					|| (EMath::Abs(Vector3::Dot(PreviousUpAxis, CurrentUpAxis)) < 0.999f))
+				{
+					if (bInLogMismatch != FALSE)
+					{
+						PE_LOG_WARN(EString(PE_TEXT("Root motion reference transfer skipped: clip '"))
+							+ InPreviousClip->ClipName + EString(PE_TEXT("' and clip '"))
+							+ InCurrentClip->ClipName
+							+ EString(PE_TEXT("' use different motion bones or up axes.")));
+					}
+					return FALSE;
+				}
+			}
+			const FAnimationRootMotionProfile& AlignmentProfile = ((bPreviousEnabled != FALSE)
+				? InPreviousClip->RootMotion : InCurrentClip->RootMotion);
+			const USHORT* AlignmentBone = InSkeleton.GetBoneMapping().FindValueAsPtr(
+				AlignmentProfile.SourceBoneName);
+			if ((!AlignmentBone) || (static_cast<INT32>(*AlignmentBone) >= InSkeleton.GetBoneCount()))
+			{
+				return FALSE;
+			}
+			const INT32 AlignmentBoneIndex = static_cast<INT32>(*AlignmentBone);
+			const Vector3 AlignmentUpAxis = NormalizeGroundAxis(AlignmentProfile.GroundAxis);
+			return ComputeClipSwitchRootAlignment(InSkeleton, InBoneContainer, InPreviousPose
+				, InCurrentPose, AlignmentBoneIndex, AlignmentUpAxis, OutDelta
+				, OutPreviousPoseRebaseTransform);
+		}
+
+		void RemoveSkeletonRootBoneIndices(const ESkeleton& InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices)
+		{
+			const ESkeleton::EBonePart& Bones = InSkeleton.GetBonePart();
+			TArray<INT32> RootPoseIndices;
+			for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+			{
+				if (Bones[BoneIndex].Parent >= 0)
+				{
+					continue;
+				}
+				INT32 PoseIndex = BoneIndex;
+				if ((InBoneContainer) && (InBoneContainer->IsValid()))
+				{
+					PoseIndex = InBoneContainer->GetCompactBoneIndex(BoneIndex);
+				}
+				if (PoseIndex >= 0)
+				{
+					RootPoseIndices.Add(PoseIndex);
+				}
+			}
+			for (INT32 RemoveIndex = 0; RemoveIndex < RootPoseIndices.Num(); RemoveIndex++)
+			{
+				for (INT32 Index = InOutPoseIndices.Num() - 1; Index >= 0; Index--)
+				{
+					if (InOutPoseIndices[Index] == RootPoseIndices[RemoveIndex])
+					{
+						InOutPoseIndices.RemoveAt(Index);
+					}
+				}
 			}
 		}
 	}

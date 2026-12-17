@@ -203,33 +203,51 @@ namespace PigeonEngine
 		UpdateCameraTransform();
 		if (m_PreviewWorld)
 		{
+			const FLOAT PreviousPlaybackTime = m_PlaybackTimeSeconds;
 			// The skeletal component ticks here and runs EAnimInstance::Update. The component
 			// marks the bone pool dirty itself, so the preview no longer samples the clip or
 			// rebuilds the pool in this function.
 			m_PreviewWorld->Tick(InDeltaSeconds);
 			if (m_PreviewActor)
 			{
-				// Root motion is consumed during the world tick; keep the framed actor fixed.
-				m_PreviewActor->SetActorLocation(m_PreviewActorRestLocation);
-				m_PreviewActor->SetActorRotation(Quaternion::Identity());
-			}
-		}
-		if (m_SkeletalMeshComponent)
-		{
-			if (m_bMontageMode != FALSE)
-			{
-				const EAnimMontageInstance* MontageInstance = m_SkeletalMeshComponent->GetMontageInstance();
-				if (MontageInstance)
+				if (m_PreviewRootMotion == FALSE)
 				{
-					m_PlaybackTimeSeconds = MontageInstance->GetClipPlayer().GetPositionSeconds();
+					// Root motion is consumed during the world tick; keep the framed actor fixed.
+					m_PreviewActor->SetActorLocation(m_PreviewActorRestLocation);
+					m_PreviewActor->SetActorRotation(Quaternion::Identity());
+					m_RootMotionCameraOffset = Vector3::Zero();
 				}
 			}
-			else
+			if (m_SkeletalMeshComponent)
 			{
-				const EAnimInstance* AnimInstance = m_SkeletalMeshComponent->GetAnimInstance();
-				if (AnimInstance)
+				if (m_bMontageMode != FALSE)
 				{
-					m_PlaybackTimeSeconds = AnimInstance->GetPositionSeconds();
+					const EAnimMontageInstance* MontageInstance = m_SkeletalMeshComponent->GetMontageInstance();
+					if (MontageInstance)
+					{
+						m_PlaybackTimeSeconds = MontageInstance->GetClipPlayer().GetPositionSeconds();
+					}
+				}
+				else
+				{
+					const EAnimInstance* AnimInstance = m_SkeletalMeshComponent->GetAnimInstance();
+					if (AnimInstance)
+					{
+						m_PlaybackTimeSeconds = AnimInstance->GetPositionSeconds();
+					}
+				}
+			}
+			if ((m_PreviewRootMotion != FALSE) && (m_PreviewActor))
+			{
+				if ((PreviousPlaybackTime > 0.0f) && (m_PlaybackTimeSeconds + 1.0e-4f < PreviousPlaybackTime))
+				{
+					// A loop wrapped: restart the preview root segment from the zone origin.
+					ResetPreviewActorMotion();
+				}
+				else
+				{
+					m_RootMotionCameraOffset = m_PreviewActor->GetActorLocation() - m_PreviewActorRestLocation;
+					UpdateCameraTransform();
 				}
 			}
 		}
@@ -458,6 +476,7 @@ namespace PigeonEngine
 			m_SkeletalMeshComponent->SetAnimationAsset(m_AnimationAsset);
 		}
 		m_SkeletalMeshComponent->SetAnimGraph(InGraph);
+		ResetPreviewActorMotion();
 	}
 
 	void EAssetPreviewScene::ClearAnimGraph()
@@ -465,6 +484,7 @@ namespace PigeonEngine
 		if (m_SkeletalMeshComponent)
 		{
 			m_SkeletalMeshComponent->ClearAnimGraph();
+			ResetPreviewActorMotion();
 		}
 	}
 
@@ -527,6 +547,7 @@ namespace PigeonEngine
 			m_SkeletalMeshComponent->SetAnimationAsset(m_AnimationAsset);
 		}
 		m_SkeletalMeshComponent->SetBlendSpace(InBlendSpace);
+		ResetPreviewActorMotion();
 	}
 
 	void EAssetPreviewScene::ClearBlendSpace()
@@ -534,6 +555,7 @@ namespace PigeonEngine
 		if (m_SkeletalMeshComponent)
 		{
 			m_SkeletalMeshComponent->ClearBlendSpace();
+			ResetPreviewActorMotion();
 		}
 	}
 
@@ -588,6 +610,38 @@ namespace PigeonEngine
 	void EAssetPreviewScene::SetAutoRotate(BOOL8 InAutoRotate)
 	{
 		m_AutoRotate = InAutoRotate;
+	}
+
+	void EAssetPreviewScene::SetPreviewRootMotionEnabled(BOOL32 bInEnabled)
+	{
+		const BOOL8 bEnabled = ((bInEnabled != FALSE) ? TRUE : FALSE);
+		if (m_PreviewRootMotion == bEnabled)
+		{
+			return;
+		}
+		m_PreviewRootMotion = bEnabled;
+		ResetPreviewActorMotion();
+	}
+
+	BOOL32 EAssetPreviewScene::IsPreviewRootMotionEnabled() const
+	{
+		return ((m_PreviewRootMotion != FALSE) ? TRUE : FALSE);
+	}
+
+	void EAssetPreviewScene::ResetPreviewActorMotion()
+	{
+		if (m_SkeletalMeshComponent)
+		{
+			// SetRootMotionEnabled also resets the controller reference and last applied delta.
+			m_SkeletalMeshComponent->SetRootMotionEnabled((m_PreviewRootMotion != FALSE) ? TRUE : FALSE);
+		}
+		if (m_PreviewActor)
+		{
+			m_PreviewActor->SetActorLocation(m_PreviewActorRestLocation);
+			m_PreviewActor->SetActorRotation(Quaternion::Identity());
+		}
+		m_RootMotionCameraOffset = Vector3::Zero();
+		UpdateCameraTransform();
 	}
 
 	void EAssetPreviewScene::SetPreviewCameraZoom(FLOAT InZoom)
@@ -722,6 +776,7 @@ namespace PigeonEngine
 			{
 				m_SkeletalMeshComponent->SetAnimationPositionSeconds(0.0f);
 			}
+			ResetPreviewActorMotion();
 		}
 	}
 
@@ -744,6 +799,7 @@ namespace PigeonEngine
 			{
 				m_SkeletalMeshComponent->SetAnimationPositionSeconds(m_PlaybackTimeSeconds);
 			}
+			ResetPreviewActorMotion();
 		}
 	}
 
@@ -1088,9 +1144,7 @@ namespace PigeonEngine
 			m_PreviewActor->AddComponent(m_SkeletalMeshComponent);
 			m_SkeletalMeshComponent->SetMeshAsset(m_SkinnedMeshAsset);
 			m_SkeletalMeshComponent->SetSkeletonAsset(m_SkeletonAsset);
-			// The preview shows the authored pose; root motion extraction is a runtime actor
-			// behavior and is disabled here so the framed preview actor stays fixed.
-			m_SkeletalMeshComponent->SetRootMotionEnabled(FALSE);
+			m_SkeletalMeshComponent->SetRootMotionEnabled((m_PreviewRootMotion != FALSE) ? TRUE : FALSE);
 			m_SkeletalMeshComponent->SetComponentRotation(GetPreviewMeshRotation());
 			BindPreviewAnimation();
 		}
@@ -1270,7 +1324,8 @@ namespace PigeonEngine
 			return;
 		}
 
-		const Vector3 FocusPoint = m_ZoneOrigin + m_CameraFocusOffset + m_CameraPanOffset;
+		const Vector3 FocusPoint = m_ZoneOrigin + m_CameraFocusOffset + m_CameraPanOffset
+			+ m_RootMotionCameraOffset;
 		const FLOAT EffectiveDistance = GetPreviewCameraDistance();
 		const FLOAT CameraHeight = EffectiveDistance * PreviewCameraHeightScale;
 		const Vector3 CameraPosition(
@@ -1288,6 +1343,7 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		ResetPreviewActorMotion();
 		if (!m_AnimationAsset)
 		{
 			// Clearing the component makes the AnimInstance write the skeleton's bind pose on

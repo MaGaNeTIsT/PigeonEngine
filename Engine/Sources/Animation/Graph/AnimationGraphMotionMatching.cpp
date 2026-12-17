@@ -1429,6 +1429,16 @@ FLOAT FAnimNode_GraphMotionMatching::ResolveFootLockWeightSetting() const
 		PreviousPlayer.Play();
 	}
 
+	const ESkeletonAnimationClip* FAnimNode_GraphMotionMatching::GetRootMotionClip() const
+	{
+		if ((CurrentBindingIndex < 0) || (CurrentBindingIndex >= Animations.Num())
+			|| (CurrentBindingIndex >= AnimationClipIndices.Num()) || (!Animations[CurrentBindingIndex]))
+		{
+			return nullptr;
+		}
+		return Animations[CurrentBindingIndex]->GetAnimationClip(AnimationClipIndices[CurrentBindingIndex]);
+	}
+
 	void FAnimNode_GraphMotionMatching::Stop()
 	{
 		CurrentPlayer.Reset();

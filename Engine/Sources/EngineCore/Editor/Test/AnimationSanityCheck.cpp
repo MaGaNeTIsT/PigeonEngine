@@ -58,6 +58,7 @@
 #include <Demo/AnimationDemo/AnimationDemoProbeSetup.h>
 #include <PigeonBase/Object/World/World.h>
 #include <cstdio>
+#include <filesystem>
 
 namespace PigeonEngine
 {
@@ -9776,6 +9777,952 @@ namespace PigeonEngine
 				&& (bOffsetContinuity != FALSE)) ? TRUE : FALSE;
 		}
 
+		BOOL32 BuildRootMotionReferenceSkeletonAndClips(ESkeleton& OutSkeleton
+			, ESkeletonAnimation& OutAnimation, FLOAT InDurationTicks, FLOAT InRollEndX)
+		{
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			if ((!AddSkeletonBone(OutSkeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(OutSkeleton, EString(PE_TEXT("pelvis")), Vector3::Zero(), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimationClip IdleClip(EString(PE_TEXT("Idle")));
+			IdleClip.Duration = InDurationTicks;
+			IdleClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve IdlePelvis(EString(PE_TEXT("pelvis")));
+			IdlePelvis.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			IdlePelvis.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(InDurationTicks, Vector3::Zero()));
+			IdleClip.AnimationCurves.Add(IdlePelvis);
+			if (!OutAnimation.AddAnimationClip(IdleClip))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimationClip RollClip(EString(PE_TEXT("Roll")));
+			RollClip.Duration = InDurationTicks;
+			RollClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve RollPelvis(EString(PE_TEXT("pelvis")));
+			RollPelvis.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(10.0f, 0.0f, 0.0f)));
+			RollPelvis.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(InDurationTicks
+				, Vector3(InRollEndX, 0.0f, 0.0f)));
+			RollClip.AnimationCurves.Add(RollPelvis);
+			SetTestRootMotionProfile(RollClip, EString(PE_TEXT("pelvis")));
+			return OutAnimation.AddAnimationClip(RollClip);
+		}
+
+		BOOL32 BuildRootMotionReferenceAssets(ESkeletonAsset& OutSkeletonAsset
+			, ESkeletonAnimationAsset& OutAnimationAsset)
+		{
+			ESkeleton* SkeletonResource = new ESkeleton(EString(PE_TEXT("SanityOffsetRootMotionSkeleton")));
+			ESkeletonAnimation* AnimationResource = new ESkeletonAnimation(EString(PE_TEXT("SanityOffsetRootMotionAnimation")));
+			if (!BuildRootMotionReferenceSkeletonAndClips(*SkeletonResource, *AnimationResource, 30.0f, 110.0f))
+			{
+				delete SkeletonResource;
+				delete AnimationResource;
+				return FALSE;
+			}
+			if (!OutSkeletonAsset.StorageResourceInternal([SkeletonResource]() -> ESkeleton* { return SkeletonResource; }))
+			{
+				delete SkeletonResource;
+				delete AnimationResource;
+				return FALSE;
+			}
+			if (!OutAnimationAsset.StorageResourceInternal([AnimationResource]() -> ESkeletonAnimation* { return AnimationResource; }))
+			{
+				delete AnimationResource;
+				return FALSE;
+			}
+			return TRUE;
+		}
+
+		FLOAT GetTestComponentBoneX(const ESkeleton& InSkeleton
+			, const TArray<EBoneTransform>& InPose, INT32 InBoneIndex)
+		{
+			if ((InBoneIndex < 0) || (InBoneIndex >= InSkeleton.GetBoneCount())
+				|| (InBoneIndex >= InPose.Num()))
+			{
+				return 0.0f;
+			}
+			return EAnimPoseMath::GetBoneComponentPosition(InSkeleton, InPose, InBoneIndex).x;
+		}
+
+		BOOL32 RunBaseClipOffsetTransfer(BOOL32 bInInertialize, FLOAT& OutActorX
+			, FLOAT& OutRenderedX, BOOL32& bOutIdempotent)
+		{
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity"))
+				, EString(PE_TEXT("SanityOffsetRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityOffsetRootMotionSkeleton")));
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity"))
+				, EString(PE_TEXT("SanityOffsetRootMotionAnimation"))
+				, EString(PE_TEXT("SanityOffsetRootMotionAnimation")));
+			if (!BuildRootMotionReferenceAssets(SkeletonAsset, AnimationAsset))
+			{
+				return FALSE;
+			}
+			PSkeletalMeshComponent Component;
+			Component.SetSkeletonAsset(&SkeletonAsset);
+			if (!Component.SetAnimationAsset(&AnimationAsset))
+			{
+				return FALSE;
+			}
+			EAnimInstance* Instance = Component.GetAnimInstance();
+			if (!Instance)
+			{
+				return FALSE;
+			}
+			Instance->SetRootMotionEnabled(TRUE);
+			Instance->SetBaseClipInertializationEnabled(bInInertialize);
+			if ((!Instance->Play(INT32(0), TRUE)) || (!Instance->Update(0.1f)) || (!Instance->Update(0.1f)))
+			{
+				return FALSE;
+			}
+			if (!Instance->Play(INT32(1), FALSE, 1.0f, 0.2f))
+			{
+				return FALSE;
+			}
+			FAnimAdvanceResult Advance;
+			if (!Instance->Advance(0.1f, Advance))
+			{
+				return FALSE;
+			}
+			const ESkeleton* Skeleton = SkeletonAsset.GetStoragedResource();
+			FAnimRootMotionDelta DeltaOne;
+			FAnimRootMotionDelta DeltaTwo;
+			if ((!Instance->EvaluatePose(Advance, Skeleton, Component.GetBoneMemoryPool(), DeltaOne))
+				|| (!Instance->EvaluatePose(Advance, Skeleton, Component.GetBoneMemoryPool(), DeltaTwo)))
+			{
+				return FALSE;
+			}
+			bOutIdempotent = ((DeltaOne.bHasDelta == DeltaTwo.bHasDelta)
+				&& IsVectorNearlyEqual(DeltaOne.DeltaPosition, DeltaTwo.DeltaPosition, 1.0e-3f)
+				&& (EMath::Abs(DeltaOne.DeltaRotation.w - DeltaTwo.DeltaRotation.w) <= 1.0e-3f)) ? TRUE : FALSE;
+			Instance->CommitSideEffects(Advance, DeltaOne);
+			for (INT32 Step = 1; Step < 10; Step++)
+			{
+				Instance->Update(0.1f);
+			}
+			OutActorX = Component.GetTransform().GetLocation_Local().x;
+			const TArray<EBoneTransform>& Pose = Component.GetBoneMemoryPool().GetBoneRelativeTransforms();
+			if (Pose.Num() < 2)
+			{
+				return FALSE;
+			}
+			OutRenderedX = OutActorX + GetTestComponentBoneX(*Skeleton, Pose, 1);
+			return TRUE;
+		}
+
+		BOOL32 CheckBaseClipRootMotionReferenceTransfer()
+		{
+			FLOAT ActorX = 0.0f;
+			FLOAT RenderedX = 0.0f;
+			BOOL32 bIdempotent = FALSE;
+			if ((!RunBaseClipOffsetTransfer(FALSE, ActorX, RenderedX, bIdempotent))
+				|| (EMath::Abs(ActorX - 85.0f) > 0.25f) || (EMath::Abs(RenderedX - 95.0f) > 0.25f)
+				|| (bIdempotent == FALSE))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("Base clip linear reference transfer: actor="))
+					+ EString::FromFloat(ActorX) + EString(PE_TEXT(" rendered="))
+					+ EString::FromFloat(RenderedX) + EString(PE_TEXT(" idempotent="))
+					+ EString::FromInt((bIdempotent != FALSE) ? 1 : 0));
+				return FALSE;
+			}
+			FLOAT InertialActorX = 0.0f;
+			FLOAT InertialRenderedX = 0.0f;
+			BOOL32 bInertialIdempotent = FALSE;
+			if ((!RunBaseClipOffsetTransfer(TRUE, InertialActorX, InertialRenderedX, bInertialIdempotent))
+				|| (EMath::Abs(InertialActorX - 90.0f) > 0.25f)
+				|| (EMath::Abs(InertialRenderedX - 100.0f) > 0.25f)
+				|| (bInertialIdempotent == FALSE))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("Base clip inertial reference transfer: actor="))
+					+ EString::FromFloat(InertialActorX) + EString(PE_TEXT(" rendered="))
+					+ EString::FromFloat(InertialRenderedX));
+				return FALSE;
+			}
+
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity"))
+				, EString(PE_TEXT("SanityOffsetRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityOffsetRootMotionSkeleton")));
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity"))
+				, EString(PE_TEXT("SanityOffsetRootMotionAnimation"))
+				, EString(PE_TEXT("SanityOffsetRootMotionAnimation")));
+			if (!BuildRootMotionReferenceAssets(SkeletonAsset, AnimationAsset))
+			{
+				return FALSE;
+			}
+			PSkeletalMeshComponent Component;
+			Component.SetSkeletonAsset(&SkeletonAsset);
+			if (!Component.SetAnimationAsset(&AnimationAsset))
+			{
+				return FALSE;
+			}
+			EAnimInstance* Instance = Component.GetAnimInstance();
+			if ((!Instance) || (!Instance->Play(INT32(0), TRUE)) || (!Instance->Update(0.1f)))
+			{
+				return FALSE;
+			}
+			Instance->SetRootMotionEnabled(FALSE);
+			if (!Instance->Play(INT32(1), FALSE, 1.0f, 0.2f))
+			{
+				return FALSE;
+			}
+			FAnimAdvanceResult Advance;
+			if (!Instance->Advance(0.1f, Advance))
+			{
+				return FALSE;
+			}
+			FAnimRootMotionDelta DisabledDelta;
+			if (!Instance->EvaluatePose(Advance, SkeletonAsset.GetStoragedResource()
+				, Component.GetBoneMemoryPool(), DisabledDelta))
+			{
+				return FALSE;
+			}
+			if (DisabledDelta.bHasDelta != FALSE)
+			{
+				return FALSE;
+			}
+			Instance->CommitSideEffects(Advance, DisabledDelta);
+			Instance->Update(0.1f);
+			Instance->Update(0.1f);
+			return (EMath::Abs(Component.GetTransform().GetLocation_Local().x) <= 1.0e-4f) ? TRUE : FALSE;
+		}
+
+		BOOL32 RunMontageOffsetTransfer(BOOL32 bInInertialize, FLOAT& OutActorX, FLOAT& OutRenderedX)
+		{
+			ESkeletonAsset SkeletonAsset(EString(PE_TEXT("Sanity"))
+				, EString(PE_TEXT("SanityOffsetRootMotionSkeleton"))
+				, EString(PE_TEXT("SanityOffsetRootMotionSkeleton")));
+			ESkeletonAnimationAsset AnimationAsset(EString(PE_TEXT("Sanity"))
+				, EString(PE_TEXT("SanityOffsetRootMotionAnimation"))
+				, EString(PE_TEXT("SanityOffsetRootMotionAnimation")));
+			if (!BuildRootMotionReferenceAssets(SkeletonAsset, AnimationAsset))
+			{
+				return FALSE;
+			}
+			PSkeletalMeshComponent Component;
+			Component.SetSkeletonAsset(&SkeletonAsset);
+			if (!Component.SetAnimationAsset(&AnimationAsset))
+			{
+				return FALSE;
+			}
+			EAnimInstance* Instance = Component.GetAnimInstance();
+			if ((!Instance) || (!Instance->Play(INT32(0), TRUE)))
+			{
+				return FALSE;
+			}
+			Instance->SetRootMotionEnabled(TRUE);
+			Instance->Update(0.1f);
+			EAnimMontage Montage;
+			Montage.Name = EString(PE_TEXT("SanityOffsetMontage"));
+			EAnimMontageSection IdleSection;
+			IdleSection.Name = EString(PE_TEXT("IdleSection"));
+			IdleSection.ClipName = EString(PE_TEXT("Idle"));
+			IdleSection.SlotName = EString(PE_TEXT("FullBody"));
+			IdleSection.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
+			IdleSection.PlayRate = 1.0f;
+			IdleSection.BlendInSeconds = 0.01f;
+			IdleSection.BlendOutSeconds = 0.01f;
+			IdleSection.BoneMask.Weight = 1.0f;
+			Montage.Sections.Add(IdleSection);
+			EAnimMontageSection RollSection;
+			RollSection.Name = EString(PE_TEXT("RollSection"));
+			RollSection.ClipName = EString(PE_TEXT("Roll"));
+			RollSection.SlotName = EString(PE_TEXT("FullBody"));
+			RollSection.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_ONCE;
+			RollSection.PlayRate = 1.0f;
+			RollSection.BlendInSeconds = 0.01f;
+			RollSection.BlendOutSeconds = 0.01f;
+			RollSection.BoneMask.Weight = 1.0f;
+			RollSection.bInertialization = bInInertialize;
+			Montage.Sections.Add(RollSection);
+			if ((!Montage.RebuildMappings()) || (!Montage.IsValid()))
+			{
+				return FALSE;
+			}
+			if ((!Component.PlayMontage(&Montage, EString(PE_TEXT("IdleSection"))))
+				|| (!Instance->Update(0.1f)))
+			{
+				return FALSE;
+			}
+			EAnimMontageInstance* MontageInstance = Component.GetMontageInstance();
+			if ((!MontageInstance)
+				|| (!MontageInstance->TransitionToSection(EString(PE_TEXT("RollSection")), 0.2f)))
+			{
+				return FALSE;
+			}
+			for (INT32 Step = 0; Step < 10; Step++)
+			{
+				Instance->Update(0.1f);
+			}
+			OutActorX = Component.GetTransform().GetLocation_Local().x;
+			const TArray<EBoneTransform>& Pose = Component.GetBoneMemoryPool().GetBoneRelativeTransforms();
+			if (Pose.Num() < 2)
+			{
+				return FALSE;
+			}
+			OutRenderedX = OutActorX + GetTestComponentBoneX(*SkeletonAsset.GetStoragedResource(), Pose, 1);
+			return TRUE;
+		}
+
+		BOOL32 CheckMontageRootMotionReferenceTransfer()
+		{
+			FLOAT ActorX = 0.0f;
+			FLOAT RenderedX = 0.0f;
+			if ((!RunMontageOffsetTransfer(FALSE, ActorX, RenderedX))
+				|| (EMath::Abs(ActorX - 85.0f) > 0.5f) || (EMath::Abs(RenderedX - 95.0f) > 0.5f))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("Montage linear reference transfer: actor="))
+					+ EString::FromFloat(ActorX) + EString(PE_TEXT(" rendered="))
+					+ EString::FromFloat(RenderedX));
+				return FALSE;
+			}
+			FLOAT InertialActorX = 0.0f;
+			FLOAT InertialRenderedX = 0.0f;
+			if ((!RunMontageOffsetTransfer(TRUE, InertialActorX, InertialRenderedX))
+				|| (EMath::Abs(InertialActorX - 90.0f) > 0.5f)
+				|| (EMath::Abs(InertialRenderedX - 100.0f) > 0.5f))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("Montage inertial reference transfer: actor="))
+					+ EString::FromFloat(InertialActorX) + EString(PE_TEXT(" rendered="))
+					+ EString::FromFloat(InertialRenderedX));
+				return FALSE;
+			}
+			return TRUE;
+		}
+
+		BOOL32 CheckStateMachineRootMotionReferenceTransfer()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityOffsetSMSkeleton")));
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityOffsetSMAnimation")));
+			if (!BuildRootMotionReferenceSkeletonAndClips(Skeleton, Animation, 30.0f, 110.0f))
+			{
+				return FALSE;
+			}
+			ESkeletonBinding Binding;
+			if (!Binding.Bind(&Skeleton, &Animation))
+			{
+				return FALSE;
+			}
+			EAnimStateMachine Machine;
+			Machine.Name = EString(PE_TEXT("SanityOffsetSMMachine"));
+			EAnimStateMachineParameter GoParameter;
+			GoParameter.Name = EString(PE_TEXT("Go"));
+			GoParameter.Type = ANIM_PARAM_TRIGGER;
+			Machine.Parameters.Add(GoParameter);
+			EAnimStateMachineState IdleState;
+			IdleState.Name = EString(PE_TEXT("IdleState"));
+			IdleState.ClipName = EString(PE_TEXT("Idle"));
+			IdleState.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
+			Machine.States.Add(IdleState);
+			EAnimStateMachineState RollState;
+			RollState.Name = EString(PE_TEXT("RollState"));
+			RollState.ClipName = EString(PE_TEXT("Roll"));
+			RollState.LoopMode = EAnimationLoopMode::ANIMATION_LOOP_REPEAT;
+			Machine.States.Add(RollState);
+			EAnimStateMachineTransition ToRoll;
+			ToRoll.FromStateIndex = 0;
+			ToRoll.ToStateIndex = 1;
+			ToRoll.BlendSeconds = 0.2f;
+			EAnimStateMachineCondition GoCondition;
+			GoCondition.ParameterIndex = 0;
+			GoCondition.Compare = ANIM_COMPARE_TRIGGER;
+			ToRoll.Conditions.Add(GoCondition);
+			Machine.Transitions.Add(ToRoll);
+			Machine.EntryStateIndex = 0;
+			if ((!Machine.RebuildMappings()) || (!Machine.IsValid()))
+			{
+				return FALSE;
+			}
+			FAnimParameterBlock Parameters;
+			FAnimNode_StateMachine Node;
+			Node.SetForcePerStateSources(TRUE);
+			Node.SetContext(&Skeleton, &Binding, &Animation, nullptr);
+			if (!Node.SetMachine(&Machine, Parameters))
+			{
+				return FALSE;
+			}
+			FAnimUpdateContext UpdateContext;
+			UpdateContext.DeltaSeconds = 0.1f;
+			UpdateContext.bRootMotionEnabled = TRUE;
+			FAnimEvaluateContext EvaluateContext;
+			EvaluateContext.Skeleton = &Skeleton;
+			EvaluateContext.Binding = &Binding;
+			EvaluateContext.bRootMotionEnabled = TRUE;
+			Node.Update(UpdateContext);
+			FAnimPose InitialPose;
+			Node.Evaluate(EvaluateContext, InitialPose);
+			if (InitialPose.bValid == FALSE)
+			{
+				return FALSE;
+			}
+			if (!Parameters.SetTrigger(EString(PE_TEXT("Go"))))
+			{
+				return FALSE;
+			}
+			FLOAT ActorX = 0.0f;
+			FLOAT RenderedX = 0.0f;
+			BOOL32 bIdempotent = TRUE;
+			for (INT32 Step = 0; Step < 10; Step++)
+			{
+				Node.Update(UpdateContext);
+				FAnimPose Pose;
+				Node.Evaluate(EvaluateContext, Pose);
+				if ((Step == 0) && (Pose.bValid != FALSE))
+				{
+					FAnimRootMotionDelta FirstDelta = Pose.RootMotion;
+					FAnimPose SecondPose;
+					Node.Evaluate(EvaluateContext, SecondPose);
+					bIdempotent = ((SecondPose.bValid != FALSE)
+						&& IsVectorNearlyEqual(FirstDelta.DeltaPosition
+							, SecondPose.RootMotion.DeltaPosition, 1.0e-3f)) ? TRUE : FALSE;
+					if (SecondPose.bValid != FALSE)
+					{
+						Pose = SecondPose;
+					}
+				}
+				if ((Pose.bValid == FALSE) || (Pose.LocalTransforms.Num() < 2))
+				{
+					return FALSE;
+				}
+				ActorX += Pose.RootMotion.DeltaPosition.x;
+				RenderedX = ActorX + GetTestComponentBoneX(Skeleton, Pose.LocalTransforms, 1);
+			}
+			if ((bIdempotent == FALSE) || (EMath::Abs(ActorX - 85.0f) > 0.5f)
+				|| (EMath::Abs(RenderedX - 95.0f) > 0.5f))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("State machine reference transfer: actor="))
+					+ EString::FromFloat(ActorX) + EString(PE_TEXT(" rendered="))
+					+ EString::FromFloat(RenderedX) + EString(PE_TEXT(" idempotent="))
+					+ EString::FromInt((bIdempotent != FALSE) ? 1 : 0));
+				return FALSE;
+			}
+			return TRUE;
+		}
+
+		BOOL32 RunBlendListOffsetTest(BOOL32 bInInertialize, FLOAT& OutActorX, FLOAT& OutRenderedX
+			, BOOL32& bOutIdempotent)
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityOffsetBlendListSkeleton")));
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityOffsetBlendListAnimation")));
+			if (!BuildRootMotionReferenceSkeletonAndClips(Skeleton, Animation, 60.0f, 210.0f))
+			{
+				return FALSE;
+			}
+			ESkeletonBinding Binding;
+			if (!Binding.Bind(&Skeleton, &Animation))
+			{
+				return FALSE;
+			}
+			EAnimationClipPlayer PlayerA;
+			EAnimationClipPlayer PlayerB;
+			PlayerA.SetClip(Animation.GetAnimationClip(0), 0);
+			PlayerB.SetClip(Animation.GetAnimationClip(1), 1);
+			PlayerA.SetLoopMode(ANIMATION_LOOP_REPEAT);
+			PlayerB.SetLoopMode(ANIMATION_LOOP_REPEAT);
+			PlayerA.Play();
+			PlayerB.Play();
+			FAnimNode_SequencePlayer NodeA;
+			FAnimNode_SequencePlayer NodeB;
+			NodeA.Initialize(PlayerA, Binding);
+			NodeB.Initialize(PlayerB, Binding);
+
+			TArray<FAnimParameterInit> ParameterInits;
+			FAnimParameterInit WeightZero;
+			WeightZero.Name = EString(PE_TEXT("W0"));
+			WeightZero.Type = EAnimParameterValueType::Float;
+			WeightZero.DefaultFloat = 1.0f;
+			ParameterInits.Add(WeightZero);
+			FAnimParameterInit WeightOne;
+			WeightOne.Name = EString(PE_TEXT("W1"));
+			WeightOne.Type = EAnimParameterValueType::Float;
+			WeightOne.DefaultFloat = 0.0f;
+			ParameterInits.Add(WeightOne);
+			FAnimParameterBlock Parameters;
+			Parameters.Initialize(ParameterInits);
+
+			EAnimGraphNode Authored;
+			Authored.Name = EString(PE_TEXT("Blend"));
+			Authored.Type = EAnimGraphNodeType::BlendList;
+			Authored.InputWeightParameters.Add(EString(PE_TEXT("W0")));
+			Authored.InputWeightParameters.Add(EString(PE_TEXT("W1")));
+			Authored.bBlendListInertialization = bInInertialize;
+			Authored.BlendTime = 0.2f;
+			FAnimNode_Graph BlendNode;
+			if (!BlendNode.Configure(Authored, &Skeleton, &Binding, &Parameters))
+			{
+				return FALSE;
+			}
+			FAnimGraphInstance Graph;
+			Graph.SetBoneNum(Skeleton.GetBoneCount());
+			const INT32 PoseA = Graph.AllocatePose();
+			const INT32 PoseB = Graph.AllocatePose();
+			const INT32 PoseOut = Graph.AllocatePose();
+			NodeA.SetPoseIndex(PoseA);
+			NodeB.SetPoseIndex(PoseB);
+			TArray<INT32> Inputs;
+			Inputs.Add(PoseA);
+			Inputs.Add(PoseB);
+			TArray<FAnimNode*> InputNodes;
+			InputNodes.Add(&NodeA);
+			InputNodes.Add(&NodeB);
+			BlendNode.SetPoseIndex(PoseOut);
+			BlendNode.SetInputPoseIndices(Inputs);
+			BlendNode.SetInputNodes(InputNodes);
+			Graph.AddNode(&NodeA);
+			Graph.AddNode(&NodeB);
+			Graph.AddNode(&BlendNode);
+			Graph.SetOutputPoseIndex(PoseOut);
+
+			FAnimUpdateContext UpdateContext;
+			UpdateContext.DeltaSeconds = 0.1f;
+			UpdateContext.bRootMotionEnabled = TRUE;
+			FAnimEvaluateContext EvaluateContext;
+			EvaluateContext.Skeleton = &Skeleton;
+			EvaluateContext.Binding = &Binding;
+			EvaluateContext.bRootMotionEnabled = TRUE;
+			auto AdvancePlayers = [&PlayerA, &PlayerB]() -> void
+			{
+				PlayerA.Advance(0.1f);
+				PlayerB.Advance(0.1f);
+			};
+			for (INT32 Step = 0; Step < 2; Step++)
+			{
+				AdvancePlayers();
+				Graph.Update(UpdateContext);
+				Graph.Evaluate(EvaluateContext);
+			}
+			Parameters.SetFloat(EString(PE_TEXT("W0")), 0.0f);
+			Parameters.SetFloat(EString(PE_TEXT("W1")), 1.0f);
+			FLOAT ActorX = 0.0f;
+			FLOAT RenderedX = 0.0f;
+			bOutIdempotent = TRUE;
+			for (INT32 Step = 0; Step < 10; Step++)
+			{
+				AdvancePlayers();
+				Graph.Update(UpdateContext);
+				const FAnimPose& Pose = Graph.Evaluate(EvaluateContext);
+				if ((Step == 0) && (Pose.bValid != FALSE))
+				{
+					const FAnimRootMotionDelta FirstDelta = Pose.RootMotion;
+					const FAnimPose& SecondPose = Graph.Evaluate(EvaluateContext);
+					bOutIdempotent = ((SecondPose.bValid != FALSE)
+						&& IsVectorNearlyEqual(FirstDelta.DeltaPosition
+							, SecondPose.RootMotion.DeltaPosition, 1.0e-3f)) ? TRUE : FALSE;
+				}
+				if ((Pose.bValid == FALSE) || (Pose.LocalTransforms.Num() < 2))
+				{
+					return FALSE;
+				}
+				ActorX += Pose.RootMotion.DeltaPosition.x;
+				RenderedX = ActorX + GetTestComponentBoneX(Skeleton, Pose.LocalTransforms, 1);
+			}
+			OutActorX = ActorX;
+			OutRenderedX = RenderedX;
+			return TRUE;
+		}
+
+		BOOL32 CheckBlendListRootMotionReferenceTransfer()
+		{
+			FLOAT ActorX = 0.0f;
+			FLOAT RenderedX = 0.0f;
+			BOOL32 bIdempotent = FALSE;
+			if ((!RunBlendListOffsetTest(FALSE, ActorX, RenderedX, bIdempotent))
+				|| (EMath::Abs(ActorX - 90.0f) > 0.5f) || (EMath::Abs(RenderedX - 100.0f) > 0.5f)
+				|| (bIdempotent == FALSE))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("BlendList linear reference transfer: actor="))
+					+ EString::FromFloat(ActorX) + EString(PE_TEXT(" rendered="))
+					+ EString::FromFloat(RenderedX) + EString(PE_TEXT(" idempotent="))
+					+ EString::FromInt((bIdempotent != FALSE) ? 1 : 0));
+				return FALSE;
+			}
+			FLOAT InertialActorX = 0.0f;
+			FLOAT InertialRenderedX = 0.0f;
+			BOOL32 bInertialIdempotent = FALSE;
+			if ((!RunBlendListOffsetTest(TRUE, InertialActorX, InertialRenderedX, bInertialIdempotent))
+				|| (EMath::Abs(InertialActorX - 90.0f) > 0.5f)
+				|| (EMath::Abs(InertialRenderedX - 100.0f) > 0.5f)
+				|| (bInertialIdempotent == FALSE))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("BlendList inertial reference transfer: actor="))
+					+ EString::FromFloat(InertialActorX) + EString(PE_TEXT(" rendered="))
+					+ EString::FromFloat(InertialRenderedX));
+				return FALSE;
+			}
+			return TRUE;
+		}
+
+		BOOL32 CheckBlendSpaceRootMotionReferenceTransfer()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityOffsetBlendSpaceSkeleton")));
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityOffsetBlendSpaceAnimation")));
+			if (!BuildRootMotionReferenceSkeletonAndClips(Skeleton, Animation, 60.0f, 210.0f))
+			{
+				return FALSE;
+			}
+			EAnimBlendSpace BlendSpace;
+			BlendSpace.Name = EString(PE_TEXT("SanityOffsetBlendSpace"));
+			BlendSpace.AnimationAssetName = EString(PE_TEXT("SanityOffsetBlendSpaceAnimation"));
+			BlendSpace.AxisXName = EString(PE_TEXT("Speed"));
+			BlendSpace.MinX = 0.0f;
+			BlendSpace.MaxX = 10.0f;
+			BlendSpace.bSyncPhases = FALSE;
+			EAnimBlendSpaceSample IdleSample;
+			IdleSample.ClipName = EString(PE_TEXT("Idle"));
+			IdleSample.X = 0.0f;
+			BlendSpace.Samples.Add(IdleSample);
+			EAnimBlendSpaceSample RollSample;
+			RollSample.ClipName = EString(PE_TEXT("Roll"));
+			RollSample.X = 10.0f;
+			BlendSpace.Samples.Add(RollSample);
+			if (!BlendSpace.IsValid())
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Samples;
+			Samples.Add(&Animation);
+			Samples.Add(&Animation);
+			FAnimNode_BlendSpace Node;
+			if (!Node.SetBlendSpace(&BlendSpace, &Skeleton, Samples))
+			{
+				return FALSE;
+			}
+			FAnimUpdateContext UpdateContext;
+			UpdateContext.DeltaSeconds = 0.1f;
+			UpdateContext.bRootMotionEnabled = TRUE;
+			FAnimEvaluateContext EvaluateContext;
+			EvaluateContext.Skeleton = &Skeleton;
+			EvaluateContext.bRootMotionEnabled = TRUE;
+			Node.SetSamplePosition(0.0f, 0.0f);
+			for (INT32 Step = 0; Step < 2; Step++)
+			{
+				Node.Update(UpdateContext);
+				FAnimPose Pose;
+				Node.Evaluate(EvaluateContext, Pose);
+			}
+			Node.SetSamplePosition(10.0f, 0.0f);
+			FLOAT ActorX = 0.0f;
+			FLOAT RenderedX = 0.0f;
+			for (INT32 Step = 0; Step < 10; Step++)
+			{
+				Node.Update(UpdateContext);
+				FAnimPose Pose;
+				Node.Evaluate(EvaluateContext, Pose);
+				if ((Pose.bValid == FALSE) || (Pose.LocalTransforms.Num() < 2))
+				{
+					return FALSE;
+				}
+				ActorX += Pose.RootMotion.DeltaPosition.x;
+				RenderedX = ActorX + GetTestComponentBoneX(Skeleton, Pose.LocalTransforms, 1);
+			}
+			if ((EMath::Abs(ActorX - 90.0f) > 0.5f) || (EMath::Abs(RenderedX - 100.0f) > 0.5f))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("BlendSpace reference transfer: actor="))
+					+ EString::FromFloat(ActorX) + EString(PE_TEXT(" rendered="))
+					+ EString::FromFloat(RenderedX));
+				return FALSE;
+			}
+			return TRUE;
+		}
+
+		BOOL32 CheckClipRootMotionEditorAndSidecar()
+		{
+			const ESkeletonAsset* SkeletonAsset = nullptr;
+			if ((!ESkeletonAssetManager::GetManagerSingleton()->LoadSkeletonAsset(
+				EBaseSettings::ENGINE_SKELETON_PATH, EString(PE_TEXT("MaleMannequin_Skeleton"))
+				, SkeletonAsset, TRUE)) || (!SkeletonAsset))
+			{
+				return FALSE;
+			}
+			const ESkeleton* Skeleton = SkeletonAsset->GetStoragedResource();
+			if (!Skeleton)
+			{
+				return FALSE;
+			}
+			EString ValidBone;
+			const ESkeleton::EBonePart& SkeletonBones = Skeleton->GetBonePart();
+			for (INT32 BoneIndex = 0; BoneIndex < SkeletonBones.Num(); BoneIndex++)
+			{
+				if ((SkeletonBones[BoneIndex].Name.Length() > 0u)
+					&& (Skeleton->GetBoneMapping().FindValueAsPtr(SkeletonBones[BoneIndex].Name) != nullptr))
+				{
+					ValidBone = SkeletonBones[BoneIndex].Name;
+					break;
+				}
+			}
+			if (ValidBone.Length() <= 0u)
+			{
+				return FALSE;
+			}
+
+			// Draft validation, Undo/Redo and copy-on-write apply on a synthetic resource.
+			ESkeletonAnimation* SynthAnimation = new ESkeletonAnimation(EString(PE_TEXT("SanityClipDocAnim")));
+			SynthAnimation->SetSkeletonName(SkeletonAsset->GetAssetName());
+			ESkeletonAnimationClip MoveClip(EString(PE_TEXT("Move")));
+			MoveClip.Duration = 30.0f;
+			MoveClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve MoveCurve(ValidBone);
+			MoveCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			MoveCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3::Zero()));
+			MoveClip.AnimationCurves.Add(MoveCurve);
+			ESkeletonAnimationClip IdleClip(EString(PE_TEXT("Idle")));
+			IdleClip.Duration = 30.0f;
+			IdleClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve IdleCurve(ValidBone);
+			IdleCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			IdleCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3::Zero()));
+			IdleClip.AnimationCurves.Add(IdleCurve);
+			if ((!SynthAnimation->AddAnimationClip(MoveClip)) || (!SynthAnimation->AddAnimationClip(IdleClip)))
+			{
+				delete SynthAnimation;
+				return FALSE;
+			}
+			ESkeletonAnimationAsset SynthAsset(EString(PE_TEXT("Sanity"))
+				, EString(PE_TEXT("SanityClipRootMotionDoc"))
+				, EString(PE_TEXT("SanityClipRootMotionDoc")));
+			if (!SynthAsset.StorageResourceInternal([SynthAnimation]() -> ESkeletonAnimation* { return SynthAnimation; }))
+			{
+				delete SynthAnimation;
+				return FALSE;
+			}
+			FClipDocument Document;
+			EString Error;
+			if (!Document.Initialize(EString(PE_TEXT("Sanity/")), EString(PE_TEXT("SanityClipRootMotionDoc"))
+				, &SynthAsset, Error))
+			{
+				return FALSE;
+			}
+			FAnimationRootMotionProfile Profile;
+			Profile.bEnabled = TRUE;
+			Profile.SourceBoneName = EString(PE_TEXT("DefinitelyMissingRootMotionBone"));
+			Profile.TranslationMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE;
+			Profile.RotationMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW;
+			Profile.GroundAxis = Vector3(0.0f, 1.0f, 0.0f);
+			Profile.Scale = 1.0f;
+			if (Document.CommitRootMotion(0, Profile, Error))
+			{
+				return FALSE;
+			}
+			Profile.SourceBoneName = ValidBone;
+			Profile.TranslationMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE;
+			Profile.RotationMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE;
+			if (Document.CommitRootMotion(0, Profile, Error))
+			{
+				return FALSE;
+			}
+			Profile.TranslationMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE;
+			Profile.RotationMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW;
+			Profile.GroundAxis = Vector3::Zero();
+			if (Document.CommitRootMotion(0, Profile, Error))
+			{
+				return FALSE;
+			}
+			Profile.GroundAxis = Vector3(0.0f, 1.0f, 0.0f);
+			Profile.Scale = 0.0f;
+			if (Document.CommitRootMotion(0, Profile, Error))
+			{
+				return FALSE;
+			}
+			Profile.Scale = 1.0f;
+			Document.Commands.BeginTransaction(Document.CaptureSnapshot());
+			if (!Document.CommitRootMotion(0, Profile, Error))
+			{
+				return FALSE;
+			}
+			Document.Commands.CommitTransaction(Document.CaptureSnapshot());
+			if (!Document.GetDraftRootMotions()[0].IsEnabled())
+			{
+				return FALSE;
+			}
+			FEditorSnapshot Snapshot;
+			if (!Document.Commands.Undo(Document.CaptureSnapshot(), Snapshot))
+			{
+				return FALSE;
+			}
+			Document.RestoreSnapshot(Snapshot);
+			if (Document.GetDraftRootMotions()[0].IsEnabled())
+			{
+				return FALSE;
+			}
+			if (!Document.Commands.Redo(Document.CaptureSnapshot(), Snapshot))
+			{
+				return FALSE;
+			}
+			Document.RestoreSnapshot(Snapshot);
+			if (!Document.GetDraftRootMotions()[0].IsEnabled()
+				|| (Document.GetDraftRootMotions()[0].SourceBoneName != ValidBone))
+			{
+				return FALSE;
+			}
+			if (!Document.Apply(Error) || (!Document.GetAsset()))
+			{
+				return FALSE;
+			}
+			const ESkeletonAnimation* AppliedAnimation = Document.GetAsset()->GetStoragedResource();
+			if ((!AppliedAnimation) || (!AppliedAnimation->GetAnimationClip(0))
+				|| (!AppliedAnimation->GetAnimationClip(0)->RootMotion.IsEnabled())
+				|| (AppliedAnimation->GetAnimationClip(0)->RootMotion.SourceBoneName != ValidBone))
+			{
+				return FALSE;
+			}
+
+			// Sidecar write -> import -> PAsset field round trip on a copied raw source.
+			const std::filesystem::path TempRoot = std::filesystem::path(
+				*EString(EBaseSettings::ENGINE_ANIMATION_PATH)) / "SanityRootMotionCheck";
+			const std::filesystem::path SourceDirectory = TempRoot / "Source";
+			const std::filesystem::path AssetDirectory = TempRoot / "Anims";
+			std::error_code CleanupError;
+			std::filesystem::remove_all(TempRoot, CleanupError);
+			std::filesystem::create_directories(SourceDirectory, CleanupError);
+			std::filesystem::create_directories(AssetDirectory, CleanupError);
+			const std::filesystem::path SourceFile = SourceDirectory / "SanityOtherSource.glb";
+			const std::filesystem::path OriginalSource = std::filesystem::path(
+				*EString(EBaseSettings::ENGINE_ASSET_DIRECTORY))
+				/ "EngineModels/SceneModels/MaleMannequin/Male mannequin-Other.glb";
+			std::filesystem::copy_file(OriginalSource, SourceFile
+				, std::filesystem::copy_options::overwrite_existing, CleanupError);
+			if (CleanupError)
+			{
+				return FALSE;
+			}
+			const EString SourceFullPath = EString(SourceFile.string().c_str());
+			const EString AssetDirText = EString(AssetDirectory.string().c_str()) + EString(PE_TEXT("/"));
+			const EString AssetName(PE_TEXT("SanityRootMotionRoundTrip"));
+			auto DoImport = [&AssetDirText, &AssetName, &SourceFullPath]() -> BOOL32
+			{
+				return EAnimationManager::GetManagerSingleton()->ImportSkeletonAnimation(
+					AssetName, SourceFullPath, AssetDirText
+					, EString(PE_TEXT("MaleMannequin_Skeleton")), EString(), EString()
+					, TRUE, TRUE, TArray<EString>(), 16, FALSE, 0, EString());
+			};
+			if (!DoImport())
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			const ESkeletonAnimationAsset* FirstAsset = nullptr;
+			if ((!EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
+				AssetDirText, AssetName, FirstAsset, TRUE)) || (!FirstAsset))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			const ESkeletonAnimation* FirstAnimation = FirstAsset->GetStoragedResource();
+			if ((!FirstAnimation) || (FirstAnimation->GetAnimationClipNum() <= 0))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			const INT32 ClipCount = FirstAnimation->GetAnimationClipNum();
+			TArray<FAnimationRootMotionProfile> RootMotions;
+			RootMotions.SetNum(ClipCount);
+			RootMotions[0].bEnabled = TRUE;
+			RootMotions[0].SourceBoneName = ValidBone;
+			RootMotions[0].TranslationMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE;
+			RootMotions[0].RotationMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW;
+			RootMotions[0].GroundAxis = Vector3(0.0f, 1.0f, 0.0f);
+			RootMotions[0].Scale = 1.0f;
+			if (ClipCount > 1)
+			{
+				RootMotions[1].bEnabled = TRUE;
+				RootMotions[1].SourceBoneName = ValidBone;
+				RootMotions[1].TranslationMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_FULL3D;
+				RootMotions[1].RotationMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_FULL3D;
+				RootMotions[1].GroundAxis = Vector3(0.0f, 1.0f, 0.0f);
+				RootMotions[1].Scale = 1.25f;
+			}
+			const EString SidecarPath = EString(PE_TEXT("SanitySidecarMerge.rootmotion.json"));
+			const std::filesystem::path SidecarFile = SourceDirectory / "SanityOtherSource.rootmotion.json";
+			const EString ExistingSidecar(PE_TEXT(
+				"{\"Clips\":[{\"Name\":\"KeepMe\",\"SourceBone\":\"pelvis\","
+				"\"Translation\":\"GroundPlane\",\"Rotation\":\"Yaw\","
+				"\"GroundAxis\":[0.0,1.0,0.0],\"Scale\":1.0}]}"));
+			(void)SidecarPath;
+			if (!EFileHelper::SaveStringToFile(EString(SidecarFile.string().c_str()), ExistingSidecar))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			if (!FClipDocument::WriteRootMotionSidecarFile(EString(SidecarFile.string().c_str())
+				, FirstAnimation, RootMotions, Error))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			EString SidecarText;
+			if ((!EFileHelper::ReadFileAsString(EString(SidecarFile.string().c_str()), SidecarText))
+				|| (SidecarText.Find(EString(PE_TEXT("KeepMe"))) < 0))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			if (!DoImport())
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			const ESkeletonAnimationAsset* ReloadedAsset = nullptr;
+			if (!EAnimationManager::GetManagerSingleton()->ReloadSkeletonAnimationAsset(
+				AssetDirText, AssetName, ReloadedAsset, Error) || (!ReloadedAsset))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			const ESkeletonAnimation* ReloadedAnimation = ReloadedAsset->GetStoragedResource();
+			const ESkeletonAnimationClip* RoundTripClip0 = ((ReloadedAnimation)
+				? ReloadedAnimation->GetAnimationClip(0) : nullptr);
+			if ((!RoundTripClip0) || (!RoundTripClip0->RootMotion.IsEnabled())
+				|| (RoundTripClip0->RootMotion.SourceBoneName != ValidBone)
+				|| (RoundTripClip0->RootMotion.TranslationMode != EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE)
+				|| (RoundTripClip0->RootMotion.RotationMode != EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW)
+				|| (EMath::Abs(RoundTripClip0->RootMotion.Scale - 1.0f) > 1.0e-4f))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			if (ClipCount > 1)
+			{
+				const ESkeletonAnimationClip* RoundTripClip1 =
+					((ReloadedAnimation) ? ReloadedAnimation->GetAnimationClip(1) : nullptr);
+				if ((!RoundTripClip1) || (!RoundTripClip1->RootMotion.IsEnabled())
+					|| (RoundTripClip1->RootMotion.TranslationMode != EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_FULL3D)
+					|| (RoundTripClip1->RootMotion.RotationMode != EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_FULL3D)
+					|| (EMath::Abs(RoundTripClip1->RootMotion.Scale - 1.25f) > 1.0e-4f))
+				{
+					std::filesystem::remove_all(TempRoot, CleanupError);
+					return FALSE;
+				}
+			}
+			// Disabling a profile removes its entry on the next sidecar write; a reimport must
+			// disable the clip again while keeping the other profile and unknown entries.
+			RootMotions[0].bEnabled = FALSE;
+			if (!FClipDocument::WriteRootMotionSidecarFile(EString(SidecarFile.string().c_str())
+				, ReloadedAnimation, RootMotions, Error))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			if ((!DoImport()) || (!EAnimationManager::GetManagerSingleton()->ReloadSkeletonAnimationAsset(
+				AssetDirText, AssetName, ReloadedAsset, Error)) || (!ReloadedAsset))
+			{
+				std::filesystem::remove_all(TempRoot, CleanupError);
+				return FALSE;
+			}
+			const ESkeletonAnimation* DisabledAnimation = ReloadedAsset->GetStoragedResource();
+			const ESkeletonAnimationClip* DisabledClip0 = ((DisabledAnimation)
+				? DisabledAnimation->GetAnimationClip(0) : nullptr);
+			const ESkeletonAnimationClip* KeptClip1 = ((DisabledAnimation)
+				? DisabledAnimation->GetAnimationClip(1) : nullptr);
+			BOOL32 bResult = ((DisabledClip0) && (DisabledClip0->RootMotion.IsEnabled() == FALSE)) ? TRUE : FALSE;
+			if (ClipCount > 1)
+			{
+				bResult = ((bResult != FALSE) && (KeptClip1)
+					&& (KeptClip1->RootMotion.IsEnabled() != FALSE)) ? TRUE : FALSE;
+			}
+			std::filesystem::remove_all(TempRoot, CleanupError);
+			return bResult;
+		}
+
 		BOOL32 CheckMotionMatchingSameClipSeek()
 		{
 			const FLOAT FrameDuration = 1.0f / 30.0f;
@@ -16258,6 +17205,54 @@ namespace PigeonEngine
 		const BOOL32 bMotionOneShotHandoff = CheckMotionMatchingOneShotHandoff();
 		ReportSanityResult(EString(PE_TEXT("animation motion matching one-shot handoff")), bMotionOneShotHandoff);
 		if (!bMotionOneShotHandoff)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bClipRootMotionEditor = CheckClipRootMotionEditorAndSidecar();
+		ReportSanityResult(EString(PE_TEXT("animation clip root motion editor and sidecar"))
+			, bClipRootMotionEditor);
+		if (!bClipRootMotionEditor)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bBaseClipRootTransfer = CheckBaseClipRootMotionReferenceTransfer();
+		ReportSanityResult(EString(PE_TEXT("animation base clip root motion reference transfer"))
+			, bBaseClipRootTransfer);
+		if (!bBaseClipRootTransfer)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bMontageRootTransfer = CheckMontageRootMotionReferenceTransfer();
+		ReportSanityResult(EString(PE_TEXT("animation montage root motion reference transfer"))
+			, bMontageRootTransfer);
+		if (!bMontageRootTransfer)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bStateMachineRootTransfer = CheckStateMachineRootMotionReferenceTransfer();
+		ReportSanityResult(EString(PE_TEXT("animation state machine root motion reference transfer"))
+			, bStateMachineRootTransfer);
+		if (!bStateMachineRootTransfer)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bBlendListRootTransfer = CheckBlendListRootMotionReferenceTransfer();
+		ReportSanityResult(EString(PE_TEXT("animation blend list root motion reference transfer"))
+			, bBlendListRootTransfer);
+		if (!bBlendListRootTransfer)
+		{
+			InOutFailedCount += 1u;
+		}
+
+		const BOOL32 bBlendSpaceRootTransfer = CheckBlendSpaceRootMotionReferenceTransfer();
+		ReportSanityResult(EString(PE_TEXT("animation blend space root motion reference transfer"))
+			, bBlendSpaceRootTransfer);
+		if (!bBlendSpaceRootTransfer)
 		{
 			InOutFailedCount += 1u;
 		}

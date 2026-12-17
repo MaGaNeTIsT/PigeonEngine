@@ -469,6 +469,7 @@ namespace PigeonEngine
 		void SortMontagesByLayerPriority();
 		void ApplyRootMotionDelta(const FAnimRootMotionDelta& InDelta);
 		void ResetRootMotionState();
+		void ResetBaseRootMotionAlignment();
 		// A full-body (every bone weight 1), non-additive montage owns the rendered pose, so it
 		// also owns root motion; the graph delta must not pre-empt it.
 		PE_NODISCARD BOOL32 HasFullBodyMontage() const;
@@ -548,6 +549,14 @@ namespace PigeonEngine
 		// Base-clip state windows; the dispatcher owns the containers and dispatch helpers.
 		FAnimNotifyDispatcher			NotifyDispatcher;
 		// Root-motion state (extraction, pending/applied delta, enabled/bone configuration).
+		// Base clip reference transfer across a switch: outgoing pose rebase plus one-shot
+		// alignment delta emitted on the first update after PlayInternal computed it.
+		FAnimRootMotionDelta			BaseRootMotionAlignmentDelta;
+		Matrix4x4						BasePreviousPoseRebaseTransform = Matrix4x4::Identity();
+		BOOL32							bHasBasePreviousPoseRebase = FALSE;
+		BOOL32							bBaseRootMotionAlignmentPending = FALSE;
+		UINT64							BaseRootMotionAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		UINT64							PoseUpdateSerial = 0u;
 		FLOAT							CrossFadeDuration = 0.0f;
 		FLOAT							CrossFadeRemaining = 0.0f;
 		// The last delta each player actually advanced by. The inertial velocity of the

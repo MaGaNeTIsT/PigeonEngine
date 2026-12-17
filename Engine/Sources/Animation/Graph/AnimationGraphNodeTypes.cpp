@@ -79,6 +79,11 @@ namespace PigeonEngine
 		OutPose.bValid = TRUE;
 	}
 
+	const ESkeletonAnimationClip* FAnimNode_GraphSequence::GetRootMotionClip() const
+	{
+		return SourcePlayer.GetClip();
+	}
+
 	void FAnimNode_GraphSequence::Pause()
 	{
 		SourcePlayer.Pause();
@@ -274,6 +279,11 @@ namespace PigeonEngine
 	void FAnimNode_GraphBlendSpace::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
 	{
 		BlendSpaceNode.Evaluate(InContext, OutPose);
+	}
+
+	const ESkeletonAnimationClip* FAnimNode_GraphBlendSpace::GetRootMotionClip() const
+	{
+		return BlendSpaceNode.GetDominantClip();
 	}
 
 	void FAnimNode_GraphBlendSpace::Pause()

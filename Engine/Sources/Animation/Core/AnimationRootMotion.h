@@ -111,12 +111,34 @@ namespace PigeonEngine
 			, const FAnimPose& InCurrentPose, INT32 InMotionBoneIndex, const Vector3& InUpAxis
 			, FAnimRootMotionDelta& OutDelta, Matrix4x4& OutPreviousPoseRebaseTransform);
 		/*
+		* Clip-profile wrapper around ComputeClipSwitchRootAlignment. Both clips must be
+		* root-motion enabled and resolve to the same source bone and up axis; mismatched
+		* profiles skip the transfer instead of mixing unrelated reference frames. Callers that
+		* invoke this on every sampled blend-space frame pass bInLogMismatch = FALSE to avoid
+		* repeating the warning.
+		*/
+		PE_NODISCARD BOOL32 ComputeClipSwitchRootAlignmentForClips(const ESkeleton& InSkeleton
+			, const FBoneContainer* InBoneContainer
+			, const struct ESkeletonAnimationClip* InPreviousClip
+			, const struct ESkeletonAnimationClip* InCurrentClip
+			, const FAnimPose& InPreviousPose, const FAnimPose& InCurrentPose
+			, FAnimRootMotionDelta& OutDelta, Matrix4x4& OutPreviousPoseRebaseTransform
+			, BOOL32 bInLogMismatch = TRUE);
+		/*
 		* Applies a component-space rigid right-delta to every root bone of InOutPose so the
 		* whole pose is transformed by InTransform (M_bone -> M_bone * InTransform).
 		*/
 		void ApplyPoseComponentTransform(const ESkeleton& InSkeleton
 			, const FBoneContainer* InBoneContainer, FAnimPose& InOutPose
 			, const Matrix4x4& InTransform);
+		// Same transform on a bare local-transform array (for inertialization source snapshots).
+		void ApplyBoneTransformsComponentTransform(const ESkeleton& InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<EBoneTransform>& InOutTransforms
+			, const Matrix4x4& InTransform);
+		// Removes parentless skeleton bones from a pose-index exclusion list so a rebase
+		// carried on the skeleton root participates in blending/inertialization.
+		void RemoveSkeletonRootBoneIndices(const ESkeleton& InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices);
 	}
 
 }

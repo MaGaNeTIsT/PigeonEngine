@@ -13,6 +13,12 @@ namespace PigeonEngine
 	{
 		Player = &InPlayer;
 		Binding = &InBinding;
+		PoseRebaseTransform = nullptr;
+	}
+
+	void FAnimNode_SequencePlayer::SetPoseRebaseTransform(const Matrix4x4* InTransform) const
+	{
+		PoseRebaseTransform = InTransform;
 	}
 
 	void FAnimNode_SequencePlayer::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
@@ -52,6 +58,16 @@ namespace PigeonEngine
 			}
 		}
 		OutPose.bValid = TRUE;
+		if ((PoseRebaseTransform) && (InContext.Skeleton) && (InContext.bRootMotionEnabled != FALSE))
+		{
+			EAnimRootMotion::ApplyPoseComponentTransform(*InContext.Skeleton
+				, InContext.BoneContainer, OutPose, *PoseRebaseTransform);
+		}
+	}
+
+	const ESkeletonAnimationClip* FAnimNode_SequencePlayer::GetRootMotionClip() const
+	{
+		return ((Player) ? Player->GetClip() : nullptr);
 	}
 
 	BOOL32 FAnimNode_SequencePlayer::SupportsPhaseSync() const

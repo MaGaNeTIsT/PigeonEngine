@@ -70,6 +70,10 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL32 IsPlaying() const;
 
 		PE_NODISCARD const ESkeletonAnimationClip* GetDominantClip() const;
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override
+		{
+			return GetDominantClip();
+		}
 		PE_NODISCARD const EAnimationClipPlayer* GetDominantPlayer() const;
 
 		// Graph-node sample inertia. SetPreviousOutputPose is called by the owning graph node
@@ -123,6 +127,7 @@ namespace PigeonEngine
 		void SamplePlayers(BOOL32 bInApplyRootMotion = FALSE) const;
 		void BlendSamples(const FBoneContainer* InContainer, FAnimPose& OutPose) const;
 		void ResetInertialization();
+		void ResetRootMotionReferenceState();
 		void RebuildInertializationExcludedBones();
 
 	private:
@@ -153,6 +158,20 @@ namespace PigeonEngine
 		mutable const FAnimPose*		PreviousOutputPose = nullptr;
 		BOOL32							bInertializationEnabled = FALSE;
 		FLOAT							InertializationBlendTime = 0.0f;
+		// Dominant-sample switches transfer the previous output reference frame into the new
+		// dominant sample frame. Active samples are aligned to the dominant frame before
+		// blending so clips with different start references do not drift or smear.
+		UINT64							UpdateSerial = 0u;
+		mutable BOOL32					bDominantChangePending = FALSE;
+		INT32							PendingOldDominantIndex = -1;
+		INT32							PendingNewDominantIndex = -1;
+		UINT64							PendingAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		mutable UINT64					AlignmentComputedUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		mutable FAnimRootMotionDelta	AlignmentDelta;
+		mutable Matrix4x4				PreviousOutputRebaseTransform = Matrix4x4::Identity();
+		mutable BOOL32					bHasPreviousOutputRebase = FALSE;
+		mutable FAnimPose				LastOutputPoseScratch;
+		INT32							LastDominantSampleIndex = -1;
 	};
 
 }

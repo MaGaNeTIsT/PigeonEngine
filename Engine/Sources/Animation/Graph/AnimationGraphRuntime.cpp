@@ -716,6 +716,30 @@ namespace PigeonEngine
 		return FirstMotionMatchingNode;
 	}
 
+	const ESkeletonAnimationClip* FAnimGraphRuntime::GetRootMotionClip() const
+	{
+		const INT32 OutputPoseIndex = Graph.GetOutputPoseIndex();
+		for (INT32 NodeIndex = Nodes.Num() - 1; NodeIndex >= 0; NodeIndex--)
+		{
+			if ((Nodes[NodeIndex]) && (Nodes[NodeIndex]->GetPoseIndex() == OutputPoseIndex))
+			{
+				if (const ESkeletonAnimationClip* OutputClip = Nodes[NodeIndex]->GetRootMotionClip())
+				{
+					return OutputClip;
+				}
+				break;
+			}
+		}
+		for (INT32 NodeIndex = Nodes.Num() - 1; NodeIndex >= 0; NodeIndex--)
+		{
+			if ((Nodes[NodeIndex]) && (Nodes[NodeIndex]->GetRootMotionClip()))
+			{
+				return Nodes[NodeIndex]->GetRootMotionClip();
+			}
+		}
+		return nullptr;
+	}
+
 	EAnimStateMachineInstance* FAnimGraphRuntime::GetFirstStateMachineInstance() const
 	{
 		for (INT32 NodeIndex = 0; NodeIndex < Nodes.Num(); NodeIndex++)

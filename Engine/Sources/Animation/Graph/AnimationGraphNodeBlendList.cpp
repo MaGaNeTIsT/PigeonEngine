@@ -91,6 +91,18 @@ namespace PigeonEngine
 		LastBlendListInputTransforms.SetNum(0);
 		LastBlendListUpdateDelta = 0.0f;
 		LastBlendListWeights.Empty();
+		bBlendListAlignmentPending = FALSE;
+		PendingOldDominantInputIndex = -1;
+		PendingNewDominantInputIndex = -1;
+		PendingBlendListAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		BlendListAlignmentComputedUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		BlendListAlignmentDelta = FAnimRootMotionDelta();
+		PendingOutgoingRebaseTransform = Matrix4x4::Identity();
+		bHasPendingOutgoingRebase = FALSE;
+		PendingOutgoingPose.bValid = FALSE;
+		PendingOutgoingPose.LocalTransforms.SetNum(0);
+		InputRebaseTransformsScratch.Empty();
+		InputRebaseValidScratch.Empty();
 	}
 
 	BOOL32 FAnimNode_GraphBlendList::IsLegacyBlendList() const
@@ -147,6 +159,9 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		BlendListUpdateSerial += 1u;
+		bHasPendingOutgoingRebase = FALSE;
+		BlendListAlignmentDelta = FAnimRootMotionDelta();
 		BlendListMultiInertia.Advance(InContext.DeltaSeconds);
 		TArray<FLOAT> Weights;
 		if (IsLegacyBlendList() != FALSE)
@@ -188,6 +203,48 @@ namespace PigeonEngine
 						continue;
 					}
 					InputNodes[InputIndex]->SetNormalizedPhase(LeaderPhase);
+				}
+			}
+		}
+
+		if (InContext.bRootMotionEnabled != FALSE)
+		{
+			INT32 OldDominantInputIndex = -1;
+			FLOAT OldDominantWeight = GGraphBlendListActiveWeight;
+			for (INT32 InputIndex = 0; InputIndex < LastBlendListWeights.Num(); InputIndex++)
+			{
+				if (LastBlendListWeights[InputIndex] > OldDominantWeight)
+				{
+					OldDominantWeight = LastBlendListWeights[InputIndex];
+					OldDominantInputIndex = InputIndex;
+				}
+			}
+			INT32 NewDominantInputIndex = -1;
+			FLOAT NewDominantWeight = GGraphBlendListActiveWeight;
+			for (INT32 InputIndex = 0; InputIndex < Weights.Num(); InputIndex++)
+			{
+				if (Weights[InputIndex] > NewDominantWeight)
+				{
+					NewDominantWeight = Weights[InputIndex];
+					NewDominantInputIndex = InputIndex;
+				}
+			}
+			if ((OldDominantInputIndex >= 0) && (NewDominantInputIndex >= 0)
+				&& (OldDominantInputIndex != NewDominantInputIndex))
+			{
+				bBlendListAlignmentPending = TRUE;
+				PendingOldDominantInputIndex = OldDominantInputIndex;
+				PendingNewDominantInputIndex = NewDominantInputIndex;
+				PendingBlendListAlignmentUpdateSerial = BlendListUpdateSerial;
+				PendingOutgoingPose.bValid = FALSE;
+				if (InContext.PreviousPoses)
+				{
+					const FAnimPose* OldPose = nullptr;
+					if (GetBlendListInputPose(InContext.PreviousPoses, InputPoseIndices
+						, OldDominantInputIndex, OldPose) && OldPose && (OldPose->bValid != FALSE))
+					{
+						PendingOutgoingPose.CopyFrom(*OldPose);
+					}
 				}
 			}
 		}
@@ -236,7 +293,9 @@ namespace PigeonEngine
 					PendingBlendListSources.Add(Source);
 				}
 				BlendListExcludedBonesScratch.SetNum(0);
-				if (Skeleton)
+				// When root motion is enabled the skeleton root bone may carry the reference
+				// transfer rebase; excluding it would overwrite that correction with the target.
+				if ((Skeleton) && (InContext.bRootMotionEnabled == FALSE))
 				{
 					const ESkeleton::EBonePart& Bones = Skeleton->GetBonePart();
 					for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
@@ -252,13 +311,13 @@ namespace PigeonEngine
 							BlendListExcludedBonesScratch.Add(CompactIndex);
 						}
 					}
-				}
-				for (INT32 InputIndex = 0; InputIndex < InputNodes.Num(); InputIndex++)
-				{
-					if (InputNodes[InputIndex])
+					for (INT32 InputIndex = 0; InputIndex < InputNodes.Num(); InputIndex++)
 					{
-						InputNodes[InputIndex]->AppendRootMotionExcludedBones(Skeleton, BoneContainer
-							, BlendListExcludedBonesScratch);
+						if (InputNodes[InputIndex])
+						{
+							InputNodes[InputIndex]->AppendRootMotionExcludedBones(Skeleton, BoneContainer
+								, BlendListExcludedBonesScratch);
+						}
 					}
 				}
 				BlendListMultiInertia.Begin(PendingBlendListSources, Node->BlendTime
@@ -415,21 +474,166 @@ namespace PigeonEngine
 			return;
 		}
 		const TArray<FAnimPose>& Poses = *InContext.Poses;
+		TArray<FLOAT> Weights;
+		if (IsLegacyBlendList() != FALSE)
+		{
+			const FLOAT ScalarWeight = EMath::Clamp(GetWeight(), 0.0f, 1.0f);
+			Weights.Add(1.0f - ScalarWeight);
+			Weights.Add(ScalarWeight);
+		}
+		else if (!ResolveBlendListWeights(Weights))
+		{
+			OutPose.Reset(0);
+			return;
+		}
+		auto ApplyAlignmentDelta = [&InContext, this](FAnimPose& InOutPose) -> void
+		{
+			if ((InContext.bRootMotionEnabled != FALSE)
+				&& (BlendListAlignmentComputedUpdateSerial == BlendListUpdateSerial))
+			{
+				InOutPose.RootMotion = EAnimRootMotion::ComposeDeltas(
+					BlendListAlignmentDelta, InOutPose.RootMotion);
+			}
+		};
+
+		const TArray<FAnimPose>* PosesForBlend = &Poses;
+		TArray<FAnimPose> RebasedPoses;
+		InputRebaseTransformsScratch.SetNum(InputPoseIndices.Num());
+		InputRebaseValidScratch.SetNum(InputPoseIndices.Num());
+		for (INT32 InputIndex = 0; InputIndex < InputPoseIndices.Num(); InputIndex++)
+		{
+			InputRebaseTransformsScratch[InputIndex] = Matrix4x4::Identity();
+			InputRebaseValidScratch[InputIndex] = FALSE;
+		}
+		if ((InContext.bRootMotionEnabled != FALSE) && (Skeleton)
+			&& (InputNodes.Num() == InputPoseIndices.Num()))
+		{
+			INT32 ReferenceInputIndex = -1;
+			const FAnimPose* ReferencePose = nullptr;
+			FLOAT BestWeight = GGraphBlendListActiveWeight;
+			for (INT32 InputIndex = 0; InputIndex < InputPoseIndices.Num(); InputIndex++)
+			{
+				if ((InputIndex >= Weights.Num()) || (Weights[InputIndex] <= BestWeight))
+				{
+					continue;
+				}
+				const FAnimPose* InputPose = nullptr;
+				if (!GetBlendListInputPose(&Poses, InputPoseIndices, InputIndex, InputPose)
+					|| (!InputPose) || (InputPose->bValid == FALSE))
+				{
+					continue;
+				}
+				BestWeight = Weights[InputIndex];
+				ReferenceInputIndex = InputIndex;
+				ReferencePose = InputPose;
+			}
+			if ((ReferenceInputIndex >= 0) && (ReferencePose))
+			{
+				const ESkeletonAnimationClip* ReferenceClip =
+					((InputNodes[ReferenceInputIndex])
+						? InputNodes[ReferenceInputIndex]->GetRootMotionClip() : nullptr);
+				if ((bBlendListAlignmentPending != FALSE)
+					&& (PendingBlendListAlignmentUpdateSerial == BlendListUpdateSerial)
+					&& (BlendListAlignmentComputedUpdateSerial != BlendListUpdateSerial))
+				{
+					BlendListAlignmentComputedUpdateSerial = BlendListUpdateSerial;
+					BlendListAlignmentDelta = FAnimRootMotionDelta();
+					PendingOutgoingRebaseTransform = Matrix4x4::Identity();
+					bHasPendingOutgoingRebase = FALSE;
+					const ESkeletonAnimationClip* OldClip =
+						((PendingOldDominantInputIndex >= 0)
+							&& (PendingOldDominantInputIndex < InputNodes.Num())
+							&& (InputNodes[PendingOldDominantInputIndex]))
+						? InputNodes[PendingOldDominantInputIndex]->GetRootMotionClip() : nullptr;
+					const INT32 NewInputIndex = ((PendingNewDominantInputIndex >= 0)
+						&& (PendingNewDominantInputIndex < InputNodes.Num()))
+						? PendingNewDominantInputIndex : ReferenceInputIndex;
+					const ESkeletonAnimationClip* NewClip =
+						((NewInputIndex >= 0) && (NewInputIndex < InputNodes.Num())
+							&& (InputNodes[NewInputIndex]))
+						? InputNodes[NewInputIndex]->GetRootMotionClip() : nullptr;
+					const FAnimPose* NewPose = nullptr;
+					if ((NewInputIndex >= 0)
+						&& GetBlendListInputPose(&Poses, InputPoseIndices, NewInputIndex, NewPose)
+						&& NewPose && (NewPose->bValid == FALSE))
+					{
+						NewPose = nullptr;
+					}
+					const FBoneContainer* Container = InContext.BoneContainer;
+					if ((PendingOutgoingPose.bValid != FALSE) && (NewPose)
+						&& (OldClip) && (NewClip))
+					{
+						FAnimRootMotionDelta Delta;
+						Matrix4x4 RebaseTransform = Matrix4x4::Identity();
+						if (EAnimRootMotion::ComputeClipSwitchRootAlignmentForClips(*Skeleton
+							, Container, OldClip, NewClip, PendingOutgoingPose, *NewPose, Delta
+							, RebaseTransform, TRUE))
+						{
+							BlendListAlignmentDelta = Delta;
+							PendingOutgoingRebaseTransform = RebaseTransform;
+							bHasPendingOutgoingRebase = TRUE;
+						}
+					}
+					bBlendListAlignmentPending = FALSE;
+				}
+				if (ReferenceClip)
+				{
+					const FBoneContainer* Container = InContext.BoneContainer;
+					for (INT32 InputIndex = 0; InputIndex < InputNodes.Num(); InputIndex++)
+					{
+						if ((InputIndex == ReferenceInputIndex) || (!InputNodes[InputIndex]))
+						{
+							continue;
+						}
+						const FAnimPose* InputPose = nullptr;
+						if (!GetBlendListInputPose(&Poses, InputPoseIndices, InputIndex, InputPose)
+							|| (!InputPose) || (InputPose->bValid == FALSE))
+						{
+							continue;
+						}
+						const ESkeletonAnimationClip* InputClip =
+							InputNodes[InputIndex]->GetRootMotionClip();
+						if (!InputClip)
+						{
+							continue;
+						}
+						FAnimRootMotionDelta SampleDelta;
+						Matrix4x4 RebaseTransform = Matrix4x4::Identity();
+						if (EAnimRootMotion::ComputeClipSwitchRootAlignmentForClips(*Skeleton
+							, Container, InputClip, ReferenceClip, *InputPose, *ReferencePose
+							, SampleDelta, RebaseTransform, FALSE))
+						{
+							InputRebaseTransformsScratch[InputIndex] = RebaseTransform;
+							InputRebaseValidScratch[InputIndex] = TRUE;
+						}
+					}
+				}
+			}
+		}
+		BOOL32 bAnyRebase = FALSE;
+		for (INT32 InputIndex = 0; InputIndex < InputRebaseValidScratch.Num(); InputIndex++)
+		{
+			if (InputRebaseValidScratch[InputIndex] != FALSE)
+			{
+				if (bAnyRebase == FALSE)
+				{
+					RebasedPoses = Poses;
+					PosesForBlend = &RebasedPoses;
+					bAnyRebase = TRUE;
+				}
+				const INT32 InputPoseSlot = InputPoseIndices[InputIndex];
+				if ((InputPoseSlot >= 0) && (InputPoseSlot < RebasedPoses.Num()) && (Skeleton))
+				{
+					EAnimRootMotion::ApplyPoseComponentTransform(*Skeleton, InContext.BoneContainer
+						, RebasedPoses[InputPoseSlot], InputRebaseTransformsScratch[InputIndex]);
+				}
+			}
+		}
+
 		if (BlendListMultiInertia.IsActive())
 		{
-			TArray<FLOAT> Weights;
-			if (IsLegacyBlendList() != FALSE)
-			{
-				const FLOAT ScalarWeight = EMath::Clamp(GetWeight(), 0.0f, 1.0f);
-				Weights.Add(1.0f - ScalarWeight);
-				Weights.Add(ScalarWeight);
-			}
-			else
-			{
-				ResolveBlendListWeights(Weights);
-			}
 			FAnimPose TargetPose;
-			if ((Weights.Num() > 0) && (BlendBlendListInputs(Poses, Weights, TargetPose, TRUE) != FALSE))
+			if ((Weights.Num() > 0) && (BlendBlendListInputs(*PosesForBlend, Weights, TargetPose, TRUE) != FALSE))
 			{
 				TArray<const FAnimPose*> CurrentPoses;
 				TArray<FLOAT> CurrentWeights;
@@ -438,22 +642,66 @@ namespace PigeonEngine
 				for (INT32 InputIndex = 0; InputIndex < InputPoseIndices.Num(); InputIndex++)
 				{
 					const FAnimPose* Pose = nullptr;
-					GetBlendListInputPose(&Poses, InputPoseIndices, InputIndex, Pose);
+					GetBlendListInputPose(PosesForBlend, InputPoseIndices, InputIndex, Pose);
 					CurrentPoses[InputIndex] = Pose;
 					CurrentWeights[InputIndex] = ((InputIndex < Weights.Num()) ? Weights[InputIndex] : 0.0f);
 				}
-				BlendListMultiInertia.Apply(CurrentPoses, CurrentWeights, TargetPose, OutPose);
+				const FAnimMultiPoseInertializationBlend* InertiaToApply = &BlendListMultiInertia;
+				FAnimMultiPoseInertializationBlend RebasedInertia;
+				BOOL32 bRebaseSources = FALSE;
+				if (Skeleton && (InContext.bRootMotionEnabled != FALSE))
+				{
+					for (INT32 SourceIndex = 0; SourceIndex < BlendListMultiInertia.Sources.Num(); SourceIndex++)
+					{
+						const FAnimInertializationSource& Source = BlendListMultiInertia.Sources[SourceIndex];
+						if (((Source.InputIndex >= 0) && (Source.InputIndex < InputRebaseValidScratch.Num())
+								&& (InputRebaseValidScratch[Source.InputIndex] != FALSE))
+							|| ((bHasPendingOutgoingRebase != FALSE)
+								&& (Source.InputIndex == PendingOldDominantInputIndex)))
+						{
+							bRebaseSources = TRUE;
+							break;
+						}
+					}
+				}
+				if (bRebaseSources != FALSE)
+				{
+					RebasedInertia = BlendListMultiInertia;
+					for (INT32 SourceIndex = 0; SourceIndex < RebasedInertia.Sources.Num(); SourceIndex++)
+					{
+						FAnimInertializationSource& Source = RebasedInertia.Sources[SourceIndex];
+						const Matrix4x4* RebaseTransform = nullptr;
+						if ((bHasPendingOutgoingRebase != FALSE)
+							&& (Source.InputIndex == PendingOldDominantInputIndex))
+						{
+							RebaseTransform = &PendingOutgoingRebaseTransform;
+						}
+						else if ((Source.InputIndex >= 0)
+							&& (Source.InputIndex < InputRebaseValidScratch.Num())
+							&& (InputRebaseValidScratch[Source.InputIndex] != FALSE))
+						{
+							RebaseTransform = &InputRebaseTransformsScratch[Source.InputIndex];
+						}
+						if (RebaseTransform)
+						{
+							EAnimRootMotion::ApplyBoneTransformsComponentTransform(*Skeleton
+								, InContext.BoneContainer, Source.Pose, *RebaseTransform);
+						}
+					}
+					InertiaToApply = &RebasedInertia;
+				}
+				InertiaToApply->Apply(CurrentPoses, CurrentWeights, TargetPose, OutPose);
 				OutPose.RootMotion = TargetPose.RootMotion;
+				ApplyAlignmentDelta(OutPose);
 				return;
 			}
-			// Fall through to the normal blend path instead of leaving the output empty.
 		}
 		if (IsLegacyBlendList() != FALSE)
 		{
 			const FAnimPose* PoseA = nullptr;
 			const FAnimPose* PoseB = nullptr;
-			if ((!GetBlendListInputPose(&Poses, InputPoseIndices, 0, PoseA))
-				|| (!GetBlendListInputPose(&Poses, InputPoseIndices, 1, PoseB)))
+			if ((!GetBlendListInputPose(PosesForBlend, InputPoseIndices, 0, PoseA))
+				|| (!GetBlendListInputPose(PosesForBlend, InputPoseIndices, 1, PoseB)))
 			{
 				OutPose.Reset(0);
 				return;
@@ -462,11 +710,13 @@ namespace PigeonEngine
 			if (Weight <= 0.0f)
 			{
 				OutPose.CopyFrom(*PoseA);
+				ApplyAlignmentDelta(OutPose);
 				return;
 			}
 			if (Weight >= 1.0f)
 			{
 				OutPose.CopyFrom(*PoseB);
+				ApplyAlignmentDelta(OutPose);
 				return;
 			}
 			const INT32 BoneNum = EMath::Min(PoseA->LocalTransforms.Num(), PoseB->LocalTransforms.Num());
@@ -483,18 +733,45 @@ namespace PigeonEngine
 			EAnimCurveMath::Blend(PoseA->Curves, PoseB->Curves, Weight, OutPose.Curves);
 			EAnimRootMotion::BlendPoseRootMotion(PoseA->RootMotion, PoseB->RootMotion, Weight, OutPose.RootMotion);
 			OutPose.bValid = TRUE;
+			ApplyAlignmentDelta(OutPose);
 			return;
 		}
+		if (!BlendBlendListInputs(*PosesForBlend, Weights, OutPose, TRUE))
+		{
+			OutPose.Reset(0);
+			return;
+		}
+		ApplyAlignmentDelta(OutPose);
+	}
+	const ESkeletonAnimationClip* FAnimNode_GraphBlendList::GetRootMotionClip() const
+	{
 		TArray<FLOAT> Weights;
-		if (!ResolveBlendListWeights(Weights))
+		if (IsLegacyBlendList() != FALSE)
 		{
-			OutPose.Reset(0);
-			return;
+			const FLOAT ScalarWeight = EMath::Clamp(GetWeight(), 0.0f, 1.0f);
+			Weights.Add(1.0f - ScalarWeight);
+			Weights.Add(ScalarWeight);
 		}
-		if (!BlendBlendListInputs(Poses, Weights, OutPose, TRUE))
+		else if (!ResolveBlendListWeights(Weights))
 		{
-			OutPose.Reset(0);
+			return nullptr;
 		}
+		INT32 BestInputIndex = -1;
+		FLOAT BestWeight = GGraphBlendListActiveWeight;
+		for (INT32 InputIndex = 0; InputIndex < InputNodes.Num(); InputIndex++)
+		{
+			if ((InputIndex < Weights.Num()) && (Weights[InputIndex] > BestWeight)
+				&& (InputNodes[InputIndex]) && (InputNodes[InputIndex]->GetRootMotionClip()))
+			{
+				BestWeight = Weights[InputIndex];
+				BestInputIndex = InputIndex;
+			}
+		}
+		if (BestInputIndex >= 0)
+		{
+			return InputNodes[BestInputIndex]->GetRootMotionClip();
+		}
+		return FAnimNode_GraphBase::GetRootMotionClip();
 	}
 
 	void FAnimNode_GraphBlendList::Stop()

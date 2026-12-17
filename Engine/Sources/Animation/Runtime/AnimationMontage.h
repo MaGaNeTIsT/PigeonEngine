@@ -232,6 +232,15 @@ namespace PigeonEngine
 		// sampled source/target poses; Update owns the clock and stops the outgoing player.
 		FAnimInertializationBlend	SectionInertia;
 		BOOL32					bSectionInertiaPending = FALSE;
+		// Section-switch root reference transfer: outgoing section pose is rebased into the
+		// incoming section frame; the alignment delta is emitted once on the first evaluated
+		// update after the switch.
+		FAnimRootMotionDelta	SectionAlignmentDelta;
+		Matrix4x4				OutgoingSectionPoseRebaseTransform = Matrix4x4::Identity();
+		BOOL32					bSectionAlignmentPending = FALSE;
+		BOOL32					bHasSectionAlignment = FALSE;
+		UINT64					SectionAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		UINT64					EvaluationSerial = 0u;
 		TArray<FLOAT>			BoneMaskWeights;
 		FAnimPose				LayerPose;
 		// Evaluation scratch. These are members so a steady-state frame does not allocate.

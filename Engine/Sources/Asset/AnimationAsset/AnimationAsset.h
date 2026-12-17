@@ -611,6 +611,14 @@ namespace PigeonEngine
 			, const TArray<TArray<EString>>* InTags
 			, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
 			, const ESkeletonAnimationAsset*& OutAsset, EString& OutError);
+		// Editor: same as above, while also replacing each clip's root motion profile. A
+		// null pointer keeps the source profiles.
+		BOOL32	ApplySkeletonAnimationAsset(const ESkeletonAnimationAsset* InAsset
+			, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
+			, const TArray<TArray<EString>>* InTags
+			, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
+			, const TArray<FAnimationRootMotionProfile>* InRootMotions
+			, const ESkeletonAnimationAsset*& OutAsset, EString& OutError);
 		BOOL32	SaveSkeletonAnimationAssetCopyOnWrite(const ESkeletonAnimationAsset* InAsset
 			, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
 			, const ESkeletonAnimationAsset*& OutAsset, EString& OutError);
@@ -622,6 +630,12 @@ namespace PigeonEngine
 			, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
 			, const TArray<TArray<EString>>* InTags
 			, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
+			, const ESkeletonAnimationAsset*& OutAsset, EString& OutError);
+		BOOL32	SaveSkeletonAnimationAssetCopyOnWrite(const ESkeletonAnimationAsset* InAsset
+			, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
+			, const TArray<TArray<EString>>* InTags
+			, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
+			, const TArray<FAnimationRootMotionProfile>* InRootMotions
 			, const ESkeletonAnimationAsset*& OutAsset, EString& OutError);
 		// Reference index: every animation asset currently resident in the cache.
 		void	GetLoadedAssets(TArray<const ESkeletonAnimationAsset*>& OutAssets);
@@ -659,7 +673,8 @@ namespace PigeonEngine
 		BOOL32 BuildAndPublishSkeletonAnimationAsset(const ESkeletonAnimationAsset* InAsset
 			, const TArray<TArray<FAnimNotifyEvent>>& InNotifies
 			, const TArray<TArray<EString>>* InTags
-			, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves, BOOL32 bInSaveToDisk
+			, const TArray<TArray<EFloatAnimationCurve>>* InFloatCurves
+			, const TArray<FAnimationRootMotionProfile>* InRootMotions, BOOL32 bInSaveToDisk
 			, const ESkeletonAnimationAsset*& OutAsset, EString& OutError);
 	private:
 		ESkeletonAnimationAssetManager	SkeletonAnimationAssetManager;

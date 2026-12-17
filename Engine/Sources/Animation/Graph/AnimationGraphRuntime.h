@@ -75,6 +75,7 @@ namespace PigeonEngine
 		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
 		virtual const EAnimGraphNode* GetAuthoredNode() const override;
 		virtual const TArray<INT32>* GetInputPoseIndicesPtr() const override;
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual BOOL32 SupportsPhaseSync() const override;
@@ -271,6 +272,8 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL32 UsesIKNode() const;
 		PE_NODISCARD EAnimStateMachineInstance* GetFirstStateMachineInstance() const;
 		PE_NODISCARD FAnimNode_GraphMotionMatching* GetFirstMotionMatchingNode() const;
+		// Root-motion source clip of the graph output (or the last active source node).
+		PE_NODISCARD const ESkeletonAnimationClip* GetRootMotionClip() const;
 		// Applies compiled curve bindings from a just-evaluated pose. Parameters reach the
 		// nodes on the next Update, so this is a one-frame curve→parameter loop.
 		void ApplyCurveParameters(const FAnimPose& InPose) const;

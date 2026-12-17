@@ -214,6 +214,11 @@ namespace PigeonEngine
 		return ((Impl) ? Impl->GetPhaseDurationSeconds() : 0.0f);
 	}
 
+	const ESkeletonAnimationClip* FAnimNode_Graph::GetRootMotionClip() const
+	{
+		return ((Impl) ? Impl->GetRootMotionClip() : nullptr);
+	}
+
 	FLOAT FAnimNode_Graph::GetNormalizedPhase() const
 	{
 		return ((Impl) ? Impl->GetNormalizedPhase() : 0.0f);

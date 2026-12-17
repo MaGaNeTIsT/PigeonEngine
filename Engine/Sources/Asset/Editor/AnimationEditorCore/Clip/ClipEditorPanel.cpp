@@ -3,9 +3,11 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <AnimationAsset/AnimationAsset.h>
+#include <Animation/Core/AnimationTypes.h>
 #include <Animation/Runtime/AnimationNotify.h>
 #include <AnimationNotifyAsset/AnimationNotifyAsset.h>
 #include <Asset/AssetSourceRegistry.h>
+#include <SkeletonAsset/SkeletonAsset.h>
 #include <Editor/AnimationEditorCore/Preview/PreviewRotationControl.h>
 #include <Editor/AnimationCurvePlot/AnimationCurvePlot.h>
 #include <Config/EngineConfig.h>
@@ -1366,6 +1368,9 @@ namespace PigeonEngine
 		ImGui::Text("Duration: %.3fs", ClipDurationSeconds(*Clip));
 		ImGui::Text("Curves: %d", Clip->AnimationCurves.Num());
 		ImGui::Text("Notifies: %d", InDocument.GetDraftNotifies()[m_SelectedClipIndex].Num());
+		ImGui::Separator();
+		DrawRootMotionInspector(InDocument);
+		ImGui::Separator();
 		if (ImGui::Button("Add Notify", ImVec2(-FLT_MIN, 0.0f)))
 		{
 			AddNotify(InDocument);
@@ -1389,6 +1394,198 @@ namespace PigeonEngine
 				ResetNotifyBuffers();
 			}
 			ImGui::PopID();
+		}
+	}
+
+	BOOL32 FClipEditorPanel::CommitRootMotionProfile(FClipDocument& InDocument
+		, const FAnimationRootMotionProfile& InProfile)
+	{
+		const INT32 ClipIndex = m_SelectedClipIndex;
+		RunMutation(InDocument, [&InDocument, ClipIndex, InProfile](EString& OutError) -> BOOL32
+			{
+				return InDocument.CommitRootMotion(ClipIndex, InProfile, OutError);
+			}, EString("Root motion profile updated."));
+		return ((m_bStatusSucceeded != FALSE) ? TRUE : FALSE);
+	}
+
+	void FClipEditorPanel::DrawRootMotionInspector(FClipDocument& InDocument)
+	{
+		const TArray<FAnimationRootMotionProfile>& DraftRootMotions = InDocument.GetDraftRootMotions();
+		if ((m_SelectedClipIndex < 0) || (m_SelectedClipIndex >= DraftRootMotions.Num()))
+		{
+			ImGui::TextDisabled("Root motion profile is unavailable.");
+			return;
+		}
+		const FAnimationRootMotionProfile Profile = DraftRootMotions[m_SelectedClipIndex];
+		const EString BufferKey = InDocument.AssetPath + EString(PE_TEXT(":rootmotion:"))
+			+ ToString(m_SelectedClipIndex) + EString(PE_TEXT(":")) + Profile.SourceBoneName;
+		if (m_RootMotionBoneBufferSource != BufferKey)
+		{
+			m_RootMotionBoneBuffer.SetText(Profile.SourceBoneName);
+			m_RootMotionBoneBufferSource = BufferKey;
+		}
+		ImGui::TextDisabled("Root Motion");
+		bool bEnabled = (Profile.bEnabled != FALSE);
+		if (ImGui::Checkbox("Enable Root Motion", &bEnabled))
+		{
+			FAnimationRootMotionProfile Edited = Profile;
+			Edited.bEnabled = (bEnabled ? TRUE : FALSE);
+			CommitRootMotionProfile(InDocument, Edited);
+			return;
+		}
+
+		const ESkeleton* Skeleton = ((m_PreviewView.GetSkeletonAsset())
+			? m_PreviewView.GetSkeletonAsset()->GetStoragedResource() : nullptr);
+		if ((Skeleton) && (Skeleton->GetBoneCount() > 0))
+		{
+			const EString CurrentBoneLabel = ((Profile.SourceBoneName.Length() > 0u)
+				? Profile.SourceBoneName : EString("Select source bone"));
+			if (ImGui::BeginCombo("##root_motion_bone_combo", *CurrentBoneLabel))
+			{
+				INT32 PickedBoneIndex = -1;
+				const ESkeleton::EBonePart& Bones = Skeleton->GetBonePart();
+				for (INT32 BoneIndex = 0; BoneIndex < Bones.Num(); BoneIndex++)
+				{
+					const EString& BoneName = Bones[BoneIndex].Name;
+					const BOOL32 bSelected = (Profile.SourceBoneName == BoneName) ? TRUE : FALSE;
+					ImGui::PushID(BoneIndex);
+					if (ImGui::Selectable(((BoneName.Length() > 0u) ? *BoneName : "(unnamed)"), (bSelected != FALSE)))
+					{
+						PickedBoneIndex = BoneIndex;
+					}
+					if (bSelected != FALSE)
+					{
+						ImGui::SetItemDefaultFocus();
+					}
+					ImGui::PopID();
+				}
+				ImGui::EndCombo();
+				if (PickedBoneIndex >= 0)
+				{
+					FAnimationRootMotionProfile Edited = Profile;
+					Edited.SourceBoneName = Bones[PickedBoneIndex].Name;
+					CommitRootMotionProfile(InDocument, Edited);
+					return;
+				}
+			}
+		}
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		m_RootMotionBoneBuffer.InputText("##root_motion_bone");
+		if (ImGui::IsItemDeactivatedAfterEdit())
+		{
+			FAnimationRootMotionProfile Edited = Profile;
+			Edited.SourceBoneName = m_RootMotionBoneBuffer.ToString();
+			if (CommitRootMotionProfile(InDocument, Edited) == FALSE)
+			{
+				m_RootMotionBoneBuffer.SetText(Profile.SourceBoneName);
+			}
+			return;
+		}
+
+		const CHAR* TranslationLabel = "None";
+		if (Profile.TranslationMode == EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_FULL3D)
+		{
+			TranslationLabel = "Full3D";
+		}
+		else if (Profile.TranslationMode == EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE)
+		{
+			TranslationLabel = "GroundPlane";
+		}
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		if (ImGui::BeginCombo("##root_motion_translation", TranslationLabel))
+		{
+			BOOL32 bPicked = FALSE;
+			EAnimationRootMotionTranslation PickedMode = Profile.TranslationMode;
+			if (ImGui::Selectable("None", (Profile.TranslationMode == EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE)))
+			{
+				PickedMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE;
+				bPicked = TRUE;
+			}
+			if (ImGui::Selectable("GroundPlane", (Profile.TranslationMode == EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE)))
+			{
+				PickedMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE;
+				bPicked = TRUE;
+			}
+			if (ImGui::Selectable("Full3D", (Profile.TranslationMode == EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_FULL3D)))
+			{
+				PickedMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_FULL3D;
+				bPicked = TRUE;
+			}
+			ImGui::EndCombo();
+			if (bPicked != FALSE)
+			{
+				FAnimationRootMotionProfile Edited = Profile;
+				Edited.TranslationMode = PickedMode;
+				CommitRootMotionProfile(InDocument, Edited);
+				return;
+			}
+		}
+
+		const CHAR* RotationLabel = "None";
+		if (Profile.RotationMode == EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_FULL3D)
+		{
+			RotationLabel = "Full3D";
+		}
+		else if (Profile.RotationMode == EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW)
+		{
+			RotationLabel = "Yaw";
+		}
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		if (ImGui::BeginCombo("##root_motion_rotation", RotationLabel))
+		{
+			BOOL32 bPicked = FALSE;
+			EAnimationRootMotionRotation PickedMode = Profile.RotationMode;
+			if (ImGui::Selectable("None", (Profile.RotationMode == EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE)))
+			{
+				PickedMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE;
+				bPicked = TRUE;
+			}
+			if (ImGui::Selectable("Yaw", (Profile.RotationMode == EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW)))
+			{
+				PickedMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW;
+				bPicked = TRUE;
+			}
+			if (ImGui::Selectable("Full3D", (Profile.RotationMode == EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_FULL3D)))
+			{
+				PickedMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_FULL3D;
+				bPicked = TRUE;
+			}
+			ImGui::EndCombo();
+			if (bPicked != FALSE)
+			{
+				FAnimationRootMotionProfile Edited = Profile;
+				Edited.RotationMode = PickedMode;
+				CommitRootMotionProfile(InDocument, Edited);
+				return;
+			}
+		}
+
+		FLOAT GroundAxis[3] = { Profile.GroundAxis.x, Profile.GroundAxis.y, Profile.GroundAxis.z };
+		ImGui::TextUnformatted("Ground Axis");
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		ImGui::InputFloat3("##root_motion_ground_axis", GroundAxis, "%.3f");
+		if (ImGui::IsItemDeactivatedAfterEdit())
+		{
+			FAnimationRootMotionProfile Edited = Profile;
+			Edited.GroundAxis = Vector3(GroundAxis[0], GroundAxis[1], GroundAxis[2]);
+			CommitRootMotionProfile(InDocument, Edited);
+			return;
+		}
+
+		FLOAT Scale = Profile.Scale;
+		ImGui::TextUnformatted("Scale");
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		ImGui::InputFloat("##root_motion_scale", &Scale, 0.0f, 0.0f, "%.3f");
+		if (ImGui::IsItemDeactivatedAfterEdit())
+		{
+			FAnimationRootMotionProfile Edited = Profile;
+			Edited.Scale = Scale;
+			CommitRootMotionProfile(InDocument, Edited);
+			return;
+		}
+		if (Profile.bEnabled == FALSE)
+		{
+			ImGui::TextDisabled("Disabled clips emit no root motion delta.");
 		}
 	}
 
@@ -1675,6 +1872,61 @@ namespace PigeonEngine
 				m_StatusMessage = Error;
 				m_bStatusSucceeded = FALSE;
 			}
+		}
+		auto ReimportFromSource = [&]()
+		{
+			m_ImportSettingsSource.SkeletonName = m_ImportSkeletonBuffer.ToString();
+			m_ImportSettingsSource.RootBoneName = m_ImportRootBoneBuffer.ToString();
+			m_ImportSettingsSource.ClipName = m_ImportClipBuffer.ToString();
+			m_ImportSettingsSource.Tags = SplitClipTags(m_ImportTagsBuffer.ToString());
+			m_ImportSettingsSource.SyncMarkers = m_ImportSyncMarkersBuffer.ToString();
+			EString Error;
+			if (!EAssetSourceRegistry::UpdateAnimationSource(InDocument.AssetName
+				, m_ImportSettingsSource, Error))
+			{
+				m_StatusMessage = Error;
+				m_bStatusSucceeded = FALSE;
+				return;
+			}
+			if (!InDocument.Reimport(Error))
+			{
+				m_StatusMessage = Error;
+				m_bStatusSucceeded = FALSE;
+				return;
+			}
+			m_StatusMessage = EString("Reimported from source.");
+			m_bStatusSucceeded = TRUE;
+			ResetNotifyBuffers();
+			m_SourceDocument = nullptr;
+			m_BoundAnimationAsset = nullptr;
+			m_BoundClipIndex = -1;
+		};
+		ImGui::SameLine();
+		if (ImGui::Button("Reimport from Source"))
+		{
+			if (InDocument.IsDirty())
+			{
+				ImGui::OpenPopup("##clip_reimport_confirm");
+			}
+			else
+			{
+				ReimportFromSource();
+			}
+		}
+		if (ImGui::BeginPopupModal("##clip_reimport_confirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			ImGui::Text("Reimport will discard unsaved changes.");
+			if (ImGui::Button("Discard and Reimport"))
+			{
+				ReimportFromSource();
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Cancel"))
+			{
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
 		}
 		ImGui::SameLine();
 		ImGui::TextDisabled("Applied on the next import/reimport; the current PAsset is unchanged.");

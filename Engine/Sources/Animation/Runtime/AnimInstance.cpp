@@ -1,6 +1,7 @@
 #include <Animation/Runtime/AnimInstance.h>
 
 #include <Animation/Core/AnimationBoneMask.h>
+#include <Animation/Core/AnimationRootMotion.h>
 #include <Animation/Runtime/AnimationMontage.h>
 #include <Animation/Runtime/AnimationNotify.h>
 #include <Animation/Core/AnimationPoseMath.h>
@@ -374,6 +375,43 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
+		// Capture the outgoing/new reference frames before the graph/blend-space base and the
+		// previous player are replaced. The transfer is only meaningful for clip-base playback
+		// with root motion enabled; graph and blend-space bases own their own switching path.
+		const BOOL32 bWasClipBase = (((AnimGraph == nullptr) && (BlendSpace == nullptr)
+			&& (Proxy.ClipPlayer.GetClip() != nullptr) && (CurrentClipIndex >= 0)) ? TRUE : FALSE);
+		BOOL32 bNewAlignment = FALSE;
+		FAnimRootMotionDelta NewAlignmentDelta;
+		Matrix4x4 NewPreviousPoseRebaseTransform = Matrix4x4::Identity();
+		if ((bWasClipBase != FALSE) && (Proxy.RootMotionController.bEnabled != FALSE)
+			&& (Proxy.Binding.IsValid()) && (Proxy.Binding.GetSkeleton())
+			&& (Proxy.Binding.GetAnimation()))
+		{
+			const ESkeleton* Skeleton = Proxy.Binding.GetSkeleton();
+			const ESkeletonAnimation* BoundAnimation = Proxy.Binding.GetAnimation();
+			const ESkeletonAnimationClip* PreviousClip = BoundAnimation->GetAnimationClip(CurrentClipIndex);
+			if (PreviousClip)
+			{
+				FAnimPose PreviousPose;
+				FAnimPose IncomingPose;
+				SampleBaseClipPose(Proxy.ClipPlayer, PreviousPose);
+				EAnimationClipPlayer IncomingPlayer;
+				IncomingPlayer.SetClip(Clip, InClipIndex);
+				IncomingPlayer.SetLoopMode(InLoopMode);
+				IncomingPlayer.SetPlayRate(InPlayRate);
+				IncomingPlayer.SetPositionSeconds(0.0f);
+				SampleBaseClipPose(IncomingPlayer, IncomingPose);
+				const FBoneContainer* UsedContainer = (Proxy.BoneContainer.IsValid()
+					? &Proxy.BoneContainer : nullptr);
+				if (EAnimRootMotion::ComputeClipSwitchRootAlignmentForClips(*Skeleton
+					, UsedContainer, PreviousClip, Clip, PreviousPose, IncomingPose
+					, NewAlignmentDelta, NewPreviousPoseRebaseTransform, TRUE))
+				{
+					bNewAlignment = TRUE;
+				}
+			}
+		}
+
 		// A single clip, a blend space and a graph all own the base pose; the newest request
 		// wins. Playing a clip takes the base back from both.
 		if (AnimGraph)
@@ -418,6 +456,17 @@ namespace PigeonEngine
 		else
 		{
 			CancelCrossFade();
+		}
+		if (bNewAlignment != FALSE)
+		{
+			BaseRootMotionAlignmentDelta = NewAlignmentDelta;
+			BasePreviousPoseRebaseTransform = NewPreviousPoseRebaseTransform;
+			bHasBasePreviousPoseRebase = TRUE;
+			bBaseRootMotionAlignmentPending = TRUE;
+		}
+		else
+		{
+			ResetBaseRootMotionAlignment();
 		}
 
 		CurrentClipIndex = InClipIndex;
@@ -2088,6 +2137,12 @@ namespace PigeonEngine
 	{
 		PE_PROFILE_SCOPE(PROFILER_SCOPE_ANIM_ADVANCE);
 
+		PoseUpdateSerial += 1u;
+		if (bBaseRootMotionAlignmentPending != FALSE)
+		{
+			BaseRootMotionAlignmentUpdateSerial = PoseUpdateSerial;
+			bBaseRootMotionAlignmentPending = FALSE;
+		}
 		OutAdvance = FAnimAdvanceResult();
 		OutAdvance.DeltaSeconds = InDeltaSeconds;
 
@@ -2292,6 +2347,11 @@ namespace PigeonEngine
 		const BOOL32 bBlendSpaceBase = ((InAdvance.bBlendSpaceActive) && (!bGraphBase)) ? TRUE : FALSE;
 		const BOOL32 bBaseInertializing = ((InAdvance.bBaseClipInertializing) && (!bBlendSpaceBase)
 			&& (!bGraphBase)) ? TRUE : FALSE;
+		const BOOL32 bBaseRebaseActive = ((bHasBasePreviousPoseRebase != FALSE)
+			&& (Proxy.RootMotionController.bEnabled != FALSE) && (!bGraphBase)
+			&& (!bBlendSpaceBase)) ? TRUE : FALSE;
+		Proxy.PreviousClipNode.SetPoseRebaseTransform(bBaseRebaseActive != FALSE
+			? &BasePreviousPoseRebaseTransform : nullptr);
 		Proxy.CurrentClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase) && (!bBuiltinGraph));
 		Proxy.PreviousClipNode.SetEnabled((!bBlendSpaceBase) && (!bGraphBase) && (!bBuiltinGraph)
 			&& (InAdvance.bCrossFading) && (!bBaseInertializing));
@@ -2438,6 +2498,13 @@ namespace PigeonEngine
 		TArray<EBoneTransform>& PoseTransforms = GraphPose->LocalTransforms;
 		// Source clip nodes already produced a root-relative pose and this update's root
 		// delta on the pose channel; no final-pose differencing or pose lock runs here.
+		if ((Proxy.RootMotionController.bEnabled != FALSE) && (bGraphBase == FALSE)
+			&& (InAdvance.bBlendSpaceActive == FALSE)
+			&& (BaseRootMotionAlignmentUpdateSerial == PoseUpdateSerial))
+		{
+			GraphPose->RootMotion = EAnimRootMotion::ComposeDeltas(
+				BaseRootMotionAlignmentDelta, GraphPose->RootMotion);
+		}
 		OutRootMotionDelta = ((Proxy.RootMotionController.bEnabled != FALSE)
 			? GraphPose->RootMotion : FAnimRootMotionDelta());
 
@@ -2586,6 +2653,17 @@ namespace PigeonEngine
 	void EAnimInstance::ResetRootMotionState()
 	{
 		Proxy.RootMotionController.Reset();
+		ResetBaseRootMotionAlignment();
+	}
+
+	void EAnimInstance::ResetBaseRootMotionAlignment()
+	{
+		BaseRootMotionAlignmentDelta = FAnimRootMotionDelta();
+		BasePreviousPoseRebaseTransform = Matrix4x4::Identity();
+		bHasBasePreviousPoseRebase = FALSE;
+		bBaseRootMotionAlignmentPending = FALSE;
+		BaseRootMotionAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		Proxy.PreviousClipNode.SetPoseRebaseTransform(nullptr);
 	}
 
 	BOOL32 EAnimInstance::ConsumeAppliedRootMotionWorld(FAnimRootMotionDelta& OutDelta
@@ -2710,6 +2788,13 @@ namespace PigeonEngine
 		}
 		SampleBaseClipPose(Proxy.PreviousClipPlayer, Proxy.BaseClipInertiaSourcePose);
 		SampleBaseClipPose(Proxy.ClipPlayer, Proxy.BaseClipInertiaTargetPose);
+		if ((bHasBasePreviousPoseRebase != FALSE) && (Proxy.RootMotionController.bEnabled != FALSE)
+			&& (Proxy.Binding.IsValid()) && (Proxy.Binding.GetSkeleton()))
+		{
+			EAnimRootMotion::ApplyPoseComponentTransform(*Proxy.Binding.GetSkeleton()
+				, ((Proxy.BoneContainer.IsValid()) ? &Proxy.BoneContainer : nullptr)
+				, Proxy.BaseClipInertiaSourcePose, BasePreviousPoseRebaseTransform);
+		}
 		TArray<EBoneTransform> Velocity;
 		TArray<Vector3> AngularVelocity;
 		const FLOAT PreviousDelta = ((PreviousClipAdvanceDelta > 1.0e-5f)
@@ -2719,12 +2804,20 @@ namespace PigeonEngine
 			FAnimPose PreviousSourcePose;
 			SampleBaseClipPoseAtTime(Proxy.PreviousClipPlayer, Proxy.PreviousClipPlayer.GetPreviousPositionSeconds()
 				, PreviousSourcePose);
+			// The velocity source uses the same reference frame as the rebased outgoing pose.
+			if ((bHasBasePreviousPoseRebase != FALSE) && (Proxy.RootMotionController.bEnabled != FALSE)
+				&& (Proxy.Binding.IsValid()) && (Proxy.Binding.GetSkeleton()))
+			{
+				EAnimRootMotion::ApplyPoseComponentTransform(*Proxy.Binding.GetSkeleton()
+					, ((Proxy.BoneContainer.IsValid()) ? &Proxy.BoneContainer : nullptr)
+					, PreviousSourcePose, BasePreviousPoseRebaseTransform);
+			}
 			EAnimPoseMath::ComputePoseVelocity(PreviousSourcePose.LocalTransforms
 				, Proxy.BaseClipInertiaSourcePose.LocalTransforms, PreviousDelta, Velocity, AngularVelocity);
 		}
 		TArray<INT32> ExcludedBones;
-		if ((Proxy.RootMotionController.bEnabled != FALSE) && (Proxy.Binding.IsValid())
-			&& (Proxy.Binding.GetSkeleton()))
+		if ((bHasBasePreviousPoseRebase == FALSE) && (Proxy.RootMotionController.bEnabled != FALSE)
+			&& (Proxy.Binding.IsValid()) && (Proxy.Binding.GetSkeleton()))
 		{
 			const ESkeleton* Skeleton = Proxy.Binding.GetSkeleton();
 			const FBoneContainer* UsedContainer = (Proxy.BoneContainer.IsValid()
@@ -2782,6 +2875,7 @@ namespace PigeonEngine
 		PreviousClipAdvanceDelta = 0.0f;
 		Proxy.BaseClipInertia.Reset();
 		bBaseClipInertiaPending = FALSE;
+		ResetBaseRootMotionAlignment();
 		EndNotifyStates(NotifyDispatcher.PreviousBaseNotifyStates);
 	}
 

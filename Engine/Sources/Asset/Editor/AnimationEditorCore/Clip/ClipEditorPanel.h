@@ -37,6 +37,8 @@ namespace PigeonEngine
 		void DrawInspector(FClipDocument& InDocument);
 		void DrawNotifyInspector(FClipDocument& InDocument, INT32 InNotifyIndex);
 		void DrawClipInspector(FClipDocument& InDocument);
+		void DrawRootMotionInspector(FClipDocument& InDocument);
+		BOOL32 CommitRootMotionProfile(FClipDocument& InDocument, const FAnimationRootMotionProfile& InProfile);
 		void DrawBottomTabs(FClipDocument& InDocument);
 		void DrawDiagnostics(FClipDocument& InDocument);
 		void DrawSource(FClipDocument& InDocument);
@@ -85,6 +87,8 @@ namespace PigeonEngine
 		FGrowableTextBuffer		m_FloatCurveNameBuffer;
 		FGrowableTextBuffer		m_ClipTagsBuffer;
 		EString					m_ClipTagsBufferSource;
+		FGrowableTextBuffer		m_RootMotionBoneBuffer;
+		EString					m_RootMotionBoneBufferSource;
 		FAssetImportSource		m_ImportSettingsSource;
 		EString					m_ImportSettingsAssetName;
 		BOOL32					m_bImportSettingsLoaded = FALSE;

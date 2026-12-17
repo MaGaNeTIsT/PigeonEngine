@@ -122,6 +122,18 @@ namespace PigeonEngine
 			, (InBoneContainer ? InBoneContainer : BoneContainer), InOutPoseIndices);
 	}
 
+	const ESkeletonAnimationClip* FAnimNode_GraphBase::GetRootMotionClip() const
+	{
+		for (INT32 InputIndex = 0; InputIndex < InputNodes.Num(); InputIndex++)
+		{
+			if ((InputNodes[InputIndex]) && (InputNodes[InputIndex]->GetRootMotionClip()))
+			{
+				return InputNodes[InputIndex]->GetRootMotionClip();
+			}
+		}
+		return nullptr;
+	}
+
 	void FAnimNode_GraphBase::ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode)
 	{
 		InputNodes.SetNum(InputPoseIndices.Num());

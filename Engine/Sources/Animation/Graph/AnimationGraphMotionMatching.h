@@ -177,6 +177,7 @@ namespace PigeonEngine
 		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override;
 		virtual void Pause() override;
 		virtual void Resume() override;
 		virtual void Stop() override;

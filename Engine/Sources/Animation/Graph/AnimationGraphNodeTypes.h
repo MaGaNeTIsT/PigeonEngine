@@ -17,6 +17,7 @@ namespace PigeonEngine
 			, const FBoneContainer* InBoneContainer = nullptr) override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override;
 		virtual void Pause() override;
 		virtual void Resume() override;
 		virtual void Stop() override;
@@ -46,6 +47,7 @@ namespace PigeonEngine
 		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override;
 		virtual void Stop() override;
 		virtual void SetPositionSeconds(FLOAT InPositionSeconds) override;
 		virtual void DistributeNotifyWeight(FLOAT InWeight, TArray<FLOAT>& InOutPoseWeights) const override;
@@ -66,6 +68,20 @@ namespace PigeonEngine
 		TArray<INT32>			BlendListExcludedBonesScratch;
 		FLOAT					LastBlendListUpdateDelta = 0.0f;
 		TArray<FLOAT>			LastBlendListWeights;
+		// Root reference transfer across a dominant input switch: outgoing snapshot and
+		// per-input rebases into the current dominant input frame.
+		UINT64					BlendListUpdateSerial = 0u;
+		mutable BOOL32			bBlendListAlignmentPending = FALSE;
+		INT32					PendingOldDominantInputIndex = -1;
+		INT32					PendingNewDominantInputIndex = -1;
+		UINT64					PendingBlendListAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		mutable UINT64			BlendListAlignmentComputedUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		mutable FAnimRootMotionDelta BlendListAlignmentDelta;
+		mutable Matrix4x4		PendingOutgoingRebaseTransform = Matrix4x4::Identity();
+		mutable BOOL32			bHasPendingOutgoingRebase = FALSE;
+		FAnimPose				PendingOutgoingPose;
+		mutable TArray<Matrix4x4> InputRebaseTransformsScratch;
+		mutable TArray<BOOL32>	InputRebaseValidScratch;
 	};
 
 	// Per-bone layer node: samples its clip on the game thread into a scratch pose and only
@@ -154,6 +170,7 @@ namespace PigeonEngine
 			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override;
 		virtual void Pause() override;
 		virtual void Resume() override;
 		virtual void Stop() override;

@@ -231,6 +231,7 @@ namespace PigeonEngine
 		bSyncPhases = TRUE;
 		ResetTriangulation();
 		ResetInertialization();
+		ResetRootMotionReferenceState();
 	}
 
 	BOOL32 FAnimNode_BlendSpace::HasBlendSpace() const
@@ -386,6 +387,7 @@ namespace PigeonEngine
 			SamplePlayer.SetPositionSeconds(Phase * SampleDuration);
 		}
 		ResetInertialization();
+		ResetRootMotionReferenceState();
 	}
 
 	FLOAT FAnimNode_BlendSpace::GetPositionSeconds() const
@@ -417,6 +419,7 @@ namespace PigeonEngine
 	{
 		Pause();
 		SetPositionSeconds(0.0f);
+		ResetRootMotionReferenceState();
 	}
 
 	BOOL32 FAnimNode_BlendSpace::IsPlaying() const
@@ -485,6 +488,21 @@ namespace PigeonEngine
 		PreviousOutputPose = nullptr;
 	}
 
+	void FAnimNode_BlendSpace::ResetRootMotionReferenceState()
+	{
+		bDominantChangePending = FALSE;
+		PendingOldDominantIndex = -1;
+		PendingNewDominantIndex = -1;
+		PendingAlignmentUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		AlignmentComputedUpdateSerial = 0xFFFFFFFFFFFFFFFFull;
+		AlignmentDelta = FAnimRootMotionDelta();
+		PreviousOutputRebaseTransform = Matrix4x4::Identity();
+		bHasPreviousOutputRebase = FALSE;
+		LastOutputPoseScratch.bValid = FALSE;
+		LastOutputPoseScratch.LocalTransforms.SetNum(0);
+		LastDominantSampleIndex = -1;
+	}
+
 	void FAnimNode_BlendSpace::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
 		, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
 	{
@@ -525,6 +543,9 @@ namespace PigeonEngine
 
 	void FAnimNode_BlendSpace::Update(const FAnimUpdateContext& InContext)
 	{
+		UpdateSerial += 1u;
+		bHasPreviousOutputRebase = FALSE;
+		AlignmentDelta = FAnimRootMotionDelta();
 		if ((!BlendSpace) || (!Skeleton))
 		{
 			PreviousOutputPose = nullptr;
@@ -538,6 +559,36 @@ namespace PigeonEngine
 		{
 			ComputeWeights();
 			bWeightsDirty = FALSE;
+		}
+		if (InContext.bRootMotionEnabled != FALSE)
+		{
+			INT32 NewDominantIndex = -1;
+			FLOAT BestWeight = 0.0f;
+			for (INT32 SampleIndex = 0; SampleIndex < RuntimeSamples.Num(); SampleIndex++)
+			{
+				if ((!IsSampleUsable(SampleIndex)) || (SampleIndex >= Weights.Num()))
+				{
+					continue;
+				}
+				if (Weights[SampleIndex] > BestWeight)
+				{
+					BestWeight = Weights[SampleIndex];
+					NewDominantIndex = SampleIndex;
+				}
+			}
+			if ((LastDominantSampleIndex >= 0) && (NewDominantIndex >= 0)
+				&& (NewDominantIndex != LastDominantSampleIndex))
+			{
+				bDominantChangePending = TRUE;
+				PendingOldDominantIndex = LastDominantSampleIndex;
+				PendingNewDominantIndex = NewDominantIndex;
+				PendingAlignmentUpdateSerial = UpdateSerial;
+			}
+			LastDominantSampleIndex = NewDominantIndex;
+		}
+		else
+		{
+			LastDominantSampleIndex = -1;
 		}
 		for (INT32 SampleIndex = 0; SampleIndex < RuntimeSamples.Num(); SampleIndex++)
 		{
@@ -568,8 +619,108 @@ namespace PigeonEngine
 			bWeightsDirty = FALSE;
 		}
 		SamplePlayers(InContext.bRootMotionEnabled);
-		if ((bInertializationEnabled != FALSE) && (PreviousOutputPose)
-			&& (PreviousOutputPose->bValid != FALSE) && (PreviousOutputPose->LocalTransforms.Num() > 0)
+		INT32 ReferenceSampleIndex = -1;
+		if (InContext.bRootMotionEnabled != FALSE)
+		{
+			FLOAT BestWeight = 0.0f;
+			for (INT32 SampleIndex = 0; SampleIndex < RuntimeSamples.Num(); SampleIndex++)
+			{
+				if ((!IsSampleUsable(SampleIndex)) || (SampleIndex >= Weights.Num())
+					|| (Weights[SampleIndex] <= 1.0e-5f))
+				{
+					continue;
+				}
+				if (Weights[SampleIndex] > BestWeight)
+				{
+					BestWeight = Weights[SampleIndex];
+					ReferenceSampleIndex = SampleIndex;
+				}
+			}
+			if ((ReferenceSampleIndex >= 0) && (ReferenceSampleIndex < SamplePoses.Num())
+				&& (SamplePoses[ReferenceSampleIndex].bValid != FALSE))
+			{
+				if ((bDominantChangePending != FALSE)
+					&& (PendingAlignmentUpdateSerial == UpdateSerial)
+					&& (AlignmentComputedUpdateSerial != UpdateSerial))
+				{
+					AlignmentComputedUpdateSerial = UpdateSerial;
+					AlignmentDelta = FAnimRootMotionDelta();
+					PreviousOutputRebaseTransform = Matrix4x4::Identity();
+					bHasPreviousOutputRebase = FALSE;
+					const INT32 NewIndex = ((PendingNewDominantIndex >= 0)
+						&& (PendingNewDominantIndex < RuntimeSamples.Num()))
+						? PendingNewDominantIndex : ReferenceSampleIndex;
+					const ESkeletonAnimationClip* OldClip = ((PendingOldDominantIndex >= 0)
+						&& (PendingOldDominantIndex < RuntimeSamples.Num()))
+						? RuntimeSamples[PendingOldDominantIndex].Player.GetClip() : nullptr;
+					const ESkeletonAnimationClip* NewClip = ((NewIndex >= 0) && (NewIndex < RuntimeSamples.Num()))
+						? RuntimeSamples[NewIndex].Player.GetClip() : nullptr;
+					const FAnimPose* PreviousPose = PreviousOutputPose;
+					if ((!PreviousPose) && (LastOutputPoseScratch.bValid != FALSE))
+					{
+						PreviousPose = &LastOutputPoseScratch;
+					}
+					const FAnimPose* NewPose = ((NewIndex >= 0) && (NewIndex < SamplePoses.Num())
+						&& (SamplePoses[NewIndex].bValid != FALSE))
+						? &SamplePoses[NewIndex] : &SamplePoses[ReferenceSampleIndex];
+					if ((PreviousPose) && (PreviousPose->bValid != FALSE) && (OldClip) && (NewClip))
+					{
+						FAnimRootMotionDelta Delta;
+						Matrix4x4 RebaseTransform = Matrix4x4::Identity();
+						if (EAnimRootMotion::ComputeClipSwitchRootAlignmentForClips(*Skeleton
+							, Container, OldClip, NewClip, *PreviousPose, *NewPose, Delta
+							, RebaseTransform, TRUE))
+						{
+							AlignmentDelta = Delta;
+							PreviousOutputRebaseTransform = RebaseTransform;
+							bHasPreviousOutputRebase = TRUE;
+						}
+					}
+					bDominantChangePending = FALSE;
+				}
+				const ESkeletonAnimationClip* ReferenceClip =
+					RuntimeSamples[ReferenceSampleIndex].Player.GetClip();
+				if (ReferenceClip)
+				{
+					for (INT32 SampleIndex = 0; SampleIndex < RuntimeSamples.Num(); SampleIndex++)
+					{
+						if ((SampleIndex == ReferenceSampleIndex) || (!IsSampleUsable(SampleIndex))
+							|| (SampleIndex >= Weights.Num()) || (Weights[SampleIndex] <= 1.0e-5f)
+							|| (SampleIndex >= SamplePoses.Num())
+							|| (SamplePoses[SampleIndex].bValid == FALSE))
+						{
+							continue;
+						}
+						const ESkeletonAnimationClip* SampleClip =
+							RuntimeSamples[SampleIndex].Player.GetClip();
+						if (!SampleClip)
+						{
+							continue;
+						}
+						FAnimRootMotionDelta SampleDelta;
+						Matrix4x4 RebaseTransform = Matrix4x4::Identity();
+						if (EAnimRootMotion::ComputeClipSwitchRootAlignmentForClips(*Skeleton
+							, Container, SampleClip, ReferenceClip, SamplePoses[SampleIndex]
+							, SamplePoses[ReferenceSampleIndex], SampleDelta, RebaseTransform, FALSE))
+						{
+							EAnimRootMotion::ApplyPoseComponentTransform(*Skeleton, Container
+								, SamplePoses[SampleIndex], RebaseTransform);
+						}
+					}
+				}
+			}
+		}
+		const FAnimPose* PreviousOutput = PreviousOutputPose;
+		FAnimPose RebasedPreviousOutputScratch;
+		if ((PreviousOutput) && (bHasPreviousOutputRebase != FALSE) && (Skeleton))
+		{
+			RebasedPreviousOutputScratch.CopyFrom(*PreviousOutput);
+			EAnimRootMotion::ApplyPoseComponentTransform(*Skeleton, Container
+				, RebasedPreviousOutputScratch, PreviousOutputRebaseTransform);
+			PreviousOutput = &RebasedPreviousOutputScratch;
+		}
+		if ((bInertializationEnabled != FALSE) && (PreviousOutput)
+			&& (PreviousOutput->bValid != FALSE) && (PreviousOutput->LocalTransforms.Num() > 0)
 			&& (LastWeights.Num() == Weights.Num()) && (InertializationBlendTime > 0.0f))
 		{
 			FLOAT WeightDelta = 0.0f;
@@ -584,8 +735,18 @@ namespace PigeonEngine
 				BlendSamples(Container, TargetPose);
 				if ((TargetPose.bValid != FALSE) && (TargetPose.LocalTransforms.Num() > 0))
 				{
-					Inertialization.Begin(*PreviousOutputPose, TargetPose, TArray<EBoneTransform>()
-						, InertializationBlendTime, &InertializationExcludedBones);
+					const TArray<INT32>* ExcludedBones = &InertializationExcludedBones;
+					TArray<INT32> FilteredExcludedBones;
+					if ((InContext.bRootMotionEnabled != FALSE) && (Skeleton))
+					{
+						FilteredExcludedBones = InertializationExcludedBones;
+						EAnimRootMotion::RemoveSkeletonRootBoneIndices(*Skeleton, Container
+							, FilteredExcludedBones);
+						ExcludedBones = ((FilteredExcludedBones.Num() > 0)
+							? &FilteredExcludedBones : nullptr);
+					}
+					Inertialization.Begin(*PreviousOutput, TargetPose, TArray<EBoneTransform>()
+						, InertializationBlendTime, ExcludedBones);
 				}
 			}
 		}
@@ -608,6 +769,19 @@ namespace PigeonEngine
 			// Steady state blends straight into the caller's pose, avoiding a full-pose
 			// temporary and the CopyFrom that used to follow it.
 			BlendSamples(Container, OutPose);
+		}
+		if ((InContext.bRootMotionEnabled != FALSE)
+			&& (AlignmentComputedUpdateSerial == UpdateSerial))
+		{
+			OutPose.RootMotion = EAnimRootMotion::ComposeDeltas(AlignmentDelta, OutPose.RootMotion);
+		}
+		if (InContext.bRootMotionEnabled != FALSE)
+		{
+			LastOutputPoseScratch.CopyFrom(OutPose);
+		}
+		else
+		{
+			LastOutputPoseScratch.bValid = FALSE;
 		}
 	}
 

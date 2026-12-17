@@ -14,6 +14,7 @@ namespace PigeonEngine
 	class EAnimationClipPlayer;
 	class EAnimStateMachineInstance;
 	struct EAnimGraphNode;
+	struct ESkeletonAnimationClip;
 
 	// Component-local ground probe result shared by the graph external context and the
 	// Motion Matching diagnostics.
@@ -163,6 +164,12 @@ namespace PigeonEngine
 		// Optional authored-node/input introspection used by cached-pose notify propagation.
 		// Only FAnimNode_Graph overrides these.
 		virtual const EAnimGraphNode* GetAuthoredNode() const
+		{
+			return nullptr;
+		}
+		// Clip currently driving this node's source pose, used by blend/reference transfer
+		// logic to resolve root-motion profiles. Null for pure pose combiners.
+		virtual const ESkeletonAnimationClip* GetRootMotionClip() const
 		{
 			return nullptr;
 		}
