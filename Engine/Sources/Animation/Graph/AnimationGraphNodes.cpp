@@ -1,5 +1,6 @@
 #include <Animation/Graph/AnimationGraphNodes.h>
 
+#include <Animation/Core/AnimationRootMotion.h>
 #include <Animation/Runtime/AnimationClipPlayer.h>
 #include <Animation/Core/SkeletonBinding.h>
 
@@ -12,6 +13,17 @@ namespace PigeonEngine
 	{
 		Player = &InPlayer;
 		Binding = &InBinding;
+	}
+
+	void FAnimNode_SequencePlayer::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+		, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
+	{
+		if ((!Player) || (!Binding) || (!Binding->IsValid()))
+		{
+			return;
+		}
+		EAnimRootMotion::AppendSkeletonRootBoneIndices((InSkeleton ? InSkeleton : Binding->GetSkeleton())
+			, InBoneContainer, InOutPoseIndices);
 	}
 
 	void FAnimNode_SequencePlayer::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
@@ -28,7 +40,7 @@ namespace PigeonEngine
 			OutPose.ResetToDefault(*InContext.Skeleton, *InContext.BoneContainer);
 			if ((Player) && (Binding) && (Player->GetClip()) && (Binding->IsValid()))
 			{
-				Player->Evaluate(*Binding, *InContext.BoneContainer, OutPose);
+				Player->Evaluate(*Binding, *InContext.BoneContainer, OutPose, InContext.bRootMotionEnabled);
 			}
 		}
 		else
@@ -36,7 +48,7 @@ namespace PigeonEngine
 			OutPose.ResetToDefault(*InContext.Skeleton);
 			if ((Player) && (Binding) && (Player->GetClip()) && (Binding->IsValid()))
 			{
-				Player->Evaluate(*Binding, OutPose);
+				Player->Evaluate(*Binding, OutPose, InContext.bRootMotionEnabled);
 			}
 		}
 		OutPose.bValid = TRUE;
@@ -98,7 +110,7 @@ namespace PigeonEngine
 		{
 			Phase = EMath::Clamp(Phase, 0.0f, 1.0f);
 		}
-		Player->SetPositionSeconds(Phase * Duration);
+		Player->SetPositionSecondsPreservingAdvanceSegments(Phase * Duration);
 	}
 
 	void FAnimNode_BlendList::SetInputPoseIndices(INT32 InPoseIndexA, INT32 InPoseIndexB)
@@ -162,7 +174,7 @@ namespace PigeonEngine
 			OutTransform.Scaling = Vector3::Lerp(TransformA.Scaling, TransformB.Scaling, Weight);
 		}
 		EAnimCurveMath::Blend(PoseA.Curves, PoseB.Curves, Weight, OutPose.Curves);
-		OutPose.RootMotion = FAnimRootMotionDelta();
+		EAnimRootMotion::BlendPoseRootMotion(PoseA.RootMotion, PoseB.RootMotion, Weight, OutPose.RootMotion);
 		OutPose.bValid = TRUE;
 	}
 
@@ -187,6 +199,7 @@ namespace PigeonEngine
 		if ((Inertialization) && (Inertialization->IsActive()))
 		{
 			Inertialization->Apply(InputPose, OutPose);
+			OutPose.RootMotion = InputPose.RootMotion;
 			return;
 		}
 		OutPose.CopyFrom(InputPose);

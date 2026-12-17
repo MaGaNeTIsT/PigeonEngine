@@ -1,4 +1,5 @@
 #include <Animation/Graph/AnimationGraphLayers.h>
+#include <Animation/Core/AnimationRootMotion.h>
 
 #include <Animation/Core/AnimationBoneContainer.h>
 #include <Animation/Core/AnimationPose.h>
@@ -105,12 +106,12 @@ namespace PigeonEngine
 		if (bCompact)
 		{
 			SourcePose.ResetToDefault(*InContext.Skeleton, *InContext.BoneContainer);
-			SourcePlayer->Evaluate(*Binding, *InContext.BoneContainer, SourcePose);
+			SourcePlayer->Evaluate(*Binding, *InContext.BoneContainer, SourcePose, InContext.bRootMotionEnabled);
 		}
 		else
 		{
 			SourcePose.ResetToDefault(*InContext.Skeleton);
-			SourcePlayer->Evaluate(*Binding, SourcePose);
+			SourcePlayer->Evaluate(*Binding, SourcePose, InContext.bRootMotionEnabled);
 		}
 
 		const ESkeletonAnimationClip* ReferenceClip = ReferencePlayer->GetClip();
@@ -119,12 +120,12 @@ namespace PigeonEngine
 			if (bCompact)
 			{
 				ReferencePose.ResetToDefault(*InContext.Skeleton, *InContext.BoneContainer);
-				ReferencePlayer->Evaluate(*Binding, *InContext.BoneContainer, ReferencePose);
+				ReferencePlayer->Evaluate(*Binding, *InContext.BoneContainer, ReferencePose, InContext.bRootMotionEnabled);
 			}
 			else
 			{
 				ReferencePose.ResetToDefault(*InContext.Skeleton);
-				ReferencePlayer->Evaluate(*Binding, ReferencePose);
+				ReferencePlayer->Evaluate(*Binding, ReferencePose, InContext.bRootMotionEnabled);
 			}
 		}
 
@@ -169,6 +170,25 @@ namespace PigeonEngine
 					? (SourceTransform.Scaling.y / ReferenceTransform.Scaling.y) : 1.0f,
 				(EMath::Abs(ReferenceTransform.Scaling.z) > 1.0e-5f)
 					? (SourceTransform.Scaling.z / ReferenceTransform.Scaling.z) : 1.0f);
+		}
+		TArray<INT32> ExcludedMotionBones;
+		if ((Binding) && (Binding->IsValid()) && (InContext.Skeleton))
+		{
+			(void)EAnimRootMotion::AppendClipRootMotionBoneIndex(*Binding, SourcePlayer->GetClipIndex()
+				, InContext.Skeleton, InContext.BoneContainer, ExcludedMotionBones);
+			if (ReferenceClip)
+			{
+				(void)EAnimRootMotion::AppendClipRootMotionBoneIndex(*Binding, ReferencePlayer->GetClipIndex()
+					, InContext.Skeleton, InContext.BoneContainer, ExcludedMotionBones);
+			}
+		}
+		for (INT32 ExcludedIndex = 0; ExcludedIndex < ExcludedMotionBones.Num(); ExcludedIndex++)
+		{
+			const INT32 ExcludedPose = ExcludedMotionBones[ExcludedIndex];
+			if ((ExcludedPose >= 0) && (ExcludedPose < OutPose.LocalTransforms.Num()))
+			{
+				OutPose.LocalTransforms[ExcludedPose] = EBoneTransform::Identity();
+			}
 		}
 		OutPose.Curves.SetNum(0);
 		OutPose.RootMotion = FAnimRootMotionDelta();

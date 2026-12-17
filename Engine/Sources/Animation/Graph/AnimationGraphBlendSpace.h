@@ -52,6 +52,8 @@ namespace PigeonEngine
 		PE_NODISCARD INT32 GetBoneLODDepth() const;
 		// Compact pose domain shared with the owning instance. Null keeps the identity/dense path.
 		void SetBoneContainer(const FBoneContainer* InBoneContainer);
+		void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const;
 
 		void SetSyncPhasesEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsSyncPhasesEnabled() const;
@@ -118,7 +120,7 @@ namespace PigeonEngine
 		PE_NODISCARD BOOL32 ComputeBoundaryEdgeWeights(FLOAT InX, FLOAT InY) const;
 		void ResetTriangulation();
 		void SynchronizePhases();
-		void SamplePlayers() const;
+		void SamplePlayers(BOOL32 bInApplyRootMotion = FALSE) const;
 		void BlendSamples(const FBoneContainer* InContainer, FAnimPose& OutPose) const;
 		void ResetInertialization();
 		void RebuildInertializationExcludedBones();

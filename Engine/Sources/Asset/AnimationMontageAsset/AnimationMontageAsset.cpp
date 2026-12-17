@@ -12,21 +12,29 @@ namespace PigeonEngine
 	{
 		constexpr UINT32 MaxMontageJsonLength = 16u * 1024u * 1024u;
 
-		EAnimationLoopMode ParseLoopMode(const EString& InText)
+		BOOL32 ParseLoopMode(const EString& InText, EAnimationLoopMode& OutMode)
 		{
 			if ((InText == EString("Once")) || (InText == EString("ONCE")) || (InText == EString("once")))
 			{
-				return ANIMATION_LOOP_ONCE;
+				OutMode = ANIMATION_LOOP_ONCE;
+				return TRUE;
+			}
+			if ((InText == EString("Repeat")) || (InText == EString("REPEAT")) || (InText == EString("repeat")))
+			{
+				OutMode = ANIMATION_LOOP_REPEAT;
+				return TRUE;
 			}
 			if ((InText == EString("PingPong")) || (InText == EString("PINGPONG")) || (InText == EString("pingpong")))
 			{
-				return ANIMATION_LOOP_PINGPONG;
+				OutMode = ANIMATION_LOOP_PINGPONG;
+				return TRUE;
 			}
 			if ((InText == EString("Clamp")) || (InText == EString("CLAMP")) || (InText == EString("clamp")))
 			{
-				return ANIMATION_LOOP_CLAMP;
+				OutMode = ANIMATION_LOOP_CLAMP;
+				return TRUE;
 			}
-			return ANIMATION_LOOP_REPEAT;
+			return FALSE;
 		}
 
 		struct FJsonObjectArrayGuard
@@ -624,8 +632,18 @@ namespace PigeonEngine
 				SectionObject->GetStringField(PE_TEXT("Slot"), Section.SlotName);
 				SectionObject->GetStringField(PE_TEXT("Next"), Section.NextSectionName);
 				EString LoopText;
-				SectionObject->GetStringField(PE_TEXT("Loop"), LoopText);
-				Section.LoopMode = ParseLoopMode(LoopText);
+				if (SectionObject->GetStringField(PE_TEXT("Loop"), LoopText))
+				{
+					if ((LoopText.Length() <= 0u) || (ParseLoopMode(LoopText, Section.LoopMode) == FALSE))
+					{
+						OutError = EString("Montage section has an unknown loop mode '") + LoopText + EString("'.");
+						return FALSE;
+					}
+				}
+				else
+				{
+					Section.LoopMode = ANIMATION_LOOP_ONCE;
+				}
 				FLOAT PlayRate = 1.0f;
 				if (SectionObject->GetFloatField(PE_TEXT("Rate"), PlayRate))
 				{

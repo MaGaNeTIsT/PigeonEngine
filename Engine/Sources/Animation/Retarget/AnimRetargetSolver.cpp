@@ -2,6 +2,7 @@
 #include <Animation/Retarget/AnimRetargetDetail.h>
 
 #include <Animation/Core/AnimationPose.h>
+#include <Animation/Core/AnimationRootMotion.h>
 #include <Animation/Core/SkeletonBinding.h>
 #include <AnimationAsset/AnimationAsset.h>
 
@@ -63,6 +64,24 @@ namespace PigeonEngine
 		}
 		const Vector3 Span = Max - Min;
 		return EMath::Max(Span.x, EMath::Max(Span.y, Span.z));
+	}
+
+	static FLOAT ComputeMaxRootDistance(const TArray<Matrix4x4>& InComponents, INT32 InRootIndex)
+	{
+		if ((InComponents.Num() <= 0) || (InRootIndex < 0) || (InRootIndex >= InComponents.Num()))
+		{
+			return 0.0f;
+		}
+		const Vector3 RootPosition(InComponents[InRootIndex]._41, InComponents[InRootIndex]._42
+			, InComponents[InRootIndex]._43);
+		FLOAT MaxDistance = 0.0f;
+		for (INT32 Index = 0; Index < InComponents.Num(); Index++)
+		{
+			const Vector3 Position(InComponents[Index]._41, InComponents[Index]._42
+				, InComponents[Index]._43);
+			MaxDistance = EMath::Max(MaxDistance, Vector3::Distance(Position, RootPosition));
+		}
+		return MaxDistance;
 	}
 
 	static INT32 FindRootBone(const ESkeleton& InSkeleton)
@@ -188,10 +207,14 @@ namespace PigeonEngine
 			, InSourceProfile);
 		const FLOAT TargetHeight = ComputeReferenceHeight(*TargetSkeleton, TargetReferenceComponentMatrices
 			, InTargetProfile);
+		// Fallback is a root-distance measure rather than the full AABB span: a T-pose arm
+		// span would otherwise dominate the auto scale for profiles without a pelvis semantic.
+		const INT32 SourceRoot = FindRootBone(*SourceSkeleton);
+		const INT32 TargetRoot = FindRootBone(*TargetSkeleton);
 		const FLOAT SourceExtent = ((SourceHeight > RetargetEpsilon)
-			? SourceHeight : ComputeComponentExtent(SourceReferenceComponentMatrices));
+			? SourceHeight : ComputeMaxRootDistance(SourceReferenceComponentMatrices, SourceRoot));
 		const FLOAT TargetExtent = ((TargetHeight > RetargetEpsilon)
-			? TargetHeight : ComputeComponentExtent(TargetReferenceComponentMatrices));
+			? TargetHeight : ComputeMaxRootDistance(TargetReferenceComponentMatrices, TargetRoot));
 		AutoRootMotionScale = ((SourceExtent > RetargetEpsilon) && (TargetExtent > RetargetEpsilon))
 			? (TargetExtent / SourceExtent) : 1.0f;
 		EffectiveRootMotionScale = (EffectiveRootMotionScale > 0.0f)
@@ -379,6 +402,84 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		bValid = TRUE;
+		return TRUE;
+	}
+
+	BOOL32 FAnimRetargeter::MapRootMotionProfile(const FAnimationRootMotionProfile& InSourceProfile
+		, FAnimationRootMotionProfile& OutTargetProfile) const
+	{
+		OutTargetProfile = FAnimationRootMotionProfile();
+		if ((bValid == FALSE) || (!TargetSkeleton) || (InSourceProfile.IsEnabled() == FALSE))
+		{
+			return FALSE;
+		}
+		EString TargetBoneName;
+		for (INT32 MapIndex = 0; MapIndex < BoneMap.Num(); MapIndex++)
+		{
+			if (BoneMap[MapIndex].SourceBoneName == InSourceProfile.SourceBoneName)
+			{
+				TargetBoneName = BoneMap[MapIndex].TargetBoneName;
+				break;
+			}
+		}
+		if ((TargetBoneName.Length() <= 0u) && (TargetRootIndex >= 0)
+			&& (TargetRootIndex < TargetSkeleton->GetBoneCount()))
+		{
+			TargetBoneName = TargetSkeleton->GetBonePart()[TargetRootIndex].Name;
+		}
+		if (TargetBoneName.Length() <= 0u)
+		{
+			return FALSE;
+		}
+		OutTargetProfile.bEnabled = TRUE;
+		OutTargetProfile.SourceBoneName = TargetBoneName;
+		OutTargetProfile.TranslationMode = InSourceProfile.TranslationMode;
+		OutTargetProfile.RotationMode = InSourceProfile.RotationMode;
+		Vector3 GroundAxis = ((InSourceProfile.GroundAxis.Length() > 1.0e-5f)
+			? Vector3::Normalize(InSourceProfile.GroundAxis) : Vector3::YVector());
+		GroundAxis = QuaternionTransformVector(SourceToTargetBasis, GroundAxis);
+		if (GroundAxis.Length() <= 1.0e-5f)
+		{
+			GroundAxis = Vector3::YVector();
+		}
+		OutTargetProfile.GroundAxis = Vector3::Normalize(GroundAxis);
+		OutTargetProfile.Scale = ((InSourceProfile.Scale > 0.0f) ? InSourceProfile.Scale : 1.0f);
+		return TRUE;
+	}
+
+	BOOL32 FAnimRetargeter::MapRootMotionDelta(const FAnimationRootMotionProfile& InSourceProfile
+		, const FAnimRootMotionDelta& InSourceDelta, FAnimRootMotionDelta& OutTargetDelta) const
+	{
+		OutTargetDelta = FAnimRootMotionDelta();
+		FAnimationRootMotionProfile TargetProfile;
+		if (!MapRootMotionProfile(InSourceProfile, TargetProfile))
+		{
+			OutTargetDelta.bResetRootMotionReference = InSourceDelta.bResetRootMotionReference;
+			return FALSE;
+		}
+		OutTargetDelta.bResetRootMotionReference = InSourceDelta.bResetRootMotionReference;
+		if (InSourceDelta.bHasDelta == FALSE)
+		{
+			return TRUE;
+		}
+		const FLOAT Scale = ((EffectiveRootMotionScale > 0.0f) ? EffectiveRootMotionScale : 1.0f);
+		Vector3 Position = QuaternionTransformVector(SourceToTargetBasis, InSourceDelta.DeltaPosition) * Scale;
+		if (TargetProfile.TranslationMode
+			== EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE)
+		{
+			const Vector3 UpAxis = TargetProfile.GroundAxis;
+			Position = Position - (UpAxis * Vector3::Dot(Position, UpAxis));
+		}
+		Quaternion Rotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+			Quaternion::Inverse(SourceToTargetBasis)
+			, Quaternion::MultiplyQuaternion(InSourceDelta.DeltaRotation, SourceToTargetBasis)));
+		if (TargetProfile.RotationMode == EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW)
+		{
+			Rotation = EAnimRootMotion::ExtractYawTwist(Rotation, TargetProfile.GroundAxis);
+		}
+		OutTargetDelta = EAnimRootMotion::MakeDelta({ Position, Rotation }
+			, ((Position.LengthSquare() > 1.0e-10f) || (EMath::Abs(Rotation.w) < 0.999999f)) ? TRUE : FALSE);
+		OutTargetDelta.bResetRootMotionReference = InSourceDelta.bResetRootMotionReference;
 		return TRUE;
 	}
 

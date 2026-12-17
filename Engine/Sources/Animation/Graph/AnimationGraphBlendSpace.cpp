@@ -1,4 +1,5 @@
 #include <Animation/Graph/AnimationGraphBlendSpace.h>
+#include <Animation/Core/AnimationRootMotion.h>
 
 #include <AnimationAsset/AnimationAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
@@ -206,6 +207,7 @@ namespace PigeonEngine
 		}
 
 		BuildTriangulation();
+		RebuildInertializationExcludedBones();
 		ComputeWeights();
 		bWeightsDirty = FALSE;
 		return HasUsableSamples();
@@ -261,7 +263,8 @@ namespace PigeonEngine
 		{
 			SampleX = NewX;
 			SampleY = NewY;
-			bWeightsDirty = TRUE;
+			ComputeWeights();
+			bWeightsDirty = FALSE;
 		}
 	}
 
@@ -354,12 +357,33 @@ namespace PigeonEngine
 
 	void FAnimNode_BlendSpace::SetPositionSeconds(FLOAT InPositionSeconds)
 	{
+		const EAnimationClipPlayer* ReferencePlayer = GetDominantPlayer();
+		FLOAT ReferenceDuration = (ReferencePlayer ? ReferencePlayer->GetClipDurationSeconds() : 0.0f);
+		if (ReferenceDuration <= 0.0f)
+		{
+			for (INT32 SampleIndex = 0; SampleIndex < RuntimeSamples.Num(); SampleIndex++)
+			{
+				if (IsSampleUsable(SampleIndex))
+				{
+					ReferenceDuration = RuntimeSamples[SampleIndex].Player.GetClipDurationSeconds();
+					if (ReferenceDuration > 0.0f)
+					{
+						break;
+					}
+				}
+			}
+		}
+		const FLOAT Phase = ((ReferenceDuration > 0.0f)
+			? EMath::Clamp(InPositionSeconds / ReferenceDuration, 0.0f, 1.0f) : 0.0f);
 		for (INT32 SampleIndex = 0; SampleIndex < RuntimeSamples.Num(); SampleIndex++)
 		{
-			if (IsSampleUsable(SampleIndex))
+			if (!IsSampleUsable(SampleIndex))
 			{
-				RuntimeSamples[SampleIndex].Player.SetPositionSeconds(InPositionSeconds);
+				continue;
 			}
+			EAnimationClipPlayer& SamplePlayer = RuntimeSamples[SampleIndex].Player;
+			const FLOAT SampleDuration = SamplePlayer.GetClipDurationSeconds();
+			SamplePlayer.SetPositionSeconds(Phase * SampleDuration);
 		}
 		ResetInertialization();
 	}
@@ -461,6 +485,18 @@ namespace PigeonEngine
 		PreviousOutputPose = nullptr;
 	}
 
+	void FAnimNode_BlendSpace::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+		, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
+	{
+		const ESkeleton* UsedSkeleton = (InSkeleton ? InSkeleton : Skeleton);
+		if (!UsedSkeleton)
+		{
+			return;
+		}
+		EAnimRootMotion::AppendSkeletonRootBoneIndices(UsedSkeleton
+			, (InBoneContainer ? InBoneContainer : BoneContainer), InOutPoseIndices);
+	}
+
 	void FAnimNode_BlendSpace::RebuildInertializationExcludedBones()
 	{
 		InertializationExcludedBones.Empty();
@@ -484,6 +520,7 @@ namespace PigeonEngine
 				InertializationExcludedBones.Add(ExcludedPoseIndex);
 			}
 		}
+		AppendRootMotionExcludedBones(Skeleton, BoneContainer, InertializationExcludedBones);
 	}
 
 	void FAnimNode_BlendSpace::Update(const FAnimUpdateContext& InContext)
@@ -525,7 +562,12 @@ namespace PigeonEngine
 			OutPose.Reset(0);
 			return;
 		}
-		SamplePlayers();
+		if (bWeightsDirty != FALSE)
+		{
+			ComputeWeights();
+			bWeightsDirty = FALSE;
+		}
+		SamplePlayers(InContext.bRootMotionEnabled);
 		if ((bInertializationEnabled != FALSE) && (PreviousOutputPose)
 			&& (PreviousOutputPose->bValid != FALSE) && (PreviousOutputPose->LocalTransforms.Num() > 0)
 			&& (LastWeights.Num() == Weights.Num()) && (InertializationBlendTime > 0.0f))
@@ -559,7 +601,7 @@ namespace PigeonEngine
 			FAnimPose TargetPose;
 			BlendSamples(Container, TargetPose);
 			Inertialization.Apply(TargetPose, OutPose);
-			OutPose.RootMotion = FAnimRootMotionDelta();
+			OutPose.RootMotion = TargetPose.RootMotion;
 		}
 		else
 		{
@@ -584,6 +626,9 @@ namespace PigeonEngine
 		{
 			OutPose.ResetToDefault(*Skeleton);
 		}
+		FAnimRootMotionDelta BlendedRootMotion;
+		FLOAT RootMotionWeight = 0.0f;
+		EAnimRootMotion::ResetWeightedBlend(BlendedRootMotion, RootMotionWeight);
 		OutPose.RootMotion = FAnimRootMotionDelta();
 		OutPose.bValid = TRUE;
 
@@ -614,6 +659,8 @@ namespace PigeonEngine
 					OutPose.LocalTransforms[BoneIndex] = SamplePose.LocalTransforms[BoneIndex];
 				}
 				TotalWeight = Weight;
+				EAnimRootMotion::AddWeightedDelta(BlendedRootMotion, RootMotionWeight
+					, SamplePose.RootMotion, Weight);
 				continue;
 			}
 
@@ -627,8 +674,11 @@ namespace PigeonEngine
 				OutTransform.Rotation = Quaternion::SLerp(OutTransform.Rotation, SampleTransform.Rotation, Alpha);
 				OutTransform.Scaling = Vector3::Lerp(OutTransform.Scaling, SampleTransform.Scaling, Alpha);
 			}
+			EAnimRootMotion::AddWeightedDelta(BlendedRootMotion, RootMotionWeight
+				, SamplePose.RootMotion, Weight);
 			TotalWeight = NewTotalWeight;
 		}
+		OutPose.RootMotion = BlendedRootMotion;
 		if ((TotalWeight > GBlendSpaceActiveWeight) && (EMath::Abs(TotalWeight - 1.0f) > GBlendSpaceActiveWeight))
 		{
 			const FLOAT InverseWeight = 1.0f / TotalWeight;
@@ -1255,10 +1305,11 @@ namespace PigeonEngine
 					FollowerMarkers = &SampleSyncMarkers[FollowerIndex];
 				}
 			}
-			if ((bMarkerSync != FALSE) && (FollowerMarkers))
+			if ((bMarkerSync != FALSE) && (FollowerMarkers)
+				&& (FollowerMarkers->Num() == LeaderMarkers->Num()))
 			{
 				const INT32 FollowerNum = FollowerMarkers->Num();
-				const INT32 FollowerPrev = ((LeaderMarkerIndex >= 0) ? (LeaderMarkerIndex % FollowerNum) : 0);
+				const INT32 FollowerPrev = ((LeaderMarkerIndex >= 0) ? LeaderMarkerIndex : 0);
 				const INT32 FollowerNext = ((FollowerPrev + 1) % FollowerNum);
 				FLOAT PrevTime = (*FollowerMarkers)[FollowerPrev];
 				FLOAT NextTime = (*FollowerMarkers)[FollowerNext];
@@ -1279,7 +1330,7 @@ namespace PigeonEngine
 				{
 					NewPosition = EMath::Clamp(NewPosition, 0.0f, Duration);
 				}
-				Follower.SetPositionSeconds(NewPosition);
+				Follower.SetPositionSecondsPreservingAdvanceSegments(NewPosition);
 				if (LoopMode == EAnimationLoopMode::ANIMATION_LOOP_PINGPONG)
 				{
 					Follower.SetPlayDirection(LeaderDirection);
@@ -1287,7 +1338,7 @@ namespace PigeonEngine
 				continue;
 			}
 
-			Follower.SetPositionSeconds(NormalizedPhase * Duration);
+			Follower.SetPositionSecondsPreservingAdvanceSegments(NormalizedPhase * Duration);
 			if (LoopMode == EAnimationLoopMode::ANIMATION_LOOP_PINGPONG)
 			{
 				// A reflected leader plays backward for half the cycle; followers must reflect
@@ -1297,7 +1348,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_BlendSpace::SamplePlayers() const
+	void FAnimNode_BlendSpace::SamplePlayers(BOOL32 bInApplyRootMotion) const
 	{
 		if (!Skeleton)
 		{
@@ -1318,7 +1369,7 @@ namespace PigeonEngine
 			{
 				SamplePose.ResetToDefault(*Skeleton, *BoneContainer);
 				if (RuntimeSamples[SampleIndex].Player.Evaluate(RuntimeSamples[SampleIndex].Binding
-					, *BoneContainer, SamplePose))
+					, *BoneContainer, SamplePose, bInApplyRootMotion))
 				{
 					SamplePose.bValid = TRUE;
 				}
@@ -1326,7 +1377,7 @@ namespace PigeonEngine
 			else
 			{
 				SamplePose.ResetToDefault(*Skeleton);
-				if (RuntimeSamples[SampleIndex].Player.Evaluate(RuntimeSamples[SampleIndex].Binding, SamplePose))
+				if (RuntimeSamples[SampleIndex].Player.Evaluate(RuntimeSamples[SampleIndex].Binding, SamplePose, bInApplyRootMotion))
 				{
 					SamplePose.bValid = TRUE;
 				}

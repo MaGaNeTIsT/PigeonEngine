@@ -65,6 +65,9 @@ namespace PigeonEngine
 		EMotionDatabaseClipRole Role = EMotionDatabaseClipRole::Auto;
 		EMotionDatabaseStance Stance = EMotionDatabaseStance::Any;
 	};
+	// A clip is one-shot when its role says so or the authored clip does not loop. All
+	// selection, search and handoff paths share this predicate.
+	BOOL32 IsMotionDatabaseOneShotClip(const FMotionDatabaseClip& InClip);
 
 	struct FMotionDatabaseFeatureWeights
 	{

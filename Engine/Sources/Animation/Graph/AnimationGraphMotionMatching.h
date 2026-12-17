@@ -198,10 +198,14 @@ namespace PigeonEngine
 	private:
 		void RunSearch();
 		void SelectFrame(INT32 InFrameIndex, const FMotionSearchResult& InResult
-			, FLOAT InBlendTime = -1.0f, const EBoneTransform* InSeekFromRoot = nullptr);
-		void SamplePose(const EAnimationClipPlayer& InPlayer, INT32 InBindingIndex, FAnimPose& OutPose) const;
-		void UpdateRootMotion() const;
-		void ConsumePendingSeekRootMotion() const;
+			, FLOAT InBlendTime = -1.0f);
+		void SamplePose(const EAnimationClipPlayer& InPlayer, INT32 InBindingIndex
+			, FAnimPose& OutPose, BOOL32 bInApplyRootMotion) const;
+		void SamplePoseSnapshot(const EAnimationClipPlayer& InPlayer, INT32 InBindingIndex
+			, FAnimPose& OutPose, BOOL32 bInApplyRootMotion) const;
+		PE_NODISCARD BOOL32 FindHandoffFrameForPose(INT32 InResultFrameIndex, INT32& OutFrameIndex) const;
+		void SampleSearchPose(FLOAT InDeltaSeconds);
+		void RebuildInertializationExcludedBones() const;
 		void UpdateFootHistory(FLOAT InDeltaSeconds) const;
 		void UpdateFootLocks(FLOAT InDeltaSeconds, BOOL32 InIsHistoryValid) const;
 		void ApplyFootLocksToPose() const;
@@ -257,17 +261,14 @@ namespace PigeonEngine
 		BOOL32							bLastIntentLanded = FALSE;
 		BOOL32							bLastIntentCrouched = FALSE;
 		EMotionMatchingGroundState		LastIntentGroundState = EMotionMatchingGroundState::Grounded;
-		mutable BOOL32							bHasPendingSeekRootMotion = FALSE;
-		mutable FAnimRootMotionDelta			PendingSeekRootMotion;
-		// Actual root component transform at the sampled playhead (not the locked pose value),
-		// used by foot history and search features.
-		mutable EBoneTransform					PreviousRootTransform;
-		mutable BOOL32							bHasPreviousRoot = FALSE;
-		mutable FAnimRootMotionExtractor		RootMotionExtractor;
-		EAnimationRootMotionRootLockType		RootMotionRootLock = EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_FIRST_FRAME;
+		mutable BOOL32							bLastRootMotionEnabled = FALSE;
+		mutable FAnimPose						SearchPose;
+		mutable UINT32							LastStateUpdateSerial = 0xFFFFFFFFu;
+		UINT32									UpdateSerial = 0u;
 		mutable TArray<Vector3>					LastFootPositions;
-		mutable TArray<Vector3>					LastFootVelocities;
 		mutable BOOL32							bHasLastFootPositions = FALSE;
+		INT32									TurnBoneIndex = -1;
+		Vector3									TurnUpAxis = Vector3::YVector();
 		// RunSearch scratch: the foot query arrays, trajectory and feature query are reused so a
 		// search does not allocate.
 		TArray<Vector3>					SearchFootPositions;
@@ -296,7 +297,16 @@ namespace PigeonEngine
 		mutable TArray<EBoneTransform>			SampledPoseVelocity;
 		mutable TArray<Vector3>					SampledPoseAngularVelocity;
 		mutable BOOL32							bHasLastSampledPose = FALSE;
-		TArray<INT32>					InertializationExcludedBones;
+		mutable TArray<INT32>				InertializationExcludedBones;
+		// Clip switching re-expresses the outgoing pose in the incoming root frame: the actor
+		// receives one horizontal/yaw alignment delta and the previous pose is rebased so the
+		// rendered character does not slide when a root-motion clip hands off to a loop.
+		BOOL32							bHasMotionReferenceDelta = FALSE;
+		mutable UINT32					MotionReferenceDeltaUpdateSerial = 0u;
+		mutable UINT32					MotionReferenceDeltaAppliedSerial = 0xFFFFFFFFu;
+		FAnimRootMotionDelta			MotionReferenceDelta;
+		Matrix4x4						PreviousPoseRebaseTransform = Matrix4x4::Identity();
+		BOOL32							bHasPreviousPoseRebase = FALSE;
 		// Foot placement v2 configuration and smoothed pelvis correction.
 		FLOAT							FootGroundTraceDistance = 100.0f;
 		TArray<FMotionDatabaseValidationIssue>	ValidationIssues;

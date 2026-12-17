@@ -242,23 +242,92 @@ namespace PigeonEngine
 		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
 		if (EAnimRetargetAsset* CachedAsset = RetargetAssetManager.Find(FullPathName))
 		{
+#if ENGINE_EDITOR_ONLY
+			const EAnimRetarget* CachedResource = CachedAsset->GetStoragedResource();
+			FAssetImportSource ImportSource;
+			if ((CachedResource) && EAssetSourceRegistry::Resolve(
+				EAssetSourceFamilyType::RETARGET, InLoadName, ImportSource))
+			{
+				const EString SourcePath = ImportSource.ImportPath + ImportSource.ImportName
+					+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+				EString CurrentJson;
+				if ((EFileHelper::ReadFileAsString(SourcePath, CurrentJson))
+					&& (CurrentJson != CachedResource->SourceJson)
+					&& ImportRetarget(InLoadName, SourcePath, InLoadPath))
+				{
+					EString RefreshError;
+					EAnimRetarget* FreshResource = LoadRetargetResource(InLoadPath, InLoadName, RefreshError);
+					if ((FreshResource) && (FreshResource->IsResourceValid()))
+					{
+						EAnimRetargetAsset* FreshAsset = new EAnimRetargetAsset(InLoadPath, InLoadName
+							, InLoadName);
+						if (FreshAsset->StorageResourceInternal([FreshResource]() -> EAnimRetarget*
+							{
+								return FreshResource;
+							}))
+						{
+							FreshResource = nullptr;
+							if (FreshAsset->InitResource())
+							{
+								EAnimRetargetAsset* OldAsset = RetargetAssetManager.Detach(FullPathName);
+								if (RetargetAssetManager.Add(FullPathName, FreshAsset, FALSE) != 0u)
+								{
+									RetargetAssetManager.RetireDetached(OldAsset);
+									OutAsset = FreshAsset;
+									return TRUE;
+								}
+							}
+						}
+						delete FreshAsset;
+					}
+					if (FreshResource)
+					{
+						delete FreshResource;
+					}
+				}
+			}
+#endif
 			OutAsset = CachedAsset;
 			return TRUE;
 		}
 		EString Error;
 		EAnimRetarget* LoadedResource = LoadRetargetResource(InLoadPath, InLoadName, Error);
 #if ENGINE_EDITOR_ONLY
-		if (!LoadedResource)
+		FAssetImportSource ImportSource;
+		const BOOL32 bHasImportSource = EAssetSourceRegistry::Resolve(
+			EAssetSourceFamilyType::RETARGET, InLoadName, ImportSource);
+		EString JsonPath;
+		if (bHasImportSource != FALSE)
 		{
-			FAssetImportSource ImportSource;
-			if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::RETARGET, InLoadName, ImportSource))
+			JsonPath = ImportSource.ImportPath + ImportSource.ImportName
+				+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+		}
+		if ((LoadedResource) && (bHasImportSource != FALSE))
+		{
+			EString CurrentJson;
+			if ((EFileHelper::ReadFileAsString(JsonPath, CurrentJson))
+				&& (CurrentJson != LoadedResource->SourceJson))
 			{
-				const EString JsonPath = ImportSource.ImportPath + ImportSource.ImportName
-					+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+				// The PAsset is an import cache of the JSON source; reimport it when the
+				// authoring JSON changed so retarget pose/basis/map edits take effect.
 				if (ImportRetarget(InLoadName, JsonPath, InLoadPath))
 				{
-					LoadedResource = LoadRetargetResource(InLoadPath, InLoadName, Error);
+					EAnimRetarget* RefreshedResource = LoadRetargetResource(InLoadPath, InLoadName, Error);
+					if (RefreshedResource)
+					{
+						delete LoadedResource;
+						LoadedResource = RefreshedResource;
+						PE_LOG_LOG(EString(PE_TEXT("Retarget: reimported cached PAsset for '"))
+							+ InLoadName + EString(PE_TEXT("' because its source JSON changed.")));
+					}
 				}
+			}
+		}
+		else if ((!LoadedResource) && (bHasImportSource != FALSE))
+		{
+			if (ImportRetarget(InLoadName, JsonPath, InLoadPath))
+			{
+				LoadedResource = LoadRetargetResource(InLoadPath, InLoadName, Error);
 			}
 		}
 #endif

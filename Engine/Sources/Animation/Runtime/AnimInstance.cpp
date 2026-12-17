@@ -1578,6 +1578,15 @@ namespace PigeonEngine
 		return (((AnimGraph != nullptr) && (!Proxy.Parameters.IsEmpty())) ? TRUE : FALSE);
 	}
 
+	BOOL32 EAnimInstance::HasAnimationParameter(const EString& InName) const
+	{
+		if (!AnimGraph)
+		{
+			return FALSE;
+		}
+		return (Proxy.Parameters.FindIndex(InName) >= 0) ? TRUE : FALSE;
+	}
+
 	FAnimInstanceProxy& EAnimInstance::GetProxy()
 	{
 		return Proxy;
@@ -1894,28 +1903,6 @@ namespace PigeonEngine
 		return Proxy.RootMotionController.bEnabled;
 	}
 
-	void EAnimInstance::SetRootMotionBoneIndex(INT32 InBoneIndex)
-	{
-		Proxy.RootMotionController.BoneIndex = EMath::Max(InBoneIndex, 0);
-		ResetRootMotionState();
-	}
-
-	INT32 EAnimInstance::GetRootMotionBoneIndex() const
-	{
-		return Proxy.RootMotionController.BoneIndex;
-	}
-
-	void EAnimInstance::SetRootMotionRootLock(EAnimationRootMotionRootLockType InLockType)
-	{
-		Proxy.RootMotionController.RootMotionRootLock = InLockType;
-		ResetRootMotionState();
-	}
-
-	EAnimationRootMotionRootLockType EAnimInstance::GetRootMotionRootLock() const
-	{
-		return Proxy.RootMotionController.RootMotionRootLock;
-	}
-
 	void EAnimInstance::OnSkeletonChanged()
 	{
 		EndNotifyStates(NotifyDispatcher.ActiveBaseNotifyStates);
@@ -2171,7 +2158,7 @@ namespace PigeonEngine
 		UpdateAimOffsetSettings();
 		if (bAnimGraphActive)
 		{
-			Proxy.AnimGraphRuntime.Update(InDeltaSeconds);
+			Proxy.AnimGraphRuntime.Update(InDeltaSeconds, (Proxy.RootMotionController.bEnabled != FALSE) ? TRUE : FALSE);
 		}
 
 			if (bAdvancing)
@@ -2269,6 +2256,7 @@ namespace PigeonEngine
 			BuiltinSettings.bBaseInertializing = bBaseClipInertializingThisFrame && (!bBlendSpaceActive);
 			BuiltinSettings.bBaseCrossFading = bCrossFadingThisFrame
 				&& (!bBaseClipInertializingThisFrame) && (!bBlendSpaceActive);
+			BuiltinSettings.bRootMotionEnabled = (Proxy.RootMotionController.bEnabled != FALSE) ? TRUE : FALSE;
 			BuiltinSettings.BaseCrossFadeWeight = OutAdvance.CrossFadeWeight;
 			BuiltinSettings.BaseCurrentNode = &Proxy.CurrentClipNode;
 			BuiltinSettings.BasePreviousNode = &Proxy.PreviousClipNode;
@@ -2289,6 +2277,7 @@ namespace PigeonEngine
 		UpdateContext.DeltaSeconds = InDeltaSeconds;
 		UpdateContext.CrossFadeWeight = OutAdvance.CrossFadeWeight;
 		UpdateContext.bCrossFading = bCrossFadingThisFrame;
+		UpdateContext.bRootMotionEnabled = (Proxy.RootMotionController.bEnabled != FALSE) ? TRUE : FALSE;
 		// Montage clocks are global to the instance, not to the fixed Slot node: graph Slot
 		// nodes and inactive graph states still need them advanced exactly once per frame.
 		Proxy.MontageController.Advance(InDeltaSeconds);
@@ -2399,7 +2388,8 @@ namespace PigeonEngine
 		const BOOL32 bBuiltinGraph = InAdvance.bBuiltinGraphActive;
 		if (bGraphBase)
 		{
-			const FAnimPose* GraphBasePose = Proxy.AnimGraphRuntime.Evaluate(&Proxy.BoneContainer);
+			const FAnimPose* GraphBasePose = Proxy.AnimGraphRuntime.Evaluate(&Proxy.BoneContainer
+				, (Proxy.RootMotionController.bEnabled != FALSE) ? TRUE : FALSE);
 			Proxy.ExternalPoseNode.SetExternalPose(GraphBasePose);
 		}
 
@@ -2410,6 +2400,7 @@ namespace PigeonEngine
 			EvaluateContext.Skeleton = InSkeleton;
 			EvaluateContext.Binding = &Proxy.Binding;
 			EvaluateContext.BoneContainer = (Proxy.BoneContainer.IsValid() ? &Proxy.BoneContainer : nullptr);
+			EvaluateContext.bRootMotionEnabled = (Proxy.RootMotionController.bEnabled != FALSE) ? TRUE : FALSE;
 			GraphPose = &Proxy.Graph.Evaluate(EvaluateContext);
 			if (bBuiltinGraph)
 			{
@@ -2445,10 +2436,10 @@ namespace PigeonEngine
 			}
 		}
 		TArray<EBoneTransform>& PoseTransforms = GraphPose->LocalTransforms;
-		// Root motion consumes the root bone delta before the pose-to-root matrices are
-		// rebuilt, so the mesh renders at the bind root while the actor carries the motion.
-		OutRootMotionDelta = FAnimRootMotionDelta();
-		Proxy.RootMotionController.Compute(*this, *GraphPose, InAdvance.DeltaSeconds, OutRootMotionDelta);
+		// Source clip nodes already produced a root-relative pose and this update's root
+		// delta on the pose channel; no final-pose differencing or pose lock runs here.
+		OutRootMotionDelta = ((Proxy.RootMotionController.bEnabled != FALSE)
+			? GraphPose->RootMotion : FAnimRootMotionDelta());
 
 		// The compact pose only contains active bones. Build its bone-to-root matrices
 		// directly so the render snapshot does not force a skeleton-wide dense recursion.
@@ -2603,12 +2594,6 @@ namespace PigeonEngine
 		return Proxy.RootMotionController.ConsumeAppliedWorld(OutDelta, InOutConsumedVersion);
 	}
 
-	void EAnimInstance::ComputeRootMotion(FAnimPose& InOutPose, FLOAT InDeltaSeconds
-		, FAnimRootMotionDelta& OutDelta)
-	{
-		Proxy.RootMotionController.Compute(*this, InOutPose, InDeltaSeconds, OutDelta);
-	}
-
 	void EAnimInstance::ApplyRootMotionDelta(const FAnimRootMotionDelta& InDelta)
 	{
 		Proxy.RootMotionController.Apply(*this, InDelta);
@@ -2738,17 +2723,13 @@ namespace PigeonEngine
 				, Proxy.BaseClipInertiaSourcePose.LocalTransforms, PreviousDelta, Velocity, AngularVelocity);
 		}
 		TArray<INT32> ExcludedBones;
-		if (Proxy.RootMotionController.bEnabled != FALSE)
+		if ((Proxy.RootMotionController.bEnabled != FALSE) && (Proxy.Binding.IsValid())
+			&& (Proxy.Binding.GetSkeleton()))
 		{
-			INT32 RootPoseIndex = Proxy.RootMotionController.BoneIndex;
-			if (Proxy.BoneContainer.IsValid())
-			{
-				RootPoseIndex = Proxy.BoneContainer.GetCompactBoneIndex(Proxy.RootMotionController.BoneIndex);
-			}
-			if (RootPoseIndex >= 0)
-			{
-				ExcludedBones.Add(RootPoseIndex);
-			}
+			const ESkeleton* Skeleton = Proxy.Binding.GetSkeleton();
+			const FBoneContainer* UsedContainer = (Proxy.BoneContainer.IsValid()
+				? &Proxy.BoneContainer : nullptr);
+			EAnimRootMotion::AppendSkeletonRootBoneIndices(Skeleton, UsedContainer, ExcludedBones);
 		}
 		Proxy.BaseClipInertia.Begin(Proxy.BaseClipInertiaSourcePose, Proxy.BaseClipInertiaTargetPose
 			, Velocity, CrossFadeDuration
@@ -2773,12 +2754,13 @@ namespace PigeonEngine
 			OutPose.Reset(0);
 			return;
 		}
+		const BOOL32 bApplyRootMotion = (Proxy.RootMotionController.bEnabled != FALSE) ? TRUE : FALSE;
 		if (Proxy.BoneContainer.IsValid())
 		{
 			OutPose.ResetToDefault(*Skeleton, Proxy.BoneContainer);
 			if (InPlayer.GetClip())
 			{
-				InPlayer.Evaluate(Proxy.Binding, Proxy.BoneContainer, OutPose);
+				InPlayer.Evaluate(Proxy.Binding, Proxy.BoneContainer, OutPose, bApplyRootMotion);
 			}
 		}
 		else
@@ -2786,7 +2768,7 @@ namespace PigeonEngine
 			OutPose.ResetToDefault(*Skeleton);
 			if (InPlayer.GetClip())
 			{
-				InPlayer.Evaluate(Proxy.Binding, OutPose);
+				InPlayer.Evaluate(Proxy.Binding, OutPose, bApplyRootMotion);
 			}
 		}
 		OutPose.bValid = TRUE;

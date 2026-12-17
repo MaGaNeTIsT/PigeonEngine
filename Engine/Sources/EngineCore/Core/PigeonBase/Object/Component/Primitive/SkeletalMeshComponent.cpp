@@ -285,10 +285,6 @@ namespace PigeonEngine
 				[](const PSkeletalMeshComponent* Component) -> BOOL32 { return Component->IsRootMotionEnabled(); },
 				[](PSkeletalMeshComponent* Component, const BOOL32& Value) -> void { Component->SetRootMotionEnabled(Value); },
 				static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
-			AddClassPropertyAccessors<PSkeletalMeshComponent, INT32>(ClassHash, PE_TEXT("RootMotionBoneIndex"),
-				[](const PSkeletalMeshComponent* Component) -> INT32 { return Component->GetRootMotionBoneIndex(); },
-				[](PSkeletalMeshComponent* Component, const INT32& Value) -> void { Component->SetRootMotionBoneIndex(Value); },
-				static_cast<UINT32>(EPropertyFlagsType::EDIT_ANYWHERE));
 			AddClassBoolPropertyAccessors<PSkeletalMeshComponent>(ClassHash, PE_TEXT("BaseClipInertialization"),
 				[](const PSkeletalMeshComponent* Component) -> BOOL32 { return Component->IsBaseClipInertializationEnabled(); },
 				[](PSkeletalMeshComponent* Component, const BOOL32& Value) -> void { Component->SetBaseClipInertializationEnabled(Value); },
@@ -1424,6 +1420,32 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 		AnimInstance->SetMotionMatchingInput(InDesiredVelocityLocal, InDesiredYawRate);
 		return TRUE;
 	}
+	BOOL32 PSkeletalMeshComponent::SetMotionMatchingInputFromWorldVelocity(
+		const Vector3& InDesiredVelocityWorld, FLOAT InDesiredYawRate)
+	{
+		const Quaternion ComponentRotation = GetComponentWorldRotation();
+		Vector3 LocalVelocity = QuaternionTransformVector(Quaternion::Inverse(ComponentRotation)
+			, InDesiredVelocityWorld);
+		const Vector3 ComponentScale = GetComponentWorldScale();
+		auto ApplyInverseScale = [](FLOAT& InOutValue, FLOAT InScale) -> void
+		{
+			if ((!EMath::IsFinite(InScale)) || (EMath::Abs(InScale) <= 1.0e-6f))
+			{
+				InOutValue = 0.0f;
+				return;
+			}
+			InOutValue /= InScale;
+		};
+		ApplyInverseScale(LocalVelocity.x, ComponentScale.x);
+		ApplyInverseScale(LocalVelocity.y, ComponentScale.y);
+		ApplyInverseScale(LocalVelocity.z, ComponentScale.z);
+		return SetMotionMatchingInput(LocalVelocity, InDesiredYawRate);
+	}
+	Vector3 PSkeletalMeshComponent::GetAnimationForwardVector() const
+	{
+		const Quaternion ComponentRotation = GetComponentWorldRotation();
+		return QuaternionTransformVector(ComponentRotation, Vector3(0.0f, 0.0f, -1.0f));
+	}
 	void PSkeletalMeshComponent::ClearMotionMatchingInput()
 	{
 		if (AnimInstance)
@@ -1677,29 +1699,6 @@ BOOL32 PSkeletalMeshComponent::ResolveMaterialVertexAxis(EShaderVertexFactoryTyp
 	BOOL32 PSkeletalMeshComponent::IsRootMotionEnabled() const
 	{
 		return (AnimInstance ? AnimInstance->IsRootMotionEnabled() : FALSE);
-	}
-	void PSkeletalMeshComponent::SetRootMotionBoneIndex(INT32 InBoneIndex)
-	{
-		if (AnimInstance)
-		{
-			AnimInstance->SetRootMotionBoneIndex(InBoneIndex);
-		}
-	}
-	INT32 PSkeletalMeshComponent::GetRootMotionBoneIndex() const
-	{
-		return (AnimInstance ? AnimInstance->GetRootMotionBoneIndex() : 0);
-	}
-	void PSkeletalMeshComponent::SetRootMotionRootLock(EAnimationRootMotionRootLockType InLockType)
-	{
-		if (AnimInstance)
-		{
-			AnimInstance->SetRootMotionRootLock(InLockType);
-		}
-	}
-	EAnimationRootMotionRootLockType PSkeletalMeshComponent::GetRootMotionRootLock() const
-	{
-		return (AnimInstance ? AnimInstance->GetRootMotionRootLock()
-			: EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_FIRST_FRAME);
 	}
 	void PSkeletalMeshComponent::SetBaseClipInertializationEnabled(BOOL32 InIsEnabled)
 	{

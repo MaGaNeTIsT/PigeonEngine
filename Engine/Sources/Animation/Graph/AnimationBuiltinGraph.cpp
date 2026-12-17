@@ -386,6 +386,7 @@ namespace PigeonEngine
 		UpdateContext.DeltaSeconds = InDeltaSeconds;
 		UpdateContext.CrossFadeWeight = InSettings.BaseCrossFadeWeight;
 		UpdateContext.bCrossFading = InSettings.bBaseCrossFading;
+		UpdateContext.bRootMotionEnabled = InSettings.bRootMotionEnabled;
 
 		const BOOL32 bBaseBlendSpace = ((InSettings.bBaseBlendSpaceActive != FALSE)
 			&& (InSettings.BaseBlendSpaceNode != nullptr)) ? TRUE : FALSE;

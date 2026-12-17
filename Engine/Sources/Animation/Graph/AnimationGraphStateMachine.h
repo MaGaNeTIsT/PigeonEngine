@@ -87,6 +87,8 @@ namespace PigeonEngine
 		void GetNotifyPlayerRefs(TArray<FAnimNotifyPlayerRef>& OutPlayers, FLOAT InBaseWeight = 1.0f) const;
 
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
+		virtual void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const override;
 
 	private:
 		struct FStateRuntime
@@ -121,7 +123,7 @@ namespace PigeonEngine
 			, FStateRuntime& InOutRuntime);
 		void ClearStateRuntimes();
 		void AdvanceStateSource(INT32 InStateIndex, FLOAT InDeltaSeconds);
-		void SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose) const;
+		void SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose, BOOL32 bInApplyRootMotion = FALSE) const;
 		void BlendPose(const FAnimPose& InFrom, const FAnimPose& InTo, FLOAT InWeight, FAnimPose& OutPose) const;
 		void ResetInertialization();
 		void RebuildInertializationExcludedBones();
@@ -177,6 +179,9 @@ namespace PigeonEngine
 		mutable TArray<EBoneTransform>	CurrentPoseVelocity;
 		mutable TArray<Vector3>			CurrentPoseAngularVelocity;
 		mutable BOOL32			bHasLastCurrentPose = FALSE;
+		UINT32					UpdateSequence = 0u;
+		mutable UINT32			LastEvaluatedUpdateSequence = 0xFFFFFFFFu;
+		mutable BOOL32			bLastRootMotionEnabled = FALSE;
 		TArray<INT32>			InertializationExcludedBones;
 	};
 

@@ -1,4 +1,5 @@
 #include <Animation/Runtime/AnimationMontage.h>
+#include <Animation/Core/AnimationRootMotion.h>
 
 #include <Animation/Runtime/AnimInstance.h>
 #include <Animation/Core/AnimationBoneContainer.h>
@@ -429,24 +430,25 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	BOOL32 EAnimMontageInstance::Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose)
+	BOOL32 EAnimMontageInstance::Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose
+		, BOOL32 bApplyRootMotion)
 	{
-		return EvaluateInternal(InBinding, nullptr, InOutPose);
+		return EvaluateInternal(InBinding, nullptr, InOutPose, bApplyRootMotion);
 	}
 
 	BOOL32 EAnimMontageInstance::Evaluate(const ESkeletonBinding& InBinding
-		, const FBoneContainer& InBoneContainer, FAnimPose& InOutPose)
+		, const FBoneContainer& InBoneContainer, FAnimPose& InOutPose, BOOL32 bApplyRootMotion)
 	{
 		if ((!InBoneContainer.IsValid())
 			|| (InOutPose.LocalTransforms.Num() != InBoneContainer.GetBoneNum()))
 		{
 			return FALSE;
 		}
-		return EvaluateInternal(InBinding, &InBoneContainer, InOutPose);
+		return EvaluateInternal(InBinding, &InBoneContainer, InOutPose, bApplyRootMotion);
 	}
 
 	BOOL32 EAnimMontageInstance::EvaluateInternal(const ESkeletonBinding& InBinding
-		, const FBoneContainer* InBoneContainer, FAnimPose& InOutPose)
+		, const FBoneContainer* InBoneContainer, FAnimPose& InOutPose, BOOL32 bApplyRootMotion)
 	{
 		if ((!Montage) || (LayerWeight <= 0.0f) || (!InBinding.IsValid()) || (InOutPose.LocalTransforms.Num() <= 0))
 		{
@@ -460,12 +462,13 @@ namespace PigeonEngine
 		{
 			return ((InBoneContainer) ? InBoneContainer->GetSkeletonBoneIndex(InPoseIndex) : InPoseIndex);
 		};
-		auto SampleClip = [InBoneContainer](const EAnimationClipPlayer& InPlayer
-			, const ESkeletonBinding& InSampleBinding, FAnimPose& InOutSamplePose) -> BOOL32
+		auto SampleClip = [InBoneContainer, bApplyRootMotion](const EAnimationClipPlayer& InPlayer
+			, const ESkeletonBinding& InSampleBinding, FAnimPose& InOutSamplePose, BOOL32 bInRootMotion) -> BOOL32
 		{
+			(void)bApplyRootMotion;
 			return ((InBoneContainer)
-				? InPlayer.Evaluate(InSampleBinding, *InBoneContainer, InOutSamplePose)
-				: InPlayer.Evaluate(InSampleBinding, InOutSamplePose));
+				? InPlayer.Evaluate(InSampleBinding, *InBoneContainer, InOutSamplePose, bInRootMotion)
+				: InPlayer.Evaluate(InSampleBinding, InOutSamplePose, bInRootMotion));
 		};
 
 		LayerPose.LocalTransforms.SetNum(PoseBoneNum);
@@ -502,7 +505,7 @@ namespace PigeonEngine
 		{
 			SectionBinding.SetBoneLODDepth(InBinding.GetBoneLODDepth());
 		}
-		if (!SampleClip(ClipPlayer, CurrentBinding, LayerPose))
+		if (!SampleClip(ClipPlayer, CurrentBinding, LayerPose, bApplyRootMotion))
 		{
 			return FALSE;
 		}
@@ -549,7 +552,7 @@ namespace PigeonEngine
 				OutgoingSectionBinding.SetBoneLODDepth(InBinding.GetBoneLODDepth());
 			}
 			const BOOL32 bSampleOutgoing = (bInertiaActive == FALSE) ? TRUE : FALSE;
-			if ((bSampleOutgoing == FALSE) || (SampleClip(OutgoingClipPlayer, OutgoingBinding, OutgoingLayerPose)))
+			if ((bSampleOutgoing == FALSE) || (SampleClip(OutgoingClipPlayer, OutgoingBinding, OutgoingLayerPose, bApplyRootMotion)))
 			{
 				if (bSampleOutgoing != FALSE)
 				{
@@ -566,7 +569,7 @@ namespace PigeonEngine
 						PreviousOutgoingPlayer.SetPositionSeconds(OutgoingClipPlayer.GetPreviousPositionSeconds());
 						PreviousOutgoingPoseScratch.CopyFrom(InOutPose);
 						PreviousOutgoingPoseScratch.bValid = TRUE;
-						if (SampleClip(PreviousOutgoingPlayer, OutgoingBinding, PreviousOutgoingPoseScratch))
+						if (SampleClip(PreviousOutgoingPlayer, OutgoingBinding, PreviousOutgoingPoseScratch, bApplyRootMotion))
 						{
 							EAnimPoseMath::ComputePoseVelocity(PreviousOutgoingPoseScratch.LocalTransforms
 								, OutgoingLayerPose.LocalTransforms, LastUpdateDeltaSeconds
@@ -597,6 +600,11 @@ namespace PigeonEngine
 					}
 					// Start the inertia clock at the remaining linear time; Update may already
 					// have advanced the crossfade before this first Evaluate.
+					if (BoundSkeleton)
+					{
+						EAnimRootMotion::AppendSkeletonRootBoneIndices(BoundSkeleton
+							, InBoneContainer, InertiaExcludedBonesScratch);
+					}
 					SectionInertia.Begin(OutgoingLayerPose, LayerPose, InertiaVelocityScratch
 						, EMath::Max(SectionCrossFadeRemaining, 0.001f)
 						, ((InertiaExcludedBonesScratch.Num() > 0) ? &InertiaExcludedBonesScratch : nullptr)
@@ -625,6 +633,18 @@ namespace PigeonEngine
 			}
 		}
 
+		FAnimRootMotionDelta MontageRootMotion;
+		const BOOL32 bOwnsRootMotion = ((bApplyRootMotion != FALSE) && (bAdditive == FALSE)
+			&& (bFullBody != FALSE)) ? TRUE : FALSE;
+		if (bOwnsRootMotion != FALSE)
+		{
+			MontageRootMotion = LayerPose.RootMotion;
+			if ((bCrossFading != FALSE) && (SectionAlpha < 1.0f))
+			{
+				EAnimRootMotion::BlendPoseRootMotion(OutgoingLayerPose.RootMotion
+					, LayerPose.RootMotion, SectionAlpha, MontageRootMotion);
+			}
+		}
 		for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNum; PoseIndex++)
 		{
 			const INT32 SkeletonIndex = ResolveSkeletonBone(PoseIndex);
@@ -690,6 +710,11 @@ namespace PigeonEngine
 				EAnimCurveMath::Blend(InOutPose.Curves, LayerPose.Curves, LayerWeight, InOutPose.Curves);
 			}
 		}
+		if (bOwnsRootMotion != FALSE)
+		{
+			EAnimRootMotion::BlendPoseRootMotion(InOutPose.RootMotion, MontageRootMotion
+				, LayerWeight, InOutPose.RootMotion);
+		}
 		return TRUE;
 	}
 
@@ -750,6 +775,9 @@ namespace PigeonEngine
 		// A seek is an explicit restart of the sampled timeline, even after a one-shot section
 		// stopped the player. Notify windows are ended by the AnimInstance before this call.
 		bFinished = FALSE;
+		PendingSectionIndex = -1;
+		bStopping = FALSE;
+		bPaused = FALSE;
 		ClipPlayer.SetPositionSeconds(InPositionSeconds);
 		// A seek is a clean restart; an in-flight outgoing section would fight the new time.
 		ClearOutgoingSection();

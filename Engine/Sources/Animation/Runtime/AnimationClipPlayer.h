@@ -33,6 +33,7 @@ namespace PigeonEngine
 
 		void SetClip(const ESkeletonAnimationClip* InClip, INT32 InClipIndex);
 		PE_NODISCARD const ESkeletonAnimationClip* GetClip() const;
+		PE_NODISCARD INT32 GetClipIndex() const { return ClipIndex; }
 
 		void Play();
 		void Pause();
@@ -48,6 +49,12 @@ namespace PigeonEngine
 		PE_NODISCARD EAnimationLoopMode GetLoopMode() const;
 
 		void SetPositionSeconds(FLOAT InPositionSeconds);
+		/*
+		* Phase-sync adjustment: moves the playhead without discarding the advance segments
+		* sampled for this frame, so root motion still reflects the clip's evaluated path.
+		* Explicit seeks still use SetPositionSeconds and produce zero root motion.
+		*/
+		void SetPositionSecondsPreservingAdvanceSegments(FLOAT InPositionSeconds);
 		PE_NODISCARD FLOAT GetPositionSeconds() const;
 		PE_NODISCARD FLOAT GetPreviousPositionSeconds() const;
 		PE_NODISCARD BOOL32 HasLoopedLastAdvance() const;
@@ -74,15 +81,32 @@ namespace PigeonEngine
 		/*
 		* Samples bones and the clip's named float curves. The pose's curve list is replaced
 		* with the clip's values; callers that blend poses merge the lists by name.
+		*
+		* bApplyRootMotion converts the motion bone to root-relative pose and writes the
+		* advance interval's component-space root delta into OutPose.RootMotion. When false the
+		* authored pose is returned unchanged and RootMotion is zero.
 		*/
-		BOOL32 Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose) const;
+		BOOL32 Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose
+			, BOOL32 bApplyRootMotion = FALSE) const;
 		/*
 		* Compact form: curves are still resolved to skeleton indices by the binding, then
 		* mapped through InBoneContainer. The caller fills the pose with the container's bind
 		* pose first; inactive or unbound bones are skipped.
 		*/
 		BOOL32 Evaluate(const ESkeletonBinding& InBinding, const FBoneContainer& InBoneContainer
-			, FAnimPose& InOutPose) const;
+			, FAnimPose& InOutPose, BOOL32 bApplyRootMotion = FALSE) const;
+
+		PE_NODISCARD const TArray<FAnimClipTimeSegment>& GetLastAdvanceSegments() const
+		{
+			return LastAdvanceSegments;
+		}
+		// TRUE once after SetClip: the next root-motion evaluation starts a new segment.
+		PE_NODISCARD BOOL32 ConsumeRootMotionReferenceReset() const
+		{
+			const BOOL32 bReset = bRootMotionResetReferencePending;
+			bRootMotionResetReferencePending = FALSE;
+			return bReset;
+		}
 
 	private:
 		PE_NODISCARD FLOAT GetTicksPerSecond() const;
@@ -108,6 +132,10 @@ namespace PigeonEngine
 		// The first advance after Play/SetClip starts from "before zero" for notify purposes,
 		// so an event authored at time 0 still fires once.
 		BOOL32							bFirstAdvance = TRUE;
+		// Clip-time path traversed by the last Advance. Empty after Reset/SetClip/seek and
+		// zero-delta frames; root motion sampling reads these segments directly.
+		TArray<FAnimClipTimeSegment>	LastAdvanceSegments;
+		mutable BOOL32				bRootMotionResetReferencePending = FALSE;
 	};
 
 }

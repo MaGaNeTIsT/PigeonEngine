@@ -1,4 +1,6 @@
 #include <Animation/Graph/AnimationGraphNodeTypes.h>
+#include <Animation/Core/AnimationRootMotion.h>
+#include <AnimationAsset/AnimationAsset.h>
 
 #include <Animation/Graph/AnimGraph.h>
 #include <Animation/Core/AnimationBoneMask.h>
@@ -112,7 +114,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_GraphLayer::UpdateScratch()
+	void FAnimNode_GraphLayer::UpdateScratch(BOOL32 bInApplyRootMotion)
 	{
 		if ((GetWeight() <= 1.0e-5f) || (!SourcePlayer.GetClip()) || (!Skeleton) || (!Binding)
 			|| (!Binding->IsValid()))
@@ -122,7 +124,7 @@ namespace PigeonEngine
 		if (BoneContainer)
 		{
 			ScratchPose.ResetToDefault(*Skeleton, *BoneContainer);
-			if (SourcePlayer.Evaluate(*Binding, *BoneContainer, ScratchPose))
+			if (SourcePlayer.Evaluate(*Binding, *BoneContainer, ScratchPose, bInApplyRootMotion))
 			{
 				ScratchPose.bValid = TRUE;
 			}
@@ -130,7 +132,7 @@ namespace PigeonEngine
 		else
 		{
 			ScratchPose.ResetToDefault(*Skeleton);
-			if (SourcePlayer.Evaluate(*Binding, ScratchPose))
+			if (SourcePlayer.Evaluate(*Binding, ScratchPose, bInApplyRootMotion))
 			{
 				ScratchPose.bValid = TRUE;
 			}
@@ -143,11 +145,12 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		bLastRootMotionEnabled = InContext.bRootMotionEnabled;
 		if ((SourcePlayer.IsPlaying()) && (SourcePlayer.GetClip()))
 		{
 			SourcePlayer.Advance(InContext.DeltaSeconds);
 		}
-		UpdateScratch();
+		UpdateScratch(bLastRootMotionEnabled);
 	}
 
 	void FAnimNode_GraphLayer::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
@@ -196,6 +199,7 @@ namespace PigeonEngine
 	{
 		SourcePlayer.Pause();
 		SourcePlayer.SetPositionSeconds(0.0f);
+		UpdateScratch(bLastRootMotionEnabled);
 	}
 	void FAnimNode_GraphLayer::SetPlayRate(FLOAT InPlayRate)
 	{
@@ -204,6 +208,7 @@ namespace PigeonEngine
 	void FAnimNode_GraphLayer::SetPositionSeconds(FLOAT InPositionSeconds)
 	{
 		SourcePlayer.SetPositionSeconds(InPositionSeconds);
+		UpdateScratch(bLastRootMotionEnabled);
 	}
 	BOOL32 FAnimNode_GraphLayer::IsPlaying() const
 	{
@@ -349,7 +354,19 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_GraphAdditive::UpdateScratch()
+	void FAnimNode_GraphAdditive::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+		, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
+	{
+		const ESkeleton* UsedSkeleton = (InSkeleton ? InSkeleton : Skeleton);
+		if (!Node || !Binding || !UsedSkeleton)
+		{
+			return;
+		}
+		EAnimRootMotion::AppendSkeletonRootBoneIndices(UsedSkeleton
+			, (InBoneContainer ? InBoneContainer : BoneContainer), InOutPoseIndices);
+	}
+
+	void FAnimNode_GraphAdditive::UpdateScratch(BOOL32 bInApplyRootMotion)
 	{
 		if ((GetWeight() <= 1.0e-5f) || (!SourcePlayer.GetClip()) || (!Skeleton) || (!Binding)
 			|| (!Binding->IsValid()))
@@ -367,12 +384,12 @@ namespace PigeonEngine
 		if (bCompact)
 		{
 			SourcePose.ResetToDefault(*Skeleton, *BoneContainer);
-			SourcePlayer.Evaluate(*Binding, *BoneContainer, SourcePose);
+			SourcePlayer.Evaluate(*Binding, *BoneContainer, SourcePose, bInApplyRootMotion);
 		}
 		else
 		{
 			SourcePose.ResetToDefault(*Skeleton);
-			SourcePlayer.Evaluate(*Binding, SourcePose);
+			SourcePlayer.Evaluate(*Binding, SourcePose, bInApplyRootMotion);
 		}
 		const ESkeletonAnimationClip* ReferenceClip = ReferencePlayer.GetClip();
 		if (ReferenceClip)
@@ -380,12 +397,12 @@ namespace PigeonEngine
 			if (bCompact)
 			{
 				ReferencePose.ResetToDefault(*Skeleton, *BoneContainer);
-				ReferencePlayer.Evaluate(*Binding, *BoneContainer, ReferencePose);
+				ReferencePlayer.Evaluate(*Binding, *BoneContainer, ReferencePose, bInApplyRootMotion);
 			}
 			else
 			{
 				ReferencePose.ResetToDefault(*Skeleton);
-				ReferencePlayer.Evaluate(*Binding, ReferencePose);
+				ReferencePlayer.Evaluate(*Binding, ReferencePose, bInApplyRootMotion);
 			}
 		}
 		ScratchPose.Reset(BoneNum);
@@ -427,6 +444,26 @@ namespace PigeonEngine
 				(EMath::Abs(ReferenceTransform.Scaling.z) > 1.0e-5f)
 					? (SourceTransform.Scaling.z / ReferenceTransform.Scaling.z) : 1.0f);
 		}
+		TArray<INT32> ExcludedMotionBones;
+		if ((Skeleton) && (Binding) && (Binding->IsValid()))
+		{
+			const FBoneContainer* UsedContainer = (bCompact ? BoneContainer : nullptr);
+			(void)EAnimRootMotion::AppendClipRootMotionBoneIndex(*Binding, SourcePlayer.GetClipIndex()
+				, Skeleton, UsedContainer, ExcludedMotionBones);
+			if (ReferenceClip)
+			{
+				(void)EAnimRootMotion::AppendClipRootMotionBoneIndex(*Binding, ReferencePlayer.GetClipIndex()
+					, Skeleton, UsedContainer, ExcludedMotionBones);
+			}
+		}
+		for (INT32 ExcludedIndex = 0; ExcludedIndex < ExcludedMotionBones.Num(); ExcludedIndex++)
+		{
+			const INT32 ExcludedPose = ExcludedMotionBones[ExcludedIndex];
+			if ((ExcludedPose >= 0) && (ExcludedPose < ScratchPose.LocalTransforms.Num()))
+			{
+				ScratchPose.LocalTransforms[ExcludedPose] = EBoneTransform::Identity();
+			}
+		}
 		ScratchPose.bValid = TRUE;
 	}
 
@@ -436,15 +473,16 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		bLastRootMotionEnabled = InContext.bRootMotionEnabled;
 		if ((SourcePlayer.IsPlaying()) && (SourcePlayer.GetClip()))
 		{
 			SourcePlayer.Advance(InContext.DeltaSeconds);
 		}
 		if ((Node) && (Node->bSyncReference != FALSE) && (ReferencePlayer.GetClip()))
 		{
-			ReferencePlayer.SetPositionSeconds(SourcePlayer.GetPositionSeconds());
+			ReferencePlayer.SetPositionSecondsPreservingAdvanceSegments(SourcePlayer.GetPositionSeconds());
 		}
-		UpdateScratch();
+		UpdateScratch(bLastRootMotionEnabled);
 	}
 
 	void FAnimNode_GraphAdditive::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
@@ -511,6 +549,7 @@ namespace PigeonEngine
 			ReferencePlayer.Pause();
 			ReferencePlayer.SetPositionSeconds(0.0f);
 		}
+		UpdateScratch(bLastRootMotionEnabled);
 	}
 
 	void FAnimNode_GraphAdditive::SetPlayRate(FLOAT InPlayRate)
@@ -529,6 +568,7 @@ namespace PigeonEngine
 		{
 			ReferencePlayer.SetPositionSeconds(InPositionSeconds);
 		}
+		UpdateScratch(bLastRootMotionEnabled);
 	}
 
 	BOOL32 FAnimNode_GraphAdditive::IsPlaying() const

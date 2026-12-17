@@ -36,6 +36,9 @@ namespace PigeonEngine
 		FLOAT	DeltaSeconds		= 0.0f;
 		FLOAT	CrossFadeWeight		= 1.0f;
 		BOOL32	bCrossFading		= FALSE;
+		// Same switch as FAnimEvaluateContext::bRootMotionEnabled so Update-time scratch
+		// sampling (layer/additive sources) uses the same pose space as Evaluate.
+		BOOL32	bRootMotionEnabled	= FALSE;
 		// Previous frame's evaluated pose pool. Set by FAnimGraphInstance::Update and valid
 		// only for that call; blend nodes snapshot an outgoing pose from it when their target
 		// weight changes. Null on the first frame or when the graph has no pose pool.
@@ -61,6 +64,9 @@ namespace PigeonEngine
 		const ESkeletonBinding*		Binding			= nullptr;
 		const FBoneContainer*		BoneContainer	= nullptr;
 		const TArray<FAnimPose>*	Poses			= nullptr;
+		// Runtime root motion extraction switch set by the instance before evaluating
+		// source nodes. Source samples strip root-relative channels and emit deltas when true.
+		BOOL32						bRootMotionEnabled = FALSE;
 		/*
 		* Named cross-frame pose storage for CachedPoseSave/Restore nodes. Null when the graph
 		* has no cache owner. Evaluate writes here only for those two node types, so evaluation
@@ -105,6 +111,15 @@ namespace PigeonEngine
 		virtual void SetPlayRate(FLOAT InPlayRate) { (void)InPlayRate; }
 		virtual void SetPositionSeconds(FLOAT InPositionSeconds) { (void)InPositionSeconds; }
 		virtual BOOL32 IsPlaying() const { return FALSE; }
+		// Appends compact/dense pose indices of root-motion source bones that must not be
+		// smeared by inertialization. Composite nodes forward to active children.
+		virtual void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
+		{
+			(void)InSkeleton;
+			(void)InBoneContainer;
+			(void)InOutPoseIndices;
+		}
 		/*
 		* Optional normalized playhead interface used by BlendList phase sync. Only time-based
 		* leaf nodes implement it; composite/pose-only nodes leave the defaults. SetNormalizedPhase

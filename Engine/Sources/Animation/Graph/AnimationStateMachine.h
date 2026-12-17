@@ -94,6 +94,9 @@ namespace PigeonEngine
 		INT32								ToStateIndex = -1;
 		TArray<EAnimStateMachineCondition>	Conditions;
 		FLOAT								BlendSeconds = 0.2f;
+		// TRUE when Blend was explicitly authored; otherwise the destination state's
+		// BlendSeconds is used as the default transition duration.
+		BOOL32							bHasBlendSeconds = TRUE;
 		FLOAT								MinTimeInState = 0.0f;
 		// TRUE: use the source state's current clip duration as the minimum time. MinTimeInState
 		// stays as the fallback when the state has no clip (e.g. a graph-only state).

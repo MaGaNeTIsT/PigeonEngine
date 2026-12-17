@@ -81,7 +81,7 @@ namespace PigeonEngine
 		SourcePlayer.SetPlayRate(InNode.PlayRate);
 		SourcePlayer.SetPositionSeconds(0.0f);
 		SourcePlayer.Play();
-		SampleAndRetarget();
+		SampleAndRetarget(FALSE);
 		return RetargetedPose.bValid;
 	}
 
@@ -127,15 +127,16 @@ namespace PigeonEngine
 		return Retargeter.Build(*SourceSkeleton, *TargetSkeleton, *InRetarget, OutError);
 	}
 
-	void FAnimNode_GraphRetarget::SampleAndRetarget() const
+	void FAnimNode_GraphRetarget::SampleAndRetarget(BOOL32 bInApplyRootMotion) const
 	{
+		bLastRootMotionEnabled = ((bInApplyRootMotion != FALSE) ? TRUE : FALSE);
 		if ((!SourceSkeleton) || (!TargetSkeleton) || (!Clip))
 		{
 			RetargetedPose.bValid = FALSE;
 			return;
 		}
 		SourceScratch.ResetToDefault(*SourceSkeleton);
-		if (!SourcePlayer.Evaluate(SourceBinding, SourceScratch))
+		if (!SourcePlayer.Evaluate(SourceBinding, SourceScratch, bLastRootMotionEnabled))
 		{
 			RetargetedPose.bValid = FALSE;
 			return;
@@ -164,6 +165,11 @@ namespace PigeonEngine
 			RetargetedPose.Curves[CurveIndex] = SourceScratch.Curves[CurveIndex];
 		}
 		RetargetedPose.RootMotion = FAnimRootMotionDelta();
+		if ((bLastRootMotionEnabled != FALSE) && (Clip) && (Clip->RootMotion.IsEnabled() != FALSE))
+		{
+			Retargeter.MapRootMotionDelta(Clip->RootMotion, SourceScratch.RootMotion
+				, RetargetedPose.RootMotion);
+		}
 		RetargetedPose.bValid = TRUE;
 	}
 
@@ -244,7 +250,7 @@ namespace PigeonEngine
 		}
 		else if (Clip)
 		{
-			SampleAndRetarget();
+			SampleAndRetarget(((InContext.bRootMotionEnabled != FALSE) ? TRUE : FALSE));
 		}
 		if (RetargetedPose.bValid != FALSE)
 		{
@@ -266,6 +272,7 @@ namespace PigeonEngine
 				{
 					OutPose.Curves[CurveIndex] = RetargetedPose.Curves[CurveIndex];
 				}
+				OutPose.RootMotion = RetargetedPose.RootMotion;
 				OutPose.bValid = TRUE;
 				return;
 			}
@@ -325,7 +332,7 @@ namespace PigeonEngine
 			return;
 		}
 		SourcePlayer.SetPositionSeconds(InPositionSeconds);
-		SampleAndRetarget();
+		SampleAndRetarget(bLastRootMotionEnabled);
 	}
 
 	BOOL32 FAnimNode_GraphRetarget::IsPlaying() const

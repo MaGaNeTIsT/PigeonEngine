@@ -129,6 +129,32 @@ namespace PigeonEngine
 		const EString FullPathName = MakeAssetFullPathName(InLoadPath, InLoadName);
 		if (EAnimBlendSpaceAsset* CachedAsset = BlendSpaceAssetManager.Find(FullPathName))
 		{
+#if ENGINE_EDITOR_ONLY
+			const EAnimBlendSpace* CachedResource = CachedAsset->GetStoragedResource();
+			FAssetImportSource ImportSource;
+			if ((CachedResource) && EAssetSourceRegistry::Resolve(
+				EAssetSourceFamilyType::BLEND_SPACE, InLoadName, ImportSource))
+			{
+				const EString SourcePath = ImportSource.ImportPath + ImportSource.ImportName
+					+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+				EString CurrentJson;
+				if ((EFileHelper::ReadFileAsString(SourcePath, CurrentJson))
+					&& (CurrentJson != CachedResource->SourceJson))
+				{
+					if (ImportBlendSpace(InLoadName, SourcePath, InLoadPath))
+					{
+						const EAnimBlendSpaceAsset* RefreshedAsset = nullptr;
+						EString RefreshError;
+						if (ApplyBlendSpaceAsset(CachedAsset, CurrentJson, RefreshedAsset, RefreshError)
+							&& RefreshedAsset)
+						{
+							OutAsset = RefreshedAsset;
+							return TRUE;
+						}
+					}
+				}
+			}
+#endif
 			OutAsset = CachedAsset;
 			return TRUE;
 		}

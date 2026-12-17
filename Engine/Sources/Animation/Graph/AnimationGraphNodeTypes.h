@@ -92,12 +92,13 @@ namespace PigeonEngine
 
 	private:
 		void RebuildBoneMask();
-		void UpdateScratch();
+		void UpdateScratch(BOOL32 bInApplyRootMotion);
 
 	private:
 		EAnimationClipPlayer	SourcePlayer;
 		TArray<FLOAT>			BoneWeights;
 		FAnimPose				ScratchPose;
+		BOOL32					bLastRootMotionEnabled = FALSE;
 	};
 
 	// Additive delta node: samples source/reference clips in Update and applies the per-bone
@@ -111,6 +112,8 @@ namespace PigeonEngine
 			, const FBoneContainer* InBoneContainer = nullptr) override;
 		virtual void SetBoneLODDepth(INT32 InDepth) override;
 		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
+		virtual void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual void Pause() override;
@@ -124,7 +127,7 @@ namespace PigeonEngine
 
 	private:
 		void RebuildBoneMask();
-		void UpdateScratch();
+		void UpdateScratch(BOOL32 bInApplyRootMotion);
 
 	private:
 		EAnimationClipPlayer	SourcePlayer;
@@ -132,6 +135,7 @@ namespace PigeonEngine
 		TArray<FLOAT>			BoneWeights;
 		FAnimPose				ScratchPose;
 		FAnimPose				ReferencePose;
+		BOOL32					bLastRootMotionEnabled = FALSE;
 	};
 
 	// Blend-space source node: owns the sample players and forwards the graph lifecycle.
@@ -146,6 +150,8 @@ namespace PigeonEngine
 			, const TArray<const ESkeletonAnimation*>& InSampleAnimations) override;
 		virtual void SetBoneLODDepth(INT32 InDepth) override;
 		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
+		virtual void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual void Pause() override;

@@ -1,6 +1,7 @@
 #include <Animation/MotionMatching/MotionDatabaseBake.h>
 
 #include <Animation/Core/AnimationBakeHash.h>
+#include <Animation/Core/AnimationRootMotion.h>
 #include <Animation/MotionMatching/MotionDatabase.h>
 #include <Animation/Core/AnimationPoseMath.h>
 #include <Animation/Runtime/AnimationClipPlayer.h>
@@ -470,10 +471,11 @@ namespace PigeonEngine
 				const Vector3 RootDelta = ((bHasNextFrame != FALSE)
 					? Vector3(RootNext.x - Root.x, RootNext.y - Root.y, RootNext.z - Root.z)
 					: Vector3(Root.x - RootPrevious.x, Root.y - RootPrevious.y, Root.z - RootPrevious.z));
-				// Baked features live in the current frame's facing space. The query trajectory
-				// is built from the actor-local desired velocity, so world/component-space deltas
-				// would make turned clips look like they travel sideways or backward.
-				const Quaternion FrameHeadingInverse = Quaternion::Inverse(BodyRotations[FrameIndex]);
+				// Baked features live in the current frame's ground-plane facing space. Use the
+				// body's yaw twist around the turn up axis (not full pitch/roll) so a bobbing
+				// gait does not rotate the query frame off the ground plane.
+				const Quaternion FrameHeadingInverse = Quaternion::Inverse(
+					EAnimRootMotion::ExtractYawTwist(BodyRotations[FrameIndex], TurnUpAxis));
 				auto ToHeadingLocal = [&FrameHeadingInverse](const Vector3& InVector) -> Vector3
 				{
 					return QuaternionTransformVector(FrameHeadingInverse, InVector);
@@ -728,8 +730,8 @@ namespace PigeonEngine
 
 		const FLOAT StartSpeed = InData.ClipStartSpeeds[InCurrentClipIndex];
 		const FLOAT EndSpeed = InData.ClipEndSpeeds[InCurrentClipIndex];
-		const BOOL32 bOneShotRole = IsMotionDatabaseOneShotRole(CurrentRole);
-		const FLOAT CurrentSpeed = ((bOneShotRole != FALSE)
+		const BOOL32 bOneShotClip = IsMotionDatabaseOneShotClip(InDatabase.Clips[InCurrentClipIndex]);
+		const FLOAT CurrentSpeed = ((bOneShotClip != FALSE)
 			? EndSpeed : ((StartSpeed + EndSpeed) * 0.5f));
 		const FLOAT DesiredSpeed = InQuery.DesiredSpeed;
 		// Relative thresholds keep walk/run/sprint scales valid across skeletons.
@@ -861,10 +863,20 @@ namespace PigeonEngine
 			}
 			EMotionDatabaseClipRole FrameRole = EMotionDatabaseClipRole::Auto;
 			EMotionDatabaseStance FrameStance = EMotionDatabaseStance::Any;
+			BOOL32 bLoopClip = FALSE;
 			if ((Frame.ClipIndex >= 0) && (Frame.ClipIndex < InDatabase.Clips.Num()))
 			{
 				FrameRole = InDatabase.Clips[Frame.ClipIndex].Role;
 				FrameStance = InDatabase.Clips[Frame.ClipIndex].Stance;
+				bLoopClip = (InDatabase.Clips[Frame.ClipIndex].bLoop != FALSE) ? TRUE : FALSE;
+			}
+			if ((InQuery.bExcludeCurrentClip != FALSE) && (Frame.ClipIndex == InQuery.CurrentClipIndex))
+			{
+				return;
+			}
+			if ((InQuery.bRequireLoopingClip != FALSE) && (bLoopClip == FALSE))
+			{
+				return;
 			}
 			if ((InQuery.bFilterStance != FALSE) && (FrameStance != EMotionDatabaseStance::Any)
 				&& (FrameStance != InQuery.DesiredStance))
@@ -960,9 +972,6 @@ namespace PigeonEngine
 			FootVelocityCost *= Weights.FootVelocity;
 			const FLOAT TurnRateDelta = Query[20] - Feature[20];
 			const FLOAT TurnRateCost = TurnRateDelta * TurnRateDelta * Weights.TurnRate;
-			const BOOL32 bLoopClip = ((Frame.ClipIndex >= 0)
-				&& (Frame.ClipIndex < InDatabase.Clips.Num())
-				&& (InDatabase.Clips[Frame.ClipIndex].bLoop != FALSE)) ? TRUE : FALSE;
 			const FLOAT EntryCost = ((bLoopClip == FALSE)
 				? Frame.Time * Weights.OneShotEntry : 0.0f);
 			// Continuity: staying in the current clip is cheap near the next playhead; switching
@@ -1009,7 +1018,6 @@ namespace PigeonEngine
 			Candidate.EntryCost = EntryCost;
 			Candidate.ContactCost = ContactCost;
 			Candidate.ContinuityCost = ContinuityCost;
-			InsertCandidate(Candidate);
 			InsertCandidate(Candidate);
 		};
 		// Current-clip frames are evaluated first so the block lower bound can be compared with

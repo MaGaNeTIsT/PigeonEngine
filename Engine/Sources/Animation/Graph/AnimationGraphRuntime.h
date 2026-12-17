@@ -60,6 +60,8 @@ namespace PigeonEngine
 		void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices);
 		void SetInputNodes(const TArray<FAnimNode*>& InInputNodes);
 		virtual void ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode) override;
+		virtual void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const override;
 		void SetBoneLODDepth(INT32 InDepth) override;
 		void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
 		void Pause() override;
@@ -260,8 +262,9 @@ namespace PigeonEngine
 		// asset state; pose buffers and cached poses are discarded.
 		void SetBoneContainer(const FBoneContainer* InBoneContainer);
 
-		void Update(FLOAT InDeltaSeconds);
-		PE_NODISCARD const FAnimPose* Evaluate(const FBoneContainer* InBoneContainer) const;
+		void Update(FLOAT InDeltaSeconds, BOOL32 bInRootMotionEnabled = FALSE);
+		PE_NODISCARD const FAnimPose* Evaluate(const FBoneContainer* InBoneContainer
+			, BOOL32 bApplyRootMotion = FALSE) const;
 		PE_NODISCARD BOOL32 IsBuilt() const;
 		PE_NODISCARD BOOL32 IsPlaying() const;
 		PE_NODISCARD BOOL32 UsesSlotNode() const;

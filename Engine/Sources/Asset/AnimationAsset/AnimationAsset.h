@@ -6,6 +6,7 @@
 #include <AssetLoadManager.h>
 #include <MultiThread/Atomic.h>
 #include <Animation/Runtime/AnimationNotify.h>
+#include <Animation/Core/AnimationTypes.h>
 
 namespace PigeonEngine
 {
@@ -27,7 +28,10 @@ namespace PigeonEngine
 	// 6: each clip records whether its transform keys are packed or stored as float keys.
 	// 7: each clip carries an authoring tag array.
 	// 8: the asset stores its quantization precision (QuantizeBits).
-	PE_CONSTEXPR_STATIC UINT32	ANIMATION_ASSET_FORMAT_VERSION	= 8u;
+	// 9: each clip carries its root motion profile (source bone, channels, ground axis, scale).
+	// 10: import key reduction preserves bounded rotation spans so turn direction survives.
+	// 11: import key reduction bounds chord error across kept spans and uses tight tolerances.
+	PE_CONSTEXPR_STATIC UINT32	ANIMATION_ASSET_FORMAT_VERSION	= 11u;
 
 	enum EAnimationBehaviourType : UINT8
 	{
@@ -185,7 +189,7 @@ namespace PigeonEngine
 	{
 		ESkeletonAnimationClip() noexcept : ClipName(EEngineSettings::ENGINE_DEFAULT_NAME), Duration(0.f), TicksPerSecond(0.f), ClipId(0u), KeyStorage(ANIMATION_KEY_STORAGE_PACKED) {}
 		ESkeletonAnimationClip(const ESkeletonAnimationClip& Other) noexcept
-			: ClipName(Other.ClipName), Duration(Other.Duration), TicksPerSecond(Other.TicksPerSecond), ClipId(Other.ClipId), KeyStorage(Other.KeyStorage)
+			: ClipName(Other.ClipName), Duration(Other.Duration), TicksPerSecond(Other.TicksPerSecond), ClipId(Other.ClipId), KeyStorage(Other.KeyStorage), RootMotion(Other.RootMotion)
 		{
 			if (const UINT32 AnimationCurveNum = Other.AnimationCurves.Num<UINT32>(); AnimationCurveNum > 0u)
 			{
@@ -244,6 +248,7 @@ namespace PigeonEngine
 			TicksPerSecond = Other.TicksPerSecond;
 			ClipId = Other.ClipId;
 			KeyStorage = Other.KeyStorage;
+			RootMotion = Other.RootMotion;
 			if (const UINT32 AnimationCurveNum = Other.AnimationCurves.Num<UINT32>(); AnimationCurveNum > 0u)
 			{
 				for (UINT32 i = 0u; i < AnimationCurveNum; i++)
@@ -312,6 +317,9 @@ namespace PigeonEngine
 		* selected per source when an asset opts out of quantisation (precision/debug content).
 		*/
 		EAnimationKeyStorageType		KeyStorage;
+		// Root motion extraction profile for this clip. Disabled by default; imported from the
+		// clip metadata sidecar or authored by retarget baking.
+		FAnimationRootMotionProfile	RootMotion;
 		// Authoring labels used by tooling/search (for example Motion Matching queries).
 		TArray<EString>					Tags;
 		TArray<EBoneAnimationCurve>		AnimationCurves;

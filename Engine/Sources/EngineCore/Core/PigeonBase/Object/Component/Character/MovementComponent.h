@@ -58,6 +58,11 @@ namespace PigeonEngine
 		Vector3 LastSyncedPosition = Vector3::Zero();
 		Quaternion LastSyncedRotation = Quaternion::Identity();
 		// Motion Matching intent cached by fixed input and consumed by the variable tick.
+		// Local inputs are kept separate from the world velocity because root motion can
+		// rotate the actor between input pumps.
+		FLOAT MotionMatchingForwardInput = 0.0f;
+		FLOAT MotionMatchingTurnInput = 0.0f;
+		BOOL32 bMotionMatchingRunInput = FALSE;
 		Vector3 MotionMatchingDesiredWorldVelocity = Vector3::Zero();
 		FLOAT MotionMatchingDesiredYawRate = 0.0f;
 		// Root motion is produced by the mesh's animation tick and consumed once afterwards.

@@ -102,11 +102,16 @@ namespace PigeonEngine
 		{
 			const FLOAT ForwardInput = EMath::Clamp(Input.YInput, -1.f, 1.f);
 			const FLOAT TurnInput = EMath::Clamp(Input.XInput, -1.f, 1.f);
-			const FLOAT StandingSpeed = (Input.bRun != FALSE)
+			MotionMatchingForwardInput = ForwardInput;
+			MotionMatchingTurnInput = TurnInput;
+			bMotionMatchingRunInput = (Input.bRun != FALSE) ? TRUE : FALSE;
+			const FLOAT StandingSpeed = (bMotionMatchingRunInput != FALSE)
 				? CharacterActor->MotionMatchingRunSpeed : CharacterActor->MotionMatchingWalkSpeed;
 			const FLOAT TargetSpeed = (bMotionMatchingCrouched != FALSE)
 				? CharacterActor->MotionMatchingCrouchSpeed : StandingSpeed;
-			MotionMatchingDesiredWorldVelocity = CharacterActor->GetActorForwardVector()
+			const PSkeletalMeshComponent* Mesh = CharacterActor->GetSkeletalMeshComponent();
+			MotionMatchingDesiredWorldVelocity = ((Mesh)
+				? Mesh->GetAnimationForwardVector() : Vector3::Zero())
 				* (ForwardInput * TargetSpeed);
 			MotionMatchingDesiredYawRate = TurnInput
 				* EMath::DegreesToRadians(CharacterActor->MotionMatchingTurnRateDegrees)
@@ -125,6 +130,9 @@ namespace PigeonEngine
 			HandleInputInternal(Vector3::Zero(), Input.bJump, Input.bCrouchPressed, Input.bRun);
 			return;
 		}
+		MotionMatchingForwardInput = 0.0f;
+		MotionMatchingTurnInput = 0.0f;
+		bMotionMatchingRunInput = FALSE;
 		MotionMatchingDesiredWorldVelocity = Vector3::Zero();
 		MotionMatchingDesiredYawRate = 0.0f;
 		Vector3 MovementDirection = CharacterActor->GetActorForwardVector() * EMath::Clamp(Input.YInput, -1.f, 1.f) + CharacterActor->GetActorRightVector() * EMath::Clamp(Input.XInput, -1.f, 1.f);
@@ -217,10 +225,19 @@ namespace PigeonEngine
 		Mesh->SetMotionMatchingIntent(Intent);
 		bPendingJumpIntent = FALSE;
 		bPendingLandIntent = FALSE;
-		const Quaternion MeshWorldRotation = Mesh->GetComponentWorldRotation();
-		const Vector3 LocalVelocity = QuaternionTransformVector(Quaternion::Inverse(MeshWorldRotation)
-			, MotionMatchingDesiredWorldVelocity);
-		(void)Mesh->SetMotionMatchingInput(LocalVelocity, MotionMatchingDesiredYawRate);
+		const FLOAT StandingSpeed = (bMotionMatchingRunInput != FALSE)
+			? CharacterActor->MotionMatchingRunSpeed : CharacterActor->MotionMatchingWalkSpeed;
+		const FLOAT TargetSpeed = (bMotionMatchingCrouched != FALSE)
+			? CharacterActor->MotionMatchingCrouchSpeed : StandingSpeed;
+		// Root motion can rotate the actor between fixed input ticks; derive the desired
+		// world velocity from the local intent and the animation rig's facing direction.
+		MotionMatchingDesiredWorldVelocity = Mesh->GetAnimationForwardVector()
+			* (MotionMatchingForwardInput * TargetSpeed);
+		MotionMatchingDesiredYawRate = MotionMatchingTurnInput
+			* EMath::DegreesToRadians(CharacterActor->MotionMatchingTurnRateDegrees)
+			* CharacterActor->MotionMatchingYawSign;
+		(void)Mesh->SetMotionMatchingInputFromWorldVelocity(MotionMatchingDesiredWorldVelocity
+			, MotionMatchingDesiredYawRate);
 	}
 
 	void PMovementComponent::HandleAnimationTick(FLOAT deltaTime)

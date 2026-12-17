@@ -1,4 +1,5 @@
 #include <Animation/Graph/AnimationGraphStateMachine.h>
+#include <Animation/Core/AnimationRootMotion.h>
 #include <Animation/Graph/AnimationGraphCompileService.h>
 #include <Animation/Core/AnimationPoseMath.h>
 
@@ -221,13 +222,19 @@ namespace PigeonEngine
 		{
 			return FALSE;
 		}
+		const BOOL32 bActive = ((bPaused == FALSE) && (bStopped == FALSE)) ? TRUE : FALSE;
 		if ((!bUsesPerStateSources) && (Playback))
 		{
+			if (bActive == FALSE)
+			{
+				return FALSE;
+			}
 			return Instance->Update(*Playback, InDeltaSeconds);
 		}
 
-		LastAdvanceDeltaSeconds = InDeltaSeconds;
-		const BOOL32 bRestarted = (bRestartPending ? RestartCurrentState() : FALSE);
+		UpdateSequence++;
+		LastAdvanceDeltaSeconds = (bActive != FALSE) ? InDeltaSeconds : 0.0f;
+		const BOOL32 bRestarted = ((bActive != FALSE) && (bRestartPending != FALSE)) ? RestartCurrentState() : FALSE;
 		bRestartPending = FALSE;
 		InertializationSourceScratch = FAnimPose();
 		InertializationVelocityScratch.Empty();
@@ -238,11 +245,12 @@ namespace PigeonEngine
 			InertializationVelocityScratch = CurrentPoseVelocity;
 			InertializationAngularVelocityScratch = CurrentPoseAngularVelocity;
 		}
-		const BOOL32 bTransitioned = Instance->Update(*this, InDeltaSeconds);
+		const BOOL32 bTransitioned = ((bActive != FALSE)
+			? Instance->Update(*this, InDeltaSeconds) : FALSE);
 		bTransitionedThisAdvance = bTransitioned;
 		bRestartedThisAdvance = bRestarted;
 
-		if ((!bPaused) && (!bStopped))
+		if (bActive != FALSE)
 		{
 			AdvanceStateSource(CurrentStateIndex, InDeltaSeconds);
 			if ((PreviousStateIndex >= 0) && (PreviousStateIndex != CurrentStateIndex)
@@ -268,8 +276,6 @@ namespace PigeonEngine
 			bPreviousPoseValid = FALSE;
 			ResetInertialization();
 		}
-		// Per-state sampling, inertia and pose blending moved to const Evaluate. Clocks and
-		// transition decisions remain here on the game thread.
 		return ((bTransitioned) || (bRestarted)) ? TRUE : FALSE;
 	}
 
@@ -615,6 +621,7 @@ namespace PigeonEngine
 
 	void FAnimNode_StateMachine::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
 	{
+		bLastRootMotionEnabled = ((InContext.bRootMotionEnabled != FALSE) ? TRUE : FALSE);
 		if (!bUsesPerStateSources)
 		{
 			// Controller mode; the pose comes from the sequence/blend nodes the machine drives.
@@ -640,25 +647,32 @@ namespace PigeonEngine
 			return;
 		}
 
-		SampleStateSource(CurrentStateIndex, CurrentPose);
+		SampleStateSource(CurrentStateIndex, CurrentPose, InContext.bRootMotionEnabled);
 		bCurrentPoseValid = ((CurrentPose.bValid) ? TRUE : FALSE);
-		if ((bInertializationEnabled != FALSE) && (bCurrentPoseValid != FALSE)
-			&& ((bTransitionedThisAdvance != FALSE) || (bRestartedThisAdvance != FALSE))
-			&& (InertializationSourceScratch.bValid != FALSE) && (CrossFadeDuration > 1.0e-5f))
+		const BOOL32 bFirstEvaluate = (LastEvaluatedUpdateSequence != UpdateSequence) ? TRUE : FALSE;
+		if (bFirstEvaluate != FALSE)
 		{
-			Inertialization.Begin(InertializationSourceScratch, CurrentPose, InertializationVelocityScratch
-				, CrossFadeDuration, &InertializationExcludedBones
-				, &InertializationAngularVelocityScratch);
-			if (Inertialization.IsActive() != FALSE)
+			LastEvaluatedUpdateSequence = UpdateSequence;
+			if ((bInertializationEnabled != FALSE) && (bCurrentPoseValid != FALSE)
+				&& ((bTransitionedThisAdvance != FALSE) || (bRestartedThisAdvance != FALSE))
+				&& (InertializationSourceScratch.bValid != FALSE) && (CrossFadeDuration > 1.0e-5f))
 			{
-				// The snapshot owns the outgoing pose; stop the live previous state and its
-				// notify weight so only the targeted state continues.
-				PreviousStateIndex = -1;
-				CrossFadeRemaining = 0.0f;
-				CrossFadeWeight = 1.0f;
-				bPreviousPoseValid = FALSE;
-				bHasLastCurrentPose = FALSE;
+				Inertialization.Begin(InertializationSourceScratch, CurrentPose, InertializationVelocityScratch
+					, CrossFadeDuration, &InertializationExcludedBones
+					, &InertializationAngularVelocityScratch);
+				if (Inertialization.IsActive() != FALSE)
+				{
+					// The snapshot owns the outgoing pose; stop the live previous state and its
+					// notify weight so only the targeted state continues.
+					PreviousStateIndex = -1;
+					CrossFadeRemaining = 0.0f;
+					CrossFadeWeight = 1.0f;
+					bPreviousPoseValid = FALSE;
+					bHasLastCurrentPose = FALSE;
+				}
 			}
+			bTransitionedThisAdvance = FALSE;
+			bRestartedThisAdvance = FALSE;
 		}
 		if (Inertialization.IsActive() != FALSE)
 		{
@@ -667,14 +681,14 @@ namespace PigeonEngine
 		}
 		if ((PreviousStateIndex >= 0) && (CrossFadeRemaining > 0.0f))
 		{
-			SampleStateSource(PreviousStateIndex, PreviousPose);
+			SampleStateSource(PreviousStateIndex, PreviousPose, InContext.bRootMotionEnabled);
 			bPreviousPoseValid = ((PreviousPose.bValid) ? TRUE : FALSE);
 		}
 		else
 		{
 			bPreviousPoseValid = FALSE;
 		}
-		if (bInertializationEnabled != FALSE)
+		if ((bFirstEvaluate != FALSE) && (bInertializationEnabled != FALSE))
 		{
 			if ((bHasLastCurrentPose != FALSE) && (LastAdvanceDeltaSeconds > 1.0e-5f)
 				&& (LastCurrentPose.Num() == CurrentPose.LocalTransforms.Num()))
@@ -693,10 +707,11 @@ namespace PigeonEngine
 				LastCurrentPose[BoneIndex] = CurrentPose.LocalTransforms[BoneIndex];
 			}
 			bHasLastCurrentPose = TRUE;
-			Inertialization.Advance(LastAdvanceDeltaSeconds);
+			if ((bPaused == FALSE) && (bStopped == FALSE))
+			{
+				Inertialization.Advance(LastAdvanceDeltaSeconds);
+			}
 		}
-		bTransitionedThisAdvance = FALSE;
-		bRestartedThisAdvance = FALSE;
 		if (!bCurrentPoseValid)
 		{
 			if (InContext.Skeleton)
@@ -1154,7 +1169,7 @@ namespace PigeonEngine
 		}
 		if (Runtime->GraphRuntime)
 		{
-			Runtime->GraphRuntime->Update(InDeltaSeconds);
+			Runtime->GraphRuntime->Update(InDeltaSeconds, bLastRootMotionEnabled);
 		}
 		else if ((Runtime->Player.GetClip()) && (Runtime->Player.IsPlaying()))
 		{
@@ -1162,7 +1177,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_StateMachine::SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose) const
+	void FAnimNode_StateMachine::SampleStateSource(INT32 InStateIndex, FAnimPose& OutPose, BOOL32 bInApplyRootMotion) const
 	{
 		OutPose.Reset(0);
 		const FStateRuntime* Runtime = GetRuntime(InStateIndex);
@@ -1172,7 +1187,7 @@ namespace PigeonEngine
 		}
 		if (Runtime->GraphRuntime)
 		{
-			const FAnimPose* GraphPose = Runtime->GraphRuntime->Evaluate(BoneContainer);
+			const FAnimPose* GraphPose = Runtime->GraphRuntime->Evaluate(BoneContainer, bInApplyRootMotion);
 			if ((GraphPose) && (GraphPose->bValid))
 			{
 				OutPose.CopyFrom(*GraphPose);
@@ -1188,7 +1203,7 @@ namespace PigeonEngine
 		if ((BoneContainer) && (BoneContainer->IsValid()))
 		{
 			OutPose.ResetToDefault(*Skeleton, *BoneContainer);
-			if (Runtime->Player.Evaluate(*StateBinding, *BoneContainer, OutPose))
+			if (Runtime->Player.Evaluate(*StateBinding, *BoneContainer, OutPose, bInApplyRootMotion))
 			{
 				OutPose.bValid = TRUE;
 			}
@@ -1196,7 +1211,7 @@ namespace PigeonEngine
 		else
 		{
 			OutPose.ResetToDefault(*Skeleton);
-			if (Runtime->Player.Evaluate(*StateBinding, OutPose))
+			if (Runtime->Player.Evaluate(*StateBinding, OutPose, bInApplyRootMotion))
 			{
 				OutPose.bValid = TRUE;
 			}
@@ -1218,7 +1233,7 @@ namespace PigeonEngine
 			OutTransform.Scaling = Vector3::Lerp(FromTransform.Scaling, ToTransform.Scaling, InWeight);
 		}
 		EAnimCurveMath::Blend(InFrom.Curves, InTo.Curves, InWeight, OutPose.Curves);
-		OutPose.RootMotion = FAnimRootMotionDelta();
+		EAnimRootMotion::BlendPoseRootMotion(InFrom.RootMotion, InTo.RootMotion, InWeight, OutPose.RootMotion);
 		OutPose.bValid = ((BoneNum > 0) ? TRUE : FALSE);
 	}
 
@@ -1229,6 +1244,18 @@ namespace PigeonEngine
 		CurrentPoseVelocity.SetNum(0);
 		CurrentPoseAngularVelocity.SetNum(0);
 		bHasLastCurrentPose = FALSE;
+	}
+
+	void FAnimNode_StateMachine::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+		, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
+	{
+		const ESkeleton* UsedSkeleton = (InSkeleton ? InSkeleton : Skeleton);
+		const FBoneContainer* UsedContainer = (InBoneContainer ? InBoneContainer : BoneContainer);
+		if (!UsedSkeleton)
+		{
+			return;
+		}
+		EAnimRootMotion::AppendSkeletonRootBoneIndices(UsedSkeleton, UsedContainer, InOutPoseIndices);
 	}
 
 	void FAnimNode_StateMachine::RebuildInertializationExcludedBones()
@@ -1255,6 +1282,7 @@ namespace PigeonEngine
 				InertializationExcludedBones.Add(CompactIndex);
 			}
 		}
+		AppendRootMotionExcludedBones(Skeleton, BoneContainer, InertializationExcludedBones);
 	}
 
 	BOOL32 FAnimNode_StateMachine::ConfigureGraphNode(const EAnimStateMachine* InMachine

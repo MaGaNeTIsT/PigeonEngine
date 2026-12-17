@@ -37,7 +37,7 @@ namespace PigeonEngine
 		virtual void GetNotifyPlayers(TArray<const EAnimationClipPlayer*>& OutPlayers) const override;
 
 	private:
-		void SampleAndRetarget() const;
+		void SampleAndRetarget(BOOL32 bInApplyRootMotion = FALSE) const;
 		void RetargetScratchPose() const;
 		void UpdateSourcePoseInput() const;
 
@@ -55,6 +55,7 @@ namespace PigeonEngine
 		BOOL32					bPoseInput = FALSE;
 		mutable BOOL32			bWarnedSourcePoseMismatch = FALSE;
 		mutable UINT32			ConsumedSourcePoseVersion = 0xFFFFFFFFu;
+		mutable BOOL32			bLastRootMotionEnabled = FALSE;
 	};
 
 }

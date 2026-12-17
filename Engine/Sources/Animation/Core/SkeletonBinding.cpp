@@ -80,6 +80,58 @@ namespace PigeonEngine
 		}
 		RebuildBoneDepths();
 		RebuildBoneLODMask();
+
+		// Resolve root motion source chains now that curve/bone indices are mapped. The
+		// reference pose is clip time zero; sampling it costs once per binding, not per frame.
+		ClipRootMotions.SetNum(AnimationClips.Num());
+		const ESkeleton::EBonePart& Bones = InSkeleton->GetBonePart();
+		for (INT32 ClipIndex = 0; ClipIndex < AnimationClips.Num(); ClipIndex++)
+		{
+			const ESkeletonAnimationClip& AnimationClip = AnimationClips[ClipIndex];
+			FClipRootMotionBinding& ClipRootMotion = ClipRootMotions[ClipIndex];
+			if (!AnimationClip.RootMotion.IsEnabled())
+			{
+				continue;
+			}
+			const USHORT* SourceBone = InSkeleton->GetBoneMapping().FindValueAsPtr(
+				AnimationClip.RootMotion.SourceBoneName);
+			if (!SourceBone)
+			{
+				PE_LOG_WARN(EString(PE_TEXT("Root motion source bone is missing from skeleton: "))
+					+ AnimationClip.RootMotion.SourceBoneName + EString(PE_TEXT(" (clip "))
+					+ AnimationClip.ClipName + EString(PE_TEXT(").")));
+				continue;
+			}
+			ClipRootMotion.SourceBoneIndex = static_cast<INT32>(*SourceBone);
+			const TArray<INT32>& CurveBoneIndices = ClipCurveBoneIndices[ClipIndex];
+			INT32 CurrentBone = ClipRootMotion.SourceBoneIndex;
+			INT32 Guard = 0;
+			while ((CurrentBone >= 0) && (CurrentBone < Bones.Num()) && (Guard++ < 1024))
+			{
+				ClipRootMotion.ChainBoneIndices.Add(static_cast<SHORT>(CurrentBone));
+				INT32 FoundCurve = -1;
+				for (INT32 CurveIndex = 0; CurveIndex < CurveBoneIndices.Num(); CurveIndex++)
+				{
+					if (CurveBoneIndices[CurveIndex] == CurrentBone)
+					{
+						FoundCurve = CurveIndex;
+						break;
+					}
+				}
+				ClipRootMotion.ChainCurveIndices.Add(FoundCurve);
+				CurrentBone = static_cast<INT32>(Bones[CurrentBone].Parent);
+			}
+			if (ClipRootMotion.ChainBoneIndices.Num() <= 0)
+			{
+				continue;
+			}
+			ClipRootMotion.bValid = TRUE;
+			if (!SampleClipRootMotionBoneTransform(ClipIndex, 0.0f
+				, ClipRootMotion.ReferencePosition, ClipRootMotion.ReferenceRotation))
+			{
+				ClipRootMotion.bValid = FALSE;
+			}
+		}
 		return TRUE;
 	}
 
@@ -90,6 +142,7 @@ namespace PigeonEngine
 		ClipCurveBoneIndices.Empty();
 		BoneDepths.Empty();
 		BoneActive.Empty();
+		ClipRootMotions.Empty();
 		BoneLODDepth = 0;
 		MissingBoneNum = 0;
 	}
@@ -199,6 +252,83 @@ namespace PigeonEngine
 			return -1;
 		}
 		return CurveBoneIndices[InCurveIndex];
+	}
+
+	BOOL32 ESkeletonBinding::HasClipRootMotion(INT32 InClipIndex) const
+	{
+		return ((InClipIndex >= 0) && (InClipIndex < ClipRootMotions.Num())
+			&& (ClipRootMotions[InClipIndex].bValid != FALSE)) ? TRUE : FALSE;
+	}
+
+	INT32 ESkeletonBinding::GetClipRootMotionBoneIndex(INT32 InClipIndex) const
+	{
+		return HasClipRootMotion(InClipIndex)
+			? ClipRootMotions[InClipIndex].SourceBoneIndex : -1;
+	}
+
+	BOOL32 ESkeletonBinding::GetClipRootMotionReference(INT32 InClipIndex
+		, Vector3& OutPosition, Quaternion& OutRotation) const
+	{
+		if (!HasClipRootMotion(InClipIndex))
+		{
+			return FALSE;
+		}
+		const FClipRootMotionBinding& ClipRootMotion = ClipRootMotions[InClipIndex];
+		OutPosition = ClipRootMotion.ReferencePosition;
+		OutRotation = ClipRootMotion.ReferenceRotation;
+		return TRUE;
+	}
+
+	BOOL32 ESkeletonBinding::SampleClipRootMotionBoneTransform(INT32 InClipIndex, FLOAT InKeyTime
+		, Vector3& OutPosition, Quaternion& OutRotation) const
+	{
+		if ((!Skeleton) || (!Animation) || (InClipIndex < 0)
+			|| (InClipIndex >= ClipRootMotions.Num()))
+		{
+			return FALSE;
+		}
+		const FClipRootMotionBinding& ClipRootMotion = ClipRootMotions[InClipIndex];
+		if (ClipRootMotion.ChainBoneIndices.Num() <= 0)
+		{
+			return FALSE;
+		}
+		const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(InClipIndex);
+		if (!Clip)
+		{
+			return FALSE;
+		}
+		const ESkeleton::EBonePart& Bones = Skeleton->GetBonePart();
+		Matrix4x4 ComponentMatrix = Matrix4x4::Identity();
+		BOOL32 bHasMatrix = FALSE;
+		for (INT32 ChainIndex = 0; ChainIndex < ClipRootMotion.ChainBoneIndices.Num(); ChainIndex++)
+		{
+			const INT32 BoneIndex = static_cast<INT32>(ClipRootMotion.ChainBoneIndices[ChainIndex]);
+			if ((BoneIndex < 0) || (BoneIndex >= Bones.Num()))
+			{
+				return FALSE;
+			}
+			const EBoneData& Bone = Bones[BoneIndex];
+			EBoneTransform Local(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
+			const INT32 CurveIndex = ((ChainIndex < ClipRootMotion.ChainCurveIndices.Num())
+				? ClipRootMotion.ChainCurveIndices[ChainIndex] : -1);
+			if ((CurveIndex >= 0) && (CurveIndex < Clip->AnimationCurves.Num()))
+			{
+				const FLOAT ClampedKeyTime = EMath::Clamp(InKeyTime, 0.0f, Clip->Duration);
+				EAnimationCompression::SampleCurve(Clip->AnimationCurves[CurveIndex]
+					, ClampedKeyTime, Clip->Duration, Local);
+			}
+			const Matrix4x4 LocalMatrix = Local.ToMatrix4x4();
+			ComponentMatrix = ((bHasMatrix != FALSE) ? (ComponentMatrix * LocalMatrix) : LocalMatrix);
+			bHasMatrix = TRUE;
+		}
+		if (bHasMatrix == FALSE)
+		{
+			return FALSE;
+		}
+		OutPosition = Vector3(ComponentMatrix._41, ComponentMatrix._42, ComponentMatrix._43);
+		const ETransform ComponentTransform = ETransform::FromMatrix(ComponentMatrix);
+		OutRotation = Quaternion::Normalize(ComponentTransform.GetRotation_Local());
+		return TRUE;
 	}
 
 }

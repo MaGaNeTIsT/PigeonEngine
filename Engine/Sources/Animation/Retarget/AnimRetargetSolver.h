@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Retarget/AnimRetargetAsset.h>
+#include <Animation/Core/AnimationTypes.h>
 
 namespace PigeonEngine
 {
@@ -39,6 +40,13 @@ namespace PigeonEngine
 			, TArray<EBoneTransform>& OutTargetPose) const;
 
 		PE_NODISCARD FLOAT GetAutoRootMotionScale() const;
+		// Maps a source clip root-motion profile into the target component frame and
+		// transforms a source component-space delta with the same basis/scale the solver
+		// uses for baked target clips.
+		BOOL32 MapRootMotionProfile(const FAnimationRootMotionProfile& InSourceProfile
+			, FAnimationRootMotionProfile& OutTargetProfile) const;
+		BOOL32 MapRootMotionDelta(const FAnimationRootMotionProfile& InSourceProfile
+			, const FAnimRootMotionDelta& InSourceDelta, FAnimRootMotionDelta& OutTargetDelta) const;
 		PE_NODISCARD FLOAT GetEffectiveRootMotionScale() const;
 		PE_NODISCARD INT32 GetTargetRootMotionBoneIndex() const
 		{

@@ -86,8 +86,12 @@ namespace PigeonEngine
 				continue;
 			}
 
-			const Quaternion YawRotation = MakeQuaternion(Vector3::YVector(), YawRadians * Alpha);
-			const Quaternion PitchRotation = MakeQuaternion(Vector3::XVector(), PitchRadians * Alpha);
+			const Vector3 UpAxis = ((Settings.UpAxis.Length() > 1.0e-5f)
+				? Vector3::Normalize(Settings.UpAxis) : Vector3::YVector());
+			const Vector3 RightAxis = ((Settings.RightAxis.Length() > 1.0e-5f)
+				? Vector3::Normalize(Settings.RightAxis) : Vector3::XVector());
+			const Quaternion YawRotation = MakeQuaternion(UpAxis, YawRadians * Alpha);
+			const Quaternion PitchRotation = MakeQuaternion(RightAxis, PitchRadians * Alpha);
 			const Quaternion Delta = Quaternion::Normalize(Quaternion::MultiplyQuaternion(YawRotation, PitchRotation));
 
 			// The pivot is the bone's current component-space position; the pose may already

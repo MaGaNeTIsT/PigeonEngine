@@ -1,4 +1,5 @@
 #include <Animation/Graph/AnimationGraphNodeBase.h>
+#include <Animation/Core/AnimationRootMotion.h>
 
 #include <Animation/Graph/AnimGraph.h>
 #include <AnimationAsset/AnimationAsset.h>
@@ -107,6 +108,18 @@ namespace PigeonEngine
 	void FAnimNode_GraphBase::SetInputNodes(const TArray<FAnimNode*>& InInputNodes)
 	{
 		InputNodes = InInputNodes;
+	}
+
+	void FAnimNode_GraphBase::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+		, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
+	{
+		if ((!Node) || (!Binding) || (!Binding->IsValid()) || (!Binding->GetAnimation())
+			|| (Node->ClipName.Length() <= 0u))
+		{
+			return;
+		}
+		EAnimRootMotion::AppendSkeletonRootBoneIndices((InSkeleton ? InSkeleton : Skeleton)
+			, (InBoneContainer ? InBoneContainer : BoneContainer), InOutPoseIndices);
 	}
 
 	void FAnimNode_GraphBase::ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode)

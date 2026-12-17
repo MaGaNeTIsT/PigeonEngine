@@ -22,6 +22,22 @@ namespace PigeonEngine
 	* failing the whole animation, and the missing count is kept for the editor and for the
 	* warning emitted at bind time.
 	*/
+	/* Cached root motion source chain for one clip. Built once when the skeleton and
+	* animation pair is bound so runtime sampling does not resolve bone or curve names. */
+	struct FClipRootMotionBinding
+	{
+	public:
+		BOOL32			bValid = FALSE;
+		INT32			SourceBoneIndex = -1;
+		// Source bone followed by its ancestors up to the skeleton root. ChainCurveIndices
+		// is parallel: the clip curve driving the bone in this chain, or -1 for bind default.
+		TArray<SHORT>	ChainBoneIndices;
+		TArray<INT32>	ChainCurveIndices;
+		// Component-space rigid reference at clip time zero, used as the root motion origin.
+		Vector3			ReferencePosition = Vector3::Zero();
+		Quaternion		ReferenceRotation = Quaternion::Identity();
+	};
+
 	class ESkeletonBinding
 	{
 	public:
@@ -56,6 +72,16 @@ namespace PigeonEngine
 		*/
 		PE_NODISCARD INT32 GetBoneIndex(INT32 InClipIndex, INT32 InCurveIndex) const;
 
+		// Root motion metadata is resolved against this binding's skeleton and animation.
+		PE_NODISCARD BOOL32 HasClipRootMotion(INT32 InClipIndex) const;
+		PE_NODISCARD INT32 GetClipRootMotionBoneIndex(INT32 InClipIndex) const;
+		PE_NODISCARD BOOL32 GetClipRootMotionReference(INT32 InClipIndex, Vector3& OutPosition
+			, Quaternion& OutRotation) const;
+		/* Samples the configured source bone's component-space rigid transform at a clip
+		* key time (ticks, clamped to the clip). Independent of the active LOD bone mask. */
+		PE_NODISCARD BOOL32 SampleClipRootMotionBoneTransform(INT32 InClipIndex, FLOAT InKeyTime
+			, Vector3& OutPosition, Quaternion& OutRotation) const;
+
 	private:
 		void RebuildBoneDepths();
 		void RebuildBoneLODMask();
@@ -67,6 +93,8 @@ namespace PigeonEngine
 		TArray<TArray<INT32>>		ClipCurveBoneIndices;
 		// Hierarchy depth per skeleton bone, built once when the binding binds.
 		TArray<INT32>				BoneDepths;
+		// One entry per clip; valid only for clips with an enabled root motion profile.
+		TArray<FClipRootMotionBinding>	ClipRootMotions;
 		// Parallel to the skeleton's bones; empty means every bone is active.
 		TArray<BOOL32>				BoneActive;
 		INT32						BoneLODDepth = 0;

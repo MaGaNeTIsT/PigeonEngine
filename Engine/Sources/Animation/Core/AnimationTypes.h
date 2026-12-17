@@ -23,19 +23,57 @@ namespace PigeonEngine
 	};
 
 	/*
-	* Which reference transform the motion bone is locked to in the rendered pose.
-	*
-	* ANIMATION_ROOT_LOCK_FIRST_FRAME keeps the actor at its current transform when a clip
-	* starts and locks the pose motion bone to the first sampled animation transform (the
-	* usual choice for non-root motion bones such as pelvis). REF_POSE locks the motion bone
-	* to the skeleton bind pose (requires applying the bind-to-first-pose offset to the actor).
-	* ZERO locks the motion bone local transform to identity.
+	* Root motion is an animation channel authored in skeleton component space. A clip
+	* profile chooses which components of its source bone motion belong to the root channel;
+	* the remaining channels stay in the root-relative pose. This is the same split a
+	* humanoid importer exposes as rotation / vertical / horizontal bake settings, and it
+	* lets pelvis-authored clips drive a character root without special runtime cases.
 	*/
-	enum class EAnimationRootMotionRootLockType : UINT8
+	enum class EAnimationRootMotionTranslation : UINT8
 	{
-		ANIMATION_ROOT_LOCK_FIRST_FRAME = 0,
-		ANIMATION_ROOT_LOCK_REF_POSE = 1,
-		ANIMATION_ROOT_LOCK_ZERO = 2
+		ANIMATION_ROOT_TRANSLATION_NONE = 0,
+		ANIMATION_ROOT_TRANSLATION_FULL3D = 1,
+		ANIMATION_ROOT_TRANSLATION_GROUND_PLANE = 2
+	};
+
+	enum class EAnimationRootMotionRotation : UINT8
+	{
+		ANIMATION_ROOT_ROTATION_NONE = 0,
+		ANIMATION_ROOT_ROTATION_FULL3D = 1,
+		ANIMATION_ROOT_ROTATION_YAW = 2
+	};
+
+	/*
+	* Per-clip root motion profile. Disabled clips sample their authored pose unchanged and
+	* emit no root delta. SourceBoneName names the bone whose component-space motion carries
+	* the root channel; GroundAxis is the component-space up axis used by projection modes.
+	* Scale applies to extracted translation (retargeted clips use it for proportion changes).
+	*/
+	struct FAnimationRootMotionProfile
+	{
+	public:
+		BOOL32							bEnabled = FALSE;
+		EString							SourceBoneName;
+		EAnimationRootMotionTranslation	TranslationMode = EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE;
+		EAnimationRootMotionRotation		RotationMode = EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE;
+		Vector3						GroundAxis = Vector3(0.0f, 1.0f, 0.0f);
+		FLOAT							Scale = 1.0f;
+
+		PE_NODISCARD BOOL32 IsEnabled() const
+		{
+			return ((bEnabled != FALSE) && (SourceBoneName.Length() > 0u)
+				&& ((TranslationMode != EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE)
+					|| (RotationMode != EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE))) ? TRUE : FALSE;
+		}
+	};
+
+	/* One contiguous portion of clip time traversed by an advance. StartSeconds may be
+	* greater than EndSeconds for reverse playback; both are clamped to the clip duration. */
+	struct FAnimClipTimeSegment
+	{
+	public:
+		FLOAT StartSeconds = 0.0f;
+		FLOAT EndSeconds = 0.0f;
 	};
 
 	/*
@@ -50,6 +88,9 @@ namespace PigeonEngine
 	{
 	public:
 		BOOL32		bHasDelta = FALSE;
+		// The delta starts a new root-motion segment (clip change/seek at the source):
+		// the applier recaptures its component-to-world reference before applying this delta.
+		BOOL32		bResetRootMotionReference = FALSE;
 		Vector3		DeltaPosition = Vector3::Zero();
 		Quaternion	DeltaRotation = Quaternion::Identity();
 	};

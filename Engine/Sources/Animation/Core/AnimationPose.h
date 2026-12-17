@@ -37,6 +37,13 @@ namespace PigeonEngine
 	public:
 		TArray<EBoneTransform>	LocalTransforms;
 		TArray<FAnimCurveValue>	Curves;
+		/*
+		* Incremental root motion for one evaluated update interval, in skeleton component
+		* space. This is not a cumulative root transform: source clip nodes sample
+		* root-relative local transforms and emit the interval delta here; blend nodes combine
+		* it with their weights, and EAnimInstance::CommitSideEffects applies it once.
+		* bResetRootMotionReference marks the start of a new source segment (clip change).
+		*/
 		FAnimRootMotionDelta	RootMotion;
 		BOOL32					bValid = FALSE;
 

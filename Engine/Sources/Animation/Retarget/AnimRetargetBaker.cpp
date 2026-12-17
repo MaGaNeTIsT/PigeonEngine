@@ -269,6 +269,18 @@ namespace PigeonEngine
 		}
 
 		OutClip = InSourceClip;
+		if (OutClip.RootMotion.IsEnabled())
+		{
+			FAnimationRootMotionProfile TargetProfile;
+			if (InRetargeter.MapRootMotionProfile(OutClip.RootMotion, TargetProfile))
+			{
+				OutClip.RootMotion = TargetProfile;
+			}
+			else
+			{
+				OutClip.RootMotion = FAnimationRootMotionProfile();
+			}
+		}
 		OutClip.ClipName = InSourceClip.ClipName;
 		OutClip.Duration = TargetDuration;
 		OutClip.TicksPerSecond = TargetTicksPerSecond;

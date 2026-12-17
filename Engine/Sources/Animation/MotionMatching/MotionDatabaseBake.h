@@ -190,6 +190,9 @@ namespace PigeonEngine
 		// Optional stance filter; Any keeps legacy recipes unchanged.
 		BOOL32			bFilterStance = FALSE;
 		EMotionDatabaseStance	DesiredStance = EMotionDatabaseStance::Any;
+		// One-shot handoff: prefer an actual looping clip and never re-pick the finished clip.
+		BOOL32			bRequireLoopingClip = FALSE;
+		BOOL32			bExcludeCurrentClip = FALSE;
 	};
 
 	enum class EMotionMatchingGroundState : UINT8

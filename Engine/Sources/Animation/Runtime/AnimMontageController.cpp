@@ -100,7 +100,13 @@ namespace PigeonEngine
 			if ((ExistingSection) && (ExistingSection->SlotName == NewSection->SlotName))
 			{
 				InInstance.EndNotifyStates(Existing->GetActiveNotifyStates());
+				const EAnimMontage* ExistingAsset = Existing->GetMontage();
 				InInstance.Proxy.MontageSlotNode.RemoveAt(Index);
+				if (ExistingAsset)
+				{
+					InInstance.OnMontageBlendingOut.Broadcast(ExistingAsset, TRUE);
+					InInstance.OnMontageEnded.Broadcast(ExistingAsset, TRUE);
+				}
 			}
 		}
 

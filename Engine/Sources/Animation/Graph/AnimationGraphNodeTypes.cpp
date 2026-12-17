@@ -65,7 +65,7 @@ namespace PigeonEngine
 			OutPose.ResetToDefault(*InContext.Skeleton, *InContext.BoneContainer);
 			if ((SourcePlayer.GetClip()) && (Binding) && (Binding->IsValid()))
 			{
-				SourcePlayer.Evaluate(*Binding, *InContext.BoneContainer, OutPose);
+				SourcePlayer.Evaluate(*Binding, *InContext.BoneContainer, OutPose, InContext.bRootMotionEnabled);
 			}
 		}
 		else
@@ -73,7 +73,7 @@ namespace PigeonEngine
 			OutPose.ResetToDefault(*InContext.Skeleton);
 			if ((SourcePlayer.GetClip()) && (Binding) && (Binding->IsValid()))
 			{
-				SourcePlayer.Evaluate(*Binding, OutPose);
+				SourcePlayer.Evaluate(*Binding, OutPose, InContext.bRootMotionEnabled);
 			}
 		}
 		OutPose.bValid = TRUE;
@@ -183,7 +183,7 @@ namespace PigeonEngine
 		{
 			Phase = EMath::Clamp(Phase, 0.0f, 1.0f);
 		}
-		SourcePlayer.SetPositionSeconds(Phase * Duration);
+		SourcePlayer.SetPositionSecondsPreservingAdvanceSegments(Phase * Duration);
 	}
 
 	// ---------------------------------------------------------------- BlendSpace
@@ -227,6 +227,12 @@ namespace PigeonEngine
 			OwnedBinding->SetBoneLODDepth(BoneLODDepth);
 		}
 		BlendSpaceNode.SetBoneLODDepth(BoneLODDepth);
+	}
+
+	void FAnimNode_GraphBlendSpace::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+		, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
+	{
+		BlendSpaceNode.AppendRootMotionExcludedBones(InSkeleton, InBoneContainer, InOutPoseIndices);
 	}
 
 	void FAnimNode_GraphBlendSpace::SetBoneContainer(const FBoneContainer* InBoneContainer)

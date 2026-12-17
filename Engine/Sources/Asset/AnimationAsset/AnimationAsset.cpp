@@ -6,6 +6,7 @@
 #include <AnimationNotifyAsset/AnimationNotifyAsset.h>
 #include <Development/EditorLogManager.h>
 #include <IO/FileHelper.h>
+#include <filesystem>
 #if ENGINE_EDITOR_ONLY
 #include "../../../EngineThirdParty/assimp/Headers/assimpManager.h"
 #include <RapidJson/Headers/JsonObject.h>
@@ -466,24 +467,48 @@ namespace PigeonEngine
 
 	namespace
 	{
+		/*
+		* Span reduction keeps every omitted key within tolerance of the chord between the two
+		* keys that remain around it. Checking only immediate neighbors lets a slow, small
+		* amplitude curve drop every interior key even though the accumulated chord error over
+		* the whole clip is large, which turns subtle idle motion into visible stepping.
+		*/
 		template <typename TKey, typename TRedundant>
 		INT32 ReduceKeyArray(TArray<TKey>& InOutKeys, const TRedundant& IsRedundant)
 		{
-			if (InOutKeys.Num() <= 2)
+			const INT32 KeyCount = InOutKeys.Num();
+			if (KeyCount <= 2)
 			{
 				return 0;
 			}
 			TArray<TKey> Reduced;
+			Reduced.Reserve(KeyCount);
 			Reduced.Add(InOutKeys[0]);
-			for (INT32 KeyIndex = 1; KeyIndex < InOutKeys.Num() - 1; KeyIndex++)
+			INT32 AnchorIndex = 0;
+			while (AnchorIndex < KeyCount - 1)
 			{
-				if (!IsRedundant(InOutKeys[KeyIndex - 1], InOutKeys[KeyIndex], InOutKeys[KeyIndex + 1]))
+				INT32 NextKeptIndex = AnchorIndex + 1;
+				for (INT32 CandidateIndex = AnchorIndex + 2; CandidateIndex < KeyCount; CandidateIndex++)
 				{
-					Reduced.Add(InOutKeys[KeyIndex]);
+					BOOL32 bSpanRedundant = TRUE;
+					for (INT32 TestIndex = AnchorIndex + 1; TestIndex < CandidateIndex; TestIndex++)
+					{
+						if (!IsRedundant(InOutKeys[AnchorIndex], InOutKeys[TestIndex], InOutKeys[CandidateIndex]))
+						{
+							bSpanRedundant = FALSE;
+							break;
+						}
+					}
+					if (bSpanRedundant == FALSE)
+					{
+						break;
+					}
+					NextKeptIndex = CandidateIndex;
 				}
+				Reduced.Add(InOutKeys[NextKeptIndex]);
+				AnchorIndex = NextKeptIndex;
 			}
-			Reduced.Add(InOutKeys[InOutKeys.Num() - 1]);
-			const INT32 Removed = static_cast<INT32>(InOutKeys.Num() - Reduced.Num());
+			const INT32 Removed = static_cast<INT32>(KeyCount - Reduced.Num());
 			if (Removed > 0)
 			{
 				InOutKeys = Reduced;
@@ -495,6 +520,44 @@ namespace PigeonEngine
 		{
 			const FLOAT Span = InNextTime - InPreviousTime;
 			return ((Span > 1.0e-6f) ? EMath::Clamp((InTime - InPreviousTime) / Span, 0.0f, 1.0f) : 0.0f);
+		}
+
+		PE_NODISCARD FLOAT QuaternionDot(const Quaternion& InA, const Quaternion& InB)
+		{
+			return ((InA.x * InB.x) + (InA.y * InB.y) + (InA.z * InB.z) + (InA.w * InB.w));
+		}
+
+		/*
+		* Rotation keys need a path-preserving reduction: SLerp takes the shortest arc, so an
+		* interior key is only redundant while the kept-to-next span stays bounded and the
+		* quaternion dot product keeps that arc unambiguous. Collapsing a 180/360-degree turn
+		* to its first and last keys otherwise turns opposite turn directions into the same
+		* sampled motion. The tight dot tolerance bounds orientation error to ~0.05 degrees per
+		* omitted key so small, slow rotations keep their shape.
+		*/
+		PE_NODISCARD BOOL32 RotationKeyRedundant(const EBoneAnimationCurve::TRotationKey& InPrevious
+			, const EBoneAnimationCurve::TRotationKey& InCurrent
+			, const EBoneAnimationCurve::TRotationKey& InNext)
+		{
+			constexpr FLOAT MinSpanDot = 0.75f; // Keep each slerp segment below ~83 degrees.
+			constexpr FLOAT RedundantDot = 1.0f - 1.0e-7f;
+			const Quaternion PreviousRotation = Quaternion::Normalize(InPrevious.Value);
+			const Quaternion CurrentRotation = Quaternion::Normalize(InCurrent.Value);
+			const Quaternion NextRotation = Quaternion::Normalize(InNext.Value);
+			if (EMath::Abs(QuaternionDot(PreviousRotation, NextRotation)) <= MinSpanDot)
+			{
+				return FALSE;
+			}
+			const FLOAT Alpha = KeyAlpha(InPrevious.Time, InCurrent.Time, InNext.Time);
+			const Quaternion ExpectedRotation = Quaternion::Normalize(
+				Quaternion::SLerp(PreviousRotation, NextRotation, Alpha));
+			return ((EMath::Abs(QuaternionDot(CurrentRotation, ExpectedRotation)) >= RedundantDot)
+				? TRUE : FALSE);
+		}
+
+		INT32 ReduceRotationKeyArray(TArray<EBoneAnimationCurve::TRotationKey>& InOutKeys)
+		{
+			return ReduceKeyArray(InOutKeys, RotationKeyRedundant);
 		}
 	}
 
@@ -530,21 +593,11 @@ namespace PigeonEngine
 			{
 				const FLOAT Alpha = KeyAlpha(InPrevious.Time, InCurrent.Time, InNext.Time);
 				const Vector3 Expected = Vector3::Lerp(InPrevious.Value, InNext.Value, Alpha);
-				return ((Vector3::DistanceSquare(Expected, InCurrent.Value) <= 1.0e-4f) ? TRUE : FALSE);
+				return ((Vector3::DistanceSquare(Expected, InCurrent.Value) <= 1.0e-8f) ? TRUE : FALSE);
 			};
 			auto ScalingRedundant = PositionRedundant;
-			auto RotationRedundant = [](const EBoneAnimationCurve::TRotationKey& InPrevious
-				, const EBoneAnimationCurve::TRotationKey& InCurrent
-				, const EBoneAnimationCurve::TRotationKey& InNext) -> BOOL32
-			{
-				const FLOAT Alpha = KeyAlpha(InPrevious.Time, InCurrent.Time, InNext.Time);
-				const Quaternion Expected = Quaternion::SLerp(InPrevious.Value, InNext.Value, Alpha);
-				const FLOAT Dot = (InCurrent.Value.x * Expected.x) + (InCurrent.Value.y * Expected.y)
-					+ (InCurrent.Value.z * Expected.z) + (InCurrent.Value.w * Expected.w);
-				return ((EMath::Abs(Dot) >= (1.0f - 1.0e-5f)) ? TRUE : FALSE);
-			};
 			ReduceKeyArray(Curve.PositionKeys, PositionRedundant);
-			ReduceKeyArray(Curve.RotationKeys, RotationRedundant);
+			ReduceRotationKeyArray(Curve.RotationKeys);
 			ReduceKeyArray(Curve.ScalingKeys, ScalingRedundant);
 		}
 		for (INT32 CurveIndex = 0; CurveIndex < InOutClip.FloatCurves.Num(); CurveIndex++)
@@ -556,7 +609,7 @@ namespace PigeonEngine
 			{
 				const FLOAT Alpha = KeyAlpha(InPrevious.Time, InCurrent.Time, InNext.Time);
 				const FLOAT Expected = InPrevious.Value + ((InNext.Value - InPrevious.Value) * Alpha);
-				return ((EMath::Abs(Expected - InCurrent.Value) <= 1.0e-5f) ? TRUE : FALSE);
+				return ((EMath::Abs(Expected - InCurrent.Value) <= 1.0e-6f) ? TRUE : FALSE);
 			};
 			ReduceKeyArray(Curve.Keys, KeyRedundant);
 		}
@@ -770,6 +823,113 @@ namespace PigeonEngine
 				+ EString(PE_TEXT(" depth=")) + ToString(InMaxDepth)
 				+ EString(PE_TEXT(" removed=")) + ToString(RemovedCurveCount)
 				+ EString(PE_TEXT(" curve(s).")));
+		}
+
+		EAnimationRootMotionTranslation ParseRootMotionTranslation(const EString& InText)
+		{
+			if (InText == EString(PE_TEXT("Full3D"))) { return EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_FULL3D; }
+			if (InText == EString(PE_TEXT("GroundPlane"))) { return EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE; }
+			return EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE;
+		}
+
+		EAnimationRootMotionRotation ParseRootMotionRotation(const EString& InText)
+		{
+			if (InText == EString(PE_TEXT("Full3D"))) { return EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_FULL3D; }
+			if (InText == EString(PE_TEXT("Yaw"))) { return EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW; }
+			return EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE;
+		}
+
+		/*
+		* Authoring metadata next to an animation source: <source>.rootmotion.json. Each clip
+		* entry declares the source bone and which motion channels belong to root motion; clips
+		* absent from the sidecar remain root-motion disabled.
+		*/
+		void LoadRootMotionSidecar(const EString& InImportFullPathName
+			, TArray<ESkeletonAnimationClip>& InOutClips)
+		{
+			EString BasePath;
+			EString SourceExtension;
+			if (!SplitByLastSign('.', InImportFullPathName, BasePath, SourceExtension))
+			{
+				return;
+			}
+			const EString SidecarPath = BasePath + EString(PE_TEXT(".rootmotion.json"));
+			if (!EFileHelper::IsFileExists(SidecarPath))
+			{
+				return;
+			}
+			EString Text;
+			if (!EFileHelper::ReadFileAsString(SidecarPath, Text))
+			{
+				PE_LOG_WARN(EString(PE_TEXT("Animation root motion sidecar could not be read: ")) + SidecarPath);
+				return;
+			}
+			CJsonObject Root(*Text);
+			if (!Root.IsValid())
+			{
+				PE_LOG_WARN(EString(PE_TEXT("Animation root motion sidecar is not a valid JSON object: ")) + SidecarPath);
+				return;
+			}
+			TArray<CJsonObject*> ClipObjects;
+			Root.GetObjectArrayField(PE_TEXT("Clips"), ClipObjects);
+			FAnimationJsonArrayOwner ClipOwner(ClipObjects);
+			INT32 LoadedCount = 0;
+			for (INT32 ClipObjectIndex = 0; ClipObjectIndex < ClipObjects.Num(); ClipObjectIndex++)
+			{
+				CJsonObject* ClipObject = ClipObjects[ClipObjectIndex];
+				if (!ClipObject)
+				{
+					continue;
+				}
+				EString ClipName;
+				ClipObject->GetStringField(PE_TEXT("Name"), ClipName);
+				ESkeletonAnimationClip* TargetClip = nullptr;
+				for (INT32 ClipIndex = 0; ClipIndex < InOutClips.Num(); ClipIndex++)
+				{
+					if (InOutClips[ClipIndex].ClipName == ClipName)
+					{
+						TargetClip = &InOutClips[ClipIndex];
+						break;
+					}
+				}
+				if (!TargetClip)
+				{
+					PE_LOG_WARN(EString(PE_TEXT("Animation root motion sidecar names an unknown clip: ")) + ClipName
+						+ EString(PE_TEXT(" (")) + SidecarPath + EString(PE_TEXT(")")));
+					continue;
+				}
+				FAnimationRootMotionProfile Profile;
+				ClipObject->GetStringField(PE_TEXT("SourceBone"), Profile.SourceBoneName);
+				EString TranslationText;
+				EString RotationText;
+				ClipObject->GetStringField(PE_TEXT("Translation"), TranslationText);
+				ClipObject->GetStringField(PE_TEXT("Rotation"), RotationText);
+				Profile.TranslationMode = ParseRootMotionTranslation(TranslationText);
+				Profile.RotationMode = ParseRootMotionRotation(RotationText);
+				TArray<FLOAT> AxisValues;
+				if (ClipObject->GetFloatArrayField(PE_TEXT("GroundAxis"), AxisValues) && (AxisValues.Num() >= 3))
+				{
+					Profile.GroundAxis = Vector3(AxisValues[0], AxisValues[1], AxisValues[2]);
+				}
+				ClipObject->GetFloatField(PE_TEXT("Scale"), Profile.Scale);
+				if (Profile.Scale <= 0.0f)
+				{
+					Profile.Scale = 1.0f;
+				}
+				Profile.bEnabled = ((Profile.SourceBoneName.Length() > 0u)
+					&& ((Profile.TranslationMode != EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_NONE)
+						|| (Profile.RotationMode != EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_NONE))) ? TRUE : FALSE;
+				TargetClip->RootMotion = Profile;
+				if (Profile.bEnabled != FALSE)
+				{
+					LoadedCount++;
+				}
+			}
+			if (LoadedCount > 0)
+			{
+				PE_LOG_LOG(EString(PE_TEXT("Animation root motion sidecar configured ")) + ToString(LoadedCount)
+					+ EString(PE_TEXT(" clip(s).")));
+			}
 		}
 
 		void LoadFloatCurveSidecar(const EString& InImportFullPathName
@@ -1028,6 +1188,7 @@ namespace PigeonEngine
 			}
 		}
 		LoadFloatCurveSidecar(InImportFullPathName, AssimpSkeletonAnimationClips);
+		LoadRootMotionSidecar(InImportFullPathName, AssimpSkeletonAnimationClips);
 		if (InClipName.Length() > 0u)
 		{
 			INT32 SelectedIndex = -1;
@@ -1763,17 +1924,114 @@ namespace PigeonEngine
 	{
 		if (!LoadSkeletonAnimationAssetInternal(InLoadPath, InLoadName, OutSkeletonAnimationAsset, bTryLoad))
 		{
+#if ENGINE_EDITOR_ONLY
+			// Generated animation PAssets are disposable. When a file is missing or carries
+			// an older format version, editor sessions rebuild it from the source entry once
+			// instead of leaving every caller to fail with a missing asset.
+			FAssetImportSource ImportSource;
+			if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION, InLoadName, ImportSource))
+			{
+				EString ImportFullPath = ImportSource.ImportPath + ImportSource.ImportName
+					+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+				if (!ImportSkeletonAnimation(InLoadName, ImportFullPath, InLoadPath
+					, ImportSource.SkeletonName, ImportSource.RootBoneName, ImportSource.ClipName
+					, ImportSource.bReduceAnimationKeys, ImportSource.bQuantizeAnimationKeys
+					, ImportSource.Tags, ImportSource.QuantizeBits, ImportSource.bStripRootTranslation
+					, ImportSource.ImportBoneLODDepth, ImportSource.SyncMarkers))
+				{
+					return FALSE;
+				}
+				if (!LoadSkeletonAnimationAssetInternal(InLoadPath, InLoadName, OutSkeletonAnimationAsset, bTryLoad))
+				{
+					return FALSE;
+				}
+			}
+			else
+			{
+				return FALSE;
+			}
+#else
 			return FALSE;
+#endif
 		}
 		PinAsset(OutSkeletonAnimationAsset);
 		return TRUE;
 	}
+
+#if ENGINE_EDITOR_ONLY
+	static BOOL32 IsAnimationFileNewer(const EString& InCandidatePath, const std::filesystem::file_time_type& InCacheTime)
+	{
+		std::error_code ErrorCode;
+		if (!EFileHelper::IsFileExists(InCandidatePath))
+		{
+			return FALSE;
+		}
+		const std::filesystem::file_time_type CandidateTime =
+			std::filesystem::last_write_time(std::filesystem::path(*InCandidatePath), ErrorCode);
+		return ((!ErrorCode) && (CandidateTime > InCacheTime)) ? TRUE : FALSE;
+	}
+
+	static BOOL32 IsAnimationSourceNewerThanCache(const EString& InLoadPath, const EString& InLoadName
+		, const EString& InImportFullPathName)
+	{
+		const EString CachePath = InLoadPath + InLoadName + EEngineSettings::ENGINE_ASSET_NAME_TYPE;
+		if (!EFileHelper::IsFileExists(CachePath))
+		{
+			return FALSE;
+		}
+		std::error_code ErrorCode;
+		const std::filesystem::file_time_type CacheTime =
+			std::filesystem::last_write_time(std::filesystem::path(*CachePath), ErrorCode);
+		if (ErrorCode)
+		{
+			return FALSE;
+		}
+		if (IsAnimationFileNewer(InImportFullPathName, CacheTime))
+		{
+			return TRUE;
+		}
+		const INT32 DotIndex = InImportFullPathName.LastIndex();
+		if (DotIndex > 0)
+		{
+			const EString BasePath = InImportFullPathName.Left(static_cast<UINT32>(DotIndex));
+			if (IsAnimationFileNewer(BasePath + EString(PE_TEXT(".rootmotion.json")), CacheTime)
+				|| IsAnimationFileNewer(BasePath + EString(PE_TEXT(".curves.json")), CacheTime))
+			{
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+#endif
 
 	BOOL32 EAnimationManager::LoadSkeletonAnimationAssetInternal(const EString& InLoadPath, const EString& InLoadName
 		, const ESkeletonAnimationAsset*& OutSkeletonAnimationAsset, const BOOL32 bTryLoad)
 	{
 		EString TempFullPathName(InLoadPath);
 		TempFullPathName = TempFullPathName + InLoadName + EEngineSettings::ENGINE_ASSET_NAME_TYPE;
+#if ENGINE_EDITOR_ONLY
+		if (SkeletonAnimationAssetManager.Find(TempFullPathName))
+		{
+			FAssetImportSource ImportSource;
+			if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION, InLoadName, ImportSource))
+			{
+				const EString ImportFullPath = ImportSource.ImportPath + ImportSource.ImportName
+					+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+				if (IsAnimationSourceNewerThanCache(InLoadPath, InLoadName, ImportFullPath))
+				{
+					if (ImportSkeletonAnimation(InLoadName, ImportFullPath, InLoadPath
+						, ImportSource.SkeletonName, ImportSource.RootBoneName, ImportSource.ClipName
+						, ImportSource.bReduceAnimationKeys, ImportSource.bQuantizeAnimationKeys
+						, ImportSource.Tags, ImportSource.QuantizeBits, ImportSource.bStripRootTranslation
+						, ImportSource.ImportBoneLODDepth, ImportSource.SyncMarkers))
+					{
+						ESkeletonAnimationAsset* OldAsset = SkeletonAnimationAssetManager.Detach(TempFullPathName);
+						SkeletonAnimationAssetManager.RetireDetached(OldAsset);
+					}
+				}
+			}
+		}
+#endif
 		ESkeletonAnimationAsset* ResultAsset = SkeletonAnimationAssetManager.Find(TempFullPathName);
 		if (ResultAsset)
 		{
@@ -2537,7 +2795,6 @@ namespace PigeonEngine
 					LOAD_ASSET_MEMORY(FLOAT, sizeof(FLOAT), TempTicksPerSecond);
 					LOAD_ASSET_MEMORY(UINT64, sizeof(UINT64), TempClipId);
 					LOAD_ASSET_MEMORY(UINT8, sizeof(UINT8), TempKeyStorage);
-					LOAD_ASSET_MEMORY(UINT32, sizeof(UINT32), TempAnimationCurveNum);
 					if (TempKeyStorage > static_cast<UINT8>(ANIMATION_KEY_STORAGE_FLOAT))
 					{
 						PE_LOG_ERROR(EString(PE_TEXT("Animation asset has an invalid key storage mode (re-import required): "))
@@ -2552,6 +2809,20 @@ namespace PigeonEngine
 					AnimationClip.TicksPerSecond = TempTicksPerSecond;
 					AnimationClip.ClipId = TempClipId;
 					AnimationClip.KeyStorage = static_cast<EAnimationKeyStorageType>(TempKeyStorage);
+
+					LOAD_ASSET_MEMORY(UINT8, sizeof(UINT8), TempRootMotionEnabled);
+					LOAD_ASSET_STRING_MEMORY(EEngineSettings::ENGINE_BONE_NAME_LENGTH_MAX, TempRootMotionBone);
+					LOAD_ASSET_MEMORY(UINT8, sizeof(UINT8), TempRootTranslationMode);
+					LOAD_ASSET_MEMORY(UINT8, sizeof(UINT8), TempRootRotationMode);
+					LOAD_ASSET_MEMORY(Vector3, sizeof(Vector3), TempRootGroundAxis);
+					LOAD_ASSET_MEMORY(FLOAT, sizeof(FLOAT), TempRootMotionScale);
+					AnimationClip.RootMotion.bEnabled = (TempRootMotionEnabled != 0u) ? TRUE : FALSE;
+					AnimationClip.RootMotion.SourceBoneName = TempRootMotionBone;
+					AnimationClip.RootMotion.TranslationMode = static_cast<EAnimationRootMotionTranslation>(TempRootTranslationMode);
+					AnimationClip.RootMotion.RotationMode = static_cast<EAnimationRootMotionRotation>(TempRootRotationMode);
+					AnimationClip.RootMotion.GroundAxis = TempRootGroundAxis;
+					AnimationClip.RootMotion.Scale = ((TempRootMotionScale > 0.0f) ? TempRootMotionScale : 1.0f);
+					LOAD_ASSET_MEMORY(UINT32, sizeof(UINT32), TempAnimationCurveNum);
 
 					TArray<EBoneAnimationCurve>& BoneAnimationCurves = AnimationClip.AnimationCurves;
 
@@ -2756,6 +3027,11 @@ namespace PigeonEngine
 				Result += sizeof(FLOAT);	// Animation clip ticks per second
 				Result += sizeof(UINT64);	// Animation clip stable id
 				Result += sizeof(UINT8);	// Animation clip key storage mode
+				Result += sizeof(UINT8);	// Root motion enabled
+				Result += sizeof(CHAR) * EEngineSettings::ENGINE_BONE_NAME_LENGTH_MAX;	// Root motion source bone
+				Result += sizeof(UINT8) * 2u;	// Translation / rotation channel modes
+				Result += sizeof(Vector3);	// Ground axis
+				Result += sizeof(FLOAT);	// Root motion scale
 				Result += sizeof(UINT32);	// Animation clip bone animation curve num
 
 				const TArray<EBoneAnimationCurve>& BoneAnimationCurves = AnimationClip.AnimationCurves;
@@ -2897,6 +3173,12 @@ namespace PigeonEngine
 				SAVE_ASSET_MEMORY(FLOAT, AnimationClip.TicksPerSecond);
 				SAVE_ASSET_MEMORY(UINT64, AnimationClip.ClipId);
 				SAVE_ASSET_MEMORY(UINT8, static_cast<UINT8>(AnimationClip.KeyStorage));
+				SAVE_ASSET_MEMORY(UINT8, static_cast<UINT8>((AnimationClip.RootMotion.bEnabled != FALSE) ? 1u : 0u));
+				SAVE_ASSET_STRING_MEMORY(AnimationClip.RootMotion.SourceBoneName, EEngineSettings::ENGINE_BONE_NAME_LENGTH_MAX);
+				SAVE_ASSET_MEMORY(UINT8, static_cast<UINT8>(AnimationClip.RootMotion.TranslationMode));
+				SAVE_ASSET_MEMORY(UINT8, static_cast<UINT8>(AnimationClip.RootMotion.RotationMode));
+				SAVE_ASSET_MEMORY(Vector3, AnimationClip.RootMotion.GroundAxis);
+				SAVE_ASSET_MEMORY(FLOAT, AnimationClip.RootMotion.Scale);
 
 				const TArray<EBoneAnimationCurve>& BoneAnimationCurves = AnimationClip.AnimationCurves;
 				const INT32 BoneAnimationCurveNum = BoneAnimationCurves.Num();

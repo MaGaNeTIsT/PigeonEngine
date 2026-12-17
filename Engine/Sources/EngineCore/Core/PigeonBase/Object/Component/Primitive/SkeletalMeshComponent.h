@@ -297,6 +297,13 @@ namespace PigeonEngine
 		// refresh the future 0.2/0.4/0.6s samples.
 		BOOL32                                      SetMotionMatchingInput(const Vector3& InDesiredVelocityLocal
 			, FLOAT InDesiredYawRate = 0.0f);
+		// Converts a world-space velocity into component-local animation space (applying the
+		// component's world rotation and scale) before feeding the Motion Matching query.
+		BOOL32                                      SetMotionMatchingInputFromWorldVelocity(
+			const Vector3& InDesiredVelocityWorld, FLOAT InDesiredYawRate = 0.0f);
+		// Authored skeletal rigs face -Z in component space; this returns that facing through
+		// the component's world transform (including any display calibration rotation).
+		PE_NODISCARD Vector3                        GetAnimationForwardVector() const;
 		void                                        ClearMotionMatchingInput();
 		PE_NODISCARD BOOL32                         HasMotionMatchingInput() const;
 		void                                        SetMotionMatchingIntent(const FMotionMatchingIntent& InIntent);
@@ -361,10 +368,6 @@ namespace PigeonEngine
 	public:
 		void                                        SetRootMotionEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32                         IsRootMotionEnabled() const;
-		void                                        SetRootMotionBoneIndex(INT32 InBoneIndex);
-		PE_NODISCARD INT32                          GetRootMotionBoneIndex() const;
-		void                                        SetRootMotionRootLock(EAnimationRootMotionRootLockType InLockType);
-		PE_NODISCARD EAnimationRootMotionRootLockType GetRootMotionRootLock() const;
 		// Base clip transition: authored opt-in for inertialized Play(fade) blending.
 		void                                        SetBaseClipInertializationEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32                         IsBaseClipInertializationEnabled() const;

@@ -2,6 +2,7 @@
 
 #include <Animation/Core/AnimationBoneContainer.h>
 #include <Animation/Core/AnimationPose.h>
+#include <Animation/Core/AnimationRootMotion.h>
 #include <Animation/Core/AnimationSampler.h>
 #include <Animation/Core/SkeletonBinding.h>
 
@@ -66,6 +67,8 @@ namespace PigeonEngine
 		bFinished = FALSE;
 		bLoopedLastAdvance = FALSE;
 		bFirstAdvance = TRUE;
+		LastAdvanceSegments.Empty();
+		bRootMotionResetReferencePending = FALSE;
 	}
 
 	void EAnimationClipPlayer::SetClip(const ESkeletonAnimationClip* InClip, INT32 InClipIndex)
@@ -78,6 +81,8 @@ namespace PigeonEngine
 		bFinished = FALSE;
 		bLoopedLastAdvance = FALSE;
 		bFirstAdvance = TRUE;
+		LastAdvanceSegments.Empty();
+		bRootMotionResetReferencePending = TRUE;
 		if (!Clip)
 		{
 			bPlaying = FALSE;
@@ -150,11 +155,26 @@ namespace PigeonEngine
 		bFinished = FALSE;
 		bLoopedLastAdvance = FALSE;
 		bFirstAdvance = FALSE;
+		LastAdvanceSegments.Empty();
 	}
 
 	FLOAT EAnimationClipPlayer::GetPositionSeconds() const
 	{
 		return PositionSeconds;
+	}
+
+	void EAnimationClipPlayer::SetPositionSecondsPreservingAdvanceSegments(FLOAT InPositionSeconds)
+	{
+		const FLOAT DurationSeconds = GetClipDurationSeconds();
+		if (DurationSeconds <= 0.0f)
+		{
+			PositionSeconds = 0.0f;
+			return;
+		}
+		PositionSeconds = EMath::Clamp(InPositionSeconds, 0.0f, DurationSeconds);
+		PreviousPositionSeconds = PositionSeconds;
+		bFinished = FALSE;
+		bFirstAdvance = FALSE;
 	}
 
 	INT32 EAnimationClipPlayer::GetPlayDirection() const
@@ -179,6 +199,7 @@ namespace PigeonEngine
 
 	void EAnimationClipPlayer::Advance(FLOAT InDeltaSeconds)
 	{
+		LastAdvanceSegments.SetNum(0);
 		if ((!bPlaying) || (!Clip))
 		{
 			return;
@@ -197,6 +218,7 @@ namespace PigeonEngine
 		{
 			return;
 		}
+		const FLOAT RootMotionStartSeconds = ((bFirstAdvance != FALSE) ? 0.0f : PositionSeconds);
 		if (bFirstAdvance)
 		{
 			// Start just before zero so a notify authored at exactly 0 fires on the first
@@ -211,12 +233,60 @@ namespace PigeonEngine
 		bLoopedLastAdvance = FALSE;
 
 		const FLOAT Travel = InDeltaSeconds * PlayRate;
+		auto AddSegment = [this](FLOAT InStart, FLOAT InEnd) -> void
+		{
+			if (EMath::Abs(InEnd - InStart) <= 1.0e-7f)
+			{
+				return;
+			}
+			FAnimClipTimeSegment& Segment = LastAdvanceSegments.AddDefaultGetRef();
+			Segment.StartSeconds = InStart;
+			Segment.EndSeconds = InEnd;
+		};
 		switch (LoopMode)
 		{
 		case ANIMATION_LOOP_REPEAT:
 		{
 			const FLOAT UnwrappedPosition = PositionSeconds + Travel;
 			bLoopedLastAdvance = ((UnwrappedPosition < 0.0f) || (UnwrappedPosition >= DurationSeconds)) ? TRUE : FALSE;
+			// Root motion follows the actual clip-time path; crossing a boundary records the
+			// pre-wrap and post-wrap intervals separately so no seam distance is lost.
+			FLOAT Remaining = Travel;
+			FLOAT Cursor = RootMotionStartSeconds;
+			INT32 Guard = 0;
+			while ((EMath::Abs(Remaining) > 1.0e-7f) && (Guard++ < 4096))
+			{
+				if (Remaining > 0.0f)
+				{
+					const FLOAT Distance = DurationSeconds - Cursor;
+					if (Distance > 1.0e-7f)
+					{
+						const FLOAT Step = EMath::Min(Remaining, Distance);
+						AddSegment(Cursor, Cursor + Step);
+						Cursor += Step;
+						Remaining -= Step;
+					}
+					if (Remaining > 1.0e-7f)
+					{
+						Cursor = 0.0f;
+					}
+				}
+				else
+				{
+					const FLOAT Distance = Cursor;
+					if (Distance > 1.0e-7f)
+					{
+						const FLOAT Step = EMath::Min(-Remaining, Distance);
+						AddSegment(Cursor, Cursor - Step);
+						Cursor -= Step;
+						Remaining += Step;
+					}
+					if (Remaining < -1.0e-7f)
+					{
+						Cursor = DurationSeconds;
+					}
+				}
+			}
 			PositionSeconds = EMath::FMod(UnwrappedPosition, DurationSeconds);
 			if (PositionSeconds < 0.0f)
 			{
@@ -230,9 +300,27 @@ namespace PigeonEngine
 		}
 		case ANIMATION_LOOP_PINGPONG:
 		{
-			// Reflect at both ends in O(1) using the 2*Duration triangle period so large
-			// deltas or stalls cannot spin.
 			const FLOAT UnwrappedPosition = PositionSeconds + (Travel * static_cast<FLOAT>(PlayDirection));
+			INT32 MoveDirection = ((Travel * static_cast<FLOAT>(PlayDirection)) >= 0.0f) ? 1 : -1;
+			FLOAT Remaining = EMath::Abs(Travel);
+			FLOAT Cursor = RootMotionStartSeconds;
+			INT32 Guard = 0;
+			while ((Remaining > 1.0e-7f) && (Guard++ < 4096))
+			{
+				const FLOAT Distance = ((MoveDirection > 0) ? (DurationSeconds - Cursor) : Cursor);
+				if (Distance > 1.0e-7f)
+				{
+					const FLOAT Step = EMath::Min(Remaining, Distance);
+					AddSegment(Cursor, Cursor + (static_cast<FLOAT>(MoveDirection) * Step));
+					Cursor += (static_cast<FLOAT>(MoveDirection) * Step);
+					Remaining -= Step;
+				}
+				if (Remaining > 1.0e-7f)
+				{
+					MoveDirection = -MoveDirection;
+					Cursor = ((MoveDirection > 0) ? 0.0f : DurationSeconds);
+				}
+			}
 			if ((UnwrappedPosition > DurationSeconds) || (UnwrappedPosition < 0.0f))
 			{
 				const FLOAT Period = 2.0f * DurationSeconds;
@@ -260,10 +348,17 @@ namespace PigeonEngine
 		case ANIMATION_LOOP_CLAMP:
 			// Hold the first/last frame but stay in the playing state, so a caller can seek
 			// away from the end without treating the clip as finished.
-			PositionSeconds = EMath::Clamp(PositionSeconds + Travel, 0.0f, DurationSeconds);
+		{
+			const FLOAT NewPosition = EMath::Clamp(PositionSeconds + Travel, 0.0f, DurationSeconds);
+			AddSegment(RootMotionStartSeconds, NewPosition);
+			PositionSeconds = NewPosition;
 			break;
+		}
 		case ANIMATION_LOOP_ONCE:
 		default:
+		{
+			const FLOAT NewPosition = EMath::Clamp(PositionSeconds + Travel, 0.0f, DurationSeconds);
+			AddSegment(RootMotionStartSeconds, NewPosition);
 			PositionSeconds += Travel;
 			if ((Travel > 0.0f) && (PositionSeconds >= DurationSeconds))
 			{
@@ -279,9 +374,10 @@ namespace PigeonEngine
 			}
 			else
 			{
-				PositionSeconds = EMath::Clamp(PositionSeconds, 0.0f, DurationSeconds);
+				PositionSeconds = NewPosition;
 			}
 			break;
+		}
 		}
 	}
 
@@ -319,7 +415,8 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
-	BOOL32 EAnimationClipPlayer::Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose) const
+	BOOL32 EAnimationClipPlayer::Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose
+		, BOOL32 bApplyRootMotion) const
 	{
 		const BOOL32 bBonesEvaluated = Evaluate(InBinding, InOutPose.LocalTransforms);
 		// SetNum(0) keeps the buffer capacity; Empty() would free it every sampled frame.
@@ -345,11 +442,23 @@ namespace PigeonEngine
 			EAnimCurveMath::SetValue(InOutPose.Curves, Curve.Name
 				, SampleFloatCurve(Curve.Keys, KeyTime));
 		}
+		InOutPose.RootMotion = FAnimRootMotionDelta();
+		if ((bApplyRootMotion != FALSE) && (Clip->RootMotion.IsEnabled() != FALSE)
+			&& (ClipIndex >= 0) && (InBinding.GetSkeleton()))
+		{
+			const BOOL32 bRelative = EAnimRootMotion::MakePoseRootRelative(InBinding, ClipIndex, *Clip
+				, InBinding.GetSkeleton(), nullptr, InOutPose);
+			const BOOL32 bSampled = EAnimRootMotion::SampleClipDelta(InBinding, ClipIndex, *Clip
+				, LastAdvanceSegments, InOutPose.RootMotion);
+			InOutPose.RootMotion.bResetRootMotionReference = ConsumeRootMotionReferenceReset();
+			(void)bRelative;
+			(void)bSampled;
+		}
 		return ((bBonesEvaluated) || (InOutPose.Curves.Num() > 0)) ? TRUE : FALSE;
 	}
 
 	BOOL32 EAnimationClipPlayer::Evaluate(const ESkeletonBinding& InBinding, const FBoneContainer& InBoneContainer
-		, FAnimPose& InOutPose) const
+		, FAnimPose& InOutPose, BOOL32 bApplyRootMotion) const
 	{
 		if ((!Clip) || (!InBinding.IsValid()) || (!InBoneContainer.IsValid())
 			|| (InOutPose.LocalTransforms.Num() != InBoneContainer.GetBoneNum()))
@@ -392,6 +501,18 @@ namespace PigeonEngine
 			const EFloatAnimationCurve& Curve = Clip->FloatCurves[CurveIndex];
 			EAnimCurveMath::SetValue(InOutPose.Curves, Curve.Name
 				, SampleFloatCurve(Curve.Keys, KeyTime));
+		}
+		InOutPose.RootMotion = FAnimRootMotionDelta();
+		if ((bApplyRootMotion != FALSE) && (Clip->RootMotion.IsEnabled() != FALSE)
+			&& (ClipIndex >= 0) && (InBinding.GetSkeleton()))
+		{
+			const BOOL32 bRelative = EAnimRootMotion::MakePoseRootRelative(InBinding, ClipIndex, *Clip
+				, InBinding.GetSkeleton(), &InBoneContainer, InOutPose);
+			const BOOL32 bSampled = EAnimRootMotion::SampleClipDelta(InBinding, ClipIndex, *Clip
+				, LastAdvanceSegments, InOutPose.RootMotion);
+			InOutPose.RootMotion.bResetRootMotionReference = ConsumeRootMotionReferenceReset();
+			(void)bRelative;
+			(void)bSampled;
 		}
 		return ((Clip->AnimationCurves.Num() > 0) || (InOutPose.Curves.Num() > 0)) ? TRUE : FALSE;
 	}

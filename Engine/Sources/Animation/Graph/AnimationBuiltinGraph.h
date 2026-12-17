@@ -49,6 +49,7 @@ namespace PigeonEngine
 		BOOL32				bBaseBlendSpaceActive = FALSE;
 		BOOL32				bBaseInertializing = FALSE;
 		BOOL32				bBaseCrossFading = FALSE;
+		BOOL32				bRootMotionEnabled = FALSE;
 		FLOAT				BaseCrossFadeWeight = 1.0f;
 		const FAnimNode*	BaseCurrentNode = nullptr;
 		const FAnimNode*	BasePreviousNode = nullptr;

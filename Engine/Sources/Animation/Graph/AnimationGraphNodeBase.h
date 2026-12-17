@@ -35,6 +35,8 @@ namespace PigeonEngine
 		virtual void SetInputPoseIndices(const TArray<INT32>& InInputPoseIndices);
 		void SetInputNodes(const TArray<FAnimNode*>& InInputNodes);
 		virtual void ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode) override;
+		virtual void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const override;
 		virtual const EAnimGraphNode* GetAuthoredNode() const override
 		{
 			return Node;

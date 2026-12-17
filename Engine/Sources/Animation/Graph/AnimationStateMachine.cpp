@@ -413,7 +413,14 @@ namespace PigeonEngine
 			return FALSE;
 		}
 
-		if (!EnterState(InPlayback, BestTransition->ToStateIndex, BestTransition->BlendSeconds))
+		FLOAT EffectiveBlend = BestTransition->BlendSeconds;
+		if ((BestTransition->bHasBlendSeconds == FALSE)
+			&& (BestTransition->ToStateIndex >= 0)
+			&& (BestTransition->ToStateIndex < Machine->States.Num()))
+		{
+			EffectiveBlend = Machine->States[BestTransition->ToStateIndex].BlendSeconds;
+		}
+		if (!EnterState(InPlayback, BestTransition->ToStateIndex, EffectiveBlend))
 		{
 			if (!bEnterStateFailureLogged)
 			{

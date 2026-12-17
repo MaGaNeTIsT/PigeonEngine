@@ -42,11 +42,11 @@ namespace PigeonEngine
 			}
 			if (InContext.BoneContainer)
 			{
-				Montages[MontageIndex]->Evaluate(*InContext.Binding, *InContext.BoneContainer, OutPose);
+				Montages[MontageIndex]->Evaluate(*InContext.Binding, *InContext.BoneContainer, OutPose, InContext.bRootMotionEnabled);
 			}
 			else
 			{
-				Montages[MontageIndex]->Evaluate(*InContext.Binding, OutPose);
+				Montages[MontageIndex]->Evaluate(*InContext.Binding, OutPose, InContext.bRootMotionEnabled);
 			}
 		}
 	}

@@ -22,6 +22,8 @@ namespace PigeonEngine
 		TArray<FLOAT>	BoneWeights;
 		FLOAT			YawDegrees = 0.0f;
 		FLOAT			PitchDegrees = 0.0f;
+		Vector3			UpAxis = Vector3::YVector();
+		Vector3			RightAxis = Vector3::XVector();
 	};
 
 	class FAnimNode_AimOffset : public FAnimNode

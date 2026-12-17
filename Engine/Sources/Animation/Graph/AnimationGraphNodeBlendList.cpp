@@ -1,4 +1,5 @@
 #include <Animation/Graph/AnimationGraphNodeTypes.h>
+#include <Animation/Core/AnimationRootMotion.h>
 
 #include <Animation/Graph/AnimGraph.h>
 #include <Animation/Core/AnimationPoseMath.h>
@@ -252,6 +253,14 @@ namespace PigeonEngine
 						}
 					}
 				}
+				for (INT32 InputIndex = 0; InputIndex < InputNodes.Num(); InputIndex++)
+				{
+					if (InputNodes[InputIndex])
+					{
+						InputNodes[InputIndex]->AppendRootMotionExcludedBones(Skeleton, BoneContainer
+							, BlendListExcludedBonesScratch);
+					}
+				}
 				BlendListMultiInertia.Begin(PendingBlendListSources, Node->BlendTime
 					, ((BlendListExcludedBonesScratch.Num() > 0) ? &BlendListExcludedBonesScratch : nullptr));
 				PendingBlendListSources.Empty();
@@ -328,7 +337,9 @@ namespace PigeonEngine
 		}
 		OutPose.CopyFrom(*FirstPose);
 		OutPose.Curves.Empty();
-		OutPose.RootMotion = FAnimRootMotionDelta();
+		FAnimRootMotionDelta BlendedRootMotion;
+		FLOAT RootMotionWeight = 0.0f;
+		EAnimRootMotion::ResetWeightedBlend(BlendedRootMotion, RootMotionWeight);
 		FLOAT AccumulatedWeight = 0.0f;
 		for (INT32 InputIndex = 0; InputIndex < InputPoseIndices.Num(); InputIndex++)
 		{
@@ -353,6 +364,8 @@ namespace PigeonEngine
 					OutPose.LocalTransforms[BoneIndex] = Pose->LocalTransforms[BoneIndex];
 				}
 				AccumulatedWeight = InWeights[InputIndex];
+				EAnimRootMotion::AddWeightedDelta(BlendedRootMotion, RootMotionWeight
+					, Pose->RootMotion, InWeights[InputIndex]);
 				continue;
 			}
 			const FLOAT NewTotalWeight = AccumulatedWeight + InWeights[InputIndex];
@@ -367,6 +380,8 @@ namespace PigeonEngine
 				OutTransform.Rotation = Quaternion::SLerp(OutTransform.Rotation, InputTransform.Rotation, Alpha);
 				OutTransform.Scaling = Vector3::Lerp(OutTransform.Scaling, InputTransform.Scaling, Alpha);
 			}
+			EAnimRootMotion::AddWeightedDelta(BlendedRootMotion, RootMotionWeight
+				, Pose->RootMotion, InWeights[InputIndex]);
 			AccumulatedWeight = NewTotalWeight;
 		}
 		if (AccumulatedWeight > 1.0e-5f)
@@ -387,6 +402,7 @@ namespace PigeonEngine
 					, InWeights[InputIndex] / AccumulatedWeight);
 			}
 		}
+		OutPose.RootMotion = BlendedRootMotion;
 		OutPose.bValid = TRUE;
 		return TRUE;
 	}
@@ -427,7 +443,7 @@ namespace PigeonEngine
 					CurrentWeights[InputIndex] = ((InputIndex < Weights.Num()) ? Weights[InputIndex] : 0.0f);
 				}
 				BlendListMultiInertia.Apply(CurrentPoses, CurrentWeights, TargetPose, OutPose);
-				OutPose.RootMotion = FAnimRootMotionDelta();
+				OutPose.RootMotion = TargetPose.RootMotion;
 				return;
 			}
 			// Fall through to the normal blend path instead of leaving the output empty.
@@ -465,7 +481,7 @@ namespace PigeonEngine
 				OutTransform.Scaling = Vector3::Lerp(TransformA.Scaling, TransformB.Scaling, Weight);
 			}
 			EAnimCurveMath::Blend(PoseA->Curves, PoseB->Curves, Weight, OutPose.Curves);
-			OutPose.RootMotion = FAnimRootMotionDelta();
+			EAnimRootMotion::BlendPoseRootMotion(PoseA->RootMotion, PoseB->RootMotion, Weight, OutPose.RootMotion);
 			OutPose.bValid = TRUE;
 			return;
 		}

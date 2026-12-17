@@ -1,6 +1,8 @@
 #include <Animation/Graph/AnimationGraphMotionMatching.h>
 #include <Animation/IK/AnimationFootPlacement.h>
 
+#include <AnimationAsset/AnimationAsset.h>
+
 #include <Animation/Graph/AnimationGraphRuntime.h>
 #include <Animation/Core/AnimationPoseMath.h>
 #include <Development/EditorLogManager.h>
@@ -111,9 +113,10 @@ namespace PigeonEngine
 		BlendRemaining = 0.0f;
 		ActiveBlendTime = 0.0f;
 		SearchRemaining = 0.0f;
-		bHasPreviousRoot = FALSE;
-		RootMotionExtractor.Reset();
-		bHasLastFootPositions = FALSE;
+		LastStateUpdateSerial = 0xFFFFFFFFu;
+		UpdateSerial = 0u;
+		SearchPose = FAnimPose();
+		bLastRootMotionEnabled = FALSE;
 		bHasLastPoseFootPositions = FALSE;
 		bHasMinPoseFootHeights = FALSE;
 		LastPoseFootPositions.Empty();
@@ -132,7 +135,12 @@ namespace PigeonEngine
 		LastSampledPose.SetNum(0);
 		SampledPoseVelocity.SetNum(0);
 		SampledPoseAngularVelocity.SetNum(0);
-		InertializationExcludedBones.Empty();
+		InertializationExcludedBones.SetNum(0);
+		SearchPose = FAnimPose();
+		bHasLastFootPositions = FALSE;
+		LastFootPositions.SetNum(0);
+		SearchFootPositions.SetNum(0);
+		SearchFootVelocities.SetNum(0);
 		bLastSearchSeeked = FALSE;
 		LastSeekAheadSeconds = 0.0f;
 		SameClipSeekCount = 0;
@@ -149,8 +157,6 @@ namespace PigeonEngine
 		bLastIntentLanded = FALSE;
 		bLastIntentCrouched = FALSE;
 		LastIntentGroundState = EMotionMatchingGroundState::Grounded;
-		bHasPendingSeekRootMotion = FALSE;
-		PendingSeekRootMotion = FAnimRootMotionDelta();
 		CurrentPose = FAnimPose();
 		PreviousPose = FAnimPose();
 		BakedData.reset();
@@ -172,6 +178,15 @@ namespace PigeonEngine
 			OutError = EString(PE_TEXT("MotionMatching root bone is missing: ")) + Database->RootBone;
 			return FALSE;
 		}
+		const EString& TurnBoneName = ((Database->TurnBone.Length() > 0u)
+			? Database->TurnBone : Database->PelvisBone);
+		const USHORT* TurnBone = Skeleton->GetBoneMapping().FindValueAsPtr(TurnBoneName);
+		TurnBoneIndex = (TurnBone ? static_cast<INT32>(*TurnBone) : RootBoneIndex);
+		TurnUpAxis = ((Database->TurnUpAxis.Length() > 1.0e-4f)
+			? Vector3::Normalize(Database->TurnUpAxis)
+			: ((Database->FootContactUpAxis.Length() > 1.0e-4f)
+				? Vector3::Normalize(Database->FootContactUpAxis)
+				: Vector3::YVector()));
 		FootBoneIndices[0] = -1;
 		FootBoneIndices[1] = -1;
 		for (INT32 FootIndex = 0; (FootIndex < 2) && (FootIndex < Database->FootBones.Num()); FootIndex++)
@@ -206,11 +221,6 @@ namespace PigeonEngine
 				PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] foot placement pelvis bone is missing: "))
 					+ Database->PelvisBone);
 			}
-		}
-		const INT32 RootCompactIndex = ResolveCompactBoneIndex(RootBoneIndex);
-		if (RootCompactIndex >= 0)
-		{
-			InertializationExcludedBones.Add(RootCompactIndex);
 		}
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
@@ -283,7 +293,22 @@ namespace PigeonEngine
 				OutError = EString(PE_TEXT("MotionMatching clip is missing: ")) + Database->Clips[ClipIndex].ClipName;
 				return FALSE;
 			}
+			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(AnimationClipIndices[ClipIndex]);
+			if ((Clip) && (Clip->RootMotion.IsEnabled() != FALSE))
+			{
+				const USHORT* SourceBone = Skeleton->GetBoneMapping().FindValueAsPtr(
+					Clip->RootMotion.SourceBoneName);
+				if ((!SourceBone) || (static_cast<INT32>(*SourceBone) != RootBoneIndex))
+				{
+					OutError = EString(PE_TEXT("MotionMatching clip root-motion source bone mismatch: "))
+						+ Database->Clips[ClipIndex].ClipName + EString(PE_TEXT(" source="))
+						+ Clip->RootMotion.SourceBoneName + EString(PE_TEXT(" databaseRoot="))
+						+ Database->RootBone;
+					return FALSE;
+				}
+			}
 		}
+		RebuildInertializationExcludedBones();
 		if ((InSharedBakedData) && (InSharedBakedData->Frames.Num() > 0))
 		{
 			BakedData = InSharedBakedData;
@@ -313,9 +338,6 @@ namespace PigeonEngine
 		bBlending = FALSE;
 		BlendRemaining = 0.0f;
 		ActiveBlendTime = 0.0f;
-		bHasPreviousRoot = FALSE;
-		RootMotionExtractor.Reset();
-		bHasLastFootPositions = FALSE;
 		bHasLastPoseFootPositions = FALSE;
 		bHasMinPoseFootHeights = FALSE;
 		LastPoseFootPositions.Empty();
@@ -331,11 +353,7 @@ namespace PigeonEngine
 		SampledPoseVelocity.SetNum(0);
 		SampledPoseAngularVelocity.SetNum(0);
 		InertializationExcludedBones.Empty();
-		const INT32 RootCompactIndex = ResolveCompactBoneIndex(RootBoneIndex);
-		if (RootCompactIndex >= 0)
-		{
-			InertializationExcludedBones.Add(RootCompactIndex);
-		}
+		RebuildInertializationExcludedBones();
 		bLastSearchSeeked = FALSE;
 		LastSeekAheadSeconds = 0.0f;
 		bLastSwitchSuppressed = FALSE;
@@ -350,8 +368,6 @@ namespace PigeonEngine
 		bLastIntentLanded = FALSE;
 		bLastIntentCrouched = FALSE;
 		LastIntentGroundState = EMotionMatchingGroundState::Grounded;
-		bHasPendingSeekRootMotion = FALSE;
-		PendingSeekRootMotion = FAnimRootMotionDelta();
 		CurrentPose = FAnimPose();
 		PreviousPose = FAnimPose();
 	}
@@ -373,71 +389,41 @@ namespace PigeonEngine
 		SearchSerial++;
 		TArray<Vector3>& FootPositions = SearchFootPositions;
 		TArray<Vector3>& FootVelocities = SearchFootVelocities;
-		FootPositions.SetNum(2);
-		FootVelocities.SetNum(2);
-		// The baked foot features are expressed in the frame's facing space. Rotate the current
-		// root-relative feet by the inverse pelvis/root heading so the query uses the same space.
-		Quaternion HeadingInverse = Quaternion::Identity();
-		const INT32 HeadingBoneIndex = ((FootPlacement.PelvisBoneIndex >= 0) ? FootPlacement.PelvisBoneIndex : RootBoneIndex);
-		if ((CurrentPose.bValid != FALSE) && (HeadingBoneIndex >= 0) && (Skeleton))
+		if (FootPositions.Num() != 2)
 		{
-			if ((BoneContainer) && (BoneContainer->IsValid()))
-			{
-				const INT32 CompactHeading = ResolveCompactBoneIndex(HeadingBoneIndex);
-				if ((CompactHeading >= 0) && (CompactHeading < CurrentPose.LocalTransforms.Num()))
-				{
-					HeadingInverse = Quaternion::Inverse(EAnimPoseMath::GetBoneComponentRotation(
-						*BoneContainer, CurrentPose.LocalTransforms, CompactHeading));
-				}
-			}
-			else if (HeadingBoneIndex < CurrentPose.LocalTransforms.Num())
-			{
-				HeadingInverse = Quaternion::Inverse(EAnimPoseMath::GetBoneComponentRotation(
-					*Skeleton, CurrentPose.LocalTransforms, HeadingBoneIndex));
-			}
+			FootPositions.SetNum(2);
+			FootPositions[0] = Vector3::Zero();
+			FootPositions[1] = Vector3::Zero();
 		}
-		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
+		if (FootVelocities.Num() != 2)
 		{
-			FootPositions[FootIndex] = Vector3::Zero();
-			FootVelocities[FootIndex] = Vector3::Zero();
-			if ((CurrentPose.bValid != FALSE) && (FootBoneIndices[FootIndex] >= 0)
-				&& (bHasPreviousRoot != FALSE))
-			{
-				// UpdateRootMotion resets the pose root to bind after every update; the actual root
-				// at the current playhead lives in PreviousRootTransform.
-				const Vector3 Root = PreviousRootTransform.Position;
-				const Vector3 Foot = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-				FootPositions[FootIndex] = QuaternionTransformVector(HeadingInverse
-					, Vector3(Foot.x - Root.x, Foot.y - Root.y, Foot.z - Root.z));
-			}
-			if ((bHasLastFootPositions != FALSE) && (FootIndex < LastFootVelocities.Num()))
-			{
-				FootVelocities[FootIndex] = QuaternionTransformVector(HeadingInverse
-					, LastFootVelocities[FootIndex]);
-			}
+			FootVelocities.SetNum(2);
+			FootVelocities[0] = Vector3::Zero();
+			FootVelocities[1] = Vector3::Zero();
 		}
 		// Rebuild the trajectory with the database's authored offsets and an arc that matches
 		// the requested yaw rate. The instance-level trajectory only carries the desired
 		// velocity/yaw and default offsets because it has no database.
-		Vector3 TrajectoryUpAxis = Database->TurnUpAxis;
-		if (TrajectoryUpAxis.Length() <= 1.0e-4f)
-		{
-			TrajectoryUpAxis = Database->FootContactUpAxis;
-		}
-		if (TrajectoryUpAxis.Length() <= 1.0e-4f)
-		{
-			TrajectoryUpAxis = Vector3::YVector();
-		}
 		const FAnimTrajectory& InputTrajectory = *ExternalContext->MotionMatchingTrajectory;
 		FAnimTrajectory& TrajectoryScratch = this->SearchTrajectory;
 		BuildDesiredTrajectory(InputTrajectory.DesiredVelocity, TrajectoryScratch
 			, InputTrajectory.DesiredYawRate, &Database->TrajectoryOffsets
-			, Database->GroundAxisX, Database->GroundAxisY, TrajectoryUpAxis);
+			, Database->GroundAxisX, Database->GroundAxisY, TurnUpAxis);
+		// Bake rotates root/trajectory/foot features from component space into the yaw-twist
+		// facing frame; apply the same frame transform to every runtime query feature.
+		const Quaternion HeadingInverse = Quaternion::Inverse(EAnimRootMotion::ExtractYawTwist(
+			GetPoseBoneRotation(SearchPose, TurnBoneIndex), TurnUpAxis));
+		TrajectoryScratch.DesiredVelocity = QuaternionTransformVector(HeadingInverse
+			, TrajectoryScratch.DesiredVelocity);
+		for (INT32 SampleIndex = 0; SampleIndex < TrajectoryScratch.Samples.Num(); SampleIndex++)
+		{
+			TrajectoryScratch.Samples[SampleIndex].Position = QuaternionTransformVector(HeadingInverse
+				, TrajectoryScratch.Samples[SampleIndex].Position);
+		}
 		FMotionSearchQuery& Query = SearchQuery;
 		FAnimMotionDatabaseSearch::BuildQuery(TrajectoryScratch
 			, FootPositions, FootVelocities, Query, Database->GroundAxisX, Database->GroundAxisY
-			, BakedData.get());
-		const FMotionMatchingIntent* Intent = ((ExternalContext->bMotionMatchingIntentValid != FALSE)
+			, BakedData.get());		const FMotionMatchingIntent* Intent = ((ExternalContext->bMotionMatchingIntentValid != FALSE)
 			? &ExternalContext->MotionMatchingIntent : nullptr);
 		if (Intent)
 		{
@@ -454,9 +440,8 @@ namespace PigeonEngine
 			&& (CurrentBindingIndex < BakedData->ClipEndSpeeds.Num())
 			&& (CurrentBindingIndex < Database->Clips.Num()))
 		{
-			const EMotionDatabaseClipRole CurrentRole = Database->Clips[CurrentBindingIndex].Role;
-			const BOOL32 bOneShotRole = IsMotionDatabaseOneShotRole(CurrentRole);
-			Query.CurrentClipSpeed = ((bOneShotRole != FALSE)
+			const BOOL32 bOneShotClip = IsMotionDatabaseOneShotClip(Database->Clips[CurrentBindingIndex]);
+			Query.CurrentClipSpeed = ((bOneShotClip != FALSE)
 				? BakedData->ClipEndSpeeds[CurrentBindingIndex]
 				: ((BakedData->ClipStartSpeeds[CurrentBindingIndex]
 					+ BakedData->ClipEndSpeeds[CurrentBindingIndex]) * 0.5f));
@@ -506,11 +491,15 @@ namespace PigeonEngine
 				| ((EMath::Abs(DesiredYawRate) > 1.0f)
 					? MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Turn) : 0u);
 		};
-		if (bForceSwitchAfterOneShot != FALSE)
+		BOOL32 bHandoff = (bForceSwitchAfterOneShot != FALSE) ? TRUE : FALSE;
+		if (bHandoff != FALSE)
 		{
-			// A finished one-shot must hand off to a loop, not chain into another one-shot.
+			// A finished one-shot must hand off to a looping clip instead of re-picking itself
+			// or chaining another one-shot.
 			Query.RoleMask = ResolveHandoffMask();
 		}
+		Query.bRequireLoopingClip = bHandoff;
+		Query.bExcludeCurrentClip = bHandoff;
 		bLastRoleFallback = FALSE;
 		FMotionSearchResult Result = FAnimMotionDatabaseSearch::FindBest(*BakedData, *Database, Query
 			, ExternalContext->MotionMatchingWeightOverride);
@@ -520,6 +509,17 @@ namespace PigeonEngine
 			// the intent's locomotion family instead of all roles.
 			Query.RoleMask = ResolveHandoffMask();
 			bLastRoleFallback = TRUE;
+			Result = FAnimMotionDatabaseSearch::FindBest(*BakedData, *Database, Query
+				, ExternalContext->MotionMatchingWeightOverride);
+		}
+		if ((Result.bFound == FALSE) && (bHandoff != FALSE))
+		{
+			// A database without any loop has no valid handoff target. Do not leave the node
+			// wedged in a forced-switch state; fall back to the ordinary search.
+			Query.bRequireLoopingClip = FALSE;
+			Query.bExcludeCurrentClip = FALSE;
+			bForceSwitchAfterOneShot = FALSE;
+			bHandoff = FALSE;
 			Result = FAnimMotionDatabaseSearch::FindBest(*BakedData, *Database, Query
 				, ExternalContext->MotionMatchingWeightOverride);
 		}
@@ -594,6 +594,15 @@ namespace PigeonEngine
 				bLastSwitchSuppressed = TRUE;
 			}
 		}
+		if (bForceSwitch != FALSE)
+		{
+			INT32 RefinedFrameIndex = CandidateFrameIndex;
+			if (FindHandoffFrameForPose(CandidateFrameIndex, RefinedFrameIndex))
+			{
+				CandidateFrameIndex = RefinedFrameIndex;
+				Result.FrameIndex = RefinedFrameIndex;
+			}
+		}
 		const FMotionDatabaseFrame& Frame = BakedData->Frames[CandidateFrameIndex];
 		if ((CurrentBindingIndex >= 0) && (Frame.ClipIndex == CurrentBindingIndex))
 		{
@@ -617,19 +626,11 @@ namespace PigeonEngine
 			{
 				return;
 			}
-			if (bHasPreviousRoot == FALSE)
-			{
-				// A bone-LOD container may omit the root. Without the previous sampled root
-				// there is no honest delta to apply, so keep the old hold-in-clip behavior
-				// rather than jumping without root motion.
-				return;
-			}
-			const EBoneTransform SeekFromRoot = PreviousRootTransform;
 			// Complete the correction before the next search; the author's BlendTime is intended for
 			// clip switches and would otherwise restart on every interval.
 			const FLOAT SeekBlendTime = EMath::Min(BlendTime
 				, EMath::Max(SearchInterval * 0.75f, FrameDuration));
-			SelectFrame(CandidateFrameIndex, Result, SeekBlendTime, &SeekFromRoot);
+			SelectFrame(CandidateFrameIndex, Result, SeekBlendTime);
 			bLastSearchSeeked = TRUE;
 			LastSeekAheadSeconds = Decision.AheadSeconds;
 			SameClipSeekCount++;
@@ -674,8 +675,8 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimNode_GraphMotionMatching::SelectFrame(INT32 InFrameIndex, const FMotionSearchResult& InResult
-		, FLOAT InBlendTime, const EBoneTransform* InSeekFromRoot)
+		void FAnimNode_GraphMotionMatching::SelectFrame(INT32 InFrameIndex, const FMotionSearchResult& InResult
+		, FLOAT InBlendTime)
 	{
 		(void)InResult;
 		if ((InFrameIndex < 0) || (InFrameIndex >= BakedData->Frames.Num()))
@@ -689,20 +690,26 @@ namespace PigeonEngine
 			return;
 		}
 		const FLOAT EffectiveBlendTime = ((InBlendTime >= 0.0f) ? InBlendTime : BlendTime);
+		const BOOL32 bHasPreviousPose = ((CurrentBindingIndex >= 0) && (CurrentPose.bValid != FALSE)) ? TRUE : FALSE;
+		const BOOL32 bClipChanged = ((bHasPreviousPose != FALSE)
+			&& (CurrentBindingIndex != Frame.ClipIndex)) ? TRUE : FALSE;
 		if (EffectiveBlendTime <= 0.0f)
 		{
 			bBlending = FALSE;
 			BlendRemaining = 0.0f;
 			ActiveBlendTime = 0.0f;
 		}
-		if ((CurrentBindingIndex >= 0) && (CurrentPose.bValid != FALSE) && (EffectiveBlendTime > 0.0f))
+		if (bHasPreviousPose != FALSE)
 		{
-			PreviousPlayer = CurrentPlayer;
 			PreviousBindingIndex = CurrentBindingIndex;
 			PreviousPose = CurrentPose;
-			bBlending = TRUE;
-			ActiveBlendTime = EffectiveBlendTime;
-			BlendRemaining = EffectiveBlendTime;
+			if (EffectiveBlendTime > 0.0f)
+			{
+				PreviousPlayer = CurrentPlayer;
+				bBlending = TRUE;
+				ActiveBlendTime = EffectiveBlendTime;
+				BlendRemaining = EffectiveBlendTime;
+			}
 		}
 		CurrentBindingIndex = Frame.ClipIndex;
 		CurrentFrameIndex = InFrameIndex;
@@ -712,34 +719,62 @@ namespace PigeonEngine
 		{
 			bPendingLandHandoff = FALSE;
 		}
-		bCommittedOneShot = IsMotionDatabaseOneShotRole(SelectedRole);
+		bCommittedOneShot = IsMotionDatabaseOneShotClip(Database->Clips[Frame.ClipIndex]);
 		CommittedClipIndex = (bCommittedOneShot != FALSE) ? Frame.ClipIndex : -1;
 		CommittedRole = (bCommittedOneShot != FALSE) ? SelectedRole : EMotionDatabaseClipRole::Auto;
 		bForceSwitchAfterOneShot = FALSE;
-		bHasPreviousRoot = FALSE;
-		RootMotionExtractor.Reset();
-		bHasLastFootPositions = FALSE;
-		bHasLastPoseFootPositions = FALSE;
-		bHasMinPoseFootHeights = FALSE;
-		LastPoseFootPositions.Empty();
-		LastFootContactMask = 0u;
-		FootContactSeconds[0] = 0.0f;
-		FootContactSeconds[1] = 0.0f;
-		FootSlideSpeeds[0] = 0.0f;
-		FootSlideSpeeds[1] = 0.0f;
-		ResetFootLockState();
+		ResetFootTracking();
 		Inertialization.Reset();
 		bHasLastSampledPose = FALSE;
+		LastSampledPose.SetNum(0);
+		bHasPreviousPoseRebase = FALSE;
+		bHasMotionReferenceDelta = FALSE;
 		const ESkeletonAnimationClip* Clip = Animations[Frame.ClipIndex]->GetAnimationClip(
 			AnimationClipIndices[Frame.ClipIndex]);
 		CurrentPlayer.SetClip(Clip, AnimationClipIndices[Frame.ClipIndex]);
 		const BOOL32 bLoopClip = ((Frame.ClipIndex < Database->Clips.Num())
 			&& (Database->Clips[Frame.ClipIndex].bLoop != FALSE)) ? TRUE : FALSE;
-		CurrentPlayer.SetLoopMode((bLoopClip != FALSE) ? EAnimationLoopMode::ANIMATION_LOOP_REPEAT : EAnimationLoopMode::ANIMATION_LOOP_ONCE);
+		CurrentPlayer.SetLoopMode((bLoopClip != FALSE) ? EAnimationLoopMode::ANIMATION_LOOP_REPEAT
+			: EAnimationLoopMode::ANIMATION_LOOP_ONCE);
 		CurrentPlayer.SetPlayRate(1.0f);
+		// An explicit clip switch / phase seek is not gameplay time travel: the new clip starts
+		// with a reference reset and zero root-motion delta for this frame.
 		CurrentPlayer.SetPositionSeconds(Frame.Time);
 		CurrentPlayer.Play();
-		SamplePose(CurrentPlayer, CurrentBindingIndex, CurrentPose);
+		LastFootPositions.Empty();
+		bHasLastFootPositions = FALSE;
+		SearchFootPositions.SetNum(2);
+		SearchFootVelocities.SetNum(2);
+		SearchFootPositions[0] = Vector3::Zero();
+		SearchFootPositions[1] = Vector3::Zero();
+		SearchFootVelocities[0] = Vector3::Zero();
+		SearchFootVelocities[1] = Vector3::Zero();
+		SearchPose = FAnimPose();
+		SamplePoseSnapshot(CurrentPlayer, CurrentBindingIndex, CurrentPose, bLastRootMotionEnabled);
+		CurrentPose.RootMotion = FAnimRootMotionDelta();
+		if ((bClipChanged != FALSE) && (bLastRootMotionEnabled != FALSE) && (Skeleton)
+			&& (RootBoneIndex >= 0) && (PreviousPose.bValid != FALSE) && (CurrentPose.bValid != FALSE))
+		{
+			// Root-relative poses are anchored to each clip's own start reference. When two clips
+			// use different references, transfer horizontal/yaw through one root-motion delta and
+			// rebase the outgoing pose so the rendered character stays put while the actor root
+			// moves under it.
+			FAnimRootMotionDelta AlignmentDelta;
+			Matrix4x4 RebaseTransform = Matrix4x4::Identity();
+			if (EAnimRootMotion::ComputeClipSwitchRootAlignment(*Skeleton, BoneContainer
+				, PreviousPose, CurrentPose, RootBoneIndex, TurnUpAxis, AlignmentDelta, RebaseTransform))
+			{
+				PreviousPoseRebaseTransform = RebaseTransform;
+				bHasPreviousPoseRebase = TRUE;
+				EAnimRootMotion::ApplyPoseComponentTransform(*Skeleton, BoneContainer
+					, PreviousPose, PreviousPoseRebaseTransform);
+				MotionReferenceDelta = AlignmentDelta;
+				MotionReferenceDeltaUpdateSerial = UpdateSerial;
+				MotionReferenceDeltaAppliedSerial = 0xFFFFFFFFu;
+				bHasMotionReferenceDelta = TRUE;
+			}
+		}
+		RebuildInertializationExcludedBones();
 		if ((bInertializationEnabled != FALSE) && (bBlending != FALSE) && (PreviousPose.bValid != FALSE))
 		{
 			Inertialization.Begin(PreviousPose, CurrentPose, SampledPoseVelocity, EffectiveBlendTime
@@ -753,32 +788,14 @@ namespace PigeonEngine
 				ActiveBlendTime = 0.0f;
 			}
 		}
-		EBoneTransform NewRoot;
-		const BOOL32 bHasNewRoot = ((InSeekFromRoot != nullptr) ? TRUE : FALSE);
-		if (bHasNewRoot != FALSE)
-		{
-			NewRoot = EBoneTransform(GetPoseBonePosition(CurrentPose, RootBoneIndex)
-				, GetPoseBoneRotation(CurrentPose, RootBoneIndex), Vector3::One());
-		}
-		UpdateRootMotion();
-		if ((InSeekFromRoot != nullptr) && (bHasNewRoot != FALSE))
-		{
-			// The seek skips the frames between the old and new playheads. Carry their root delta
-			// into this frame so a root-motion-driven owner still travels the skipped distance.
-			// Update advances the new player again after the search, so this stays pending until
-			// that frame delta has been computed and the two can be combined.
-			PendingSeekRootMotion.bHasDelta = TRUE;
-			PendingSeekRootMotion.DeltaPosition = Vector3(NewRoot.Position.x - InSeekFromRoot->Position.x
-				, NewRoot.Position.y - InSeekFromRoot->Position.y
-				, NewRoot.Position.z - InSeekFromRoot->Position.z);
-			PendingSeekRootMotion.DeltaRotation = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
-				Quaternion::Inverse(InSeekFromRoot->Rotation), NewRoot.Rotation));
-			bHasPendingSeekRootMotion = TRUE;
-		}
+		// Begin() copied the outgoing velocity. Clear it here so the new clip's velocity starts
+		// fresh on the next Evaluate while the transition still preserves all source momentum.
+		SampledPoseVelocity.SetNum(0);
+		SampledPoseAngularVelocity.SetNum(0);
 	}
 
-	void FAnimNode_GraphMotionMatching::SamplePose(const EAnimationClipPlayer& InPlayer, INT32 InBindingIndex
-		, FAnimPose& OutPose) const
+	void FAnimNode_GraphMotionMatching::SamplePose(const EAnimationClipPlayer& InPlayer
+		, INT32 InBindingIndex, FAnimPose& OutPose, BOOL32 bInApplyRootMotion) const
 	{
 		if ((!Skeleton) || (InBindingIndex < 0) || (InBindingIndex >= Bindings.Num()))
 		{
@@ -788,169 +805,168 @@ namespace PigeonEngine
 		if ((BoneContainer) && (BoneContainer->IsValid()))
 		{
 			OutPose.ResetToDefault(*Skeleton, *BoneContainer);
-			if (!InPlayer.Evaluate(Bindings[InBindingIndex], *BoneContainer, OutPose))
+			if (!InPlayer.Evaluate(Bindings[InBindingIndex], *BoneContainer, OutPose, bInApplyRootMotion))
 			{
 				OutPose.bValid = FALSE;
 			}
 			return;
 		}
 		OutPose.ResetToDefault(*Skeleton);
-		if (!InPlayer.Evaluate(Bindings[InBindingIndex], OutPose))
+		if (!InPlayer.Evaluate(Bindings[InBindingIndex], OutPose, bInApplyRootMotion))
 		{
 			OutPose.bValid = FALSE;
 		}
 	}
 
-	void FAnimNode_GraphMotionMatching::UpdateRootMotion() const
+	void FAnimNode_GraphMotionMatching::SamplePoseSnapshot(const EAnimationClipPlayer& InPlayer
+		, INT32 InBindingIndex, FAnimPose& OutPose, BOOL32 bInApplyRootMotion) const
 	{
-		if ((!Skeleton) || (!CurrentPose.bValid) || (RootBoneIndex < 0))
+		SamplePose(InPlayer, InBindingIndex, OutPose, FALSE);
+		if ((OutPose.bValid == FALSE) || (bInApplyRootMotion == FALSE) || (!Skeleton)
+			|| (InBindingIndex < 0) || (InBindingIndex >= Bindings.Num()))
 		{
-			bHasPreviousRoot = FALSE;
-			RootMotionExtractor.Reset();
 			return;
 		}
-		const INT32 RootIndex = ResolveCompactBoneIndex(RootBoneIndex);
-		if ((RootIndex < 0) || (RootIndex >= CurrentPose.LocalTransforms.Num()))
+		const ESkeletonAnimationClip* Clip = InPlayer.GetClip();
+		if ((Clip) && (Clip->RootMotion.IsEnabled() != FALSE)
+			&& (InBindingIndex < AnimationClipIndices.Num()))
 		{
-			bHasPreviousRoot = FALSE;
-			RootMotionExtractor.Reset();
-			return;
+			const BOOL32 bRelative = EAnimRootMotion::MakePoseRootRelative(Bindings[InBindingIndex]
+				, AnimationClipIndices[InBindingIndex], *Clip, Skeleton, BoneContainer, OutPose);
+			(void)bRelative;
 		}
-		auto ReadRootComponent = [this](const FAnimPose& InPose, Vector3& OutPosition
-			, Quaternion& OutRotation) -> BOOL32
-		{
-			if ((BoneContainer) && (BoneContainer->IsValid()))
-			{
-				const INT32 CompactIndex = ResolveCompactBoneIndex(RootBoneIndex);
-				if ((CompactIndex < 0) || (CompactIndex >= InPose.LocalTransforms.Num()))
-				{
-					return FALSE;
-				}
-				OutPosition = EAnimPoseMath::GetBoneComponentPosition(
-					*BoneContainer, InPose.LocalTransforms, CompactIndex);
-				OutRotation = EAnimPoseMath::GetBoneComponentRotation(
-					*BoneContainer, InPose.LocalTransforms, CompactIndex);
-				return TRUE;
-			}
-			if ((RootBoneIndex < 0) || (RootBoneIndex >= InPose.LocalTransforms.Num()))
-			{
-				return FALSE;
-			}
-			OutPosition = EAnimPoseMath::GetBoneComponentPosition(
-				*Skeleton, InPose.LocalTransforms, RootBoneIndex);
-			OutRotation = EAnimPoseMath::GetBoneComponentRotation(
-				*Skeleton, InPose.LocalTransforms, RootBoneIndex);
-			return TRUE;
-		};
-
-		const EBoneTransform CurrentLocal = CurrentPose.LocalTransforms[RootIndex];
-		Vector3 CurrentComponentPosition = Vector3::Zero();
-		Quaternion CurrentComponentRotation = Quaternion::Identity();
-		if (ReadRootComponent(CurrentPose, CurrentComponentPosition, CurrentComponentRotation) == FALSE)
-		{
-			bHasPreviousRoot = FALSE;
-			RootMotionExtractor.Reset();
-			return;
-		}
-
-		// The pose root is locked below, so keep the actual sampled root separately for foot
-		// history/search. It is component-space; the old local value was wrong for pelvis roots.
-		PreviousRootTransform = EBoneTransform(CurrentComponentPosition, CurrentComponentRotation, Vector3::One());
-		bHasPreviousRoot = TRUE;
-
-		Vector3 LoopEndComponentPosition = CurrentComponentPosition;
-		Quaternion LoopEndComponentRotation = CurrentComponentRotation;
-		Vector3 LoopStartComponentPosition = CurrentComponentPosition;
-		Quaternion LoopStartComponentRotation = CurrentComponentRotation;
-		const BOOL32 bLooped = CurrentPlayer.HasLoopedLastAdvance();
-		if (bLooped != FALSE)
-		{
-			auto SampleMotionBone = [&](EAnimationClipPlayer& InPlayer, Vector3& OutPosition
-				, Quaternion& OutRotation) -> void
-			{
-				FAnimPose LoopPose;
-				SamplePose(InPlayer, CurrentBindingIndex, LoopPose);
-				if (LoopPose.bValid != FALSE)
-				{
-					ReadRootComponent(LoopPose, OutPosition, OutRotation);
-				}
-			};
-			EAnimationClipPlayer EndPlayer = CurrentPlayer;
-			EndPlayer.SetPositionSeconds(EMath::Max(EndPlayer.GetClipDurationSeconds() - 1.0e-4f, 0.0f));
-			SampleMotionBone(EndPlayer, LoopEndComponentPosition, LoopEndComponentRotation);
-			EAnimationClipPlayer StartPlayer = CurrentPlayer;
-			StartPlayer.SetPositionSeconds(0.0f);
-			SampleMotionBone(StartPlayer, LoopStartComponentPosition, LoopStartComponentRotation);
-		}
-
-		if (RootMotionExtractor.HasReference() == FALSE)
-		{
-			switch (RootMotionRootLock)
-			{
-			case EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_REF_POSE:
-			{
-				EBoneTransform BindLocal;
-				Vector3 BindPosition = Vector3::Zero();
-				Quaternion BindRotation = Quaternion::Identity();
-				if (EAnimRootMotion::GetBoneBindComponentTransform(*Skeleton, RootBoneIndex
-					, BindLocal, BindPosition, BindRotation))
-				{
-					RootMotionExtractor.Begin(BindLocal, BindPosition, BindRotation);
-				}
-				break;
-			}
-			case EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_ZERO:
-			{
-				const EBoneTransform ZeroLocal(Vector3::Zero(), Quaternion::Identity(), Vector3::One());
-				Vector3 ZeroPosition = Vector3::Zero();
-				Quaternion ZeroRotation = Quaternion::Identity();
-				if (EAnimRootMotion::GetBoneComponentTransformFromLocal(*Skeleton, RootBoneIndex
-					, ZeroLocal, ZeroPosition, ZeroRotation))
-				{
-					RootMotionExtractor.Begin(ZeroLocal, ZeroPosition, ZeroRotation);
-				}
-				break;
-			}
-			case EAnimationRootMotionRootLockType::ANIMATION_ROOT_LOCK_FIRST_FRAME:
-			default:
-				RootMotionExtractor.Begin(CurrentLocal, CurrentComponentPosition, CurrentComponentRotation);
-				break;
-			}
-		}
-		EBoneTransform LockedLocal;
-		FAnimRootMotionDelta Delta;
-		RootMotionExtractor.Advance(CurrentLocal, CurrentComponentPosition, CurrentComponentRotation
-			, bLooped, LoopEndComponentPosition, LoopEndComponentRotation
-			, LoopStartComponentPosition, LoopStartComponentRotation, LockedLocal, Delta);
-		CurrentPose.LocalTransforms[RootIndex] = LockedLocal;
-		CurrentPose.RootMotion = Delta;
+		OutPose.RootMotion = FAnimRootMotionDelta();
 	}
 
-	void FAnimNode_GraphMotionMatching::ConsumePendingSeekRootMotion() const
+	BOOL32 FAnimNode_GraphMotionMatching::FindHandoffFrameForPose(INT32 InResultFrameIndex
+		, INT32& OutFrameIndex) const
 	{
-		if (bHasPendingSeekRootMotion == FALSE)
+		OutFrameIndex = InResultFrameIndex;
+		if ((!BakedData) || (InResultFrameIndex < 0) || (InResultFrameIndex >= BakedData->Frames.Num())
+			|| (CurrentPose.bValid == FALSE) || (!Skeleton))
 		{
-			return;
+			return FALSE;
 		}
-		FAnimRootMotionDelta Combined;
-		Combined.bHasDelta = TRUE;
-		Combined.DeltaPosition = PendingSeekRootMotion.DeltaPosition;
-		Combined.DeltaRotation = PendingSeekRootMotion.DeltaRotation;
-		if (CurrentPose.RootMotion.bHasDelta != FALSE)
+		const INT32 TargetClipIndex = BakedData->Frames[InResultFrameIndex].ClipIndex;
+		if ((TargetClipIndex < 0) || (TargetClipIndex >= Animations.Num())
+			|| (TargetClipIndex >= AnimationClipIndices.Num()) || (!Animations[TargetClipIndex]))
 		{
-			Combined.DeltaPosition = Vector3(Combined.DeltaPosition.x + CurrentPose.RootMotion.DeltaPosition.x
-				, Combined.DeltaPosition.y + CurrentPose.RootMotion.DeltaPosition.y
-				, Combined.DeltaPosition.z + CurrentPose.RootMotion.DeltaPosition.z);
-			// Advance (new -> advanced) first, then the skipped interval (old -> new).
-			Combined.DeltaRotation = Quaternion::MultiplyQuaternion(CurrentPose.RootMotion.DeltaRotation
-				, Combined.DeltaRotation);
+			return FALSE;
 		}
-		CurrentPose.RootMotion = Combined;
-		bHasPendingSeekRootMotion = FALSE;
-		PendingSeekRootMotion = FAnimRootMotionDelta();
+		const ESkeletonAnimationClip* TargetClip = Animations[TargetClipIndex]->GetAnimationClip(
+			AnimationClipIndices[TargetClipIndex]);
+		if (!TargetClip)
+		{
+			return FALSE;
+		}
+		const INT32 RootPoseIndex = ResolveCompactBoneIndex(RootBoneIndex);
+		EAnimationClipPlayer ProbePlayer;
+		FAnimPose ProbePose;
+		FLOAT BestScore = 1.0e30f;
+		BOOL32 bFound = FALSE;
+		for (INT32 FrameIndex = 0; FrameIndex < BakedData->Frames.Num(); FrameIndex++)
+		{
+			const FMotionDatabaseFrame& ProbeFrame = BakedData->Frames[FrameIndex];
+			if (ProbeFrame.ClipIndex != TargetClipIndex)
+			{
+				continue;
+			}
+			ProbePlayer.SetClip(TargetClip, AnimationClipIndices[TargetClipIndex]);
+			ProbePlayer.SetLoopMode(ANIMATION_LOOP_REPEAT);
+			ProbePlayer.SetPositionSeconds(ProbeFrame.Time);
+			SamplePoseSnapshot(ProbePlayer, TargetClipIndex, ProbePose, bLastRootMotionEnabled);
+			if ((ProbePose.bValid == FALSE)
+				|| (ProbePose.LocalTransforms.Num() != CurrentPose.LocalTransforms.Num()))
+			{
+				continue;
+			}
+			FLOAT Score = 0.0f;
+			for (INT32 BoneIndex = 0; BoneIndex < ProbePose.LocalTransforms.Num(); BoneIndex++)
+			{
+				if (BoneIndex == RootPoseIndex)
+				{
+					continue;
+				}
+				const EBoneTransform& Previous = CurrentPose.LocalTransforms[BoneIndex];
+				const EBoneTransform& Probe = ProbePose.LocalTransforms[BoneIndex];
+				const FLOAT PositionScore = Vector3::DistanceSquare(Previous.Position, Probe.Position);
+				const FLOAT ScalingScore = Vector3::DistanceSquare(Previous.Scaling, Probe.Scaling);
+				const Quaternion Delta = Quaternion::Normalize(Quaternion::MultiplyQuaternion(
+					Quaternion::Inverse(Probe.Rotation), Previous.Rotation));
+				const FLOAT Angle = 2.0f * EMath::ACos(
+					EMath::Clamp(EMath::Abs(Delta.w), 0.0f, 1.0f));
+				Score += PositionScore + ScalingScore + (Angle * Angle);
+			}
+			if (Score < BestScore)
+			{
+				BestScore = Score;
+				OutFrameIndex = FrameIndex;
+				bFound = TRUE;
+			}
+		}
+		return bFound;
 	}
 
-	Quaternion FAnimNode_GraphMotionMatching::GetPoseBoneRotation(const FAnimPose& InPose
+	void FAnimNode_GraphMotionMatching::SampleSearchPose(FLOAT InDeltaSeconds)
+	{
+		SearchFootPositions.SetNum(2);
+		SearchFootVelocities.SetNum(2);
+		SearchFootPositions[0] = Vector3::Zero();
+		SearchFootPositions[1] = Vector3::Zero();
+		SearchFootVelocities[0] = Vector3::Zero();
+		SearchFootVelocities[1] = Vector3::Zero();
+		if ((CurrentBindingIndex < 0) || (CurrentBindingIndex >= Bindings.Num()) || (RootBoneIndex < 0))
+		{
+			bHasLastFootPositions = FALSE;
+			LastFootPositions.Empty();
+			return;
+		}
+		SamplePose(CurrentPlayer, CurrentBindingIndex, SearchPose, FALSE);
+		if ((SearchPose.bValid == FALSE) || (RootBoneIndex >= Skeleton->GetBoneCount()))
+		{
+			bHasLastFootPositions = FALSE;
+			LastFootPositions.Empty();
+			return;
+		}
+		TArray<Vector3> PreviousRaw;
+		PreviousRaw.SetNum(2);
+		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
+		{
+			PreviousRaw[FootIndex] = ((FootIndex < LastFootPositions.Num())
+				? LastFootPositions[FootIndex] : Vector3::Zero());
+		}
+		const Vector3 Root = GetPoseBonePosition(SearchPose, RootBoneIndex);
+		const Quaternion HeadingInverse = Quaternion::Inverse(EAnimRootMotion::ExtractYawTwist(
+			GetPoseBoneRotation(SearchPose, TurnBoneIndex), TurnUpAxis));
+		LastFootPositions.SetNum(2);
+		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
+		{
+			Vector3 RawRelative = Vector3::Zero();
+			if (FootBoneIndices[FootIndex] >= 0)
+			{
+				const Vector3 Foot = GetPoseBonePosition(SearchPose, FootBoneIndices[FootIndex]);
+				RawRelative = Foot - Root;
+			}
+			const Vector3 Feature = QuaternionTransformVector(HeadingInverse, RawRelative);
+			const Vector3 PreviousFeature = QuaternionTransformVector(HeadingInverse, PreviousRaw[FootIndex]);
+			SearchFootPositions[FootIndex] = Feature;
+			SearchFootVelocities[FootIndex] = ((bHasLastFootPositions != FALSE) && (InDeltaSeconds > 1.0e-5f))
+				? ((Feature - PreviousFeature) / InDeltaSeconds) : Vector3::Zero();
+			LastFootPositions[FootIndex] = RawRelative;
+		}
+		bHasLastFootPositions = TRUE;
+	}
+
+	void FAnimNode_GraphMotionMatching::RebuildInertializationExcludedBones() const
+	{
+		// Root motion is carried by FAnimPose.RootMotion, not by pose bone transforms. The
+		// outgoing pose is rebased onto the skeleton root at clip switches, so excluding that
+		// root (or a non-root motion source bone) from the inertialized offset discarded the
+		// rebase and slid the character back by the reference offset. Blend the complete pose.
+		InertializationExcludedBones.SetNum(0);
+	}
+
+Quaternion FAnimNode_GraphMotionMatching::GetPoseBoneRotation(const FAnimPose& InPose
 		, INT32 InSkeletonIndex) const
 	{
 		if ((!Skeleton) || (InSkeletonIndex < 0))
@@ -974,46 +990,26 @@ namespace PigeonEngine
 		return EAnimPoseMath::GetBoneComponentRotation(*Skeleton, InPose.LocalTransforms, InSkeletonIndex);
 	}
 
-	void FAnimNode_GraphMotionMatching::UpdateFootHistory(FLOAT InDeltaSeconds) const
+		void FAnimNode_GraphMotionMatching::UpdateFootHistory(FLOAT InDeltaSeconds) const
 	{
-		if ((!CurrentPose.bValid) || (RootBoneIndex < 0) || (bHasPreviousRoot == FALSE))
+		if (!CurrentPose.bValid)
 		{
-			bHasLastFootPositions = FALSE;
 			bHasLastPoseFootPositions = FALSE;
 			bHasMinPoseFootHeights = FALSE;
 			LastFootContactMask = 0u;
 			return;
 		}
-		const Vector3 Root = PreviousRootTransform.Position;
-		LastFootPositions.SetNum(2);
-		LastFootVelocities.SetNum(2);
 		TArray<Vector3> PoseFootPositions;
 		PoseFootPositions.SetNum(2);
 		UINT8 ContactMask = 0u;
-		const Vector3 RootDelta = ((CurrentPose.RootMotion.bHasDelta != FALSE)
-			? CurrentPose.RootMotion.DeltaPosition : Vector3::Zero());
 		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
 		{
-			Vector3 Relative = Vector3::Zero();
 			Vector3 PoseFoot = Vector3::Zero();
 			if (FootBoneIndices[FootIndex] >= 0)
 			{
 				PoseFoot = GetPoseBonePosition(CurrentPose, FootBoneIndices[FootIndex]);
-				// The pose root is reset to bind before this runs, so PoseFoot is already
-				// root-relative. The search feature path keeps its existing convention.
-				Relative = Vector3(PoseFoot.x - Root.x, PoseFoot.y - Root.y, PoseFoot.z - Root.z);
 			}
 			PoseFootPositions[FootIndex] = PoseFoot;
-			LastFootVelocities[FootIndex] = Vector3::Zero();
-			if ((bHasLastFootPositions != FALSE) && (FootIndex < LastFootPositions.Num())
-				&& (InDeltaSeconds > 1.0e-5f))
-			{
-				const Vector3& Previous = LastFootPositions[FootIndex];
-				LastFootVelocities[FootIndex] = Vector3((Relative.x - Previous.x) / InDeltaSeconds
-					, (Relative.y - Previous.y) / InDeltaSeconds
-					, (Relative.z - Previous.z) / InDeltaSeconds);
-			}
-			LastFootPositions[FootIndex] = Relative;
 
 			BOOL32 bContact = FALSE;
 			FLOAT InstantMotion = 0.0f;
@@ -1025,17 +1021,16 @@ namespace PigeonEngine
 				const FLOAT FootHeight = Vector3::Dot(PoseFoot, UpAxis);
 				if ((bHasLastPoseFootPositions != FALSE) && (FootIndex < LastPoseFootPositions.Num()))
 				{
-					const Vector3& Previous = LastPoseFootPositions[FootIndex];
-					Vector3 FootDelta = PoseFoot - Previous;
+					// A planted foot should stay world-stationary. Apply the interval root motion
+					// inverse (translation and rotation lever arm) to the previous local position
+					// before measuring the residual horizontal motion.
+					Vector3 Expected = LastPoseFootPositions[FootIndex];
+					AdvanceFootLockTarget(Expected, CurrentPose.RootMotion);
+					Vector3 FootDelta = PoseFoot - Expected;
 					FootDelta = FootDelta - UpAxis * Vector3::Dot(FootDelta, UpAxis);
-					// A planted foot should not move horizontally in world space. Root motion
-					// moves the component, so add it back before measuring the residual motion.
-					Vector3 RootHorizontal = RootDelta - UpAxis * Vector3::Dot(RootDelta, UpAxis);
-					InstantMotion = (FootDelta + RootHorizontal).Length() / InDeltaSeconds;
+					InstantMotion = FootDelta.Length() / InDeltaSeconds;
 					bHasFootMotion = TRUE;
 				}
-				// Track each foot's own low point instead of comparing with the bind pose: the
-				// retargeted rig and root bob put left/right at different absolute heights.
 				if (bHasMinPoseFootHeights == FALSE)
 				{
 					MinPoseFootHeights[FootIndex] = FootHeight;
@@ -1069,10 +1064,9 @@ namespace PigeonEngine
 		bHasLastPoseFootPositions = TRUE;
 		bHasMinPoseFootHeights = TRUE;
 		LastFootContactMask = ContactMask;
-		bHasLastFootPositions = TRUE;
 	}
 
-	FLOAT FAnimNode_GraphMotionMatching::ResolveFootLockWeightSetting() const
+FLOAT FAnimNode_GraphMotionMatching::ResolveFootLockWeightSetting() const
 	{
 		if ((ExternalContext != nullptr) && (ExternalContext->MotionMatchingFootLockWeightOverride >= 0.0f))
 		{
@@ -1120,9 +1114,7 @@ namespace PigeonEngine
 		FootContactSeconds[1] = 0.0f;
 		FootSlideSpeeds[0] = 0.0f;
 		FootSlideSpeeds[1] = 0.0f;
-		bHasLastFootPositions = FALSE;
 		LastFootPositions.Empty();
-		LastFootVelocities.Empty();
 		bHasLastPoseFootPositions = FALSE;
 		LastPoseFootPositions.Empty();
 		bHasMinPoseFootHeights = FALSE;
@@ -1222,9 +1214,10 @@ namespace PigeonEngine
 		return EAnimPoseMath::GetBoneComponentPosition(*Skeleton, InPose.LocalTransforms, InSkeletonIndex);
 	}
 
-	void FAnimNode_GraphMotionMatching::Update(const FAnimUpdateContext& InContext)
+		void FAnimNode_GraphMotionMatching::Update(const FAnimUpdateContext& InContext)
 	{
 		LastUpdateDelta = InContext.DeltaSeconds;
+		UpdateSerial++;
 		if ((bCommittedOneShot != FALSE) && (CurrentPlayer.HasFinished() != FALSE))
 		{
 			if (bDebugLog != FALSE)
@@ -1235,8 +1228,6 @@ namespace PigeonEngine
 					+ EString(PE_TEXT(" role=")) + EString(GetMotionDatabaseClipRoleName(CommittedRole))
 					+ EString(PE_TEXT(" time=")) + EString::FromFloat(CurrentPlayer.GetPositionSeconds()));
 			}
-			// The authored start/stop/transition finished. Force the next search to hand off to
-			// a loop clip even if hysteresis would otherwise keep the final held frame.
 			bCommittedOneShot = FALSE;
 			CommittedClipIndex = -1;
 			CommittedRole = EMotionDatabaseClipRole::Auto;
@@ -1253,34 +1244,18 @@ namespace PigeonEngine
 				|| (Intent.GroundState != LastIntentGroundState);
 			if (bIntentEdge != FALSE)
 			{
-				// Stance/air/landing changes are gameplay edges; do not wait for SearchInterval.
 				SearchRemaining = 0.0f;
 				ClipSwitchCooldownRemaining = 0.0f;
 				bLastSwitchSuppressed = FALSE;
 			}
 			if ((bCommittedOneShot != FALSE) && (Intent.bLanded != FALSE))
 			{
-				// Landing can happen while the Jump one-shot is still playing; remember it so
-				// the commit handoff goes to Land instead of straight back to locomotion.
 				bPendingLandHandoff = TRUE;
 			}
 			bLastIntentJumpPressed = Intent.bJumpPressed;
 			bLastIntentLanded = Intent.bLanded;
 			bLastIntentCrouched = Intent.bCrouched;
 			LastIntentGroundState = Intent.GroundState;
-		}
-		SearchRemaining -= InContext.DeltaSeconds;
-		if (SearchRemaining <= 0.0f)
-		{
-			if (bCommittedOneShot != FALSE)
-			{
-				SearchRemaining = SearchInterval;
-			}
-			else
-			{
-				RunSearch();
-				SearchRemaining = SearchInterval;
-			}
 		}
 		if (CurrentBindingIndex >= 0)
 		{
@@ -1297,76 +1272,98 @@ namespace PigeonEngine
 				ActiveBlendTime = 0.0f;
 			}
 		}
-	}
-
-	void FAnimNode_GraphMotionMatching::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
-	{
-		if (CurrentBindingIndex >= 0)
+		if ((CurrentBindingIndex >= 0) && (CurrentPlayer.HasLoopedLastAdvance() != FALSE))
 		{
-			SamplePose(CurrentPlayer, CurrentBindingIndex, CurrentPose);
-		}
-		if (bBlending != FALSE)
-		{
-			SamplePose(PreviousPlayer, PreviousBindingIndex, PreviousPose);
-		}
-		if (Inertialization.IsActive() != FALSE)
-		{
-			// Bake before foot lock so IK sees the final transition pose; the root bone is
-			// excluded, so root motion stays authoritative.
-			Inertialization.Apply(CurrentPose, InertializedPoseScratch);
-			CurrentPose.CopyFrom(InertializedPoseScratch);
-		}
-		UpdateRootMotion();
-		ConsumePendingSeekRootMotion();
-		if (CurrentPlayer.HasLoopedLastAdvance() != FALSE)
-		{
-			// Root motion is intentionally suppressed across the loop seam; a lock target from
-			// the previous pass would pull the foot in the wrong direction.
+			LastFootPositions.Empty();
+			bHasLastFootPositions = FALSE;
 			ResetFootTracking();
 			Inertialization.Reset();
 			bHasLastSampledPose = FALSE;
 		}
-		const BOOL32 bHadFootHistory = bHasLastPoseFootPositions;
+		SampleSearchPose(InContext.DeltaSeconds);
+		SearchRemaining -= InContext.DeltaSeconds;
+		if (SearchRemaining <= 0.0f)
+		{
+			if (bCommittedOneShot != FALSE)
+			{
+				SearchRemaining = SearchInterval;
+			}
+			else
+			{
+				RunSearch();
+				SearchRemaining = SearchInterval;
+			}
+		}
+	}
+
+	void FAnimNode_GraphMotionMatching::Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const
+	{
+		const BOOL32 bApplyRootMotion = InContext.bRootMotionEnabled;
+		bLastRootMotionEnabled = bApplyRootMotion;
+		if (CurrentBindingIndex >= 0)
+		{
+			SamplePose(CurrentPlayer, CurrentBindingIndex, CurrentPose, bApplyRootMotion);
+		}
+		if (bBlending != FALSE)
+		{
+			SamplePose(PreviousPlayer, PreviousBindingIndex, PreviousPose, bApplyRootMotion);
+			if ((bHasPreviousPoseRebase != FALSE) && (PreviousPose.bValid != FALSE) && (Skeleton))
+			{
+				EAnimRootMotion::ApplyPoseComponentTransform(*Skeleton, BoneContainer
+					, PreviousPose, PreviousPoseRebaseTransform);
+			}
+		}
+		if (Inertialization.IsActive() != FALSE)
+		{
+			Inertialization.Apply(CurrentPose, InertializedPoseScratch);
+			CurrentPose.CopyFrom(InertializedPoseScratch);
+		}
 		const BOOL32 bAirborneIntent = ((ExternalContext)
 			&& (ExternalContext->bMotionMatchingIntentValid != FALSE)
 			&& (ExternalContext->MotionMatchingIntent.GroundState == EMotionMatchingGroundState::InAir))
 			? TRUE : FALSE;
-		if (bAirborneIntent != FALSE)
+		const BOOL32 bAdvanceState = (LastStateUpdateSerial != UpdateSerial);
+		if (bAdvanceState != FALSE)
 		{
-			// Foot lock/placement are ground constraints; holding them through a jump pulls
-			// the feet to the last contact and corrupts the airborne pose.
-			ResetFootLockState();
-			ResetFootTracking();
-		}
-		else
-		{
-			UpdateFootHistory(LastUpdateDelta);
-			UpdateFootLocks(LastUpdateDelta, bHadFootHistory);
-			ApplyFootLocksToPose();
-			UpdateFootSlideMetric(LastUpdateDelta);
-		}
-		if (bInertializationEnabled != FALSE)
-		{
-			if ((bHasLastSampledPose != FALSE) && (LastUpdateDelta > 1.0e-5f)
-				&& (LastSampledPose.Num() == CurrentPose.LocalTransforms.Num()))
+			LastStateUpdateSerial = UpdateSerial;
+			if (bAirborneIntent != FALSE)
 			{
-				EAnimPoseMath::ComputePoseVelocity(LastSampledPose, CurrentPose.LocalTransforms
-					, LastUpdateDelta, SampledPoseVelocity, SampledPoseAngularVelocity);
+				ResetFootLockState();
+				ResetFootTracking();
 			}
 			else
 			{
-				SampledPoseVelocity.SetNum(0);
-				SampledPoseAngularVelocity.SetNum(0);
+				const BOOL32 bHadFootHistory = bHasLastPoseFootPositions;
+				UpdateFootHistory(LastUpdateDelta);
+				UpdateFootLocks(LastUpdateDelta, bHadFootHistory);
+				UpdateFootSlideMetric(LastUpdateDelta);
 			}
-			LastSampledPose.SetNum(CurrentPose.LocalTransforms.Num());
-			for (INT32 BoneIndex = 0; BoneIndex < CurrentPose.LocalTransforms.Num(); BoneIndex++)
+			if (bInertializationEnabled != FALSE)
 			{
-				LastSampledPose[BoneIndex] = CurrentPose.LocalTransforms[BoneIndex];
+				if ((bHasLastSampledPose != FALSE) && (LastUpdateDelta > 1.0e-5f)
+					&& (LastSampledPose.Num() == CurrentPose.LocalTransforms.Num()))
+				{
+					EAnimPoseMath::ComputePoseVelocity(LastSampledPose, CurrentPose.LocalTransforms
+						, LastUpdateDelta, SampledPoseVelocity, SampledPoseAngularVelocity);
+				}
+				else
+				{
+					SampledPoseVelocity.SetNum(0);
+					SampledPoseAngularVelocity.SetNum(0);
+				}
+				LastSampledPose.SetNum(CurrentPose.LocalTransforms.Num());
+				for (INT32 BoneIndex = 0; BoneIndex < CurrentPose.LocalTransforms.Num(); BoneIndex++)
+				{
+					LastSampledPose[BoneIndex] = CurrentPose.LocalTransforms[BoneIndex];
+				}
+				bHasLastSampledPose = TRUE;
+				Inertialization.Advance(LastUpdateDelta);
 			}
-			bHasLastSampledPose = TRUE;
-			Inertialization.Advance(LastUpdateDelta);
 		}
-
+		if ((bAirborneIntent == FALSE) && CurrentPose.bValid)
+		{
+			ApplyFootLocksToPose();
+		}
 		if (CurrentPose.bValid == FALSE)
 		{
 			if (Skeleton)
@@ -1401,11 +1398,23 @@ namespace PigeonEngine
 				Out.Scaling = Vector3::Lerp(Previous.Scaling, Current.Scaling, Alpha);
 			}
 			EAnimCurveMath::Blend(PreviousPose.Curves, CurrentPose.Curves, Alpha, OutPose.Curves);
-			OutPose.RootMotion = CurrentPose.RootMotion;
+			EAnimRootMotion::BlendPoseRootMotion(PreviousPose.RootMotion, CurrentPose.RootMotion
+				, Alpha, OutPose.RootMotion);
 			OutPose.bValid = TRUE;
-			return;
 		}
-		OutPose.CopyFrom(CurrentPose);
+		else
+		{
+			OutPose.CopyFrom(CurrentPose);
+		}
+		if ((bApplyRootMotion != FALSE) && (bHasMotionReferenceDelta != FALSE)
+			&& (MotionReferenceDeltaUpdateSerial == UpdateSerial)
+			&& (MotionReferenceDeltaAppliedSerial != UpdateSerial) && (OutPose.bValid != FALSE))
+		{
+			const FAnimRootMotionDelta Composed = EAnimRootMotion::ComposeDeltas(
+				MotionReferenceDelta, OutPose.RootMotion);
+			OutPose.RootMotion = Composed;
+			MotionReferenceDeltaAppliedSerial = UpdateSerial;
+		}
 	}
 
 	void FAnimNode_GraphMotionMatching::Pause()
@@ -1426,13 +1435,14 @@ namespace PigeonEngine
 		PreviousPlayer.Reset();
 		CurrentPose.bValid = FALSE;
 		PreviousPose.bValid = FALSE;
+		SearchPose = FAnimPose();
+		LastFootPositions.Empty();
+		bHasLastFootPositions = FALSE;
+		LastStateUpdateSerial = 0xFFFFFFFFu;
 		bBlending = FALSE;
 		BlendRemaining = 0.0f;
 		ActiveBlendTime = 0.0f;
 		CurrentFrameIndex = -1;
-		bHasPreviousRoot = FALSE;
-		RootMotionExtractor.Reset();
-		bHasLastFootPositions = FALSE;
 		ResetFootTracking();
 		Inertialization.Reset();
 		bHasLastSampledPose = FALSE;
@@ -1448,8 +1458,10 @@ namespace PigeonEngine
 		CommittedClipIndex = -1;
 		CommittedRole = EMotionDatabaseClipRole::Auto;
 		bForceSwitchAfterOneShot = FALSE;
-		bHasPendingSeekRootMotion = FALSE;
-		PendingSeekRootMotion = FAnimRootMotionDelta();
+		bHasPreviousPoseRebase = FALSE;
+		bHasMotionReferenceDelta = FALSE;
+		MotionReferenceDelta = FAnimRootMotionDelta();
+		PreviousPoseRebaseTransform = Matrix4x4::Identity();
 	}
 
 	void FAnimNode_GraphMotionMatching::SetPlayRate(FLOAT InPlayRate)
@@ -1460,20 +1472,27 @@ namespace PigeonEngine
 	void FAnimNode_GraphMotionMatching::SetPositionSeconds(FLOAT InPositionSeconds)
 	{
 		CurrentPlayer.SetPositionSeconds(InPositionSeconds);
+		CurrentPose.RootMotion = FAnimRootMotionDelta();
+		SearchPose = FAnimPose();
+		SearchFootPositions.SetNum(0);
+		SearchFootVelocities.SetNum(0);
+		LastFootPositions.Empty();
+		bHasLastFootPositions = FALSE;
+		LastStateUpdateSerial = 0xFFFFFFFFu;
 		bCommittedOneShot = FALSE;
 		CommittedClipIndex = -1;
 		CommittedRole = EMotionDatabaseClipRole::Auto;
 		bForceSwitchAfterOneShot = FALSE;
-		bHasPreviousRoot = FALSE;
-		RootMotionExtractor.Reset();
 		ResetFootTracking();
 		Inertialization.Reset();
 		bHasLastSampledPose = FALSE;
 		LastSampledPose.SetNum(0);
 		SampledPoseVelocity.SetNum(0);
 		SampledPoseAngularVelocity.SetNum(0);
-		bHasPendingSeekRootMotion = FALSE;
-		PendingSeekRootMotion = FAnimRootMotionDelta();
+		bHasPreviousPoseRebase = FALSE;
+		bHasMotionReferenceDelta = FALSE;
+		MotionReferenceDelta = FAnimRootMotionDelta();
+		PreviousPoseRebaseTransform = Matrix4x4::Identity();
 	}
 
 	BOOL32 FAnimNode_GraphMotionMatching::IsPlaying() const

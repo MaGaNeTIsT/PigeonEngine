@@ -76,6 +76,15 @@ namespace PigeonEngine
 		}
 	}
 
+	void FAnimNode_Graph::AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+		, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const
+	{
+		if (Impl)
+		{
+			Impl->AppendRootMotionExcludedBones(InSkeleton, InBoneContainer, InOutPoseIndices);
+		}
+	}
+
 	void FAnimNode_Graph::ResolveInputNodes(const TMap<INT32, FAnimNode*>& InPoseToNode)
 	{
 		if (Impl)

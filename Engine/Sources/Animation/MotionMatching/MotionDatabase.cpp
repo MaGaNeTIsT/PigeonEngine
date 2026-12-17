@@ -74,6 +74,12 @@ namespace PigeonEngine
 		}
 	}
 
+	BOOL32 IsMotionDatabaseOneShotClip(const FMotionDatabaseClip& InClip)
+	{
+		return ((IsMotionDatabaseOneShotRole(InClip.Role) != FALSE) || (InClip.bLoop == FALSE))
+			? TRUE : FALSE;
+	}
+
 	const CHAR* GetMotionDatabaseStanceName(EMotionDatabaseStance InStance)
 	{
 		const INT32 StanceIndex = static_cast<INT32>(InStance);

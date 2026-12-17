@@ -17,6 +17,8 @@ namespace PigeonEngine
 	{
 	public:
 		void Initialize(EAnimationClipPlayer& InPlayer, const ESkeletonBinding& InBinding);
+		virtual void AppendRootMotionExcludedBones(const ESkeleton* InSkeleton
+			, const FBoneContainer* InBoneContainer, TArray<INT32>& InOutPoseIndices) const override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual BOOL32 SupportsPhaseSync() const override;
 		virtual FLOAT GetPhaseDurationSeconds() const override;

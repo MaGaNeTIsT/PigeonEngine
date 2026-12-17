@@ -108,11 +108,12 @@ namespace PigeonEngine
 		// no weight or no valid clip. Worker-safe: it reads the binding and the layer's own
 		// state and writes only InOutPose, so EAnimInstance::EvaluatePose can hand it to a
 		// worker without passing the instance or the component.
-		BOOL32 Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose);
+		BOOL32 Evaluate(const ESkeletonBinding& InBinding, FAnimPose& InOutPose
+			, BOOL32 bApplyRootMotion = FALSE);
 		// Compact adapter: the section/mask/additive logic still uses skeleton-index scratch
 		// internally, then scatters active bones back into the compact pose.
 		BOOL32 Evaluate(const ESkeletonBinding& InBinding, const FBoneContainer& InBoneContainer
-			, FAnimPose& InOutPose);
+			, FAnimPose& InOutPose, BOOL32 bApplyRootMotion = FALSE);
 
 		void Stop(FLOAT InBlendOutSeconds = -1.0f, BOOL32 InIsNaturalFinish = FALSE);
 		// Lifecycle event bookkeeping: EAnimInstance broadcasts BlendingOut once when a layer
@@ -197,7 +198,7 @@ namespace PigeonEngine
 		void ClearOutgoingSection();
 		// Dense and compact evaluation share this body; InBoneContainer is null for dense poses.
 		BOOL32 EvaluateInternal(const ESkeletonBinding& InBinding, const FBoneContainer* InBoneContainer
-			, FAnimPose& InOutPose);
+			, FAnimPose& InOutPose, BOOL32 bApplyRootMotion);
 
 	private:
 		const EAnimMontage*			Montage = nullptr;

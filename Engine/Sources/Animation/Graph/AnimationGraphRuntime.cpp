@@ -234,14 +234,11 @@ namespace PigeonEngine
 		{
 			NodeWeightValue = Parameters->GetFloat(WeightParameterIndex);
 		}
-		if (bHasAuthoredSettings != FALSE)
+		if ((bHasAuthoredSettings != FALSE) && (TargetParameterIndex >= 0) && (Parameters)
+			&& (Parameters->GetType(TargetParameterIndex) == EAnimParameterValueType::Vector))
 		{
 			Settings = AuthoredSettings;
-			if ((TargetParameterIndex >= 0) && (Parameters)
-				&& (Parameters->GetType(TargetParameterIndex) == EAnimParameterValueType::Vector))
-			{
-				Settings.TargetLocation = Parameters->GetVector(TargetParameterIndex);
-			}
+			Settings.TargetLocation = Parameters->GetVector(TargetParameterIndex);
 			if ((PoleParameterIndex >= 0) && (Parameters)
 				&& (Parameters->GetType(PoleParameterIndex) == EAnimParameterValueType::Vector))
 			{
@@ -596,7 +593,7 @@ namespace PigeonEngine
 		}
 	}
 
-	void FAnimGraphRuntime::Update(FLOAT InDeltaSeconds)
+	void FAnimGraphRuntime::Update(FLOAT InDeltaSeconds, BOOL32 bInRootMotionEnabled)
 	{
 		if (!IsBuilt())
 		{
@@ -619,10 +616,12 @@ namespace PigeonEngine
 		FGraphUpdateStackScope UpdateScope(GraphAsset);
 		FAnimUpdateContext UpdateContext;
 		UpdateContext.DeltaSeconds = InDeltaSeconds;
+		UpdateContext.bRootMotionEnabled = bInRootMotionEnabled;
 		Graph.Update(UpdateContext);
 	}
 
-	const FAnimPose* FAnimGraphRuntime::Evaluate(const FBoneContainer* InBoneContainer) const
+	const FAnimPose* FAnimGraphRuntime::Evaluate(const FBoneContainer* InBoneContainer
+		, BOOL32 bApplyRootMotion) const
 	{
 		if (!IsBuilt())
 		{
@@ -637,6 +636,7 @@ namespace PigeonEngine
 		EvaluateContext.BoneContainer = ((InBoneContainer) && (InBoneContainer->IsValid()))
 			? InBoneContainer : nullptr;
 		EvaluateContext.PoseCache = &PoseCache;
+		EvaluateContext.bRootMotionEnabled = bApplyRootMotion;
 		TArray<FAnimCurveParameterWrite> ParameterWrites;
 		EvaluateContext.ParameterWrites = &ParameterWrites;
 		const FAnimPose& Pose = Graph.Evaluate(EvaluateContext);

@@ -263,10 +263,12 @@ namespace PigeonEngine
 				{
 					Transition.Priority = Priority;
 				}
+				Transition.bHasBlendSeconds = FALSE;
 				FLOAT BlendSeconds = 0.2f;
 				if (TransitionObject->GetFloatField(PE_TEXT("Blend"), BlendSeconds))
 				{
 					Transition.BlendSeconds = BlendSeconds;
+					Transition.bHasBlendSeconds = TRUE;
 				}
 				FLOAT MinTimeInState = 0.0f;
 				if (TransitionObject->GetFloatField(PE_TEXT("MinTime"), MinTimeInState))

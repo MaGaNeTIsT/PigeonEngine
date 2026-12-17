@@ -293,6 +293,7 @@ namespace PigeonEngine
 		PE_NODISCARD Vector3 GetVector(const EString& InName) const;
 		PE_NODISCARD INT32 GetEnum(const EString& InName) const;
 		PE_NODISCARD BOOL32 HasAnimationParameters() const;
+		PE_NODISCARD BOOL32 HasAnimationParameter(const EString& InName) const;
 		PE_NODISCARD FAnimInstanceProxy& GetProxy();
 		PE_NODISCARD const FAnimInstanceProxy& GetProxy() const;
 		// Runtime animation parameters END
@@ -350,17 +351,13 @@ namespace PigeonEngine
 		// Root motion START
 	public:
 		/*
-		* Opt-in root motion. When enabled, the motion bone's per-frame delta is applied to
-		* the owner actor (or to this component when there is no owner), and the motion bone
-		* is locked to the configured reference transform (first animation frame by default;
-		* SetRootMotionRootLock selects RefPose/Zero instead) so the mesh is not displaced twice.
+		* Opt-in root motion extraction. When enabled, source clip nodes emit root-relative
+		* poses and a component-space update delta defined by each clip's root motion profile;
+		* the delta is applied to the owner actor root (or this component without an owner).
+		* Disabling it keeps the authored pose and emits no root delta.
 		*/
 		void SetRootMotionEnabled(BOOL32 InIsEnabled);
 		PE_NODISCARD BOOL32 IsRootMotionEnabled() const;
-		void SetRootMotionBoneIndex(INT32 InBoneIndex);
-		PE_NODISCARD INT32 GetRootMotionBoneIndex() const;
-		void SetRootMotionRootLock(EAnimationRootMotionRootLockType InLockType);
-		PE_NODISCARD EAnimationRootMotionRootLockType GetRootMotionRootLock() const;
 		/*
 		* The last world-space root delta actually applied by ApplyRootMotionDelta. A movement
 		* component consumes it by version so animation-driven translation can be forwarded to
@@ -470,9 +467,6 @@ namespace PigeonEngine
 		// it only to decide whether a retired reload/COW copy can be released.
 		void RefreshAnimationAssetHolders();
 		void SortMontagesByLayerPriority();
-		// Computes the frame's root delta from the pose and resets the root bone to its bind
-		// transform. It does not touch the actor; CommitSideEffects applies the delta there.
-		void ComputeRootMotion(FAnimPose& InOutPose, FLOAT InDeltaSeconds, FAnimRootMotionDelta& OutDelta);
 		void ApplyRootMotionDelta(const FAnimRootMotionDelta& InDelta);
 		void ResetRootMotionState();
 		// A full-body (every bone weight 1), non-additive montage owns the rendered pose, so it
