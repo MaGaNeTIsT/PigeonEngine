@@ -98,6 +98,7 @@ namespace PigeonEngine
 	{
 		Skeleton = InSkeleton;
 		Database = InDatabase;
+		DatabaseAssetName = InNode.MotionDatabaseName;
 		BoneContainer = InBoneContainer;
 		BoneContainerVersion = ((InBoneContainer) && (InBoneContainer->IsValid())
 			? InBoneContainer->GetVersion() : 0u);
@@ -325,6 +326,342 @@ namespace PigeonEngine
 		return TRUE;
 	}
 
+	BOOL32 FAnimNode_GraphMotionMatching::RefreshMotionDatabaseAssets(FAnimGraphRuntime& InRuntime
+		, UINT32 InCatalogVersion)
+	{
+		(void)InCatalogVersion;
+		if ((!Skeleton) || (!Database) || (DatabaseAssetName.Length() <= 0u))
+		{
+			return FALSE;
+		}
+		const EMotionDatabaseAsset* NewAsset = nullptr;
+		EString Error;
+		if ((!InRuntime.AcquireRefreshedMotionDatabaseAsset(DatabaseAssetName, NewAsset, Error))
+			|| (!NewAsset) || (!NewAsset->GetStoragedResource()))
+		{
+			PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database refresh skipped: ")) + Error);
+			return FALSE;
+		}
+		const EAnimMotionDatabase* NewDatabase = NewAsset->GetStoragedResource();
+		if (NewDatabase == Database)
+		{
+			return FALSE;
+		}
+		if (!NewDatabase->IsValid())
+		{
+			PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database refresh rejected an invalid recipe: "))
+				+ DatabaseAssetName);
+			return FALSE;
+		}
+		const USHORT* NewRootBone = Skeleton->GetBoneMapping().FindValueAsPtr(NewDatabase->RootBone);
+		const INT32 NewRootBoneIndex = (NewRootBone ? static_cast<INT32>(*NewRootBone) : -1);
+		if (NewRootBoneIndex < 0)
+		{
+			PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database refresh missing root bone: "))
+				+ NewDatabase->RootBone);
+			return FALSE;
+		}
+		TArray<const ESkeletonAnimation*> NewAnimations;
+		TArray<ESkeletonBinding> NewBindings;
+		TArray<INT32> NewAnimationClipIndices;
+		NewAnimations.SetNum(NewDatabase->Clips.Num());
+		NewBindings.SetNum(NewDatabase->Clips.Num());
+		NewAnimationClipIndices.SetNum(NewDatabase->Clips.Num());
+		for (INT32 ClipIndex = 0; ClipIndex < NewDatabase->Clips.Num(); ClipIndex++)
+		{
+			const FMotionDatabaseClip& RecipeClip = NewDatabase->Clips[ClipIndex];
+			const ESkeletonAnimation* Animation = nullptr;
+			if ((!InRuntime.AcquireRefreshedAnimationResource(RecipeClip.AnimationAssetName, Animation, Error))
+				|| (!Animation))
+			{
+				PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database refresh skipped: ")) + Error);
+				return FALSE;
+			}
+			INT32 ClipMappingIndex = -1;
+			if (!Animation->GetAnimationClipMapping().FindValue(RecipeClip.ClipName, ClipMappingIndex))
+			{
+				PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database refresh missing clip: "))
+					+ RecipeClip.ClipName);
+				return FALSE;
+			}
+			if (!NewBindings[ClipIndex].Bind(Skeleton, Animation))
+			{
+				PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database refresh could not bind: "))
+					+ RecipeClip.AnimationAssetName);
+				return FALSE;
+			}
+			const ESkeletonAnimationClip* Clip = Animation->GetAnimationClip(ClipMappingIndex);
+			if ((Clip) && (Clip->RootMotion.IsEnabled() != FALSE))
+			{
+				const USHORT* SourceBone = Skeleton->GetBoneMapping().FindValueAsPtr(
+					Clip->RootMotion.SourceBoneName);
+				if ((!SourceBone) || (static_cast<INT32>(*SourceBone) != NewRootBoneIndex))
+				{
+					PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database refresh root-motion bone mismatch: "))
+						+ RecipeClip.ClipName);
+					return FALSE;
+				}
+			}
+			NewAnimations[ClipIndex] = Animation;
+			NewAnimationClipIndices[ClipIndex] = ClipMappingIndex;
+		}
+		TSharedPtr<const FMotionDatabaseBakedData> NewBakedData;
+		BOOL32 bBakedNow = FALSE;
+		FLOAT BakeMilliseconds = 0.0f;
+		if ((!NewAsset->AcquireBakedData(*Skeleton, NewAnimations, NewBakedData, bBakedNow
+				, BakeMilliseconds, Error))
+			|| (!NewBakedData) || (NewBakedData->Frames.Num() <= 0))
+		{
+			PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database refresh bake failed: ")) + Error);
+			return FALSE;
+		}
+
+		// Capture the live playback state before swapping recipe resources. A clip that still
+		// exists in the new recipe keeps its time/rate; a removed clip resets to a new segment.
+		const ESkeletonAnimationClip* OldCurrentClip = CurrentPlayer.GetClip();
+		const UINT64 OldClipId = (OldCurrentClip ? OldCurrentClip->ClipId : 0u);
+		const EString OldClipName = ((CurrentBindingIndex >= 0)
+			&& (CurrentBindingIndex < Database->Clips.Num()))
+			? Database->Clips[CurrentBindingIndex].ClipName
+			: ((OldCurrentClip) ? OldCurrentClip->ClipName : EString());
+		const FLOAT OldPosition = CurrentPlayer.GetPositionSeconds();
+		const FLOAT OldPlayRate = CurrentPlayer.GetPlayRate();
+		const INT32 OldDirection = CurrentPlayer.GetPlayDirection();
+		const BOOL32 bOldPlaying = CurrentPlayer.IsPlaying();
+		const BOOL32 bOldCommittedOneShot = bCommittedOneShot;
+
+		Database = NewDatabase;
+		Animations = NewAnimations;
+		Bindings = NewBindings;
+		AnimationClipIndices = NewAnimationClipIndices;
+		BakedData = NewBakedData;
+		RootBoneIndex = NewRootBoneIndex;
+		const EString& NewTurnBoneName = ((NewDatabase->TurnBone.Length() > 0u)
+			? NewDatabase->TurnBone : NewDatabase->PelvisBone);
+		const USHORT* NewTurnBone = Skeleton->GetBoneMapping().FindValueAsPtr(NewTurnBoneName);
+		TurnBoneIndex = (NewTurnBone ? static_cast<INT32>(*NewTurnBone) : RootBoneIndex);
+		TurnUpAxis = ((NewDatabase->TurnUpAxis.Length() > 1.0e-4f)
+			? Vector3::Normalize(NewDatabase->TurnUpAxis)
+			: ((NewDatabase->FootContactUpAxis.Length() > 1.0e-4f)
+				? Vector3::Normalize(NewDatabase->FootContactUpAxis) : Vector3::YVector()));
+		FootBoneIndices[0] = -1;
+		FootBoneIndices[1] = -1;
+		for (INT32 FootIndex = 0; (FootIndex < 2) && (FootIndex < NewDatabase->FootBones.Num()); FootIndex++)
+		{
+			const USHORT* FootBone = Skeleton->GetBoneMapping().FindValueAsPtr(NewDatabase->FootBones[FootIndex]);
+			FootBoneIndices[FootIndex] = (FootBone ? static_cast<INT32>(*FootBone) : -1);
+		}
+		ValidationIssues.Empty();
+		NewDatabase->CollectValidationIssues(ValidationIssues);
+		for (INT32 IssueIndex = 0; IssueIndex < ValidationIssues.Num(); IssueIndex++)
+		{
+			const FMotionDatabaseValidationIssue& Issue = ValidationIssues[IssueIndex];
+			PE_LOG_WARN(EString(PE_TEXT("[MotionMatching] database '")) + NewDatabase->Name
+				+ EString(PE_TEXT("' ")) + Issue.Field + EString(PE_TEXT(": ")) + Issue.Message);
+		}
+		FootPlacement.bFootLockEnabled = NewDatabase->bFootLockEnabled;
+		FootPlacement.FootLockWeightSetting = NewDatabase->FootLockWeight;
+		FootPlacement.FootLockBlendSeconds = NewDatabase->FootLockBlendSeconds;
+		bInertializationEnabled = NewDatabase->bInertializationEnabled;
+		FootPlacement.bFootPlacementEnabled = NewDatabase->bFootPlacementEnabled;
+		FootGroundTraceDistance = NewDatabase->FootGroundTraceDistance;
+		FootPlacement.FootGroundMaxStep = NewDatabase->FootGroundMaxStep;
+		FootPlacement.FootPlacementMaxPelvisOffset = NewDatabase->FootPlacementMaxPelvisOffset;
+		FootPlacement.FootRollWeight = NewDatabase->FootRollWeight;
+		FootPlacement.PelvisOffsetSmoothed = 0.0f;
+		FootPlacement.PelvisBoneIndex = -1;
+		if (FootPlacement.bFootPlacementEnabled != FALSE)
+		{
+			const USHORT* PelvisBone = Skeleton->GetBoneMapping().FindValueAsPtr(NewDatabase->PelvisBone);
+			FootPlacement.PelvisBoneIndex = (PelvisBone ? static_cast<INT32>(*PelvisBone) : -1);
+		}
+		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
+		{
+			FootPlacement.FootLockUpperBone[FootIndex] = -1;
+			FootPlacement.FootLockLowerBone[FootIndex] = -1;
+			FootPlacement.FootLockEndBone[FootIndex] = -1;
+			INT32 EndBoneIndex = -1;
+			if (FootIndex < NewDatabase->FootLockBones.Num())
+			{
+				const USHORT* LockBone = Skeleton->GetBoneMapping().FindValueAsPtr(
+					NewDatabase->FootLockBones[FootIndex]);
+				EndBoneIndex = (LockBone ? static_cast<INT32>(*LockBone) : -1);
+			}
+			if (EndBoneIndex < 0)
+			{
+				EndBoneIndex = FootBoneIndices[FootIndex];
+			}
+			(void)ResolveFootLockChain(*Skeleton, EndBoneIndex, FootPlacement.FootLockUpperBone[FootIndex]
+				, FootPlacement.FootLockLowerBone[FootIndex], FootPlacement.FootLockEndBone[FootIndex]);
+		}
+		TArray<EBoneTransform> BindPose;
+		BindPose.SetNum(Skeleton->GetBoneCount());
+		for (INT32 BoneIndex = 0; BoneIndex < Skeleton->GetBoneCount(); BoneIndex++)
+		{
+			const EBoneData& Bone = Skeleton->GetBonePart()[BoneIndex];
+			BindPose[BoneIndex] = EBoneTransform(Bone.DefaultPosition, Bone.DefaultRotation, Bone.DefaultScaling);
+		}
+		for (INT32 FootIndex = 0; FootIndex < 2; FootIndex++)
+		{
+			FootPlacement.FootRollBoneUpAxis[FootIndex] = Vector3::YVector();
+			if (FootPlacement.FootLockEndBone[FootIndex] >= 0)
+			{
+				const Quaternion BindRotation = EAnimPoseMath::GetBoneComponentRotation(*Skeleton, BindPose
+					, FootPlacement.FootLockEndBone[FootIndex]);
+				FootPlacement.FootRollBoneUpAxis[FootIndex] = Vector3::Normalize(QuaternionTransformVector(
+					Quaternion::Inverse(BindRotation), NewDatabase->FootContactUpAxis));
+			}
+		}
+
+		// Drop all search/pose caches derived from the old recipe.
+		CurrentPlayer.Reset();
+		PreviousPlayer.Reset();
+		CurrentBindingIndex = -1;
+		PreviousBindingIndex = -1;
+		CurrentFrameIndex = -1;
+		bBlending = FALSE;
+		BlendRemaining = 0.0f;
+		ActiveBlendTime = 0.0f;
+		CurrentPose = FAnimPose();
+		PreviousPose = FAnimPose();
+		SearchPose = FAnimPose();
+		LastSearchResult = FMotionSearchResult();
+		LastSearchMilliseconds = 0.0f;
+		LastFootPositions.SetNum(0);
+		bHasLastFootPositions = FALSE;
+		LastPoseFootPositions.SetNum(0);
+		bHasLastPoseFootPositions = FALSE;
+		bHasMinPoseFootHeights = FALSE;
+		LastFootContactMask = 0u;
+		FootContactSeconds[0] = 0.0f;
+		FootContactSeconds[1] = 0.0f;
+		FootSlideSpeeds[0] = 0.0f;
+		FootSlideSpeeds[1] = 0.0f;
+		SearchHistoryTimes.SetNum(0);
+		SearchHistoryRootPositions.SetNum(0);
+		ResetFootTracking();
+		ResetFootLockState();
+		Inertialization.Reset();
+		bHasLastSampledPose = FALSE;
+		LastSampledPose.SetNum(0);
+		SampledPoseVelocity.SetNum(0);
+		SampledPoseAngularVelocity.SetNum(0);
+		bHasPreviousPoseRebase = FALSE;
+		bHasMotionReferenceDelta = FALSE;
+		MotionReferenceDelta = FAnimRootMotionDelta();
+		PreviousPoseRebaseTransform = Matrix4x4::Identity();
+		LastStateUpdateSerial = 0xFFFFFFFFu;
+		SearchRemaining = 0.0f;
+		bLastSearchSeeked = FALSE;
+		LastSeekAheadSeconds = 0.0f;
+		bLastSwitchSuppressed = FALSE;
+		LastCurrentClipBestCost = 0.0f;
+		ClipSwitchCooldownRemaining = 0.0f;
+		bPendingLandHandoff = FALSE;
+		bForceSwitchAfterOneShot = FALSE;
+		bLastIntentJumpPressed = FALSE;
+		bLastIntentLanded = FALSE;
+		bLastIntentCrouched = FALSE;
+		LastIntentGroundState = EMotionMatchingGroundState::Grounded;
+		bCommittedOneShot = FALSE;
+		CommittedClipIndex = -1;
+		CommittedRole = EMotionDatabaseClipRole::Auto;
+
+		INT32 ResolvedClipIndex = -1;
+		if (OldClipName.Length() > 0u)
+		{
+			for (INT32 ClipIndex = 0; ClipIndex < NewDatabase->Clips.Num(); ClipIndex++)
+			{
+				if (NewDatabase->Clips[ClipIndex].ClipName != OldClipName)
+				{
+					continue;
+				}
+				const ESkeletonAnimationClip* Candidate = NewAnimations[ClipIndex]->GetAnimationClip(
+					NewAnimationClipIndices[ClipIndex]);
+				if ((ResolvedClipIndex < 0) || ((OldClipId != 0u) && (Candidate)
+					&& (Candidate->ClipId == OldClipId)))
+				{
+					ResolvedClipIndex = ClipIndex;
+					if ((OldClipId != 0u) && (Candidate) && (Candidate->ClipId == OldClipId))
+					{
+						break;
+					}
+				}
+			}
+		}
+		if (ResolvedClipIndex < 0)
+		{
+			for (INT32 ClipIndex = 0; ClipIndex < NewDatabase->Clips.Num(); ClipIndex++)
+			{
+				const ESkeletonAnimationClip* Candidate = NewAnimations[ClipIndex]->GetAnimationClip(
+					NewAnimationClipIndices[ClipIndex]);
+				if ((OldClipId != 0u) && (Candidate) && (Candidate->ClipId == OldClipId))
+				{
+					ResolvedClipIndex = ClipIndex;
+					break;
+				}
+			}
+		}
+		if (ResolvedClipIndex >= 0)
+		{
+			// Same clip id/name survived the recipe change: preserve time, rate and play state.
+			CurrentBindingIndex = ResolvedClipIndex;
+			CurrentPlayer.SetClip(NewAnimations[ResolvedClipIndex]->GetAnimationClip(
+				NewAnimationClipIndices[ResolvedClipIndex]), NewAnimationClipIndices[ResolvedClipIndex]);
+			const BOOL32 bLoopClip = (NewDatabase->Clips[ResolvedClipIndex].bLoop != FALSE) ? TRUE : FALSE;
+			CurrentPlayer.SetLoopMode((bLoopClip != FALSE) ? EAnimationLoopMode::ANIMATION_LOOP_REPEAT
+				: EAnimationLoopMode::ANIMATION_LOOP_ONCE);
+			CurrentPlayer.SetPlayRate(OldPlayRate);
+			CurrentPlayer.SetPlayDirection(OldDirection);
+			CurrentPlayer.SetPositionSeconds(OldPosition);
+			if (bOldPlaying != FALSE)
+			{
+				CurrentPlayer.Play();
+			}
+			else
+			{
+				CurrentPlayer.Pause();
+			}
+			bCommittedOneShot = ((bOldCommittedOneShot != FALSE)
+				&& (IsMotionDatabaseOneShotClip(NewDatabase->Clips[ResolvedClipIndex]) != FALSE)) ? TRUE : FALSE;
+			CommittedClipIndex = (bCommittedOneShot != FALSE) ? ResolvedClipIndex : -1;
+			CommittedRole = (bCommittedOneShot != FALSE)
+				? NewDatabase->Clips[ResolvedClipIndex].Role : EMotionDatabaseClipRole::Auto;
+		}
+		else if (NewDatabase->Clips.Num() > 0)
+		{
+			// The old clip was removed: start a fresh current segment from a looping clip.
+			INT32 ResetIndex = 0;
+			for (INT32 ClipIndex = 0; ClipIndex < NewDatabase->Clips.Num(); ClipIndex++)
+			{
+				if (NewDatabase->Clips[ClipIndex].bLoop != FALSE)
+				{
+					ResetIndex = ClipIndex;
+					break;
+				}
+			}
+			CurrentBindingIndex = ResetIndex;
+			CurrentPlayer.SetClip(NewAnimations[ResetIndex]->GetAnimationClip(
+				NewAnimationClipIndices[ResetIndex]), NewAnimationClipIndices[ResetIndex]);
+			CurrentPlayer.SetLoopMode((NewDatabase->Clips[ResetIndex].bLoop != FALSE)
+				? EAnimationLoopMode::ANIMATION_LOOP_REPEAT : EAnimationLoopMode::ANIMATION_LOOP_ONCE);
+			CurrentPlayer.SetPlayRate(1.0f);
+			CurrentPlayer.SetPositionSeconds(0.0f);
+			CurrentPlayer.Play();
+			CurrentFrameIndex = 0;
+			bCommittedOneShot = IsMotionDatabaseOneShotClip(NewDatabase->Clips[ResetIndex]);
+			CommittedClipIndex = (bCommittedOneShot != FALSE) ? ResetIndex : -1;
+			CommittedRole = (bCommittedOneShot != FALSE)
+				? NewDatabase->Clips[ResetIndex].Role : EMotionDatabaseClipRole::Auto;
+		}
+		RebuildInertializationExcludedBones();
+		PE_LOG_LOG(EString(PE_TEXT("[MotionMatching] refreshed database '")) + DatabaseAssetName
+			+ EString(PE_TEXT("' clips=")) + ToString(NewDatabase->Clips.Num())
+			+ EString(PE_TEXT(" frames=")) + ToString(NewBakedData->Frames.Num())
+			+ EString(PE_TEXT(" preserved=")) + ToString((ResolvedClipIndex >= 0) ? 1 : 0));
+		return TRUE;
+	}
+
 	void FAnimNode_GraphMotionMatching::SetBoneContainer(const FBoneContainer* InBoneContainer)
 	{
 		const UINT32 NewVersion = ((InBoneContainer) && (InBoneContainer->IsValid())
@@ -409,6 +746,8 @@ namespace PigeonEngine
 		BuildDesiredTrajectory(InputTrajectory.DesiredVelocity, TrajectoryScratch
 			, InputTrajectory.DesiredYawRate, &Database->TrajectoryOffsets
 			, Database->GroundAxisX, Database->GroundAxisY, TurnUpAxis);
+		TrajectoryScratch.DesiredFacingYawDegrees = InputTrajectory.DesiredFacingYawDegrees;
+		TrajectoryScratch.bHasDesiredFacingYaw = InputTrajectory.bHasDesiredFacingYaw;
 		// Bake rotates root/trajectory/foot features from component space into the yaw-twist
 		// facing frame; apply the same frame transform to every runtime query feature.
 		const Quaternion HeadingInverse = Quaternion::Inverse(EAnimRootMotion::ExtractYawTwist(
@@ -420,10 +759,54 @@ namespace PigeonEngine
 			TrajectoryScratch.Samples[SampleIndex].Position = QuaternionTransformVector(HeadingInverse
 				, TrajectoryScratch.Samples[SampleIndex].Position);
 		}
+		SearchPastRootPositions.SetNum(0);
+		if ((BakedData->HistoryOffsets.Num() > 0) && (SearchHistoryTimes.Num() > 0))
+		{
+			SearchPastRootPositions.SetNum(BakedData->HistoryOffsets.Num());
+			const FLOAT CurrentHistoryTime = CurrentPlayer.GetPositionSeconds();
+			for (INT32 OffsetIndex = 0; OffsetIndex < BakedData->HistoryOffsets.Num(); OffsetIndex++)
+			{
+				const FLOAT TargetTime = CurrentHistoryTime - BakedData->HistoryOffsets[OffsetIndex];
+				if (TargetTime <= SearchHistoryTimes[0])
+				{
+					if (SearchHistoryTimes.Num() >= 2)
+					{
+						const FLOAT Interval = SearchHistoryTimes[1] - SearchHistoryTimes[0];
+						const Vector3 Velocity = ((Interval > 1.0e-5f)
+							? ((SearchHistoryRootPositions[1] - SearchHistoryRootPositions[0]) / Interval)
+							: Vector3::Zero());
+						SearchPastRootPositions[OffsetIndex] = SearchHistoryRootPositions[0]
+							+ Velocity * (TargetTime - SearchHistoryTimes[0]);
+					}
+					else
+					{
+						SearchPastRootPositions[OffsetIndex] = SearchHistoryRootPositions[0];
+					}
+					continue;
+				}
+				const INT32 LastIndex = SearchHistoryTimes.Num() - 1;
+				if (TargetTime >= SearchHistoryTimes[LastIndex])
+				{
+					SearchPastRootPositions[OffsetIndex] = SearchHistoryRootPositions[LastIndex];
+					continue;
+				}
+				INT32 SampleIndex = 0;
+				while ((SampleIndex + 1 < SearchHistoryTimes.Num())
+					&& (SearchHistoryTimes[SampleIndex + 1] < TargetTime))
+				{
+					SampleIndex++;
+				}
+				const FLOAT Interval = SearchHistoryTimes[SampleIndex + 1] - SearchHistoryTimes[SampleIndex];
+				const FLOAT Alpha = ((Interval > 1.0e-5f)
+					? EMath::Clamp((TargetTime - SearchHistoryTimes[SampleIndex]) / Interval, 0.0f, 1.0f) : 0.0f);
+				SearchPastRootPositions[OffsetIndex] = Vector3::Lerp(SearchHistoryRootPositions[SampleIndex]
+					, SearchHistoryRootPositions[SampleIndex + 1], Alpha);
+			}
+		}
 		FMotionSearchQuery& Query = SearchQuery;
 		FAnimMotionDatabaseSearch::BuildQuery(TrajectoryScratch
 			, FootPositions, FootVelocities, Query, Database->GroundAxisX, Database->GroundAxisY
-			, BakedData.get());		const FMotionMatchingIntent* Intent = ((ExternalContext->bMotionMatchingIntentValid != FALSE)
+			, BakedData.get(), &SearchPastRootPositions, &SearchPose, Skeleton, BoneContainer);		const FMotionMatchingIntent* Intent = ((ExternalContext->bMotionMatchingIntentValid != FALSE)
 			? &ExternalContext->MotionMatchingIntent : nullptr);
 		if (Intent)
 		{
@@ -450,8 +833,7 @@ namespace PigeonEngine
 			, CurrentBindingIndex, Intent);
 		auto ResolveHandoffMask = [&]() -> UINT32
 		{
-			const FLOAT DesiredYawRate = ((Query.Features.Num() > MotionDatabaseFeatureYawRateDegreesIndex)
-				? Query.Features[MotionDatabaseFeatureYawRateDegreesIndex] : 0.0f);
+			const FLOAT DesiredYawRate = Query.DesiredYawRateDegrees;
 			if (bPendingLandHandoff != FALSE)
 			{
 				return MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Land);
@@ -936,6 +1318,28 @@ namespace PigeonEngine
 				? LastFootPositions[FootIndex] : Vector3::Zero());
 		}
 		const Vector3 Root = GetPoseBonePosition(SearchPose, RootBoneIndex);
+		const FLOAT HistoryTime = CurrentPlayer.GetPositionSeconds();
+		if ((SearchHistoryTimes.Num() > 0)
+			&& (HistoryTime + 1.0e-4f < SearchHistoryTimes[SearchHistoryTimes.Num() - 1]))
+		{
+			SearchHistoryTimes.Empty();
+			SearchHistoryRootPositions.Empty();
+		}
+		if ((SearchHistoryTimes.Num() <= 0)
+			|| (HistoryTime > SearchHistoryTimes[SearchHistoryTimes.Num() - 1] + 1.0e-5f))
+		{
+			SearchHistoryTimes.Add(HistoryTime);
+			SearchHistoryRootPositions.Add(Root);
+			if (SearchHistoryTimes.Num() > 128)
+			{
+				SearchHistoryTimes.RemoveAt(0);
+				SearchHistoryRootPositions.RemoveAt(0);
+			}
+		}
+		else if (SearchHistoryRootPositions.Num() > 0)
+		{
+			SearchHistoryRootPositions[SearchHistoryRootPositions.Num() - 1] = Root;
+		}
 		const Quaternion HeadingInverse = Quaternion::Inverse(EAnimRootMotion::ExtractYawTwist(
 			GetPoseBoneRotation(SearchPose, TurnBoneIndex), TurnUpAxis));
 		LastFootPositions.SetNum(2);
@@ -1118,6 +1522,9 @@ FLOAT FAnimNode_GraphMotionMatching::ResolveFootLockWeightSetting() const
 		bHasLastPoseFootPositions = FALSE;
 		LastPoseFootPositions.Empty();
 		bHasMinPoseFootHeights = FALSE;
+		SearchHistoryTimes.Empty();
+		SearchHistoryRootPositions.Empty();
+		SearchPastRootPositions.Empty();
 		ResetFootLockState();
 	}
 

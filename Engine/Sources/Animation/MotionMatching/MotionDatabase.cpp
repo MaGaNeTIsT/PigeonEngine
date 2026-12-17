@@ -16,6 +16,10 @@ namespace PigeonEngine
 		{
 			"Any", "Standing", "Crouching"
 		};
+		const CHAR* const MotionDatabaseSearchModeNames[] =
+		{
+			"Auto", "Linear", "KDTree"
+		};
 
 		struct FJsonObjectArrayGuard
 		{
@@ -102,6 +106,28 @@ namespace PigeonEngine
 		return EMotionDatabaseStance::Any;
 	}
 
+	const CHAR* GetMotionDatabaseSearchModeName(EMotionDatabaseSearchMode InMode)
+	{
+		const INT32 ModeIndex = static_cast<INT32>(InMode);
+		if ((ModeIndex < 0) || (ModeIndex >= static_cast<INT32>(EMotionDatabaseSearchMode::Count)))
+		{
+			return MotionDatabaseSearchModeNames[0];
+		}
+		return MotionDatabaseSearchModeNames[ModeIndex];
+	}
+
+	EMotionDatabaseSearchMode ParseMotionDatabaseSearchMode(const EString& InName)
+	{
+		for (INT32 ModeIndex = 0; ModeIndex < static_cast<INT32>(EMotionDatabaseSearchMode::Count); ModeIndex++)
+		{
+			if (InName == EString(MotionDatabaseSearchModeNames[ModeIndex]))
+			{
+				return static_cast<EMotionDatabaseSearchMode>(ModeIndex);
+			}
+		}
+		return EMotionDatabaseSearchMode::Auto;
+	}
+
 	EAnimMotionDatabase::EAnimMotionDatabase()
 	{
 		Reset();
@@ -139,9 +165,13 @@ namespace PigeonEngine
 		FootPlacementMaxPelvisOffset = 25.0f;
 		FootRollWeight = 0.0f;
 		TrajectoryOffsets.Empty();
+		PoseBones.Empty();
+		PastOffsets.Empty();
+		SearchMode = EMotionDatabaseSearchMode::Auto;
 		Clips.Empty();
 		Weights = FMotionDatabaseFeatureWeights();
 		SourceJson = EString();
+		BakedPayloadBytes.Empty();
 	}
 
 	BOOL32 EAnimMotionDatabase::IsResourceValid() const
@@ -207,9 +237,31 @@ namespace PigeonEngine
 		if ((!IsFiniteWeight(Weights.RootVelocity)) || (!IsFiniteWeight(Weights.Trajectory))
 			|| (!IsFiniteWeight(Weights.FootPosition)) || (!IsFiniteWeight(Weights.FootVelocity))
 			|| (!IsFiniteWeight(Weights.TurnRate)) || (!IsFiniteWeight(Weights.OneShotEntry))
-			|| (!IsFiniteWeight(Weights.Contact)) || (!IsFiniteWeight(Weights.Continuity)))
+			|| (!IsFiniteWeight(Weights.Contact)) || (!IsFiniteWeight(Weights.Continuity))
+			|| (!IsFiniteWeight(Weights.Facing)) || (!IsFiniteWeight(Weights.History))
+			|| (!IsFiniteWeight(Weights.Pose)))
 		{
 			return FALSE;
+		}
+		if (static_cast<UINT32>(SearchMode) >= static_cast<UINT32>(EMotionDatabaseSearchMode::Count))
+		{
+			return FALSE;
+		}
+		for (INT32 OffsetIndex = 0; OffsetIndex < PastOffsets.Num(); OffsetIndex++)
+		{
+			if ((!EMath::IsFinite(PastOffsets[OffsetIndex])) || (PastOffsets[OffsetIndex] <= 0.0f)
+				|| ((OffsetIndex > 0) && (PastOffsets[OffsetIndex] <= PastOffsets[OffsetIndex - 1])))
+			{
+				return FALSE;
+			}
+		}
+		for (INT32 PoseIndex = 0; PoseIndex < PoseBones.Num(); PoseIndex++)
+		{
+			if ((PoseBones[PoseIndex].BoneName.Length() <= 0u)
+				|| (!EMath::IsFinite(PoseBones[PoseIndex].Weight)) || (PoseBones[PoseIndex].Weight < 0.0f))
+			{
+				return FALSE;
+			}
 		}
 		for (INT32 ClipIndex = 0; ClipIndex < Clips.Num(); ClipIndex++)
 		{
@@ -339,6 +391,35 @@ namespace PigeonEngine
 		AddWeightIssue(EString(PE_TEXT("Weights.OneShotEntry")), Weights.OneShotEntry);
 		AddWeightIssue(EString(PE_TEXT("Weights.Contact")), Weights.Contact);
 		AddWeightIssue(EString(PE_TEXT("Weights.Continuity")), Weights.Continuity);
+		AddWeightIssue(EString(PE_TEXT("Weights.Facing")), Weights.Facing);
+		AddWeightIssue(EString(PE_TEXT("Weights.History")), Weights.History);
+		AddWeightIssue(EString(PE_TEXT("Weights.Pose")), Weights.Pose);
+		if (static_cast<UINT32>(SearchMode) >= static_cast<UINT32>(EMotionDatabaseSearchMode::Count))
+		{
+			AddIssue(EString(PE_TEXT("SearchMode")), EString(PE_TEXT("search mode is not Auto/Linear/KDTree")), TRUE);
+		}
+		for (INT32 OffsetIndex = 0; OffsetIndex < PastOffsets.Num(); OffsetIndex++)
+		{
+			if ((!EMath::IsFinite(PastOffsets[OffsetIndex])) || (PastOffsets[OffsetIndex] <= 0.0f)
+				|| ((OffsetIndex > 0) && (PastOffsets[OffsetIndex] <= PastOffsets[OffsetIndex - 1])))
+			{
+				AddIssue(EString(PE_TEXT("PastOffsets[")) + EString::FromInt(static_cast<UINT32>(OffsetIndex))
+					+ EString(PE_TEXT("]")), EString(PE_TEXT("must be positive and strictly increasing")), TRUE);
+			}
+		}
+		for (INT32 PoseIndex = 0; PoseIndex < PoseBones.Num(); PoseIndex++)
+		{
+			if (PoseBones[PoseIndex].BoneName.Length() <= 0u)
+			{
+				AddIssue(EString(PE_TEXT("PoseBones[")) + EString::FromInt(static_cast<UINT32>(PoseIndex))
+					+ EString(PE_TEXT("].BoneName")), EString(PE_TEXT("is empty")), TRUE);
+			}
+			if ((!EMath::IsFinite(PoseBones[PoseIndex].Weight)) || (PoseBones[PoseIndex].Weight < 0.0f))
+			{
+				AddIssue(EString(PE_TEXT("PoseBones[")) + EString::FromInt(static_cast<UINT32>(PoseIndex))
+					+ EString(PE_TEXT("].Weight")), EString(PE_TEXT("weight must be finite and non-negative")), FALSE);
+			}
+		}
 		if ((!EMath::IsFinite(FootContactHeight)) || (FootContactHeight < 0.0f))
 		{
 			AddIssue(EString(PE_TEXT("FootContactHeight")), EString(PE_TEXT("contact height must be finite and non-negative")), FALSE);
@@ -608,6 +689,51 @@ namespace PigeonEngine
 			WeightsObject.GetFloatField(PE_TEXT("OneShotEntry"), Database->Weights.OneShotEntry);
 			WeightsObject.GetFloatField(PE_TEXT("Contact"), Database->Weights.Contact);
 			WeightsObject.GetFloatField(PE_TEXT("Continuity"), Database->Weights.Continuity);
+			WeightsObject.GetFloatField(PE_TEXT("Facing"), Database->Weights.Facing);
+			WeightsObject.GetFloatField(PE_TEXT("History"), Database->Weights.History);
+			WeightsObject.GetFloatField(PE_TEXT("Pose"), Database->Weights.Pose);
+		}
+
+		TArray<FLOAT> PastOffsets;
+		if (Root.GetFloatArrayField(PE_TEXT("PastOffsets"), PastOffsets))
+		{
+			Database->PastOffsets = PastOffsets;
+		}
+		TArray<CJsonObject*> PoseBoneObjects;
+		if (Root.GetObjectArrayField(PE_TEXT("PoseBones"), PoseBoneObjects))
+		{
+			FJsonObjectArrayGuard PoseBoneGuard(PoseBoneObjects);
+			for (INT32 PoseIndex = 0; PoseIndex < PoseBoneObjects.Num(); PoseIndex++)
+			{
+				CJsonObject* PoseObject = PoseBoneObjects[PoseIndex];
+				if (!PoseObject)
+				{
+					continue;
+				}
+				FMotionDatabasePoseBone PoseBone;
+				PoseObject->GetStringField(PE_TEXT("Bone"), PoseBone.BoneName);
+				PoseBone.Weight = 1.0f;
+				PoseObject->GetFloatField(PE_TEXT("Weight"), PoseBone.Weight);
+				Database->PoseBones.Add(PoseBone);
+			}
+		}
+		else
+		{
+			TArray<EString> PoseBoneNames;
+			if (Root.GetStringArrayField(PE_TEXT("PoseBones"), PoseBoneNames))
+			{
+				for (INT32 PoseIndex = 0; PoseIndex < PoseBoneNames.Num(); PoseIndex++)
+				{
+					FMotionDatabasePoseBone PoseBone;
+					PoseBone.BoneName = PoseBoneNames[PoseIndex];
+					Database->PoseBones.Add(PoseBone);
+				}
+			}
+		}
+		EString SearchModeName;
+		if (Root.GetStringField(PE_TEXT("SearchMode"), SearchModeName))
+		{
+			Database->SearchMode = ParseMotionDatabaseSearchMode(SearchModeName);
 		}
 
 		TArray<CJsonObject*> ClipObjects;

@@ -175,6 +175,8 @@ namespace PigeonEngine
 			, const FAnimGraphExternalContext* InContext
 			, const TSharedPtr<const FMotionDatabaseBakedData>& InSharedBakedData, EString& OutError);
 		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) override;
+		virtual BOOL32 RefreshMotionDatabaseAssets(FAnimGraphRuntime& InRuntime
+			, UINT32 InCatalogVersion) override;
 		virtual void Update(const FAnimUpdateContext& InContext) override;
 		virtual void Evaluate(const FAnimEvaluateContext& InContext, FAnimPose& OutPose) const override;
 		virtual const ESkeletonAnimationClip* GetRootMotionClip() const override;
@@ -224,6 +226,7 @@ namespace PigeonEngine
 	private:
 		const ESkeleton*				Skeleton = nullptr;
 		const EAnimMotionDatabase*		Database = nullptr;
+		EString							DatabaseAssetName;
 		const FBoneContainer*			BoneContainer = nullptr;
 		UINT32							BoneContainerVersion = 0u;
 		const FAnimGraphExternalContext*	ExternalContext = nullptr;
@@ -268,6 +271,10 @@ namespace PigeonEngine
 		UINT32									UpdateSerial = 0u;
 		mutable TArray<Vector3>					LastFootPositions;
 		mutable BOOL32							bHasLastFootPositions = FALSE;
+		// Pose history for optional v2 past-trajectory features. Cleared on seek/clip switches.
+		mutable TArray<FLOAT>					SearchHistoryTimes;
+		mutable TArray<Vector3>					SearchHistoryRootPositions;
+		mutable TArray<Vector3>					SearchPastRootPositions;
 		INT32									TurnBoneIndex = -1;
 		Vector3									TurnUpAxis = Vector3::YVector();
 		// RunSearch scratch: the foot query arrays, trajectory and feature query are reused so a

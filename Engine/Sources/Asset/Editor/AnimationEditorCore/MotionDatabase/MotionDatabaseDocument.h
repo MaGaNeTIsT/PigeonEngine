@@ -11,6 +11,9 @@ namespace PigeonEngine
 	class EAnimMotionDatabase;
 	class EMotionDatabaseAsset;
 	class CJsonObject;
+	class ESkeleton;
+	class ESkeletonAnimation;
+	struct FMotionDatabaseBakedData;
 	enum class EMotionDatabaseClipRole : UINT8;
 	enum class EMotionDatabaseStance : UINT8;
 
@@ -58,6 +61,19 @@ namespace PigeonEngine
 		// Writes DraftJson back to the AssetSources-registered recipe JSON. This is an explicit
 		// action; normal Save only publishes the PAsset cache used by the runtime.
 		BOOL32 SaveRecipeSource(EString& OutError);
+		// Baked payload associated with the current DraftJson. Editing the recipe clears it so
+		// Apply/Save cannot publish a payload that no longer matches the recipe.
+		BOOL32 SetBakedPayload(const TArray<UINT8>& InBytes, EString& OutError);
+		void ClearBakedPayload();
+		PE_NODISCARD BOOL32 HasBakedPayload() const;
+		PE_NODISCARD const TArray<UINT8>& GetDraftBakedPayload() const;
+		// Acquires the editor preview bake. An applied, unmodified recipe reuses the live
+		// asset's shared baked cache/payload; an edited draft falls back to a local bake.
+		BOOL32 AcquireBakedData(const ESkeleton& InSkeleton
+			, const TArray<const ESkeletonAnimation*>& InAnimations
+			, TSharedPtr<const FMotionDatabaseBakedData>& OutData
+			, BOOL32& bOutBakedNow, FLOAT& OutBakeMilliseconds, EString& OutError);
+		PE_NODISCARD const EString& GetLastBakeStatusText() const;
 
 		virtual BOOL32 Apply(EString& OutError) override;
 		virtual BOOL32 Save(EString& OutError) override;
@@ -77,6 +93,8 @@ namespace PigeonEngine
 		const EMotionDatabaseAsset*	m_Asset = nullptr;
 		EAnimMotionDatabase*		m_DraftDatabase = nullptr;
 		TArray<EAnimMotionDatabase*>	m_RetiredDraftDatabases;
+		TArray<UINT8>				m_DraftBakedPayload;
+		EString						m_LastBakeStatusText;
 		UINT64						m_DraftRevision = 0u;
 	};
 

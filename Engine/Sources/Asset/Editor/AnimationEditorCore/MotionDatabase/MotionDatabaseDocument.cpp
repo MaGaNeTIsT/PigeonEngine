@@ -3,9 +3,11 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <Animation/MotionMatching/MotionDatabase.h>
+#include <Animation/MotionMatching/MotionDatabaseBake.h>
 #include <MotionDatabaseAsset/MotionDatabaseAsset.h>
 #include <Asset/AssetSourceRegistry.h>
 #include <IO/FileHelper.h>
+#include <Development/EditorLogManager.h>
 #include <RapidJson/Headers/JsonObject.h>
 
 namespace PigeonEngine
@@ -60,6 +62,10 @@ namespace PigeonEngine
 		if (!CommitDraftJson(DraftJson, OutError))
 		{
 			return FALSE;
+		}
+		if (InAsset->GetStoragedResource())
+		{
+			m_DraftBakedPayload = InAsset->GetStoragedResource()->BakedPayloadBytes;
 		}
 		Selection.Clear();
 		return TRUE;
@@ -302,6 +308,104 @@ namespace PigeonEngine
 		}, OutError);
 	}
 
+	BOOL32 FMotionDatabaseDocument::SetBakedPayload(const TArray<UINT8>& InBytes, EString& OutError)
+	{
+		OutError = EString();
+		if (InBytes.Num() <= 0)
+		{
+			m_DraftBakedPayload.Empty();
+			return TRUE;
+		}
+		m_DraftBakedPayload = InBytes;
+		return TRUE;
+	}
+
+	void FMotionDatabaseDocument::ClearBakedPayload()
+	{
+		m_DraftBakedPayload.Empty();
+	}
+
+	BOOL32 FMotionDatabaseDocument::HasBakedPayload() const
+	{
+		return ((m_DraftBakedPayload.Num() > 0) ? TRUE : FALSE);
+	}
+
+	const TArray<UINT8>& FMotionDatabaseDocument::GetDraftBakedPayload() const
+	{
+		return m_DraftBakedPayload;
+	}
+
+	BOOL32 FMotionDatabaseDocument::AcquireBakedData(const ESkeleton& InSkeleton
+		, const TArray<const ESkeletonAnimation*>& InAnimations
+		, TSharedPtr<const FMotionDatabaseBakedData>& OutData
+		, BOOL32& bOutBakedNow, FLOAT& OutBakeMilliseconds, EString& OutError)
+	{
+		OutData.reset();
+		bOutBakedNow = FALSE;
+		OutBakeMilliseconds = 0.0f;
+		OutError = EString();
+		m_LastBakeStatusText = EString();
+		if (!m_DraftDatabase)
+		{
+			OutError = EString("Recipe is invalid.");
+			return FALSE;
+		}
+		if ((m_Asset) && (m_Asset->GetStoragedResource()) && (DraftJson == AppliedJson))
+		{
+			EString SharedError;
+			if (m_Asset->AcquireBakedData(InSkeleton, InAnimations, OutData, bOutBakedNow
+				, OutBakeMilliseconds, SharedError))
+			{
+				const CHAR* StatusName = "None";
+				switch (m_Asset->GetLastPayloadStatus())
+				{
+				case EMotionDatabaseBakedPayloadStatus::Valid:
+					StatusName = "valid payload";
+					break;
+				case EMotionDatabaseBakedPayloadStatus::Stale:
+					StatusName = "stale payload";
+					break;
+				case EMotionDatabaseBakedPayloadStatus::Invalid:
+					StatusName = "invalid payload";
+					break;
+				case EMotionDatabaseBakedPayloadStatus::Rebuilt:
+					StatusName = "payload rebuilt";
+					break;
+				default:
+					break;
+				}
+				m_LastBakeStatusText = EString(StatusName);
+				if (m_Asset->GetLastPayloadError().Length() > 0u)
+				{
+					m_LastBakeStatusText += EString(": ") + m_Asset->GetLastPayloadError();
+				}
+				return TRUE;
+			}
+			PE_LOG_WARN(EString("Motion database shared bake failed, using draft bake: ") + SharedError);
+		}
+		TSharedPtr<FMotionDatabaseBakedData> LocalData = EMemory::MakeShared<FMotionDatabaseBakedData>();
+		if (!LocalData)
+		{
+			OutError = EString("Could not allocate Motion database baked data.");
+			return FALSE;
+		}
+		if (!FAnimMotionDatabaseBaker::Bake(*m_DraftDatabase, InSkeleton, InAnimations, *LocalData, OutError))
+		{
+			return FALSE;
+		}
+		OutData = LocalData;
+		bOutBakedNow = TRUE;
+		OutBakeMilliseconds = LocalData->BakeMilliseconds;
+		m_LastBakeStatusText = EString((m_Asset) ? "draft bake (asset not updated)"
+			: "draft bake (asset not published)");
+		return TRUE;
+	}
+
+	const EString& FMotionDatabaseDocument::GetLastBakeStatusText() const
+	{
+		return m_LastBakeStatusText;
+	}
+
 	BOOL32 FMotionDatabaseDocument::SaveRecipeSource(EString& OutError)
 	{
 		OutError = EString();
@@ -326,7 +430,8 @@ namespace PigeonEngine
 		OutError = EString();
 		const EMotionDatabaseAsset* NewAsset = nullptr;
 		if (!EMotionDatabaseManager::GetManagerSingleton()->ApplyMotionDatabaseAsset(
-			m_Asset, DraftJson, NewAsset, OutError))
+			m_Asset, DraftJson, NewAsset, OutError
+			, ((m_DraftBakedPayload.Num() > 0) ? &m_DraftBakedPayload : nullptr)))
 		{
 			LastError = OutError;
 			return FALSE;
@@ -342,7 +447,8 @@ namespace PigeonEngine
 		OutError = EString();
 		const EMotionDatabaseAsset* NewAsset = nullptr;
 		if (!EMotionDatabaseManager::GetManagerSingleton()->SaveMotionDatabaseAssetCopyOnWrite(
-			m_Asset, DraftJson, NewAsset, OutError))
+			m_Asset, DraftJson, NewAsset, OutError
+			, ((m_DraftBakedPayload.Num() > 0) ? &m_DraftBakedPayload : nullptr)))
 		{
 			LastError = OutError;
 			return FALSE;
@@ -357,13 +463,29 @@ namespace PigeonEngine
 	BOOL32 FMotionDatabaseDocument::Reload(EString& OutError)
 	{
 		DraftJson = BaselineJson;
-		return CommitDraftJson(DraftJson, OutError);
+		if (!CommitDraftJson(DraftJson, OutError))
+		{
+			return FALSE;
+		}
+		if ((m_Asset) && (m_Asset->GetStoragedResource()))
+		{
+			m_DraftBakedPayload = m_Asset->GetStoragedResource()->BakedPayloadBytes;
+		}
+		return TRUE;
 	}
 
 	BOOL32 FMotionDatabaseDocument::Discard(EString& OutError)
 	{
 		DraftJson = AppliedJson;
-		return CommitDraftJson(DraftJson, OutError);
+		if (!CommitDraftJson(DraftJson, OutError))
+		{
+			return FALSE;
+		}
+		if ((m_Asset) && (m_Asset->GetStoragedResource()))
+		{
+			m_DraftBakedPayload = m_Asset->GetStoragedResource()->BakedPayloadBytes;
+		}
+		return TRUE;
 	}
 
 	void FMotionDatabaseDocument::RefreshDerived()
@@ -391,6 +513,7 @@ namespace PigeonEngine
 		ReleaseDraftDatabase();
 		m_DraftDatabase = NewDatabase;
 		DraftJson = InJsonText;
+		m_DraftBakedPayload.Empty();
 		m_DraftRevision += 1u;
 		LastError = EString();
 		RebuildDiagnostics();

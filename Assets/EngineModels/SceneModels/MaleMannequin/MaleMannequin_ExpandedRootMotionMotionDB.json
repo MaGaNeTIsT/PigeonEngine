@@ -1,0 +1,213 @@
+{
+  "Name": "MaleMannequin_ExpandedRootMotionMotionDB",
+  "Skeleton": "MaleMannequin_Skeleton",
+  "SampleRate": 30.0,
+  "RootBone": "pelvis",
+  "FootBones": [
+    "ball_l",
+    "ball_r"
+  ],
+  "FootContactHeight": 10.0,
+  "FootContactSpeed": 80.0,
+  "FootContactUpAxis": [
+    0.0,
+    1.0,
+    0.0
+  ],
+  "GroundAxisX": [
+    1.0,
+    0.0,
+    0.0
+  ],
+  "GroundAxisY": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "FootLockBones": [
+    "foot_l",
+    "foot_r"
+  ],
+  "FootLockEnabled": false,
+  "FootLockWeight": 0.0,
+  "FootLockBlendSeconds": 0.08,
+  "FootPlacementEnabled": false,
+  "PelvisBone": "pelvis",
+  "TurnBone": "pelvis",
+  "TurnUpAxis": [
+    0.0,
+    1.0,
+    0.0
+  ],
+  "Inertialization": true,
+  "TrajectoryOffsets": [
+    0.2,
+    0.4,
+    0.6
+  ],
+  "Weights": {
+    "RootVelocity": 1.0,
+    "Trajectory": 1.0,
+    "FootPosition": 0.0,
+    "FootVelocity": 0.0,
+    "TurnRate": 0.5,
+    "OneShotEntry": 100.0,
+    "Contact": 0.0,
+    "Continuity": 0.1
+  },
+  "Clips": [
+    {
+      "Animation": "MaleMannequin_RestPoseAndIdles",
+      "Clip": "Idle",
+      "Role": "Locomotion",
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Dodge Left Root Motion",
+      "Role": "Locomotion",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Dodge Right Root Motion",
+      "Role": "Locomotion",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Roll Root Motion",
+      "Role": "Locomotion",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Turn180 Left Root Motion",
+      "Role": "Turn",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Movement",
+      "Clip": "Turn180 Right Root Motion",
+      "Role": "Turn",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Hit Knockback Root Motion",
+      "Role": "Transition",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Shield Dash Root Motion",
+      "Role": "Transition",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Sword Attack Root Motion",
+      "Role": "Transition",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Sword Dash Root Motion",
+      "Role": "Transition",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Sword Ground Pound Root Motion",
+      "Role": "Transition",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_Combat",
+      "Clip": "Sword Upper Cut Root Motion",
+      "Role": "Transition",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Climb Ledge Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Climb Left Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Climb Right Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Climb Up 1m Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Climb Up 2m Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Get Off Wall 2m Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Lift Air Fall Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Lift Air Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Safety Vault Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    },
+    {
+      "Animation": "MaleMannequin_JumpAndTraversal",
+      "Clip": "Step Up Root Motion",
+      "Role": "Jump",
+      "Loop": false,
+      "Stance": "Standing"
+    }
+  ]
+}

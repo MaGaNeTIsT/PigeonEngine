@@ -88,7 +88,33 @@ namespace PigeonEngine
 		// Penalty for choosing a frame whose detected foot-contact state differs from the query.
 		FLOAT	Contact = 0.0f;
 		FLOAT	Continuity = 0.1f;
+		// Optional feature v2 weights. Defaults stay zero so legacy 21-channel recipes bake and
+		// search exactly as before.
+		FLOAT	Facing = 0.0f;
+		FLOAT	History = 0.0f;
+		FLOAT	Pose = 0.0f;
 	};
+
+	/*
+	* One optional pose-similarity channel. InBoneName is resolved against the database
+	* skeleton; the baked feature stores its heading-frame rotation relative to the turn bone.
+	*/
+	struct FMotionDatabasePoseBone
+	{
+	public:
+		EString	BoneName;
+		FLOAT	Weight = 1.0f;
+	};
+
+	enum class EMotionDatabaseSearchMode : UINT8
+	{
+		Auto = 0,
+		Linear,
+		KDTree,
+		Count
+	};
+	const CHAR* GetMotionDatabaseSearchModeName(EMotionDatabaseSearchMode InMode);
+	EMotionDatabaseSearchMode ParseMotionDatabaseSearchMode(const EString& InName);
 
 	/*
 	* A recipe problem surfaced by the editor panel. Structural problems are fatal (the database
@@ -161,9 +187,16 @@ namespace PigeonEngine
 		FLOAT							FootPlacementMaxPelvisOffset = 25.0f;
 		FLOAT							FootRollWeight = 0.0f;
 		TArray<FLOAT>					TrajectoryOffsets;
+		// Optional feature v2 recipe inputs. Empty keeps the legacy 21-channel layout.
+		TArray<FMotionDatabasePoseBone>	PoseBones;
+		TArray<FLOAT>					PastOffsets;
+		EMotionDatabaseSearchMode		SearchMode = EMotionDatabaseSearchMode::Auto;
 		TArray<FMotionDatabaseClip>		Clips;
 		FMotionDatabaseFeatureWeights	Weights;
 		EString							SourceJson;
+		// Optional offline baked payload bytes appended to the PAsset. Validated against the
+		// runtime fingerprint before use; empty for recipe-only assets.
+		TArray<UINT8>					BakedPayloadBytes;
 	};
 
 	// Parses a recipe JSON into a caller-owned resource. Shared by the asset manager and tests.

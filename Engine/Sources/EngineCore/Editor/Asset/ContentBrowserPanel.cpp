@@ -15,6 +15,8 @@
 #include <AnimationAsset/AnimationAsset.h>
 #include <AnimationMontageAsset/AnimationMontageAsset.h>
 #include <AnimGraphAsset/AnimGraphAsset.h>
+#include <MotionDatabaseAsset/MotionDatabaseAsset.h>
+#include <Asset/AssetSourceRegistry.h>
 #include <Base/DataStructure/Text/Path.h>
 #include <Config/EngineConfig.h>
 #include <IO/FileHelper.h>
@@ -281,6 +283,10 @@ namespace PigeonEngine
 			if (ImGui::MenuItem("Anim Graph"))
 			{
 				OpenNewAssetDialog(ASSET_TYPE_ANIM_GRAPH);
+			}
+			if (ImGui::MenuItem("Motion Database"))
+			{
+				OpenNewAssetDialog(ASSET_TYPE_ANIM_MOTION_DATABASE);
 			}
 			ImGui::EndPopup();
 		}
@@ -1660,9 +1666,14 @@ namespace PigeonEngine
 		}
 
 		const BOOL32 bIsMontage = (InType == ASSET_TYPE_ANIM_MONTAGE) ? TRUE : FALSE;
+		const BOOL32 bIsMotionDatabase = (InType == ASSET_TYPE_ANIM_MOTION_DATABASE) ? TRUE : FALSE;
 		const EString SavePath((bIsMontage != FALSE)
-			? EBaseSettings::ENGINE_MONTAGE_PATH : EBaseSettings::ENGINE_ANIM_GRAPH_PATH);
-		const EString BaseName((bIsMontage != FALSE) ? EString("NewMontage") : EString("NewAnimGraph"));
+			? EBaseSettings::ENGINE_MONTAGE_PATH
+			: ((bIsMotionDatabase != FALSE)
+				? EBaseSettings::ENGINE_MOTION_DATABASE_PATH : EBaseSettings::ENGINE_ANIM_GRAPH_PATH));
+		const EString BaseName((bIsMontage != FALSE)
+			? EString("NewMontage")
+			: ((bIsMotionDatabase != FALSE) ? EString("NewMotionDatabase") : EString("NewAnimGraph")));
 		EString Candidate = BaseName;
 		INT32 Suffix = 1;
 		while (EFileHelper::IsFileExists(SavePath + Candidate
@@ -1824,7 +1835,9 @@ namespace PigeonEngine
 		}
 
 		const BOOL32 bIsMontage = (NewAssetType == ASSET_TYPE_ANIM_MONTAGE) ? TRUE : FALSE;
-		ImGui::Text("%s", (bIsMontage != FALSE) ? "New Montage" : "New Anim Graph");
+		const BOOL32 bIsMotionDatabase = (NewAssetType == ASSET_TYPE_ANIM_MOTION_DATABASE) ? TRUE : FALSE;
+		ImGui::Text("%s", (bIsMontage != FALSE) ? "New Montage"
+			: ((bIsMotionDatabase != FALSE) ? "New Motion Database" : "New Anim Graph"));
 		ImGui::Separator();
 
 		ImGui::TextDisabled("Name");
@@ -1942,7 +1955,9 @@ namespace PigeonEngine
 		}
 
 		const EString SavePath((bIsMontage != FALSE)
-			? EBaseSettings::ENGINE_MONTAGE_PATH : EBaseSettings::ENGINE_ANIM_GRAPH_PATH);
+			? EBaseSettings::ENGINE_MONTAGE_PATH
+			: ((bIsMotionDatabase != FALSE)
+				? EBaseSettings::ENGINE_MOTION_DATABASE_PATH : EBaseSettings::ENGINE_ANIM_GRAPH_PATH));
 		ImGui::TextDisabled("Destination:");
 		ImGui::TextWrapped("%s", *SavePath);
 
@@ -1999,7 +2014,8 @@ namespace PigeonEngine
 		}
 		const BOOL32 bIsMontage = (NewAssetType == ASSET_TYPE_ANIM_MONTAGE) ? TRUE : FALSE;
 		const BOOL32 bIsAnimGraph = (NewAssetType == ASSET_TYPE_ANIM_GRAPH) ? TRUE : FALSE;
-		if ((bIsMontage == FALSE) && (bIsAnimGraph == FALSE))
+		const BOOL32 bIsMotionDatabase = (NewAssetType == ASSET_TYPE_ANIM_MOTION_DATABASE) ? TRUE : FALSE;
+		if ((bIsMontage == FALSE) && (bIsAnimGraph == FALSE) && (bIsMotionDatabase == FALSE))
 		{
 			OutError = EString("Unsupported animation asset type.");
 			return FALSE;
@@ -2014,19 +2030,53 @@ namespace PigeonEngine
 		const EString& AnimationName = NewAssetAnimationNames[NewAssetAnimationIndex];
 		const EString& ClipName = NewAssetClipNames[NewAssetClipIndex];
 		const EString SavePath((bIsMontage != FALSE)
-			? EBaseSettings::ENGINE_MONTAGE_PATH : EBaseSettings::ENGINE_ANIM_GRAPH_PATH);
-		const EString JsonText = ((bIsMontage != FALSE)
-			? BuildNewMontageJson(AssetName, NewAssetSkeletonName, AnimationName, ClipName
-				, NewAssetSlotNames[NewAssetSlotIndex])
-			: BuildNewAnimGraphJson(AssetName, NewAssetSkeletonName, AnimationName, ClipName));
-		const BOOL32 bCreated = ((bIsMontage != FALSE)
-			? EAnimMontageManager::GetManagerSingleton()->CreateMontageAsset(
-				AssetName, JsonText, SavePath, OutError)
-			: EAnimGraphManager::GetManagerSingleton()->CreateAnimGraphAsset(
-				AssetName, JsonText, SavePath, OutError));
-		if (bCreated == FALSE)
+			? EBaseSettings::ENGINE_MONTAGE_PATH
+			: ((bIsMotionDatabase != FALSE)
+				? EBaseSettings::ENGINE_MOTION_DATABASE_PATH : EBaseSettings::ENGINE_ANIM_GRAPH_PATH));
+		BOOL32 bCreated = FALSE;
+		if (bIsMotionDatabase != FALSE)
 		{
-			return FALSE;
+			const EString RecipeSkeleton = ((NewAssetSkeletonName.Length() > 0u)
+				? NewAssetSkeletonName : EString(PE_TEXT("MaleMannequin_Skeleton")));
+			EString JsonText = EString(PE_TEXT("{\"Name\":\"")) + AssetName
+				+ EString(PE_TEXT("\",\"Skeleton\":\"")) + RecipeSkeleton
+				+ EString(PE_TEXT("\",\"RootBone\":\"root\",\"FootBones\":[\"foot_l\",\"foot_r\"],"
+					"\"TrajectoryOffsets\":[0.2,0.4,0.6],\"SampleRate\":30.0,"
+					"\"Weights\":{\"RootVelocity\":1.0,\"Trajectory\":1.0,\"FootPosition\":0.0,"
+					"\"FootVelocity\":0.0,\"TurnRate\":0.0,\"OneShotEntry\":0.0,"
+					"\"Contact\":0.0,\"Continuity\":0.1},\"Clips\":[{\"Animation\":\""))
+				+ AnimationName + EString(PE_TEXT("\",\"Clip\":\"")) + ClipName
+				+ EString(PE_TEXT("\"}]}"));
+			if (!EAssetSourceRegistry::AddMotionDatabaseSource(AssetName, JsonText, OutError))
+			{
+				return FALSE;
+			}
+			const EString JsonPath = EString(EBaseSettings::ENGINE_ASSET_DIRECTORY)
+				+ EString(PE_TEXT("EngineModels/SceneModels/AnimationDatabases/"))
+				+ AssetName + EString(PE_TEXT(".json"));
+			bCreated = EMotionDatabaseManager::GetManagerSingleton()->ImportMotionDatabase(
+				AssetName, JsonPath, EBaseSettings::ENGINE_MOTION_DATABASE_PATH);
+			if (bCreated == FALSE)
+			{
+				OutError = EString("Could not import MotionDatabase asset: ") + AssetName;
+				return FALSE;
+			}
+		}
+		else
+		{
+			const EString JsonText = ((bIsMontage != FALSE)
+				? BuildNewMontageJson(AssetName, NewAssetSkeletonName, AnimationName, ClipName
+					, NewAssetSlotNames[NewAssetSlotIndex])
+				: BuildNewAnimGraphJson(AssetName, NewAssetSkeletonName, AnimationName, ClipName));
+			bCreated = ((bIsMontage != FALSE)
+				? EAnimMontageManager::GetManagerSingleton()->CreateMontageAsset(
+					AssetName, JsonText, SavePath, OutError)
+				: EAnimGraphManager::GetManagerSingleton()->CreateAnimGraphAsset(
+					AssetName, JsonText, SavePath, OutError));
+			if (bCreated == FALSE)
+			{
+				return FALSE;
+			}
 		}
 
 		Host->GetCatalog().Refresh();
@@ -2045,6 +2095,10 @@ namespace PigeonEngine
 			if (bIsMontage != FALSE)
 			{
 				Workspace->OpenMontageAsset(FullPath);
+			}
+			else if (bIsMotionDatabase != FALSE)
+			{
+				Workspace->OpenMotionDatabaseAsset(FullPath);
 			}
 			else
 			{

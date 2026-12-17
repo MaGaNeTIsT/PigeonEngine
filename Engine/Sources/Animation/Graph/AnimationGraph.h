@@ -13,6 +13,7 @@ namespace PigeonEngine
 	class FBoneContainer;
 	class EAnimationClipPlayer;
 	class EAnimStateMachineInstance;
+	class FAnimGraphRuntime;
 	struct EAnimGraphNode;
 	struct ESkeletonAnimationClip;
 
@@ -105,6 +106,14 @@ namespace PigeonEngine
 		// Lifecycle forwarded by FAnimGraphRuntime. Leaf pose nodes usually ignore these; a
 		// composite node (StateMachine/SubGraph) forwards them to its nested runtimes.
 		virtual void SetBoneContainer(const FBoneContainer* InBoneContainer) { (void)InBoneContainer; }
+		// Called on the game thread when a MotionDatabase asset is republished. Leaf nodes with
+		// database bindings rebind to the new resource; composite nodes leave the default.
+		virtual BOOL32 RefreshMotionDatabaseAssets(FAnimGraphRuntime& InRuntime, UINT32 InCatalogVersion)
+		{
+			(void)InRuntime;
+			(void)InCatalogVersion;
+			return FALSE;
+		}
 		virtual void SetBoneLODDepth(INT32 InDepth) { (void)InDepth; }
 		virtual void Pause() {}
 		virtual void Resume() {}

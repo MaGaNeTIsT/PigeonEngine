@@ -587,6 +587,13 @@
       "Type": "json"
     },
     {
+      "Family": "MotionDatabase",
+      "Asset": "MaleMannequin_ExpandedRootMotionMotionDB",
+      "Path": "EngineModels/SceneModels/MaleMannequin/",
+      "Name": "MaleMannequin_ExpandedRootMotionMotionDB",
+      "Type": "json"
+    },
+    {
       "Family": "AnimGraph",
       "Asset": "MaleMannequin_RootMotionMotionGraph",
       "Path": "EngineModels/SceneModels/MaleMannequin/",

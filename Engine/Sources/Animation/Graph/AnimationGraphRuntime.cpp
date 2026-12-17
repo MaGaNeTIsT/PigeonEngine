@@ -537,6 +537,7 @@ namespace PigeonEngine
 		SkeletonAssets.Empty();
 		RetargetAssets.Empty();
 		MotionDatabaseAssets.Empty();
+		LastMotionDatabaseCatalogVersion = 0u;
 		FirstMotionMatchingNode = nullptr;
 		RootGraphLease.reset();
 		GraphAssetLeases.Empty();
@@ -556,6 +557,133 @@ namespace PigeonEngine
 		BoneContainer = nullptr;
 		BoneContainerVersion = 0u;
 		Parameters = nullptr;
+	}
+
+	BOOL32 FAnimGraphRuntime::AcquireRefreshedMotionDatabaseAsset(const EString& InAssetName
+		, const EMotionDatabaseAsset*& OutAsset, EString& OutError)
+	{
+		OutAsset = nullptr;
+		OutError = EString();
+		if (InAssetName.Length() <= 0u)
+		{
+			OutError = EString(PE_TEXT("Motion database asset name is empty."));
+			return FALSE;
+		}
+		const EMotionDatabaseAsset* Asset = nullptr;
+		TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>> Lease;
+		if ((!EMotionDatabaseManager::GetManagerSingleton()->AcquireMotionDatabaseAsset(
+			EBaseSettings::ENGINE_MOTION_DATABASE_PATH, InAssetName, Asset, Lease))
+			|| (!Asset) || (!Asset->GetStoragedResource()))
+		{
+			OutError = EString(PE_TEXT("Motion database asset could not be loaded: ")) + InAssetName;
+			return FALSE;
+		}
+		BOOL32 bKept = FALSE;
+		for (INT32 AssetIndex = 0; AssetIndex < MotionDatabaseAssets.Num(); AssetIndex++)
+		{
+			if (MotionDatabaseAssets[AssetIndex] == Asset)
+			{
+				bKept = TRUE;
+				break;
+			}
+		}
+		if (bKept == FALSE)
+		{
+			MotionDatabaseAssets.Add(Asset);
+			if (Lease)
+			{
+				MotionDatabaseAssetLeases.Add(
+					static_cast<TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>>&&>(Lease));
+			}
+		}
+		OutAsset = Asset;
+		return TRUE;
+	}
+
+	BOOL32 FAnimGraphRuntime::AcquireRefreshedAnimationResource(const EString& InAssetName
+		, const ESkeletonAnimation*& OutAnimation, EString& OutError)
+	{
+		OutAnimation = nullptr;
+		OutError = EString();
+		if (InAssetName.Length() <= 0u)
+		{
+			OutError = EString(PE_TEXT("Animation asset name is empty."));
+			return FALSE;
+		}
+		const ESkeletonAnimationAsset* Asset = nullptr;
+		TUniquePtr<FAnimationAssetLease> Lease;
+		BOOL32 bLoaded = EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationAsset(
+			EBaseSettings::ENGINE_ANIMATION_PATH, InAssetName, Asset, Lease);
+#if ENGINE_EDITOR_ONLY
+		if (!bLoaded)
+		{
+			const EString AssetPath = EString(EBaseSettings::ENGINE_ANIMATION_PATH)
+				+ InAssetName + EString(PE_TEXT(".PAsset"));
+			if (!EFileHelper::IsFileExists(AssetPath))
+			{
+				FAssetImportSource ImportSource;
+				if (EAssetSourceRegistry::Resolve(EAssetSourceFamilyType::ANIMATION, InAssetName, ImportSource))
+				{
+					const EString JsonPath = ImportSource.ImportPath + ImportSource.ImportName
+						+ EString(PE_TEXT(".")) + ImportSource.ImportFileType;
+					if (EAnimationManager::GetManagerSingleton()->ImportSkeletonAnimation(
+						InAssetName, JsonPath, EBaseSettings::ENGINE_ANIMATION_PATH
+						, ImportSource.SkeletonName, ImportSource.RootBoneName, ImportSource.ClipName
+						, ImportSource.bReduceAnimationKeys, ImportSource.bQuantizeAnimationKeys
+						, ImportSource.Tags, ImportSource.QuantizeBits, ImportSource.bStripRootTranslation
+						, ImportSource.ImportBoneLODDepth, ImportSource.SyncMarkers))
+					{
+						bLoaded = EAnimationManager::GetManagerSingleton()->AcquireSkeletonAnimationAsset(
+							EBaseSettings::ENGINE_ANIMATION_PATH, InAssetName, Asset, Lease);
+					}
+				}
+			}
+		}
+#endif
+		if ((!bLoaded) || (!Asset) || (!Asset->GetStoragedResource()))
+		{
+			OutError = EString(PE_TEXT("Animation asset could not be loaded: ")) + InAssetName;
+			return FALSE;
+		}
+		BOOL32 bKept = FALSE;
+		for (INT32 AssetIndex = 0; AssetIndex < AnimationAssets.Num(); AssetIndex++)
+		{
+			if (AnimationAssets[AssetIndex] == Asset)
+			{
+				bKept = TRUE;
+				break;
+			}
+		}
+		if (bKept == FALSE)
+		{
+			AnimationAssets.Add(Asset);
+			if (Lease)
+			{
+				AnimationAssetLeases.Add(
+					static_cast<TUniquePtr<FAnimationAssetLease>&&>(Lease));
+			}
+		}
+		OutAnimation = Asset->GetStoragedResource();
+		return TRUE;
+	}
+
+	BOOL32 FAnimGraphRuntime::RefreshMotionDatabaseAssets(UINT32 InCatalogVersion)
+	{
+		if (InCatalogVersion == LastMotionDatabaseCatalogVersion)
+		{
+			return FALSE;
+		}
+		LastMotionDatabaseCatalogVersion = InCatalogVersion;
+		BOOL32 bAnyRefreshed = FALSE;
+		for (INT32 NodeIndex = 0; NodeIndex < Nodes.Num(); NodeIndex++)
+		{
+			if ((Nodes[NodeIndex]) && (Nodes[NodeIndex]->RefreshMotionDatabaseAssets(*this
+				, InCatalogVersion) != FALSE))
+			{
+				bAnyRefreshed = TRUE;
+			}
+		}
+		return bAnyRefreshed;
 	}
 
 	void FAnimGraphRuntime::SetBoneContainer(const FBoneContainer* InBoneContainer)
@@ -612,6 +740,11 @@ namespace PigeonEngine
 		if (GGraphUpdateStack.Num() >= GGraphBuildMaxDepth)
 		{
 			return;
+		}
+		const UINT32 CatalogVersion = EMotionDatabaseManager::GetManagerSingleton()->GetCatalogVersion();
+		if (CatalogVersion != LastMotionDatabaseCatalogVersion)
+		{
+			RefreshMotionDatabaseAssets(CatalogVersion);
 		}
 		FGraphUpdateStackScope UpdateScope(GraphAsset);
 		FAnimUpdateContext UpdateContext;

@@ -447,6 +447,101 @@ namespace PigeonEngine
 	}
 
 #if ENGINE_EDITOR_ONLY
+		BOOL32 EAssetSourceRegistry::AddMotionDatabaseSource(const EString& InAssetName
+			, const EString& InJsonText, EString& OutError)
+		{
+			OutError = EString();
+			if (InAssetName.Length() <= 0u)
+			{
+				OutError = EString("Motion database asset name is empty.");
+				return FALSE;
+			}
+			const EString RegistryPath(EBaseSettings::ENGINE_ASSET_SOURCE_REGISTRY);
+			EString RegistryText;
+			if (!EFileHelper::ReadFileAsString(RegistryPath, RegistryText))
+			{
+				OutError = EString("Could not read ") + RegistryPath;
+				return FALSE;
+			}
+			CJsonObject Root(RegistryText);
+			if (!Root.IsValid())
+			{
+				OutError = EString("AssetSources JSON is invalid: ") + RegistryPath;
+				return FALSE;
+			}
+			TArray<CJsonObject*> Sources;
+			if (!Root.GetObjectArrayField(EString(PE_TEXT("Sources")), Sources))
+			{
+				OutError = EString("AssetSources has no Sources array: ") + RegistryPath;
+				return FALSE;
+			}
+			for (INT32 Index = 0; Index < Sources.Num(); Index++)
+			{
+				CJsonObject* Source = Sources[Index];
+				if (!Source)
+				{
+					continue;
+				}
+				EString FamilyName;
+				EString AssetName;
+				Source->GetStringField(EString(PE_TEXT("Family")), FamilyName);
+				Source->GetStringField(EString(PE_TEXT("Asset")), AssetName);
+				if ((FamilyName == EString(PE_TEXT("MotionDatabase"))) && (AssetName == InAssetName))
+				{
+					for (INT32 CleanupIndex = 0; CleanupIndex < Sources.Num(); CleanupIndex++)
+					{
+						delete Sources[CleanupIndex];
+					}
+					OutError = EString("MotionDatabase source entry already exists: ") + InAssetName;
+					return FALSE;
+				}
+			}
+			const EString RelativeFolder(PE_TEXT("EngineModels/SceneModels/AnimationDatabases/"));
+			const EString SourceDirectory = EString(EBaseSettings::ENGINE_ASSET_DIRECTORY) + RelativeFolder;
+			if (!EFileHelper::MakeDirectory(SourceDirectory))
+			{
+				for (INT32 CleanupIndex = 0; CleanupIndex < Sources.Num(); CleanupIndex++)
+				{
+					delete Sources[CleanupIndex];
+				}
+				OutError = EString("Could not create MotionDatabase source directory: ") + SourceDirectory;
+				return FALSE;
+			}
+			const EString SourceFile = SourceDirectory + InAssetName + EString(PE_TEXT(".json"));
+			if (!EFileHelper::SaveBytesToFileAtomic(SourceFile, *InJsonText
+				, static_cast<ULONG>(InJsonText.Length())))
+			{
+				for (INT32 CleanupIndex = 0; CleanupIndex < Sources.Num(); CleanupIndex++)
+				{
+					delete Sources[CleanupIndex];
+				}
+				OutError = EString("Could not write MotionDatabase recipe source: ") + SourceFile;
+				return FALSE;
+			}
+			CJsonObject* NewSource = new CJsonObject();
+			NewSource->SetStringField(EString(PE_TEXT("Family")), EString(PE_TEXT("MotionDatabase")));
+			NewSource->SetStringField(EString(PE_TEXT("Asset")), InAssetName);
+			NewSource->SetStringField(EString(PE_TEXT("Path")), RelativeFolder);
+			NewSource->SetStringField(EString(PE_TEXT("Name")), InAssetName);
+			NewSource->SetStringField(EString(PE_TEXT("Type")), EString(PE_TEXT("json")));
+			Sources.Add(NewSource);
+			Root.SetObjectArrayField(EString(PE_TEXT("Sources")), Sources);
+			for (INT32 Index = 0; Index < Sources.Num(); Index++)
+			{
+				delete Sources[Index];
+			}
+			const EString EditedRegistryText = Root.ToString();
+			if (!EFileHelper::SaveBytesToFileAtomic(RegistryPath, *EditedRegistryText
+				, static_cast<ULONG>(EditedRegistryText.Length())))
+			{
+				OutError = EString("Could not write ") + RegistryPath;
+				return FALSE;
+			}
+			EAssetSourceRegistry::Clear();
+			EAssetSourceRegistry::Initialize();
+			return TRUE;
+		}
+
 		BOOL32 EAssetSourceRegistry::UpdateAnimationSource(const EString& InAssetName
 			, const FAssetImportSource& InSource, EString& OutError)
 		{

@@ -10723,6 +10723,1074 @@ namespace PigeonEngine
 			return bResult;
 		}
 
+		BOOL32 CheckMotionDatabaseFeatureV2AndOfflinePayload()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMDV2Skeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			RootChildren.Add(2);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("pelvis")), Vector3(0.0f, 100.0f, 0.0f), 0, TArray<SHORT>()))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("foot_l")), Vector3(0.0f, 0.0f, 10.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMDV2Anim")));
+			auto AddClip = [&Animation](const CHAR* InName, const Vector3& InEndPosition
+				, FLOAT InPelvisPitchDegrees) -> BOOL32
+			{
+				ESkeletonAnimationClip Clip{EString(InName)};
+				Clip.Duration = 60.0f;
+				Clip.TicksPerSecond = 30.0f;
+				EBoneAnimationCurve RootCurve(EString(PE_TEXT("root")));
+				RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+				RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(60.0f, InEndPosition));
+				RootCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(0.0f, Quaternion::Identity()));
+				RootCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(60.0f, Quaternion::Identity()));
+				Clip.AnimationCurves.Add(RootCurve);
+				EBoneAnimationCurve PelvisCurve(EString(PE_TEXT("pelvis")));
+				PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 100.0f, 0.0f)));
+				PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(60.0f, Vector3(0.0f, 100.0f, 0.0f)));
+				const Quaternion PelvisRotation = Quaternion::Normalize(MakeQuaternion(
+					Vector3::XVector(), EMath::DegreesToRadians(InPelvisPitchDegrees)));
+				PelvisCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(0.0f, PelvisRotation));
+				PelvisCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(60.0f, PelvisRotation));
+				Clip.AnimationCurves.Add(PelvisCurve);
+				SetTestRootMotionProfile(Clip, EString(PE_TEXT("root"))
+					, EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE
+					, EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW
+					, Vector3(0.0f, 1.0f, 0.0f));
+				return Animation.AddAnimationClip(Clip);
+			};
+			if ((!AddClip("LoopA", Vector3(240.0f, 0.0f, 0.0f), 30.0f))
+				|| (!AddClip("LoopB", Vector3(0.0f, 0.0f, 160.0f), -20.0f)))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMDV2DB\",\"Skeleton\":\"SanityMDV2Skeleton\",\"SampleRate\":30.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[\"foot_l\"],\"FootContactUpAxis\":[0.0,1.0,0.0],"
+				"\"GroundAxisX\":[1.0,0.0,0.0],\"GroundAxisY\":[0.0,0.0,1.0],"
+				"\"TurnBone\":\"root\",\"TurnUpAxis\":[0.0,1.0,0.0],"
+				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"PastOffsets\":[0.1,0.2],"
+				"\"PoseBones\":[{\"Bone\":\"pelvis\",\"Weight\":1.0}],"
+				"\"SearchMode\":\"Auto\","
+				"\"Weights\":{\"RootVelocity\":1.0,\"Trajectory\":1.0,\"FootPosition\":0.5,"
+				"\"FootVelocity\":0.25,\"TurnRate\":0.5,\"OneShotEntry\":10.0,\"Contact\":0.5,"
+				"\"Continuity\":0.1,\"Facing\":0.7,\"History\":0.4,\"Pose\":0.8},"
+				"\"Clips\":["
+				"{\"Animation\":\"SanityMDV2Anim\",\"Clip\":\"LoopA\",\"Role\":\"Locomotion\",\"Stance\":\"Standing\"},"
+				"{\"Animation\":\"SanityMDV2Anim\",\"Clip\":\"LoopB\",\"Role\":\"Locomotion\",\"Stance\":\"Standing\"}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if ((!Database) || (!Database->IsValid())
+				|| (Database->PastOffsets.Num() != 2)
+				|| (Database->PoseBones.Num() != 1)
+				|| (Database->PoseBones[0].BoneName != EString(PE_TEXT("pelvis")))
+				|| (Database->SearchMode != EMotionDatabaseSearchMode::Auto)
+				|| (EMath::Abs(Database->Weights.Facing - 0.7f) > 1.0e-6f)
+				|| (EMath::Abs(Database->Weights.History - 0.4f) > 1.0e-6f)
+				|| (EMath::Abs(Database->Weights.Pose - 0.8f) > 1.0e-6f))
+			{
+				delete Database;
+				return FALSE;
+			}
+			const FMotionDatabaseFeatureLayout Layout = BuildMotionDatabaseFeatureLayout(*Database);
+			if ((Layout.Version != MotionDatabaseFeatureLayoutVersion)
+				|| (Layout.FeatureNum != 29)
+				|| (Layout.FacingIndex != 21)
+				|| (Layout.HistoryStart != 22)
+				|| (Layout.HistorySampleNum != 2)
+				|| (Layout.PoseStart != 26)
+				|| (Layout.PoseSampleNum != 1))
+			{
+				delete Database;
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(2);
+			Animations[0] = &Animation;
+			Animations[1] = &Animation;
+			FMotionDatabaseBakedData BakedData;
+			if ((!FAnimMotionDatabaseBaker::Bake(*Database, Skeleton, Animations, BakedData, Error))
+				|| (BakedData.FeatureLayoutVersion != MotionDatabaseFeatureLayoutVersion)
+				|| (BakedData.FeatureNum != 29)
+				|| (BakedData.Frames.Num() != 120)
+				|| (BakedData.Features.Num() != 120 * 29)
+				|| (BakedData.FacingFeatureIndex != 21)
+				|| (BakedData.HistoryFeatureStart != 22)
+				|| (BakedData.HistoryOffsets.Num() != 2)
+				|| (BakedData.PoseFeatureStart != 26)
+				|| (BakedData.PoseBoneNames.Num() != 1)
+				|| (BakedData.PoseBoneWeights.Num() != 1)
+				|| (BakedData.FeatureMean.Num() != 29)
+				|| (BakedData.FeatureInvStdDev.Num() != 29))
+			{
+				delete Database;
+				return FALSE;
+			}
+			// Verify the new channels actually vary between the straight-run and side-run clips.
+			FLOAT FacingMin = 1.0e30f;
+			FLOAT FacingMax = -1.0e30f;
+			FLOAT HistoryMin = 1.0e30f;
+			FLOAT HistoryMax = -1.0e30f;
+			FLOAT PoseMin = 1.0e30f;
+			FLOAT PoseMax = -1.0e30f;
+			for (INT32 FrameIndex = 0; FrameIndex < BakedData.Frames.Num(); FrameIndex++)
+			{
+				const FLOAT* Feature = BakedData.Features.GetData() + BakedData.Frames[FrameIndex].FeatureOffset;
+				FacingMin = EMath::Min(FacingMin, Feature[21]);
+				FacingMax = EMath::Max(FacingMax, Feature[21]);
+				HistoryMin = EMath::Min(HistoryMin, Feature[22]);
+				HistoryMax = EMath::Max(HistoryMax, Feature[22]);
+				PoseMin = EMath::Min(PoseMin, Feature[26]);
+				PoseMax = EMath::Max(PoseMax, Feature[26]);
+			}
+			if ((FacingMax - FacingMin < 0.1f) || (HistoryMax - HistoryMin < 0.1f)
+				|| (PoseMax - PoseMin < 0.1f))
+			{
+				delete Database;
+				return FALSE;
+			}
+			// Query-side facing/history/pose features are generated from the trajectory, pose history
+			// and query pose, then normalized with the baked statistics.
+			FAnimTrajectory Trajectory;
+			Trajectory.Version = 1u;
+			Trajectory.DesiredVelocity = Vector3(100.0f, 0.0f, 0.0f);
+			Trajectory.DesiredYawRate = 0.0f;
+			Trajectory.bHasDesiredFacingYaw = TRUE;
+			Trajectory.DesiredFacingYawDegrees = 15.0f;
+			TArray<Vector3> FootPositions;
+			TArray<Vector3> FootVelocities;
+			FootPositions.SetNum(2);
+			FootVelocities.SetNum(2);
+			TArray<Vector3> PastRootPositions;
+			PastRootPositions.Add(Vector3(-10.0f, 0.0f, 0.0f));
+			PastRootPositions.Add(Vector3(-20.0f, 0.0f, 0.0f));
+			FAnimPose QueryPose;
+			QueryPose.ResetToDefault(Skeleton);
+			QueryPose.bValid = TRUE;
+			QueryPose.LocalTransforms[1].Rotation = Quaternion::Normalize(MakeQuaternion(
+				Vector3::XVector(), EMath::DegreesToRadians(18.0f)));
+			FBoneContainer BoneContainer;
+			BoneContainer.Initialize(&Skeleton);
+			FMotionSearchQuery Query;
+			FAnimMotionDatabaseSearch::BuildQuery(Trajectory, FootPositions, FootVelocities, Query
+				, Database->GroundAxisX, Database->GroundAxisY, &BakedData, &PastRootPositions
+				, &QueryPose, &Skeleton, &BoneContainer);
+			if ((Query.Features.Num() != 29) || (!EMath::IsFinite(Query.Features[21]))
+				|| (!EMath::IsFinite(Query.Features[22]))
+				|| (!EMath::IsFinite(Query.Features[26])))
+			{
+				delete Database;
+				return FALSE;
+			}
+
+			// Offline payload round trip preserves frame/feature/metadata tables and rebuilds search tables.
+			TArray<UINT8> PayloadBytes;
+			if ((!SerializeMotionDatabaseBakedPayload(BakedData, *Database, Skeleton, Animations
+				, PayloadBytes, Error)) || (PayloadBytes.Num() <= 64))
+			{
+				delete Database;
+				return FALSE;
+			}
+			FMotionDatabaseBakedData Deserialized;
+			if ((!DeserializeMotionDatabaseBakedPayload(PayloadBytes, *Database, Skeleton
+				, Animations, Deserialized, Error))
+				|| (Deserialized.FeatureLayoutVersion != BakedData.FeatureLayoutVersion)
+				|| (Deserialized.FeatureNum != BakedData.FeatureNum)
+				|| (Deserialized.Frames.Num() != BakedData.Frames.Num())
+				|| (Deserialized.Features.Num() != BakedData.Features.Num())
+				|| (Deserialized.ClipInfos.Num() != BakedData.ClipInfos.Num())
+				|| (Deserialized.ClipDurations.Num() != BakedData.ClipDurations.Num())
+				|| (Deserialized.ClipStartSpeeds.Num() != BakedData.ClipStartSpeeds.Num())
+				|| (Deserialized.ClipEndSpeeds.Num() != BakedData.ClipEndSpeeds.Num())
+				|| (Deserialized.FeatureMean.Num() != BakedData.FeatureMean.Num())
+				|| (Deserialized.FeatureInvStdDev.Num() != BakedData.FeatureInvStdDev.Num())
+				|| (Deserialized.FacingFeatureIndex != BakedData.FacingFeatureIndex)
+				|| (Deserialized.HistoryFeatureStart != BakedData.HistoryFeatureStart)
+				|| (Deserialized.HistoryOffsets.Num() != BakedData.HistoryOffsets.Num())
+				|| (Deserialized.PoseFeatureStart != BakedData.PoseFeatureStart)
+				|| (Deserialized.PoseBoneNames.Num() != BakedData.PoseBoneNames.Num())
+				|| (Deserialized.PoseBoneWeights.Num() != BakedData.PoseBoneWeights.Num())
+				|| (Deserialized.RootBoneName != BakedData.RootBoneName)
+				|| (Deserialized.TurnBoneName != BakedData.TurnBoneName)
+				|| (Deserialized.Buckets.Num() != BakedData.Buckets.Num())
+				|| (Deserialized.bFeaturesNormalized != BakedData.bFeaturesNormalized))
+			{
+				delete Database;
+				return FALSE;
+			}
+			for (INT32 FrameIndex = 0; FrameIndex < BakedData.Frames.Num(); FrameIndex++)
+			{
+				const FMotionDatabaseFrame& A = BakedData.Frames[FrameIndex];
+				const FMotionDatabaseFrame& B = Deserialized.Frames[FrameIndex];
+				if ((A.ClipIndex != B.ClipIndex) || (EMath::Abs(A.Time - B.Time) > 1.0e-6f)
+					|| (A.FeatureOffset != B.FeatureOffset) || (A.Contact.Mask != B.Contact.Mask)
+					|| (EMath::Abs(A.Contact.Phase[0] - B.Contact.Phase[0]) > 1.0e-6f)
+					|| (EMath::Abs(A.Contact.Phase[1] - B.Contact.Phase[1]) > 1.0e-6f))
+				{
+					delete Database;
+					return FALSE;
+				}
+			}
+			for (INT32 FeatureIndex = 0; FeatureIndex < BakedData.Features.Num(); FeatureIndex++)
+			{
+				if (EMath::Abs(BakedData.Features[FeatureIndex] - Deserialized.Features[FeatureIndex]) > 1.0e-6f)
+				{
+					delete Database;
+					return FALSE;
+				}
+			}
+			BOOL32 bAnyKDTree = FALSE;
+			for (INT32 BucketIndex = 0; BucketIndex < Deserialized.Buckets.Num(); BucketIndex++)
+			{
+				if (Deserialized.Buckets[BucketIndex].bKDTreeValid != FALSE)
+				{
+					bAnyKDTree = TRUE;
+					break;
+				}
+			}
+			if (bAnyKDTree == FALSE)
+			{
+				delete Database;
+				return FALSE;
+			}
+			// Corrupt checksum and truncated payloads are rejected.
+			TArray<UINT8> CorruptPayload = PayloadBytes;
+			CorruptPayload[CorruptPayload.Num() - 1] = static_cast<UINT8>(CorruptPayload[CorruptPayload.Num() - 1] ^ 0x5Au);
+			FMotionDatabaseBakedData Rejected;
+			if ((DeserializeMotionDatabaseBakedPayload(CorruptPayload, *Database, Skeleton
+				, Animations, Rejected, Error))
+				|| (Error.Find(EString(PE_TEXT("checksum"))) < 0))
+			{
+				delete Database;
+				return FALSE;
+			}
+			TArray<UINT8> TruncatedPayload = PayloadBytes;
+			TruncatedPayload.SetNum(TruncatedPayload.Num() / 2);
+			if ((DeserializeMotionDatabaseBakedPayload(TruncatedPayload, *Database, Skeleton
+				, Animations, Rejected, Error))
+				|| ((Error.Find(EString(PE_TEXT("truncated"))) < 0)
+					&& (Error.Find(EString(PE_TEXT("stale"))) < 0)))
+			{
+				delete Database;
+				return FALSE;
+			}
+			// A changed recipe fingerprint rejects the payload as stale.
+			Database->Weights.Continuity += 0.25f;
+			if ((DeserializeMotionDatabaseBakedPayload(PayloadBytes, *Database, Skeleton
+				, Animations, Rejected, Error))
+				|| (Error.Find(EString(PE_TEXT("fingerprint"))) < 0))
+			{
+				delete Database;
+				return FALSE;
+			}
+			Database->Weights.Continuity -= 0.25f;
+
+			// Shared asset path: no payload bakes once, valid payload is deserialized without baking,
+			// corrupt/stale payloads fall back to baking and record diagnostics.
+			EMotionDatabaseAsset NoPayloadAsset(EString(EBaseSettings::ENGINE_MOTION_DATABASE_PATH)
+				, EString(PE_TEXT("SanityMDV2NoPayloadAsset")), EString(PE_TEXT("SanityMDV2NoPayloadAsset")));
+			EAnimMotionDatabase* NoPayloadDatabase = BuildTransientMotionDatabase(Json, Error);
+			if ((!NoPayloadDatabase)
+				|| (!NoPayloadAsset.StorageResourceInternal([NoPayloadDatabase]() -> EAnimMotionDatabase*
+				{
+					return NoPayloadDatabase;
+				})) || (!NoPayloadAsset.InitResource()))
+			{
+				delete NoPayloadDatabase;
+				delete Database;
+				return FALSE;
+			}
+			TSharedPtr<const FMotionDatabaseBakedData> SharedData;
+			BOOL32 bBakedNow = FALSE;
+			FLOAT BakeMilliseconds = 0.0f;
+			if ((!NoPayloadAsset.AcquireBakedData(Skeleton, Animations, SharedData, bBakedNow
+					, BakeMilliseconds, Error))
+				|| (bBakedNow == FALSE) || (!SharedData)
+				|| (NoPayloadAsset.GetLastPayloadStatus() != EMotionDatabaseBakedPayloadStatus::None))
+			{
+				delete Database;
+				return FALSE;
+			}
+			EMotionDatabaseAsset ValidPayloadAsset(EString(EBaseSettings::ENGINE_MOTION_DATABASE_PATH)
+				, EString(PE_TEXT("SanityMDV2ValidPayloadAsset")), EString(PE_TEXT("SanityMDV2ValidPayloadAsset")));
+			EAnimMotionDatabase* ValidPayloadDatabase = BuildTransientMotionDatabase(Json, Error);
+			if (!ValidPayloadDatabase)
+			{
+				delete Database;
+				return FALSE;
+			}
+			ValidPayloadDatabase->BakedPayloadBytes = PayloadBytes;
+			if ((!ValidPayloadAsset.StorageResourceInternal([ValidPayloadDatabase]() -> EAnimMotionDatabase*
+				{
+					return ValidPayloadDatabase;
+				})) || (!ValidPayloadAsset.InitResource()))
+			{
+				delete Database;
+				return FALSE;
+			}
+			TSharedPtr<const FMotionDatabaseBakedData> ValidSharedData;
+			bBakedNow = TRUE;
+			if ((!ValidPayloadAsset.AcquireBakedData(Skeleton, Animations, ValidSharedData, bBakedNow
+					, BakeMilliseconds, Error))
+				|| (bBakedNow != FALSE) || (!ValidSharedData)
+				|| (ValidSharedData->Frames.Num() != BakedData.Frames.Num())
+				|| (ValidSharedData->FeatureNum != BakedData.FeatureNum)
+				|| (ValidPayloadAsset.GetLastPayloadStatus() != EMotionDatabaseBakedPayloadStatus::Valid)
+				|| (ValidPayloadAsset.GetLastPayloadError().Length() > 0u))
+			{
+				delete Database;
+				return FALSE;
+			}
+			EMotionDatabaseAsset CorruptPayloadAsset(EString(EBaseSettings::ENGINE_MOTION_DATABASE_PATH)
+				, EString(PE_TEXT("SanityMDV2CorruptPayloadAsset")), EString(PE_TEXT("SanityMDV2CorruptPayloadAsset")));
+			EAnimMotionDatabase* CorruptPayloadDatabase = BuildTransientMotionDatabase(Json, Error);
+			if (!CorruptPayloadDatabase)
+			{
+				delete Database;
+				return FALSE;
+			}
+			CorruptPayloadDatabase->BakedPayloadBytes = CorruptPayload;
+			if ((!CorruptPayloadAsset.StorageResourceInternal([CorruptPayloadDatabase]() -> EAnimMotionDatabase*
+				{
+					return CorruptPayloadDatabase;
+				})) || (!CorruptPayloadAsset.InitResource()))
+			{
+				delete Database;
+				return FALSE;
+			}
+			TSharedPtr<const FMotionDatabaseBakedData> CorruptSharedData;
+			bBakedNow = FALSE;
+			if ((!CorruptPayloadAsset.AcquireBakedData(Skeleton, Animations, CorruptSharedData, bBakedNow
+					, BakeMilliseconds, Error))
+				|| (bBakedNow == FALSE) || (!CorruptSharedData)
+				|| (CorruptSharedData->Frames.Num() != BakedData.Frames.Num())
+				|| (CorruptPayloadAsset.GetLastPayloadStatus() != EMotionDatabaseBakedPayloadStatus::Rebuilt)
+				|| (CorruptPayloadAsset.GetLastPayloadError().Find(EString(PE_TEXT("checksum"))) < 0))
+			{
+				delete Database;
+				return FALSE;
+			}
+			EMotionDatabaseAsset StalePayloadAsset(EString(EBaseSettings::ENGINE_MOTION_DATABASE_PATH)
+				, EString(PE_TEXT("SanityMDV2StalePayloadAsset")), EString(PE_TEXT("SanityMDV2StalePayloadAsset")));
+			EAnimMotionDatabase* StalePayloadDatabase = BuildTransientMotionDatabase(Json, Error);
+			if (!StalePayloadDatabase)
+			{
+				delete Database;
+				return FALSE;
+			}
+			StalePayloadDatabase->Weights.Continuity += 0.25f;
+			StalePayloadDatabase->BakedPayloadBytes = PayloadBytes;
+			if ((!StalePayloadAsset.StorageResourceInternal([StalePayloadDatabase]() -> EAnimMotionDatabase*
+				{
+					return StalePayloadDatabase;
+				})) || (!StalePayloadAsset.InitResource()))
+			{
+				delete Database;
+				return FALSE;
+			}
+			TSharedPtr<const FMotionDatabaseBakedData> StaleSharedData;
+			bBakedNow = FALSE;
+			if ((!StalePayloadAsset.AcquireBakedData(Skeleton, Animations, StaleSharedData, bBakedNow
+					, BakeMilliseconds, Error))
+				|| (bBakedNow == FALSE) || (!StaleSharedData)
+				|| (StalePayloadAsset.GetLastPayloadStatus() != EMotionDatabaseBakedPayloadStatus::Rebuilt)
+				|| (StalePayloadAsset.GetLastPayloadError().Find(EString(PE_TEXT("fingerprint"))) < 0))
+			{
+				delete Database;
+				return FALSE;
+			}
+			// A layout mismatch in the recipe also falls back instead of reusing the payload.
+			EMotionDatabaseAsset LayoutPayloadAsset(EString(EBaseSettings::ENGINE_MOTION_DATABASE_PATH)
+				, EString(PE_TEXT("SanityMDV2LayoutPayloadAsset")), EString(PE_TEXT("SanityMDV2LayoutPayloadAsset")));
+			EAnimMotionDatabase* LayoutPayloadDatabase = BuildTransientMotionDatabase(Json, Error);
+			if (!LayoutPayloadDatabase)
+			{
+				delete Database;
+				return FALSE;
+			}
+			LayoutPayloadDatabase->Weights.Facing = 0.0f;
+			LayoutPayloadDatabase->PastOffsets.Empty();
+			LayoutPayloadDatabase->PoseBones.Empty();
+			LayoutPayloadDatabase->BakedPayloadBytes = PayloadBytes;
+			if ((!LayoutPayloadAsset.StorageResourceInternal([LayoutPayloadDatabase]() -> EAnimMotionDatabase*
+				{
+					return LayoutPayloadDatabase;
+				})) || (!LayoutPayloadAsset.InitResource()))
+			{
+				delete Database;
+				return FALSE;
+			}
+			TSharedPtr<const FMotionDatabaseBakedData> LayoutSharedData;
+			bBakedNow = FALSE;
+			if ((!LayoutPayloadAsset.AcquireBakedData(Skeleton, Animations, LayoutSharedData, bBakedNow
+					, BakeMilliseconds, Error))
+				|| (bBakedNow == FALSE) || (!LayoutSharedData)
+				|| (LayoutSharedData->FeatureNum != MotionDatabaseFeatureNum)
+				|| (LayoutPayloadAsset.GetLastPayloadStatus() != EMotionDatabaseBakedPayloadStatus::Rebuilt)
+				|| (LayoutPayloadAsset.GetLastPayloadError().Find(EString(PE_TEXT("layout"))) < 0))
+			{
+				delete Database;
+				return FALSE;
+			}
+			// Legacy recipes without v2 fields keep the 21-channel layout.
+			const EString LegacyJson(PE_TEXT(
+				"{\"Name\":\"SanityMDLegacyDB\",\"Skeleton\":\"SanityMDV2Skeleton\",\"SampleRate\":30.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[\"foot_l\"],\"FootContactUpAxis\":[0.0,1.0,0.0],"
+				"\"GroundAxisX\":[1.0,0.0,0.0],\"GroundAxisY\":[0.0,0.0,1.0],"
+				"\"TurnBone\":\"root\",\"TurnUpAxis\":[0.0,1.0,0.0],"
+				"\"TrajectoryOffsets\":[0.2,0.4,0.6],"
+				"\"Clips\":[{\"Animation\":\"SanityMDV2Anim\",\"Clip\":\"LoopA\",\"Role\":\"Locomotion\"}]}"));
+			EAnimMotionDatabase* LegacyDatabase = BuildTransientMotionDatabase(LegacyJson, Error);
+			FMotionDatabaseBakedData LegacyBaked;
+			TArray<const ESkeletonAnimation*> LegacyAnimations;
+			LegacyAnimations.Add(&Animation);
+			if ((!LegacyDatabase) || (!LegacyDatabase->IsValid())
+				|| (LegacyDatabase->PastOffsets.Num() != 0)
+				|| (LegacyDatabase->PoseBones.Num() != 0)
+				|| (BuildMotionDatabaseFeatureLayout(*LegacyDatabase).FeatureNum != MotionDatabaseFeatureNum)
+				|| (!FAnimMotionDatabaseBaker::Bake(*LegacyDatabase, Skeleton, LegacyAnimations
+					, LegacyBaked, Error))
+				|| (LegacyBaked.FeatureNum != MotionDatabaseFeatureNum)
+				|| (LegacyBaked.FacingFeatureIndex >= 0)
+				|| (LegacyBaked.HistoryFeatureStart >= 0)
+				|| (LegacyBaked.PoseFeatureStart >= 0))
+			{
+				delete LegacyDatabase;
+				delete Database;
+				return FALSE;
+			}
+			delete LegacyDatabase;
+			delete Database;
+			return TRUE;
+		}
+
+		BOOL32 CompareMotionSearchResults(const FMotionSearchResult& InA
+			, const FMotionSearchResult& InB)
+		{
+			if ((InA.bFound != InB.bFound) || (InA.FrameIndex != InB.FrameIndex)
+				|| (EMath::Abs(InA.Cost - InB.Cost) > 1.0e-3f)
+				|| (InA.bHasCurrentClipCandidate != InB.bHasCurrentClipCandidate)
+				|| (InA.CurrentClipFrameIndex != InB.CurrentClipFrameIndex)
+				|| (EMath::Abs(InA.CurrentClipCost - InB.CurrentClipCost) > 1.0e-3f)
+				|| (InA.CandidateNum != InB.CandidateNum))
+			{
+				return FALSE;
+			}
+			for (INT32 CandidateIndex = 0; CandidateIndex < InA.CandidateNum; CandidateIndex++)
+			{
+				if ((InA.Candidates[CandidateIndex].FrameIndex != InB.Candidates[CandidateIndex].FrameIndex)
+					|| (EMath::Abs(InA.Candidates[CandidateIndex].Cost
+						- InB.Candidates[CandidateIndex].Cost) > 1.0e-3f))
+				{
+					return FALSE;
+				}
+			}
+			return TRUE;
+		}
+
+		BOOL32 CheckMotionMatchingKDTreeParity()
+		{
+			ESkeleton Skeleton(EString(PE_TEXT("SanityMMKDSkeleton")));
+			TArray<SHORT> RootChildren;
+			RootChildren.Add(1);
+			RootChildren.Add(2);
+			if ((!AddSkeletonBone(Skeleton, EString(PE_TEXT("root")), Vector3::Zero(), -1, RootChildren))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("pelvis")), Vector3(0.0f, 100.0f, 0.0f), 0, TArray<SHORT>()))
+				|| (!AddSkeletonBone(Skeleton, EString(PE_TEXT("foot_l")), Vector3(0.0f, 0.0f, 10.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation Animation(EString(PE_TEXT("SanityMMKDAnim")));
+			auto AddClip = [&Animation](const CHAR* InName, const Vector3& InRootEnd
+				, FLOAT InPelvisPitchDegrees, BOOL32 bInTurn) -> BOOL32
+			{
+				ESkeletonAnimationClip Clip{EString(InName)};
+				Clip.Duration = 60.0f;
+				Clip.TicksPerSecond = 30.0f;
+				EBoneAnimationCurve RootCurve(EString(PE_TEXT("root")));
+				RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+				RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(60.0f, InRootEnd));
+				RootCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(0.0f, Quaternion::Identity()));
+				RootCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(60.0f
+					, ((bInTurn != FALSE)
+						? Quaternion::Normalize(MakeQuaternion(Vector3::YVector(), EMath::DegreesToRadians(90.0f)))
+						: Quaternion::Identity())));
+				Clip.AnimationCurves.Add(RootCurve);
+				EBoneAnimationCurve PelvisCurve(EString(PE_TEXT("pelvis")));
+				PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 100.0f, 0.0f)));
+				PelvisCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(60.0f, Vector3(0.0f, 100.0f, 0.0f)));
+				const Quaternion Pitch = Quaternion::Normalize(MakeQuaternion(
+					Vector3::XVector(), EMath::DegreesToRadians(InPelvisPitchDegrees)));
+				PelvisCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(0.0f, Pitch));
+				PelvisCurve.RotationKeys.Add(EBoneAnimationCurve::TRotationKey(60.0f, Pitch));
+				Clip.AnimationCurves.Add(PelvisCurve);
+				SetTestRootMotionProfile(Clip, EString(PE_TEXT("root"))
+					, EAnimationRootMotionTranslation::ANIMATION_ROOT_TRANSLATION_GROUND_PLANE
+					, EAnimationRootMotionRotation::ANIMATION_ROOT_ROTATION_YAW
+					, Vector3(0.0f, 1.0f, 0.0f));
+				return Animation.AddAnimationClip(Clip);
+			};
+			if ((!AddClip("WalkF", Vector3(240.0f, 0.0f, 0.0f), 22.0f, FALSE))
+				|| (!AddClip("WalkB", Vector3(-160.0f, 0.0f, 40.0f), -18.0f, FALSE))
+				|| (!AddClip("TurnR", Vector3(20.0f, 0.0f, 60.0f), 10.0f, TRUE)))
+			{
+				return FALSE;
+			}
+			const EString Json(PE_TEXT(
+				"{\"Name\":\"SanityMMKDDB\",\"Skeleton\":\"SanityMMKDSkeleton\",\"SampleRate\":15.0,"
+				"\"RootBone\":\"root\",\"FootBones\":[\"foot_l\"],\"FootContactUpAxis\":[0.0,1.0,0.0],"
+				"\"GroundAxisX\":[1.0,0.0,0.0],\"GroundAxisY\":[0.0,0.0,1.0],"
+				"\"TurnBone\":\"root\",\"TurnUpAxis\":[0.0,1.0,0.0],"
+				"\"TrajectoryOffsets\":[0.2,0.4,0.6],\"PastOffsets\":[0.1,0.2],"
+				"\"PoseBones\":[{\"Bone\":\"pelvis\",\"Weight\":1.0}],\"SearchMode\":\"Auto\","
+				"\"Weights\":{\"RootVelocity\":1.0,\"Trajectory\":1.0,\"FootPosition\":0.5,"
+				"\"FootVelocity\":0.25,\"TurnRate\":0.5,\"OneShotEntry\":1.0,\"Contact\":0.5,"
+				"\"Continuity\":0.25,\"Facing\":0.5,\"History\":0.4,\"Pose\":0.6},"
+				"\"Clips\":["
+				"{\"Animation\":\"SanityMMKDAnim\",\"Clip\":\"WalkF\",\"Role\":\"Locomotion\",\"Stance\":\"Standing\"},"
+				"{\"Animation\":\"SanityMMKDAnim\",\"Clip\":\"WalkB\",\"Role\":\"Locomotion\",\"Stance\":\"Standing\"},"
+				"{\"Animation\":\"SanityMMKDAnim\",\"Clip\":\"TurnR\",\"Role\":\"Turn\",\"Stance\":\"Standing\",\"Loop\":false}]}"));
+			EString Error;
+			EAnimMotionDatabase* Database = BuildTransientMotionDatabase(Json, Error);
+			if (!Database)
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			Animations.SetNum(3);
+			for (INT32 ClipIndex = 0; ClipIndex < Animations.Num(); ClipIndex++)
+			{
+				Animations[ClipIndex] = &Animation;
+			}
+			FMotionDatabaseBakedData BakedData;
+			if ((!FAnimMotionDatabaseBaker::Bake(*Database, Skeleton, Animations, BakedData, Error))
+				|| (BakedData.Frames.Num() != 90) || (BakedData.FeatureNum != 29))
+			{
+				delete Database;
+				return FALSE;
+			}
+			BOOL32 bHasKDTree = FALSE;
+			for (INT32 BucketIndex = 0; BucketIndex < BakedData.Buckets.Num(); BucketIndex++)
+			{
+				if (BakedData.Buckets[BucketIndex].bKDTreeValid != FALSE)
+				{
+					bHasKDTree = TRUE;
+					break;
+				}
+			}
+			if (bHasKDTree == FALSE)
+			{
+				delete Database;
+				return FALSE;
+			}
+			UINT32 Seed = 0x12345678u;
+			auto NextSigned = [&Seed]() -> FLOAT
+			{
+				Seed = (Seed * 1664525u) + 1013904223u;
+				return (static_cast<FLOAT>((Seed >> 8) & 0xFFFFu) / 32768.0f) - 1.0f;
+			};
+			INT32 FoundCount = 0;
+			INT32 AutoKDCount = 0;
+			for (INT32 QueryIndex = 0; QueryIndex < 48; QueryIndex++)
+			{
+				FMotionSearchQuery TestQuery;
+				TestQuery.Features.SetNum(BakedData.FeatureNum);
+				for (INT32 FeatureIndex = 0; FeatureIndex < TestQuery.Features.Num(); FeatureIndex++)
+				{
+					TestQuery.Features[FeatureIndex] = NextSigned() * 2.5f;
+				}
+				TestQuery.CurrentClipIndex = (QueryIndex % 4) - 1;
+				TestQuery.CurrentTime = 0.13f + (0.05f * static_cast<FLOAT>(QueryIndex % 5));
+				TestQuery.CurrentClipSpeed = ((QueryIndex % 3) == 0) ? 0.0f : 80.0f;
+				TestQuery.DesiredSpeed = ((QueryIndex % 2) == 0) ? 90.0f : 0.0f;
+				TestQuery.RoleMask = (1u << static_cast<UINT32>(EMotionDatabaseClipRole::Locomotion))
+					| (1u << static_cast<UINT32>(EMotionDatabaseClipRole::Turn));
+				TestQuery.bFilterStance = ((QueryIndex % 2) == 0) ? TRUE : FALSE;
+				TestQuery.DesiredStance = ((QueryIndex % 4) == 0)
+					? EMotionDatabaseStance::Standing : EMotionDatabaseStance::Crouching;
+				Database->SearchMode = EMotionDatabaseSearchMode::Linear;
+				const FMotionSearchResult LinearResult = FAnimMotionDatabaseSearch::FindBest(BakedData
+					, *Database, TestQuery);
+				Database->SearchMode = EMotionDatabaseSearchMode::Auto;
+				const FMotionSearchResult AutoResult = FAnimMotionDatabaseSearch::FindBest(BakedData
+					, *Database, TestQuery);
+				Database->SearchMode = EMotionDatabaseSearchMode::KDTree;
+				const FMotionSearchResult KDResult = FAnimMotionDatabaseSearch::FindBest(BakedData
+					, *Database, TestQuery);
+				if ((LinearResult.bUsedKDTree != FALSE) || (!CompareMotionSearchResults(LinearResult, AutoResult))
+					|| (!CompareMotionSearchResults(LinearResult, KDResult)))
+				{
+					delete Database;
+					return FALSE;
+				}
+				if (AutoResult.bFound != FALSE)
+				{
+					FoundCount += 1;
+					if (AutoResult.bUsedKDTree != FALSE)
+					{
+						AutoKDCount += 1;
+					}
+					if ((KDResult.bUsedKDTree == FALSE) || (AutoResult.bUsedKDTree == FALSE))
+					{
+						delete Database;
+						return FALSE;
+					}
+				}
+				// A non-default weight override must fall back to the flat/linear path and still match.
+				FMotionDatabaseFeatureWeights Override = Database->Weights;
+				Override.Trajectory += 0.5f;
+				Override.Pose += 0.25f;
+				Database->SearchMode = EMotionDatabaseSearchMode::KDTree;
+				const FMotionSearchResult OverrideKD = FAnimMotionDatabaseSearch::FindBest(BakedData
+					, *Database, TestQuery, &Override);
+				Database->SearchMode = EMotionDatabaseSearchMode::Linear;
+				const FMotionSearchResult OverrideLinear = FAnimMotionDatabaseSearch::FindBest(BakedData
+					, *Database, TestQuery, &Override);
+				if ((OverrideKD.bUsedKDTree != FALSE)
+					|| (!CompareMotionSearchResults(OverrideKD, OverrideLinear)))
+				{
+					delete Database;
+					return FALSE;
+				}
+			}
+			if ((FoundCount < 16) || (AutoKDCount != FoundCount))
+			{
+				delete Database;
+				return FALSE;
+			}
+
+			// Equal-cost tie rule: lower frame index wins in both paths and top-N ordering.
+			EAnimMotionDatabase* TieDatabase = new EAnimMotionDatabase();
+			TieDatabase->Name = EString(PE_TEXT("SanityMMKDTieDB"));
+			TieDatabase->SearchMode = EMotionDatabaseSearchMode::KDTree;
+			TieDatabase->Weights = FMotionDatabaseFeatureWeights();
+			TieDatabase->Weights.RootVelocity = 0.0f;
+			TieDatabase->Weights.Trajectory = 0.0f;
+			TieDatabase->Weights.Continuity = 0.0f;
+			for (INT32 ClipIndex = 0; ClipIndex < 2; ClipIndex++)
+			{
+				FMotionDatabaseClip Clip;
+				Clip.AnimationAssetName = EString(PE_TEXT("TieAnim"));
+				Clip.ClipName = ((ClipIndex == 0) ? EString(PE_TEXT("A")) : EString(PE_TEXT("B")));
+				Clip.Role = EMotionDatabaseClipRole::Locomotion;
+				Clip.Stance = EMotionDatabaseStance::Standing;
+				Clip.bLoop = TRUE;
+				TieDatabase->Clips.Add(Clip);
+			}
+			TieDatabase->TrajectoryOffsets.Add(0.2f);
+			FMotionDatabaseBakedData TieData;
+			TieData.FeatureLayoutVersion = MotionDatabaseFeatureLayoutVersion;
+			TieData.FeatureNum = MotionDatabaseFeatureNum;
+			TieData.Features.SetNum(2 * MotionDatabaseFeatureNum);
+			for (INT32 FeatureIndex = 0; FeatureIndex < TieData.Features.Num(); FeatureIndex++)
+			{
+				TieData.Features[FeatureIndex] = 0.0f;
+			}
+			for (INT32 FrameIndex = 0; FrameIndex < 2; FrameIndex++)
+			{
+				FMotionDatabaseFrame Frame;
+				Frame.ClipIndex = FrameIndex;
+				Frame.Time = 0.0f;
+				Frame.FeatureOffset = static_cast<UINT32>(FrameIndex * MotionDatabaseFeatureNum);
+				Frame.Contact.Mask = 0u;
+				TieData.Frames.Add(Frame);
+				FMotionDatabaseClipInfo ClipInfo;
+				ClipInfo.AnimationAssetName = EString(PE_TEXT("TieAnim"));
+				ClipInfo.ClipName = ((FrameIndex == 0) ? EString(PE_TEXT("A")) : EString(PE_TEXT("B")));
+				TieData.ClipInfos.Add(ClipInfo);
+				TieData.ClipDurations.Add(1.0f);
+				TieData.ClipStartSpeeds.Add(0.0f);
+				TieData.ClipEndSpeeds.Add(0.0f);
+			}
+			TieData.FeatureMean.SetNum(MotionDatabaseFeatureNum);
+			TieData.FeatureInvStdDev.SetNum(MotionDatabaseFeatureNum);
+			for (INT32 FeatureIndex = 0; FeatureIndex < MotionDatabaseFeatureNum; FeatureIndex++)
+			{
+				TieData.FeatureMean[FeatureIndex] = 0.0f;
+				TieData.FeatureInvStdDev[FeatureIndex] = 1.0f;
+			}
+			TieData.bFeaturesNormalized = TRUE;
+			FAnimMotionDatabaseSearch::RebuildSearchTables(TieData, *TieDatabase);
+			FMotionSearchQuery TieQuery;
+			TieQuery.Features.SetNum(MotionDatabaseFeatureNum);
+			for (INT32 FeatureIndex = 0; FeatureIndex < TieQuery.Features.Num(); FeatureIndex++)
+			{
+				TieQuery.Features[FeatureIndex] = 0.0f;
+			}
+			TieQuery.RoleMask = MotionDatabaseClipRoleBit(EMotionDatabaseClipRole::Locomotion);
+			TieQuery.bFilterStance = TRUE;
+			TieQuery.DesiredStance = EMotionDatabaseStance::Standing;
+			TieDatabase->SearchMode = EMotionDatabaseSearchMode::KDTree;
+			const FMotionSearchResult TieKD = FAnimMotionDatabaseSearch::FindBest(TieData, *TieDatabase, TieQuery);
+			TieDatabase->SearchMode = EMotionDatabaseSearchMode::Linear;
+			const FMotionSearchResult TieLinear = FAnimMotionDatabaseSearch::FindBest(TieData, *TieDatabase, TieQuery);
+			const BOOL32 bTieOk = ((TieKD.bFound != FALSE) && (TieLinear.bFound != FALSE)
+				&& (TieKD.FrameIndex == 0) && (TieLinear.FrameIndex == 0)
+				&& (TieKD.bUsedKDTree != FALSE) && (TieLinear.bUsedKDTree == FALSE)
+				&& (TieKD.CandidateNum == 2) && (TieLinear.CandidateNum == 2)
+				&& (TieKD.Candidates[0].FrameIndex == 0) && (TieKD.Candidates[1].FrameIndex == 1)
+				&& (TieLinear.Candidates[0].FrameIndex == 0) && (TieLinear.Candidates[1].FrameIndex == 1)
+				&& (EMath::Abs(TieKD.Cost) <= 1.0e-6f)) ? TRUE : FALSE;
+			delete TieDatabase;
+			delete Database;
+			return bTieOk;
+		}
+
+		BOOL32 CheckExpandedMotionDatabaseContent()
+		{
+			EAssetSourceRegistry::Initialize();
+			const EMotionDatabaseAsset* DatabaseAsset = nullptr;
+			if ((!EMotionDatabaseManager::GetManagerSingleton()->LoadMotionDatabaseAsset(
+				EString(EBaseSettings::ENGINE_MOTION_DATABASE_PATH)
+				, EString(PE_TEXT("MaleMannequin_ExpandedRootMotionMotionDB")), DatabaseAsset))
+				|| (!DatabaseAsset) || (!DatabaseAsset->GetStoragedResource()))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("Expanded motion database content could not be loaded.")));
+				return FALSE;
+			}
+			const EAnimMotionDatabase* Database = DatabaseAsset->GetStoragedResource();
+			TArray<FMotionDatabaseValidationIssue> Issues;
+			Database->CollectValidationIssues(Issues);
+			for (INT32 IssueIndex = 0; IssueIndex < Issues.Num(); IssueIndex++)
+			{
+				if (Issues[IssueIndex].bFatal != FALSE)
+				{
+					PE_LOG_ERROR(EString(PE_TEXT("Expanded motion database recipe issue: "))
+						+ Issues[IssueIndex].Message);
+					return FALSE;
+				}
+			}
+			if (Database->Clips.Num() != 22)
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("Expanded motion database clip count: "))
+					+ ToString(Database->Clips.Num()));
+				return FALSE;
+			}
+			const ESkeletonAsset* SkeletonAsset = nullptr;
+			if ((!ESkeletonAssetManager::GetManagerSingleton()->LoadSkeletonAsset(
+				EString(EBaseSettings::ENGINE_SKELETON_PATH), Database->SkeletonName, SkeletonAsset, TRUE))
+				|| (!SkeletonAsset) || (!SkeletonAsset->GetStoragedResource()))
+			{
+				return FALSE;
+			}
+			TArray<const ESkeletonAnimation*> Animations;
+			TArray<const ESkeletonAnimationAsset*> AnimationAssets;
+			Animations.SetNum(Database->Clips.Num());
+			AnimationAssets.SetNum(Database->Clips.Num());
+			for (INT32 ClipIndex = 0; ClipIndex < Database->Clips.Num(); ClipIndex++)
+			{
+				const ESkeletonAnimationAsset* AnimationAsset = nullptr;
+				if ((!EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
+					EString(EBaseSettings::ENGINE_ANIMATION_PATH)
+					, Database->Clips[ClipIndex].AnimationAssetName, AnimationAsset, TRUE))
+					|| (!AnimationAsset) || (!AnimationAsset->GetStoragedResource()))
+				{
+					PE_LOG_ERROR(EString(PE_TEXT("Expanded motion database missing animation: "))
+						+ Database->Clips[ClipIndex].AnimationAssetName);
+					return FALSE;
+				}
+				AnimationAssets[ClipIndex] = AnimationAsset;
+				Animations[ClipIndex] = AnimationAsset->GetStoragedResource();
+				if (!Animations[ClipIndex]->GetAnimationClip(Database->Clips[ClipIndex].ClipName))
+				{
+					PE_LOG_ERROR(EString(PE_TEXT("Expanded motion database missing clip: "))
+						+ Database->Clips[ClipIndex].ClipName);
+					return FALSE;
+				}
+			}
+			TSharedPtr<const FMotionDatabaseBakedData> SharedBakedData;
+			BOOL32 bBakedNow = FALSE;
+			FLOAT BakeMilliseconds = 0.0f;
+			EString Error;
+			if ((!DatabaseAsset->AcquireBakedData(*SkeletonAsset->GetStoragedResource(), Animations
+					, SharedBakedData, bBakedNow, BakeMilliseconds, Error))
+				|| (!SharedBakedData))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("Expanded motion database bake failed: ")) + Error);
+				return FALSE;
+			}
+			const FMotionDatabaseBakedData& Baked = *SharedBakedData.get();
+			if ((Baked.FeatureNum != MotionDatabaseFeatureNum)
+				|| (Baked.ClipInfos.Num() != 22)
+				|| (Baked.Frames.Num() < 22)
+				|| (Baked.Buckets.Num() <= 0))
+			{
+				return FALSE;
+			}
+			TArray<INT32> FramesPerClip;
+			FramesPerClip.SetNum(Database->Clips.Num());
+			for (INT32 FrameIndex = 0; FrameIndex < Baked.Frames.Num(); FrameIndex++)
+			{
+				const INT32 ClipIndex = Baked.Frames[FrameIndex].ClipIndex;
+				if ((ClipIndex >= 0) && (ClipIndex < FramesPerClip.Num()))
+				{
+					FramesPerClip[ClipIndex] += 1;
+				}
+			}
+			INT32 IdleCount = 0;
+			INT32 MovementCount = 0;
+			INT32 CombatCount = 0;
+			INT32 JumpCount = 0;
+			for (INT32 ClipIndex = 0; ClipIndex < Database->Clips.Num(); ClipIndex++)
+			{
+				if ((FramesPerClip[ClipIndex] <= 0)
+					|| (Baked.ClipInfos[ClipIndex].ClipName != Database->Clips[ClipIndex].ClipName))
+				{
+					return FALSE;
+				}
+				if (Database->Clips[ClipIndex].Role == EMotionDatabaseClipRole::Jump)
+				{
+					JumpCount += 1;
+				}
+				else if (Database->Clips[ClipIndex].Role == EMotionDatabaseClipRole::Transition)
+				{
+					CombatCount += 1;
+				}
+				else if (Database->Clips[ClipIndex].AnimationAssetName
+					== EString(PE_TEXT("MaleMannequin_Movement")))
+				{
+					MovementCount += 1;
+				}
+				else if (Database->Clips[ClipIndex].ClipName == EString(PE_TEXT("Idle")))
+				{
+					IdleCount += 1;
+				}
+			}
+			if ((IdleCount != 1) || (MovementCount != 5) || (CombatCount != 6) || (JumpCount != 10))
+			{
+				return FALSE;
+			}
+			// The newly added Combat/Jump clips must be reachable by role-filtered searches.
+			auto SearchRole = [&Baked, Database](EMotionDatabaseClipRole InRole
+				, FMotionSearchResult& OutResult) -> BOOL32
+			{
+				FMotionSearchQuery Query;
+				Query.Features.SetNum(Baked.FeatureNum);
+				for (INT32 FeatureIndex = 0; FeatureIndex < Query.Features.Num(); FeatureIndex++)
+				{
+					Query.Features[FeatureIndex] = 0.0f;
+				}
+				Query.CurrentClipIndex = -1;
+				Query.CurrentTime = 0.0f;
+				Query.CurrentClipSpeed = 0.0f;
+				Query.DesiredSpeed = 0.0f;
+				Query.RoleMask = MotionDatabaseClipRoleBit(InRole);
+				OutResult = FAnimMotionDatabaseSearch::FindBest(Baked, *Database, Query);
+				if ((OutResult.bFound != FALSE) && (OutResult.FrameIndex >= 0)
+					&& (OutResult.FrameIndex < Baked.Frames.Num()))
+				{
+					const INT32 ClipIndex = Baked.Frames[OutResult.FrameIndex].ClipIndex;
+					return ((ClipIndex >= 0) && (ClipIndex < Database->Clips.Num())
+						&& (Database->Clips[ClipIndex].Role == InRole)) ? TRUE : FALSE;
+				}
+				return FALSE;
+			};
+			FMotionSearchResult CombatSearch;
+			FMotionSearchResult JumpSearch;
+			if ((SearchRole(EMotionDatabaseClipRole::Transition, CombatSearch) == FALSE)
+				|| (SearchRole(EMotionDatabaseClipRole::Jump, JumpSearch) == FALSE)
+				|| (CombatSearch.bUsedKDTree == FALSE) || (JumpSearch.bUsedKDTree == FALSE))
+			{
+				return FALSE;
+			}
+			return TRUE;
+		}
+
+		BOOL32 CheckMotionDatabaseAssetRefresh()
+		{
+			const ESkeletonAsset* SkeletonAsset = nullptr;
+			if ((!ESkeletonAssetManager::GetManagerSingleton()->LoadSkeletonAsset(
+				EString(EBaseSettings::ENGINE_SKELETON_PATH), EString(PE_TEXT("MaleMannequin_Skeleton"))
+				, SkeletonAsset, TRUE)) || (!SkeletonAsset) || (!SkeletonAsset->GetStoragedResource()))
+			{
+				return FALSE;
+			}
+			const ESkeletonAnimationAsset* IdleAnimationAsset = nullptr;
+			const ESkeletonAnimationAsset* MovementAnimationAsset = nullptr;
+			if ((!EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
+				EString(EBaseSettings::ENGINE_ANIMATION_PATH), EString(PE_TEXT("MaleMannequin_RestPoseAndIdles"))
+				, IdleAnimationAsset, TRUE)) || (!IdleAnimationAsset) || (!IdleAnimationAsset->GetStoragedResource())
+				|| (!EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
+					EString(EBaseSettings::ENGINE_ANIMATION_PATH), EString(PE_TEXT("MaleMannequin_Movement"))
+					, MovementAnimationAsset, TRUE)) || (!MovementAnimationAsset)
+				|| (!MovementAnimationAsset->GetStoragedResource()))
+			{
+				return FALSE;
+			}
+			const EString AssetName(PE_TEXT("SanityMMRefreshDB"));
+			const EString EnginePath(EBaseSettings::ENGINE_MOTION_DATABASE_PATH);
+			const EString SourcePath = EnginePath + EString(PE_TEXT("SanityMMRefreshSource.json"));
+			const std::filesystem::path AssetFile(*(EnginePath + AssetName + EString(PE_TEXT(".PAsset"))));
+			std::error_code CleanupError;
+			std::filesystem::remove(AssetFile, CleanupError);
+			std::filesystem::remove(std::filesystem::path(*SourcePath), CleanupError);
+			auto MakeRecipeJson = [](BOOL32 bIncludeIdle, BOOL32 bIncludeRoll, BOOL32 bIncludeDodge) -> EString
+			{
+				EString Json(PE_TEXT(
+					"{\"Name\":\"SanityMMRefreshDB\",\"Skeleton\":\"MaleMannequin_Skeleton\",\"SampleRate\":30.0,"
+					"\"RootBone\":\"pelvis\",\"FootBones\":[\"ball_l\",\"ball_r\"],"
+					"\"FootContactUpAxis\":[0.0,1.0,0.0],\"GroundAxisX\":[1.0,0.0,0.0],"
+					"\"GroundAxisY\":[0.0,0.0,1.0],\"TurnBone\":\"pelvis\",\"TurnUpAxis\":[0.0,1.0,0.0],"
+					"\"TrajectoryOffsets\":[0.2,0.4,0.6],\"Weights\":{\"RootVelocity\":1.0,"
+					"\"Trajectory\":1.0,\"OneShotEntry\":1.0,\"Continuity\":0.1},\"Clips\":["));
+				BOOL32 bFirst = TRUE;
+				auto AppendClip = [&Json, &bFirst](const CHAR* InAnimation, const CHAR* InClip
+					, const CHAR* InRole, BOOL32 bInLoop) -> void
+				{
+					if (bFirst == FALSE)
+					{
+						Json += EString(PE_TEXT(","));
+					}
+					bFirst = FALSE;
+					Json += EString(PE_TEXT("{\"Animation\":\"")) + EString(InAnimation)
+						+ EString(PE_TEXT("\",\"Clip\":\"")) + EString(InClip)
+						+ EString(PE_TEXT("\",\"Role\":\"")) + EString(InRole)
+						+ EString((bInLoop != FALSE) ? PE_TEXT("\",\"Stance\":\"Standing\"}")
+							: PE_TEXT("\",\"Loop\":false,\"Stance\":\"Standing\"}"));
+				};
+				if (bIncludeIdle != FALSE)
+				{
+					AppendClip("MaleMannequin_RestPoseAndIdles", "Idle", "Locomotion", TRUE);
+				}
+				if (bIncludeRoll != FALSE)
+				{
+					AppendClip("MaleMannequin_Movement", "Roll Root Motion", "Locomotion", FALSE);
+				}
+				if (bIncludeDodge != FALSE)
+				{
+					AppendClip("MaleMannequin_Movement", "Dodge Left Root Motion", "Locomotion", FALSE);
+				}
+				Json += EString(PE_TEXT("]}"));
+				return Json;
+			};
+			const EString OldJson = MakeRecipeJson(TRUE, TRUE, FALSE);
+			if (!EFileHelper::SaveStringToFile(SourcePath, OldJson))
+			{
+				return FALSE;
+			}
+			EMotionDatabaseManager* Manager = EMotionDatabaseManager::GetManagerSingleton();
+			if (!Manager->ImportMotionDatabase(AssetName, SourcePath, EnginePath))
+			{
+				return FALSE;
+			}
+			const EMotionDatabaseAsset* HeldAsset = nullptr;
+			TUniquePtr<TAssetLease<EMotionDatabaseAsset, EMotionDatabaseManager>> OldLease;
+			if ((!Manager->AcquireMotionDatabaseAsset(EnginePath, AssetName, HeldAsset, OldLease))
+				|| (!HeldAsset) || (!HeldAsset->GetStoragedResource()))
+			{
+				return FALSE;
+			}
+			const EAnimMotionDatabase* OldDatabase = HeldAsset->GetStoragedResource();
+			TArray<const ESkeletonAnimation*> OldAnimations;
+			OldAnimations.Add(IdleAnimationAsset->GetStoragedResource());
+			OldAnimations.Add(MovementAnimationAsset->GetStoragedResource());
+			TSharedPtr<const FMotionDatabaseBakedData> OldBaked;
+			BOOL32 bBakedNow = FALSE;
+			FLOAT BakeMilliseconds = 0.0f;
+			EString Error;
+			if ((!HeldAsset->AcquireBakedData(*SkeletonAsset->GetStoragedResource(), OldAnimations
+					, OldBaked, bBakedNow, BakeMilliseconds, Error))
+				|| (!OldBaked))
+			{
+				return FALSE;
+			}
+			FAnimGraphExternalContext Context;
+			FAnimTrajectory Trajectory;
+			BuildDesiredTrajectory(Vector3::Zero(), Trajectory);
+			Context.MotionMatchingTrajectory = &Trajectory;
+			EAnimGraphNode AuthoredNode;
+			AuthoredNode.Name = EString(PE_TEXT("MotionMatchingRefresh"));
+			AuthoredNode.Type = EAnimGraphNodeType::MotionMatching;
+			AuthoredNode.MotionDatabaseName = AssetName;
+			AuthoredNode.BlendTime = 0.0f;
+			AuthoredNode.SearchInterval = 0.1f;
+			FAnimNode_GraphMotionMatching Node;
+			if (!Node.Configure(AuthoredNode, SkeletonAsset->GetStoragedResource(), OldDatabase
+				, OldAnimations, nullptr, &Context, OldBaked, Error))
+			{
+				return FALSE;
+			}
+			FAnimUpdateContext UpdateContext;
+			UpdateContext.DeltaSeconds = 0.05f;
+			for (INT32 Step = 0; Step < 2; Step++)
+			{
+				Node.Update(UpdateContext);
+			}
+			FMotionMatchingDebugSnapshot BeforeRefresh;
+			if ((!Node.GetDebugSnapshot(BeforeRefresh)) || (BeforeRefresh.DatabaseClipNum != 2)
+				|| (Node.GetCurrentClipName().Length() <= 0u))
+			{
+				return FALSE;
+			}
+			const EString PreservedClipName = Node.GetCurrentClipName();
+			const FLOAT PreservedTime = BeforeRefresh.CurrentTimeSeconds;
+			const INT32 OldFrameNum = BeforeRefresh.DatabaseFrameNum;
+			const UINT32 OldCatalogVersion = Manager->GetCatalogVersion();
+
+			// Apply a new recipe with an extra clip through the same manager path as the editor.
+			const EString NewJson = MakeRecipeJson(TRUE, TRUE, TRUE);
+			const EMotionDatabaseAsset* NewAsset = nullptr;
+			if ((!Manager->ApplyMotionDatabaseAsset(HeldAsset, NewJson, NewAsset, Error))
+				|| (!NewAsset) || (!NewAsset->GetStoragedResource()))
+			{
+				return FALSE;
+			}
+			const UINT32 NewCatalogVersion = Manager->GetCatalogVersion();
+			if ((NewCatalogVersion <= OldCatalogVersion)
+				|| (NewAsset->GetPublishSerial() <= HeldAsset->GetPublishSerial()))
+			{
+				return FALSE;
+			}
+			FAnimGraphRuntime RefreshRuntime;
+			if (!Node.RefreshMotionDatabaseAssets(RefreshRuntime, NewCatalogVersion))
+			{
+				return FALSE;
+			}
+			FMotionMatchingDebugSnapshot AfterRefresh;
+			if ((!Node.GetDebugSnapshot(AfterRefresh)) || (AfterRefresh.DatabaseClipNum != 3)
+				|| (AfterRefresh.DatabaseFrameNum <= OldFrameNum)
+				|| (Node.GetCurrentClipName() != PreservedClipName)
+				|| (EMath::Abs(AfterRefresh.CurrentTimeSeconds - PreservedTime) > 1.0e-3f))
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("MM refresh preserve failed: before=")) + PreservedClipName
+					+ EString(PE_TEXT(" after=")) + Node.GetCurrentClipName()
+					+ EString(PE_TEXT(" time=")) + EString::FromFloat(PreservedTime)
+					+ EString(PE_TEXT("/")) + EString::FromFloat(AfterRefresh.CurrentTimeSeconds));
+				return FALSE;
+			}
+
+			// Apply a recipe that removes the currently playing clip: the node must reset to
+			// a surviving clip instead of holding a dangling binding index.
+			const BOOL32 bRemoveIdle = (PreservedClipName == EString(PE_TEXT("Idle"))) ? TRUE : FALSE;
+			const EString ResetJson = MakeRecipeJson((bRemoveIdle != FALSE) ? FALSE : TRUE
+				, (bRemoveIdle != FALSE) ? TRUE : FALSE, FALSE);
+			const EMotionDatabaseAsset* ResetAsset = nullptr;
+			if ((!Manager->ApplyMotionDatabaseAsset(NewAsset, ResetJson, ResetAsset, Error))
+				|| (!ResetAsset) || (!ResetAsset->GetStoragedResource()))
+			{
+				return FALSE;
+			}
+			if (!Node.RefreshMotionDatabaseAssets(RefreshRuntime, Manager->GetCatalogVersion()))
+			{
+				return FALSE;
+			}
+			FMotionMatchingDebugSnapshot AfterReset;
+			if ((!Node.GetDebugSnapshot(AfterReset)) || (AfterReset.DatabaseClipNum != 1)
+				|| (Node.GetCurrentClipName().Length() <= 0u)
+				|| (Node.GetCurrentClipName() == PreservedClipName)
+				|| (AfterReset.CurrentTimeSeconds > 1.0e-3f))
+			{
+				return FALSE;
+			}
+			std::filesystem::remove(AssetFile, CleanupError);
+			std::filesystem::remove(std::filesystem::path(*SourcePath), CleanupError);
+			return TRUE;
+		}
+
 		BOOL32 CheckMotionMatchingSameClipSeek()
 		{
 			const FLOAT FrameDuration = 1.0f / 30.0f;
@@ -17209,6 +18277,31 @@ namespace PigeonEngine
 			InOutFailedCount += 1u;
 		}
 
+		const BOOL32 bMotionFeatureV2Payload = CheckMotionDatabaseFeatureV2AndOfflinePayload();
+		ReportSanityResult(EString(PE_TEXT("animation motion database feature v2 and offline payload"))
+			, bMotionFeatureV2Payload);
+		if (!bMotionFeatureV2Payload)
+		{
+			InOutFailedCount += 1u;
+		}
+		const BOOL32 bMotionKDTreeParity = CheckMotionMatchingKDTreeParity();
+		ReportSanityResult(EString(PE_TEXT("animation motion matching kd-tree parity")), bMotionKDTreeParity);
+		if (!bMotionKDTreeParity)
+		{
+			InOutFailedCount += 1u;
+		}
+		const BOOL32 bExpandedMotionContent = CheckExpandedMotionDatabaseContent();
+		ReportSanityResult(EString(PE_TEXT("animation expanded motion database content")), bExpandedMotionContent);
+		if (!bExpandedMotionContent)
+		{
+			InOutFailedCount += 1u;
+		}
+		const BOOL32 bMotionAssetRefresh = CheckMotionDatabaseAssetRefresh();
+		ReportSanityResult(EString(PE_TEXT("animation motion database asset refresh")), bMotionAssetRefresh);
+		if (!bMotionAssetRefresh)
+		{
+			InOutFailedCount += 1u;
+		}
 		const BOOL32 bClipRootMotionEditor = CheckClipRootMotionEditorAndSidecar();
 		ReportSanityResult(EString(PE_TEXT("animation clip root motion editor and sidecar"))
 			, bClipRootMotionEditor);

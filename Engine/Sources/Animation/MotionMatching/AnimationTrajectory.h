@@ -25,6 +25,10 @@ namespace PigeonEngine
 		Vector3							DesiredVelocity;
 		// Signed body turn intent in radians/second; consumed by the MM turn-rate cost.
 		FLOAT							DesiredYawRate = 0.0f;
+		// Optional desired body facing around the ground up axis, relative to the current
+		// heading in degrees. When absent the query faces its desired velocity direction.
+		FLOAT							DesiredFacingYawDegrees = 0.0f;
+		BOOL32							bHasDesiredFacingYaw = FALSE;
 		// Incremented by the owner whenever the input changes. A node may cache against it.
 		UINT32							Version = 0u;
 	};

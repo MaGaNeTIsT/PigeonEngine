@@ -76,6 +76,7 @@ namespace PigeonEngine
 		FMotionDatabaseBakedData	m_BakedData;
 		BOOL32				m_bBaked = FALSE;
 		EString				m_BakeError;
+		EString				m_PayloadStatusMessage;
 		const ESkeletonAsset*	m_BakedSkeletonAsset = nullptr;
 		TArray<const ESkeletonAnimationAsset*>	m_BakedAnimationAssets;
 		TArray<const ESkeletonAnimation*>		m_BakedAnimations;
@@ -117,6 +118,7 @@ namespace PigeonEngine
 		BOOL32				m_bShowDesiredTrajectory = TRUE;
 		INT32				m_PreviewCandidateDrawNum = 3;
 		FMotionSearchQuery	m_PreviewQuery;
+		TArray<FLOAT>		m_PreviewRawFeatures;
 		BOOL32				m_bPreviewQueryDirty = FALSE;
 	};
 

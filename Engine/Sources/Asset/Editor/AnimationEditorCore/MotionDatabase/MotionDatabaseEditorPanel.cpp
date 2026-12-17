@@ -19,7 +19,7 @@ namespace PigeonEngine
 		const CHAR* const FeatureWeightNames[] =
 		{
 			"RootVelocity", "Trajectory", "FootPosition", "FootVelocity", "TurnRate"
-			, "OneShotEntry", "Contact", "Continuity"
+			, "OneShotEntry", "Contact", "Continuity", "Facing", "History", "Pose"
 		};
 
 		ImVec4 DiagnosticColor(const EEditorDiagnosticSeverity InSeverity)
@@ -226,6 +226,31 @@ namespace PigeonEngine
 			}
 		}
 		ImGui::SameLine();
+		if (ImGui::Button("Bake & Save"))
+		{
+			RunBake(InDocument);
+			if (m_BakeError.Length() <= 0u)
+			{
+				EString Error;
+				if (InDocument.Save(Error))
+				{
+					m_StatusMessage = EString("Motion database baked and saved.");
+					m_bStatusSucceeded = TRUE;
+					m_BufferSource = EString();
+				}
+				else
+				{
+					m_StatusMessage = Error;
+					m_bStatusSucceeded = FALSE;
+				}
+			}
+			else
+			{
+				m_StatusMessage = m_BakeError;
+				m_bStatusSucceeded = FALSE;
+			}
+		}
+		ImGui::SameLine();
 		if (ImGui::Button("Save Recipe Source"))
 		{
 			EString Error;
@@ -370,14 +395,15 @@ namespace PigeonEngine
 
 		if (ImGui::CollapsingHeader("Feature Weights", ImGuiTreeNodeFlags_DefaultOpen))
 		{
-			FLOAT Values[8] =
+			FLOAT Values[11] =
 			{
 				Database->Weights.RootVelocity, Database->Weights.Trajectory
 				, Database->Weights.FootPosition, Database->Weights.FootVelocity
 				, Database->Weights.TurnRate, Database->Weights.OneShotEntry
 				, Database->Weights.Contact, Database->Weights.Continuity
+				, Database->Weights.Facing, Database->Weights.History, Database->Weights.Pose
 			};
-			for (INT32 WeightIndex = 0; WeightIndex < 8; WeightIndex++)
+			for (INT32 WeightIndex = 0; WeightIndex < 11; WeightIndex++)
 			{
 				ImGui::PushID(WeightIndex);
 				ImGui::DragFloat(FeatureWeightNames[WeightIndex], &Values[WeightIndex]
@@ -392,6 +418,20 @@ namespace PigeonEngine
 					}, EString("Feature weight updated."));
 				}
 				ImGui::PopID();
+			}
+		}
+
+		if (ImGui::CollapsingHeader("Search", ImGuiTreeNodeFlags_DefaultOpen))
+		{
+			const CHAR* ModeNames[] = { "Auto", "Linear", "KDTree" };
+			INT32 ModeIndex = EMath::Clamp(static_cast<INT32>(Database->SearchMode), 0, 2);
+			if (ImGui::Combo("Search Mode", &ModeIndex, ModeNames, 3))
+			{
+				const EString ModeName(ModeNames[ModeIndex]);
+				RunMutation(InDocument, [this, &InDocument, ModeName](EString& OutError) -> BOOL32
+				{
+					return InDocument.SetStringField(EString("SearchMode"), ModeName, OutError);
+				}, EString("Search mode updated."));
 			}
 		}
 
@@ -894,6 +934,16 @@ namespace PigeonEngine
 				/ (1024.0f * 1024.0f)
 			, m_BakedData.BakeMilliseconds);
 		ImGui::TextDisabled("Runtime nodes share one baked payload per MotionDatabase asset.");
+		ImGui::Text("Baked payload: %s", (InDocument.HasBakedPayload() != FALSE)
+			? "present in document (Bake & Save writes it)" : "not generated");
+		if (InDocument.GetLastBakeStatusText().Length() > 0u)
+		{
+			ImGui::Text("Shared cache: %s", *InDocument.GetLastBakeStatusText());
+		}
+		if (m_PayloadStatusMessage.Length() > 0u)
+		{
+			ImGui::TextDisabled("%s", *m_PayloadStatusMessage);
+		}
 		if (FrameCount <= 0)
 		{
 			ImGui::TextDisabled("No baked frames.");
@@ -1521,11 +1571,11 @@ namespace PigeonEngine
 			}
 		};
 
-		if ((m_bShowDesiredTrajectory != FALSE) && (m_PreviewQuery.Features.Num() >= 8))
+		if ((m_bShowDesiredTrajectory != FALSE) && (m_PreviewRawFeatures.Num() >= 8))
 		{
 			TArray<Vector3> DesiredPoints;
 			BuildMotionFeatureTrajectoryPoints(*Database, RootComponentPosition
-				, m_PreviewQuery.Features.GetData(), m_PreviewQuery.Features.Num(), DesiredPoints);
+				, m_PreviewRawFeatures.GetData(), m_PreviewRawFeatures.Num(), DesiredPoints);
 			DrawPath(DesiredPoints, DesiredColor, 2.0f, "desired");
 		}
 
@@ -1546,9 +1596,25 @@ namespace PigeonEngine
 					continue;
 				}
 				TArray<Vector3> CandidatePoints;
+				TArray<FLOAT> RawCandidateFeatures;
+				const FLOAT* CandidateFeatures = m_BakedData.Features.GetData() + CandidateFrame.FeatureOffset;
+				INT32 CandidateFeatureNum = m_BakedData.FeatureNum;
+				if ((m_BakedData.bFeaturesNormalized != FALSE)
+					&& (m_BakedData.FeatureMean.Num() == m_BakedData.FeatureNum)
+					&& (m_BakedData.FeatureInvStdDev.Num() == m_BakedData.FeatureNum))
+				{
+					RawCandidateFeatures.SetNum(m_BakedData.FeatureNum);
+					for (INT32 FeatureIndex = 0; FeatureIndex < m_BakedData.FeatureNum; FeatureIndex++)
+					{
+						const FLOAT InvStdDev = m_BakedData.FeatureInvStdDev[FeatureIndex];
+						RawCandidateFeatures[FeatureIndex] = ((EMath::Abs(InvStdDev) > 1.0e-9f)
+							? (CandidateFeatures[FeatureIndex] / InvStdDev) : 0.0f)
+							+ m_BakedData.FeatureMean[FeatureIndex];
+					}
+					CandidateFeatures = RawCandidateFeatures.GetData();
+				}
 				BuildMotionFeatureTrajectoryPoints(*Database, RootComponentPosition
-					, m_BakedData.Features.GetData() + CandidateFrame.FeatureOffset
-					, m_BakedData.FeatureNum, CandidatePoints);
+					, CandidateFeatures, CandidateFeatureNum, CandidatePoints);
 				EString Label = EString("#") + EString::FromInt(CandidateIndex + 1) + EString(" ")
 					+ EString::FromFloat(Candidate.Cost);
 				if (Candidate.FrameIndex == m_SelectedFrameIndex)
@@ -1837,16 +1903,35 @@ namespace PigeonEngine
 			Animations.Add(AnimationAsset->GetStoragedResource());
 			AnimationAssets.Add(AnimationAsset);
 		}
-		if (!FAnimMotionDatabaseBaker::Bake(*Database, *SkeletonAsset->GetStoragedResource()
-			, Animations, m_BakedData, m_BakeError))
+		TSharedPtr<const FMotionDatabaseBakedData> SharedBakedData;
+		BOOL32 bBakedNow = FALSE;
+		FLOAT BakeMilliseconds = 0.0f;
+		if ((!InDocument.AcquireBakedData(*SkeletonAsset->GetStoragedResource(), Animations
+				, SharedBakedData, bBakedNow, BakeMilliseconds, m_BakeError)) || (!SharedBakedData))
 		{
 			return;
 		}
+		m_BakedData = *SharedBakedData;
 		m_BakedSkeletonAsset = SkeletonAsset;
 		m_BakedAnimationAssets = AnimationAssets;
 		m_BakedAnimations = Animations;
 		m_bBaked = TRUE;
 		m_SelectedFrameIndex = ((m_BakedData.Frames.Num() > 0) ? 0 : -1);
+		TArray<UINT8> PayloadBytes;
+		EString PayloadError;
+		if (SerializeMotionDatabaseBakedPayload(m_BakedData, *Database
+			, *SkeletonAsset->GetStoragedResource(), Animations, PayloadBytes, PayloadError)
+			&& InDocument.SetBakedPayload(PayloadBytes, PayloadError))
+		{
+			m_PayloadStatusMessage = EString((bBakedNow != FALSE) ? "Baked draft" : "Shared cache")
+				+ EString(": ") + ToString(PayloadBytes.Num()) + EString(" bytes | ")
+				+ InDocument.GetLastBakeStatusText();
+		}
+		else
+		{
+			m_PayloadStatusMessage = EString("Draft payload not generated: ") + PayloadError;
+			m_BakeError = m_PayloadStatusMessage;
+		}
 	}
 
 	void FMotionDatabaseEditorPanel::RunSearch(FMotionDatabaseDocument& InDocument)
@@ -1887,12 +1972,27 @@ namespace PigeonEngine
 		}
 		FMotionSearchQuery Query;
 		FAnimMotionDatabaseSearch::BuildQuery(Trajectory, FootPositions, FootVelocities, Query
-			, Database->GroundAxisX, Database->GroundAxisY);
+			, Database->GroundAxisX, Database->GroundAxisY, &m_BakedData);
 		Query.CurrentClipIndex = m_SearchCurrentClipIndex;
 		Query.CurrentTime = m_SearchCurrentTime;
 		Query.CurrentClipSpeed = m_SearchCurrentClipSpeed;
-		Query.DesiredSpeed = EMath::Sqrt(Query.Features[0] * Query.Features[0]
-			+ Query.Features[1] * Query.Features[1]);
+		Query.DesiredSpeed = EMath::Sqrt(Trajectory.DesiredVelocity.x * Trajectory.DesiredVelocity.x
+			+ Trajectory.DesiredVelocity.y * Trajectory.DesiredVelocity.y
+			+ Trajectory.DesiredVelocity.z * Trajectory.DesiredVelocity.z);
+		m_PreviewRawFeatures = Query.Features;
+		if ((m_BakedData.bFeaturesNormalized != FALSE)
+			&& (m_BakedData.FeatureMean.Num() == m_BakedData.FeatureNum)
+			&& (m_BakedData.FeatureInvStdDev.Num() == m_BakedData.FeatureNum)
+			&& (m_PreviewRawFeatures.Num() == m_BakedData.FeatureNum))
+		{
+			for (INT32 FeatureIndex = 0; FeatureIndex < m_BakedData.FeatureNum; FeatureIndex++)
+			{
+				const FLOAT InvStdDev = m_BakedData.FeatureInvStdDev[FeatureIndex];
+				m_PreviewRawFeatures[FeatureIndex] = ((EMath::Abs(InvStdDev) > 1.0e-9f)
+					? (m_PreviewRawFeatures[FeatureIndex] / InvStdDev) : 0.0f)
+					+ m_BakedData.FeatureMean[FeatureIndex];
+			}
+		}
 		FMotionMatchingIntent Intent;
 		Intent.bCrouched = m_bSearchCrouched;
 		Intent.GroundState = ((m_bSearchGrounded != FALSE)

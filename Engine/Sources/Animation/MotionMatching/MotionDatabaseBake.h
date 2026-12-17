@@ -12,11 +12,13 @@ namespace PigeonEngine
 	struct ESkeletonAnimationClip;
 	class EAnimMotionDatabase;
 	struct FMotionDatabaseFeatureWeights;
+	struct FAnimPose;
+	class FBoneContainer;
 
+	// Legacy base feature count and layout. New optional channels are appended after these
+	// 21 slots so recipes that do not configure them keep the identical feature vector.
 	constexpr INT32 MotionDatabaseFeatureNum = 21;
-	// Feature channel layout: [0..1] desired root velocity XY, [2..7] three trajectory samples
-	// XY, [8..13] two foot positions XYZ, [14..19] two foot velocities XYZ, [20] desired yaw
-	// rate in degrees.
+	constexpr INT32 MotionDatabaseFeatureLayoutVersion = 2;
 	constexpr INT32 MotionDatabaseFeatureRootVelocityXIndex = 0;
 	constexpr INT32 MotionDatabaseFeatureRootVelocityYIndex = 1;
 	constexpr INT32 MotionDatabaseFeatureTrajectoryBaseIndex = 2;
@@ -26,6 +28,24 @@ namespace PigeonEngine
 	// Frames per feature block for the search AABB lower bound. 64 keeps the block table small
 	// while still skipping useful amounts of work on large databases.
 	constexpr INT32 MotionDatabaseFeatureBlockSize = 64;
+	constexpr INT32 MotionDatabaseKDTreeLeafSize = 8;
+	constexpr INT32 MotionDatabasePoseChannelsPerBone = 3;
+	constexpr INT32 MotionDatabaseHistoryChannelsPerSample = 2;
+	constexpr UINT32 MotionDatabaseBakedPayloadMagic = 0x5044424Du;
+	constexpr UINT32 MotionDatabaseBakedPayloadVersion = 1u;
+
+	struct FMotionDatabaseFeatureLayout
+	{
+	public:
+		INT32	Version = MotionDatabaseFeatureLayoutVersion;
+		INT32	FeatureNum = MotionDatabaseFeatureNum;
+		INT32	FacingIndex = -1;
+		INT32	HistoryStart = -1;
+		INT32	HistorySampleNum = 0;
+		INT32	PoseStart = -1;
+		INT32	PoseSampleNum = 0;
+	};
+	FMotionDatabaseFeatureLayout BuildMotionDatabaseFeatureLayout(const EAnimMotionDatabase& InDatabase);
 
 	/*
 	* Detected stance data for one baked frame. Mask bit 0 is the left foot, bit 1 the right;
@@ -70,10 +90,27 @@ namespace PigeonEngine
 	struct FMotionDatabaseFeatureBlock
 	{
 	public:
-		FLOAT	Min[MotionDatabaseFeatureNum];
-		FLOAT	Max[MotionDatabaseFeatureNum];
-		INT32	FirstFrame = 0;
-		INT32	FrameCount = 0;
+		TArray<FLOAT>	Min;
+		TArray<FLOAT>	Max;
+		INT32			FirstFrame = 0;
+		INT32			FrameCount = 0;
+	};
+
+	/*
+	* One node of a bucket KD-tree. Begin/End index Bucket.FrameIndices after the tree has
+	* partitioned it; BoundsOffset indexes Bucket.KDNodeBounds (2 * FeatureNum floats).
+	*/
+	struct FMotionDatabaseKDNode
+	{
+	public:
+		INT32	Axis = -1;
+		FLOAT	Split = 0.0f;
+		INT32	Left = -1;
+		INT32	Right = -1;
+		INT32	Begin = 0;
+		INT32	End = 0;
+		INT32	BoundsOffset = -1;
+		FLOAT	MinExtraCost = 0.0f;
 	};
 
 	/*
@@ -87,14 +124,28 @@ namespace PigeonEngine
 		EMotionDatabaseStance		Stance = EMotionDatabaseStance::Any;
 		TArray<INT32>				FrameIndices;
 		TArray<FMotionDatabaseFeatureBlock>	Blocks;
+		TArray<FMotionDatabaseKDNode>	KDNodes;
+		TArray<FLOAT>				KDNodeBounds;
+		BOOL32						bKDTreeValid = FALSE;
 	};
 
 	struct FMotionDatabaseBakedData
 	{
 	public:
+		INT32							FeatureLayoutVersion = MotionDatabaseFeatureLayoutVersion;
 		TArray<FMotionDatabaseFrame>	Frames;
 		TArray<FLOAT>					Features;
 		INT32							FeatureNum = 0;
+		// Feature v2 layout metadata. Legacy recipes keep the defaults (no extra channels).
+		INT32							FacingFeatureIndex = -1;
+		INT32							HistoryFeatureStart = -1;
+		TArray<FLOAT>					HistoryOffsets;
+		INT32							PoseFeatureStart = -1;
+		TArray<EString>					PoseBoneNames;
+		TArray<FLOAT>					PoseBoneWeights;
+		EString							RootBoneName;
+		EString							TurnBoneName;
+		Vector3							TurnUpAxis = Vector3::YVector();
 		TArray<FMotionDatabaseClipInfo>	ClipInfos;
 		// Search acceleration built after normalization; empty for hand-built test payloads,
 		// which fall back to the flat scan.
@@ -222,6 +273,9 @@ namespace PigeonEngine
 		FLOAT	FootPositionCost = 0.0f;
 		FLOAT	FootVelocityCost = 0.0f;
 		FLOAT	TurnRateCost = 0.0f;
+		FLOAT	FacingCost = 0.0f;
+		FLOAT	HistoryCost = 0.0f;
+		FLOAT	PoseCost = 0.0f;
 		FLOAT	EntryCost = 0.0f;
 		FLOAT	ContactCost = 0.0f;
 		FLOAT	ContinuityCost = 0.0f;
@@ -240,10 +294,14 @@ namespace PigeonEngine
 		FLOAT	FootPositionCost = 0.0f;
 		FLOAT	FootVelocityCost = 0.0f;
 		FLOAT	TurnRateCost = 0.0f;
+		FLOAT	FacingCost = 0.0f;
+		FLOAT	HistoryCost = 0.0f;
+		FLOAT	PoseCost = 0.0f;
 		FLOAT	EntryCost = 0.0f;
 		FLOAT	ContactCost = 0.0f;
 		FLOAT	ContinuityCost = 0.0f;
 		FLOAT	SearchMilliseconds = 0.0f;
+		BOOL32	bUsedKDTree = FALSE;
 		// Best candidate inside the current clip, used by the clip-switch hysteresis. It is the
 		// same weighted score as Cost, without any cross-clip bias.
 		BOOL32	bHasCurrentClipCandidate = FALSE;
@@ -285,7 +343,15 @@ namespace PigeonEngine
 			, FMotionSearchQuery& OutQuery
 			, const Vector3& InGroundAxisX = Vector3::XVector()
 			, const Vector3& InGroundAxisY = Vector3::YVector()
-			, const FMotionDatabaseBakedData* InBakedData = nullptr);
+			, const FMotionDatabaseBakedData* InBakedData = nullptr
+			, const TArray<Vector3>* InPastRootPositions = nullptr
+			, const FAnimPose* InQueryPose = nullptr
+			, const ESkeleton* InQuerySkeleton = nullptr
+			, const FBoneContainer* InQueryBoneContainer = nullptr);
+		// Rebuilds derived block bounds and KD-trees from baked frames/features and recipe
+		// weights. Called by the baker and after loading an offline baked payload.
+		static void RebuildSearchTables(FMotionDatabaseBakedData& InOutData
+			, const EAnimMotionDatabase& InDatabase);
 		// Role filter for the next search. Current speed comes from the baked start/end speeds of
 		// the current clip; desired speed comes from the query features. Auto/Crouch (or a missing
 		// current clip) returns all roles so legacy recipes keep the flat search.
@@ -296,5 +362,19 @@ namespace PigeonEngine
 			, const EAnimMotionDatabase& InDatabase, const FMotionSearchQuery& InQuery
 			, const FMotionDatabaseFeatureWeights* InWeightsOverride = nullptr);
 	};
+
+	/*
+	* Versioned offline baked payload appended after the recipe JSON in a MotionDatabase PAsset.
+	* Serialization is explicit per field (no struct memcpy), guarded by a magic/version header,
+	* feature layout version, content fingerprint and checksum.
+	*/
+	PE_NODISCARD BOOL32 SerializeMotionDatabaseBakedPayload(const FMotionDatabaseBakedData& InData
+		, const EAnimMotionDatabase& InDatabase, const ESkeleton& InSkeleton
+		, const TArray<const ESkeletonAnimation*>& InAnimations
+		, TArray<UINT8>& OutBytes, EString& OutError);
+	PE_NODISCARD BOOL32 DeserializeMotionDatabaseBakedPayload(const TArray<UINT8>& InBytes
+		, const EAnimMotionDatabase& InDatabase, const ESkeleton& InSkeleton
+		, const TArray<const ESkeletonAnimation*>& InAnimations
+		, FMotionDatabaseBakedData& OutData, EString& OutError);
 
 }

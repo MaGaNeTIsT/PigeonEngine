@@ -1,6 +1,7 @@
 #include <Animation/MotionMatching/MotionDatabaseBake.h>
 
 #include <Animation/Core/AnimationBakeHash.h>
+#include <Animation/Core/AnimationBoneContainer.h>
 #include <Animation/Core/AnimationRootMotion.h>
 #include <Animation/MotionMatching/MotionDatabase.h>
 #include <Animation/Core/AnimationPoseMath.h>
@@ -11,6 +12,7 @@
 
 #include <AnimationAsset/AnimationAsset.h>
 #include <Base/Timer/Timer.h>
+#include <algorithm>
 #include <cstddef>
 #include <SkeletonAsset/SkeletonAsset.h>
 
@@ -36,6 +38,168 @@ namespace PigeonEngine
 			}
 			const USHORT* BoneIndex = InSkeleton.GetBoneMapping().FindValueAsPtr(InName);
 			return (BoneIndex ? static_cast<INT32>(*BoneIndex) : -1);
+		}
+
+		Vector3 QuaternionToAxisAngleDegrees(const Quaternion& InRotation)
+		{
+			Quaternion Rotation = Quaternion::Normalize(InRotation);
+			if (Rotation.w < 0.0f)
+			{
+				Rotation = Quaternion(-Rotation.x, -Rotation.y, -Rotation.z, -Rotation.w);
+			}
+			const FLOAT W = EMath::Clamp(Rotation.w, -1.0f, 1.0f);
+			const FLOAT Angle = 2.0f * EMath::ACos(W);
+			if (Angle <= 1.0e-6f)
+			{
+				return Vector3::Zero();
+			}
+			const FLOAT SinHalf = EMath::Sqrt(EMath::Max(1.0f - (W * W), 0.0f));
+			if (SinHalf <= 1.0e-6f)
+			{
+				return Vector3::Zero();
+			}
+			const Vector3 Axis(Rotation.x / SinHalf, Rotation.y / SinHalf, Rotation.z / SinHalf);
+			return Axis * EMath::RadiansToDegrees(Angle);
+		}
+
+		FMotionDatabaseFeatureWeights ClampMotionWeights(const FMotionDatabaseFeatureWeights& InWeights)
+		{
+			FMotionDatabaseFeatureWeights Out = InWeights;
+			Out.RootVelocity = (EMath::IsFinite(Out.RootVelocity) ? EMath::Max(Out.RootVelocity, 0.0f) : 0.0f);
+			Out.Trajectory = (EMath::IsFinite(Out.Trajectory) ? EMath::Max(Out.Trajectory, 0.0f) : 0.0f);
+			Out.FootPosition = (EMath::IsFinite(Out.FootPosition) ? EMath::Max(Out.FootPosition, 0.0f) : 0.0f);
+			Out.FootVelocity = (EMath::IsFinite(Out.FootVelocity) ? EMath::Max(Out.FootVelocity, 0.0f) : 0.0f);
+			Out.TurnRate = (EMath::IsFinite(Out.TurnRate) ? EMath::Max(Out.TurnRate, 0.0f) : 0.0f);
+			Out.OneShotEntry = (EMath::IsFinite(Out.OneShotEntry) ? EMath::Max(Out.OneShotEntry, 0.0f) : 0.0f);
+			Out.Contact = (EMath::IsFinite(Out.Contact) ? EMath::Max(Out.Contact, 0.0f) : 0.0f);
+			Out.Continuity = (EMath::IsFinite(Out.Continuity) ? EMath::Max(Out.Continuity, 0.0f) : 0.0f);
+			Out.Facing = (EMath::IsFinite(Out.Facing) ? EMath::Max(Out.Facing, 0.0f) : 0.0f);
+			Out.History = (EMath::IsFinite(Out.History) ? EMath::Max(Out.History, 0.0f) : 0.0f);
+			Out.Pose = (EMath::IsFinite(Out.Pose) ? EMath::Max(Out.Pose, 0.0f) : 0.0f);
+			return Out;
+		}
+
+		FLOAT GetMotionFeatureWeight(const FMotionDatabaseFeatureWeights& InWeights
+			, const FMotionDatabaseBakedData& InData, INT32 InFeatureIndex)
+		{
+			if (InFeatureIndex < 2)
+			{
+				return InWeights.RootVelocity;
+			}
+			if (InFeatureIndex < 8)
+			{
+				return InWeights.Trajectory;
+			}
+			if (InFeatureIndex < 14)
+			{
+				return InWeights.FootPosition;
+			}
+			if (InFeatureIndex < 20)
+			{
+				return InWeights.FootVelocity;
+			}
+			if (InFeatureIndex == MotionDatabaseFeatureYawRateDegreesIndex)
+			{
+				return InWeights.TurnRate;
+			}
+			if ((InData.FacingFeatureIndex >= 0) && (InFeatureIndex == InData.FacingFeatureIndex))
+			{
+				return InWeights.Facing;
+			}
+			if ((InData.HistoryFeatureStart >= 0)
+				&& (InFeatureIndex >= InData.HistoryFeatureStart)
+				&& (InFeatureIndex < InData.HistoryFeatureStart + InData.HistoryOffsets.Num() * MotionDatabaseHistoryChannelsPerSample))
+			{
+				return InWeights.History;
+			}
+			if ((InData.PoseFeatureStart >= 0)
+				&& (InFeatureIndex >= InData.PoseFeatureStart)
+				&& (InFeatureIndex < InData.PoseFeatureStart + InData.PoseBoneWeights.Num() * MotionDatabasePoseChannelsPerBone))
+			{
+				const INT32 PoseBoneIndex = (InFeatureIndex - InData.PoseFeatureStart) / MotionDatabasePoseChannelsPerBone;
+				const FLOAT BoneWeight = ((PoseBoneIndex >= 0) && (PoseBoneIndex < InData.PoseBoneWeights.Num()))
+					? InData.PoseBoneWeights[PoseBoneIndex] : 0.0f;
+				return InWeights.Pose * BoneWeight;
+			}
+			return 0.0f;
+		}
+
+		BOOL32 AreMotionWeightsEqual(const FMotionDatabaseFeatureWeights& InA
+			, const FMotionDatabaseFeatureWeights& InB)
+		{
+			return ((EMath::Abs(InA.RootVelocity - InB.RootVelocity) <= 1.0e-6f)
+				&& (EMath::Abs(InA.Trajectory - InB.Trajectory) <= 1.0e-6f)
+				&& (EMath::Abs(InA.FootPosition - InB.FootPosition) <= 1.0e-6f)
+				&& (EMath::Abs(InA.FootVelocity - InB.FootVelocity) <= 1.0e-6f)
+				&& (EMath::Abs(InA.TurnRate - InB.TurnRate) <= 1.0e-6f)
+				&& (EMath::Abs(InA.OneShotEntry - InB.OneShotEntry) <= 1.0e-6f)
+				&& (EMath::Abs(InA.Contact - InB.Contact) <= 1.0e-6f)
+				&& (EMath::Abs(InA.Continuity - InB.Continuity) <= 1.0e-6f)
+				&& (EMath::Abs(InA.Facing - InB.Facing) <= 1.0e-6f)
+				&& (EMath::Abs(InA.History - InB.History) <= 1.0e-6f)
+				&& (EMath::Abs(InA.Pose - InB.Pose) <= 1.0e-6f)) ? TRUE : FALSE;
+		}
+
+		BOOL32 GetPoseBoneComponentRotationFromPose(const ESkeleton& InSkeleton
+			, const FBoneContainer* InBoneContainer, const FAnimPose& InPose
+			, const EString& InBoneName, Quaternion& OutRotation)
+		{
+			OutRotation = Quaternion::Identity();
+			const USHORT* BoneIndexPtr = InSkeleton.GetBoneMapping().FindValueAsPtr(InBoneName);
+			if ((!BoneIndexPtr) || (static_cast<INT32>(*BoneIndexPtr) >= InSkeleton.GetBoneCount()))
+			{
+				return FALSE;
+			}
+			const INT32 BoneIndex = static_cast<INT32>(*BoneIndexPtr);
+			if ((InBoneContainer) && (InBoneContainer->IsValid()))
+			{
+				const INT32 CompactIndex = InBoneContainer->GetCompactBoneIndex(BoneIndex);
+				if ((CompactIndex < 0) || (CompactIndex >= InPose.LocalTransforms.Num()))
+				{
+					return FALSE;
+				}
+				OutRotation = EAnimPoseMath::GetBoneComponentRotation(*InBoneContainer
+					, InPose.LocalTransforms, CompactIndex);
+				return TRUE;
+			}
+			if (BoneIndex >= InPose.LocalTransforms.Num())
+			{
+				return FALSE;
+			}
+			OutRotation = EAnimPoseMath::GetBoneComponentRotation(InSkeleton
+				, InPose.LocalTransforms, BoneIndex);
+			return TRUE;
+		}
+
+		BOOL32 GetPoseBoneComponentPositionFromPose(const ESkeleton& InSkeleton
+			, const FBoneContainer* InBoneContainer, const FAnimPose& InPose
+			, const EString& InBoneName, Vector3& OutPosition)
+		{
+			OutPosition = Vector3::Zero();
+			const USHORT* BoneIndexPtr = InSkeleton.GetBoneMapping().FindValueAsPtr(InBoneName);
+			if ((!BoneIndexPtr) || (static_cast<INT32>(*BoneIndexPtr) >= InSkeleton.GetBoneCount()))
+			{
+				return FALSE;
+			}
+			const INT32 BoneIndex = static_cast<INT32>(*BoneIndexPtr);
+			if ((InBoneContainer) && (InBoneContainer->IsValid()))
+			{
+				const INT32 CompactIndex = InBoneContainer->GetCompactBoneIndex(BoneIndex);
+				if ((CompactIndex < 0) || (CompactIndex >= InPose.LocalTransforms.Num()))
+				{
+					return FALSE;
+				}
+				OutPosition = EAnimPoseMath::GetBoneComponentPosition(*InBoneContainer
+					, InPose.LocalTransforms, CompactIndex);
+				return TRUE;
+			}
+			if (BoneIndex >= InPose.LocalTransforms.Num())
+			{
+				return FALSE;
+			}
+			OutPosition = EAnimPoseMath::GetBoneComponentPosition(InSkeleton
+				, InPose.LocalTransforms, BoneIndex);
+			return TRUE;
 		}
 
 		FLOAT ResolveYawRate(const Quaternion& InFrom, const Quaternion& InTo
@@ -166,6 +330,32 @@ namespace PigeonEngine
 		}
 	}
 
+	FMotionDatabaseFeatureLayout BuildMotionDatabaseFeatureLayout(const EAnimMotionDatabase& InDatabase)
+	{
+		FMotionDatabaseFeatureLayout Layout;
+		Layout.Version = MotionDatabaseFeatureLayoutVersion;
+		INT32 FeatureNum = MotionDatabaseFeatureNum;
+		if (InDatabase.Weights.Facing > 0.0f)
+		{
+			Layout.FacingIndex = FeatureNum;
+			FeatureNum += 1;
+		}
+		if (InDatabase.PastOffsets.Num() > 0)
+		{
+			Layout.HistoryStart = FeatureNum;
+			Layout.HistorySampleNum = InDatabase.PastOffsets.Num();
+			FeatureNum += Layout.HistorySampleNum * MotionDatabaseHistoryChannelsPerSample;
+		}
+		if (InDatabase.PoseBones.Num() > 0)
+		{
+			Layout.PoseStart = FeatureNum;
+			Layout.PoseSampleNum = InDatabase.PoseBones.Num();
+			FeatureNum += Layout.PoseSampleNum * MotionDatabasePoseChannelsPerBone;
+		}
+		Layout.FeatureNum = FeatureNum;
+		return Layout;
+	}
+
 	UINT64 ComputeMotionDatabaseBakeFingerprint(const EAnimMotionDatabase& InDatabase
 		, const ESkeleton& InSkeleton, const TArray<const ESkeletonAnimation*>& InAnimations)
 	{
@@ -215,6 +405,22 @@ namespace PigeonEngine
 		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.OneShotEntry);
 		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.Contact);
 		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.Continuity);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(MotionDatabaseFeatureLayoutVersion));
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.Facing);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.History);
+		EAnimationBakeHash::HashFloat(Hash, InDatabase.Weights.Pose);
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.SearchMode));
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.PastOffsets.Num()));
+		for (INT32 OffsetIndex = 0; OffsetIndex < InDatabase.PastOffsets.Num(); OffsetIndex++)
+		{
+			EAnimationBakeHash::HashFloat(Hash, InDatabase.PastOffsets[OffsetIndex]);
+		}
+		EAnimationBakeHash::HashU32(Hash, static_cast<UINT32>(InDatabase.PoseBones.Num()));
+		for (INT32 PoseIndex = 0; PoseIndex < InDatabase.PoseBones.Num(); PoseIndex++)
+		{
+			EAnimationBakeHash::HashString(Hash, InDatabase.PoseBones[PoseIndex].BoneName);
+			EAnimationBakeHash::HashFloat(Hash, InDatabase.PoseBones[PoseIndex].Weight);
+		}
 		// Full skeleton/clip content rather than resource addresses: the cache then survives a
 		// reload of unchanged assets and still invalidates on any authored key change.
 		EAnimationBakeHash::HashSkeletonBakeInput(Hash, InSkeleton);
@@ -301,8 +507,28 @@ namespace PigeonEngine
 		}
 
 		const FLOAT SampleRate = EMath::Max(InDatabase.SampleRate, 1.0f);
-		const INT32 FeatureNum = MotionDatabaseFeatureNum;
+		const FMotionDatabaseFeatureLayout FeatureLayout = BuildMotionDatabaseFeatureLayout(InDatabase);
+		const INT32 FeatureNum = FeatureLayout.FeatureNum;
 		OutData.FeatureNum = FeatureNum;
+		OutData.FeatureLayoutVersion = FeatureLayout.Version;
+		OutData.FacingFeatureIndex = FeatureLayout.FacingIndex;
+		OutData.HistoryFeatureStart = FeatureLayout.HistoryStart;
+		OutData.HistoryOffsets = InDatabase.PastOffsets;
+		OutData.PoseFeatureStart = FeatureLayout.PoseStart;
+		OutData.RootBoneName = InDatabase.RootBone;
+		OutData.TurnBoneName = TurnBoneName;
+		OutData.TurnUpAxis = TurnUpAxis;
+		for (INT32 PoseIndex = 0; PoseIndex < InDatabase.PoseBones.Num(); PoseIndex++)
+		{
+			OutData.PoseBoneNames.Add(InDatabase.PoseBones[PoseIndex].BoneName);
+			OutData.PoseBoneWeights.Add(InDatabase.PoseBones[PoseIndex].Weight);
+		}
+		TArray<INT32> PoseBoneIndices;
+		PoseBoneIndices.SetNum(InDatabase.PoseBones.Num());
+		for (INT32 PoseIndex = 0; PoseIndex < InDatabase.PoseBones.Num(); PoseIndex++)
+		{
+			PoseBoneIndices[PoseIndex] = FindBoneIndex(InSkeleton, InDatabase.PoseBones[PoseIndex].BoneName);
+		}
 
 		// The frame/feature/block tables are rebuilt from scratch; sizing them once avoids the
 		// per-8-element reallocations of Add during the bake.
@@ -382,6 +608,12 @@ namespace PigeonEngine
 			FootPositions[0].SetNum((FootBoneIndices[0] >= 0) ? FrameNum : 0);
 			FootPositions[1].SetNum((FootBoneIndices[1] >= 0) ? FrameNum : 0);
 			BodyRotations.SetNum(FrameNum);
+			TArray<TArray<Quaternion>> PoseHeadingRotations;
+			PoseHeadingRotations.SetNum(PoseBoneIndices.Num());
+			for (INT32 PoseIndex = 0; PoseIndex < PoseHeadingRotations.Num(); PoseIndex++)
+			{
+				PoseHeadingRotations[PoseIndex].SetNum(FrameNum);
+			}
 			FAnimPose Pose;
 			for (INT32 FrameIndex = 0; FrameIndex < FrameNum; FrameIndex++)
 			{
@@ -403,6 +635,23 @@ namespace PigeonEngine
 					{
 						FootPositions[FootIndex][FrameIndex] = EAnimPoseMath::GetBoneComponentPosition(
 							InSkeleton, Pose.LocalTransforms, FootBoneIndices[FootIndex]);
+					}
+				}
+				if (PoseBoneIndices.Num() > 0)
+				{
+					const Quaternion FrameHeadingInverse = Quaternion::Inverse(
+						EAnimRootMotion::ExtractYawTwist(BodyRotations[FrameIndex], TurnUpAxis));
+					for (INT32 PoseIndex = 0; PoseIndex < PoseBoneIndices.Num(); PoseIndex++)
+					{
+						if (PoseBoneIndices[PoseIndex] < 0)
+						{
+							PoseHeadingRotations[PoseIndex][FrameIndex] = Quaternion::Identity();
+							continue;
+						}
+						const Quaternion BoneRotation = EAnimPoseMath::GetBoneComponentRotation(
+							InSkeleton, Pose.LocalTransforms, PoseBoneIndices[PoseIndex]);
+						PoseHeadingRotations[PoseIndex][FrameIndex] = Quaternion::Normalize(
+							Quaternion::MultiplyQuaternion(FrameHeadingInverse, BoneRotation));
 					}
 				}
 			}
@@ -530,6 +779,51 @@ namespace PigeonEngine
 					Feature[14 + FootIndex * 3 + 1] = FootDelta.y * SampleRate;
 					Feature[14 + FootIndex * 3 + 2] = FootDelta.z * SampleRate;
 				}
+				if ((OutData.FacingFeatureIndex >= 0) && (OutData.FacingFeatureIndex < FeatureNum))
+				{
+					const FLOAT VX = Vector3::Dot(RootDeltaLocal, GroundAxisX);
+					const FLOAT VY = Vector3::Dot(RootDeltaLocal, GroundAxisY);
+					const FLOAT Speed = EMath::Sqrt((VX * VX) + (VY * VY));
+					Feature[OutData.FacingFeatureIndex] = ((Speed > 1.0e-4f)
+						? (-EMath::RadiansToDegrees(EMath::Atan2(VY, VX))) : 0.0f);
+				}
+				if ((OutData.HistoryFeatureStart >= 0) && (OutData.HistoryOffsets.Num() > 0))
+				{
+					for (INT32 OffsetIndex = 0; OffsetIndex < OutData.HistoryOffsets.Num(); OffsetIndex++)
+					{
+						const INT32 OffsetFrames = EMath::Max(1, static_cast<INT32>(
+							OutData.HistoryOffsets[OffsetIndex] * SampleRate + 0.5f));
+						const INT32 PastFrame = FrameIndex - OffsetFrames;
+						Vector3 PastRoot = RootPositions[0];
+						if (PastFrame >= 0)
+						{
+							PastRoot = RootPositions[PastFrame];
+						}
+						else if (DatabaseClip.bLoop != FALSE)
+						{
+							PastRoot = RootPositions[0] - (LoopRootDelta * static_cast<FLOAT>(-PastFrame));
+						}
+						const Vector3 PastDeltaLocal = ToHeadingLocal(Vector3(
+							PastRoot.x - Root.x, PastRoot.y - Root.y, PastRoot.z - Root.z));
+						const INT32 HistoryIndex = OutData.HistoryFeatureStart
+							+ OffsetIndex * MotionDatabaseHistoryChannelsPerSample;
+						Feature[HistoryIndex + 0] = Vector3::Dot(PastDeltaLocal, GroundAxisX);
+						Feature[HistoryIndex + 1] = Vector3::Dot(PastDeltaLocal, GroundAxisY);
+					}
+				}
+				if ((OutData.PoseFeatureStart >= 0) && (PoseHeadingRotations.Num() > 0))
+				{
+					for (INT32 PoseIndex = 0; PoseIndex < PoseHeadingRotations.Num(); PoseIndex++)
+					{
+						const Vector3 RotationVector = QuaternionToAxisAngleDegrees(
+							PoseHeadingRotations[PoseIndex][FrameIndex]);
+						const INT32 PoseFeatureIndex = OutData.PoseFeatureStart
+							+ PoseIndex * MotionDatabasePoseChannelsPerBone;
+						Feature[PoseFeatureIndex + 0] = RotationVector.x;
+						Feature[PoseFeatureIndex + 1] = RotationVector.y;
+						Feature[PoseFeatureIndex + 2] = RotationVector.z;
+					}
+				}
 			}
 			const FMotionDatabaseFrame& FirstFrame = OutData.Frames[ClipFrameBase];
 			const FMotionDatabaseFrame& LastFrame = OutData.Frames[OutData.Frames.Num() - 1];
@@ -585,60 +879,8 @@ namespace PigeonEngine
 		}
 		OutData.bFeaturesNormalized = TRUE;
 
-		// Build role/stance buckets and per-block feature bounds after normalization so the
-		// lower bound compares the same values the query carries.
-		const INT32 RoleCount = static_cast<INT32>(EMotionDatabaseClipRole::Count);
-		const INT32 StanceCount = static_cast<INT32>(EMotionDatabaseStance::Count);
-		OutData.Buckets.SetNum(RoleCount * StanceCount);
-		for (INT32 RoleIndex = 0; RoleIndex < RoleCount; RoleIndex++)
-		{
-			for (INT32 StanceIndex = 0; StanceIndex < StanceCount; StanceIndex++)
-			{
-				FMotionDatabaseBucket& Bucket = OutData.Buckets[RoleIndex * StanceCount + StanceIndex];
-				Bucket.Role = static_cast<EMotionDatabaseClipRole>(RoleIndex);
-				Bucket.Stance = static_cast<EMotionDatabaseStance>(StanceIndex);
-			}
-		}
-		for (INT32 FrameIndex = 0; FrameIndex < OutData.Frames.Num(); FrameIndex++)
-		{
-			const INT32 FrameClipIndex = OutData.Frames[FrameIndex].ClipIndex;
-			if ((FrameClipIndex < 0) || (FrameClipIndex >= InDatabase.Clips.Num()))
-			{
-				continue;
-			}
-			const EMotionDatabaseClipRole Role = InDatabase.Clips[FrameClipIndex].Role;
-			const EMotionDatabaseStance Stance = InDatabase.Clips[FrameClipIndex].Stance;
-			const INT32 RoleIndex = EMath::Clamp(static_cast<INT32>(Role), 0, RoleCount - 1);
-			const INT32 StanceIndex = EMath::Clamp(static_cast<INT32>(Stance), 0, StanceCount - 1);
-			OutData.Buckets[RoleIndex * StanceCount + StanceIndex].FrameIndices.Add(FrameIndex);
-		}
-		for (INT32 BucketIndex = 0; BucketIndex < OutData.Buckets.Num(); BucketIndex++)
-		{
-			FMotionDatabaseBucket& Bucket = OutData.Buckets[BucketIndex];
-			for (INT32 Base = 0; Base < Bucket.FrameIndices.Num(); Base += MotionDatabaseFeatureBlockSize)
-			{
-				FMotionDatabaseFeatureBlock Block;
-				Block.FirstFrame = Base;
-				Block.FrameCount = EMath::Min(MotionDatabaseFeatureBlockSize
-					, Bucket.FrameIndices.Num() - Base);
-				for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
-				{
-					Block.Min[FeatureIndex] = FLT_MAX;
-					Block.Max[FeatureIndex] = -FLT_MAX;
-				}
-				for (INT32 BlockFrame = 0; BlockFrame < Block.FrameCount; BlockFrame++)
-				{
-					const FMotionDatabaseFrame& Frame = OutData.Frames[Bucket.FrameIndices[Base + BlockFrame]];
-					const FLOAT* Feature = OutData.Features.GetData() + Frame.FeatureOffset;
-					for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
-					{
-						Block.Min[FeatureIndex] = EMath::Min(Block.Min[FeatureIndex], Feature[FeatureIndex]);
-						Block.Max[FeatureIndex] = EMath::Max(Block.Max[FeatureIndex], Feature[FeatureIndex]);
-					}
-				}
-				Bucket.Blocks.Add(Block);
-			}
-		}
+		// Build role/stance buckets, block bounds and KD-trees after normalization.
+		FAnimMotionDatabaseSearch::RebuildSearchTables(OutData, InDatabase);
 		OutData.BakeMilliseconds = static_cast<FLOAT>(
 			EBaseTimer::TicksToSeconds(EBaseTimer::GetClockTicks() - BakeStartTicks) * 1000.0);
 		return (OutData.Frames.Num() > 0) ? TRUE : FALSE;
@@ -650,10 +892,16 @@ namespace PigeonEngine
 		, FMotionSearchQuery& OutQuery
 		, const Vector3& InGroundAxisX
 		, const Vector3& InGroundAxisY
-		, const FMotionDatabaseBakedData* InBakedData)
+		, const FMotionDatabaseBakedData* InBakedData
+		, const TArray<Vector3>* InPastRootPositions
+		, const FAnimPose* InQueryPose
+		, const ESkeleton* InQuerySkeleton
+		, const FBoneContainer* InQueryBoneContainer)
 	{
-		OutQuery.Features.SetNum(MotionDatabaseFeatureNum);
-		for (INT32 FeatureIndex = 0; FeatureIndex < MotionDatabaseFeatureNum; FeatureIndex++)
+		const INT32 FeatureNum = ((InBakedData) && (InBakedData->FeatureNum >= MotionDatabaseFeatureNum))
+			? InBakedData->FeatureNum : MotionDatabaseFeatureNum;
+		OutQuery.Features.SetNum(FeatureNum);
+		for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
 		{
 			OutQuery.Features[FeatureIndex] = 0.0f;
 		}
@@ -693,15 +941,254 @@ namespace PigeonEngine
 			+ (InTrajectory.DesiredVelocity.y * InTrajectory.DesiredVelocity.y)
 			+ (InTrajectory.DesiredVelocity.z * InTrajectory.DesiredVelocity.z));
 		OutQuery.DesiredYawRateDegrees = EMath::RadiansToDegrees(InTrajectory.DesiredYawRate);
-		if ((InBakedData) && (InBakedData->bFeaturesNormalized != FALSE)
-			&& (InBakedData->FeatureMean.Num() == MotionDatabaseFeatureNum)
-			&& (InBakedData->FeatureInvStdDev.Num() == MotionDatabaseFeatureNum))
+		if ((InBakedData) && (InBakedData->FacingFeatureIndex >= 0)
+			&& (InBakedData->FacingFeatureIndex < FeatureNum))
 		{
-			for (INT32 FeatureIndex = 0; FeatureIndex < MotionDatabaseFeatureNum; FeatureIndex++)
+			const FLOAT VX = OutQuery.Features[MotionDatabaseFeatureRootVelocityXIndex];
+			const FLOAT VY = OutQuery.Features[MotionDatabaseFeatureRootVelocityYIndex];
+			const FLOAT Speed = EMath::Sqrt((VX * VX) + (VY * VY));
+			const FLOAT VelocityYawDegrees = ((Speed > 1.0e-4f)
+				? EMath::RadiansToDegrees(EMath::Atan2(VY, VX)) : 0.0f);
+			const FLOAT DesiredFacingDegrees = ((InTrajectory.bHasDesiredFacingYaw != FALSE)
+				? InTrajectory.DesiredFacingYawDegrees : VelocityYawDegrees);
+			FLOAT FacingDelta = DesiredFacingDegrees - VelocityYawDegrees;
+			while (FacingDelta > 180.0f)
+			{
+				FacingDelta -= 360.0f;
+			}
+			while (FacingDelta < -180.0f)
+			{
+				FacingDelta += 360.0f;
+			}
+			OutQuery.Features[InBakedData->FacingFeatureIndex] = FacingDelta;
+		}
+		Vector3 CurrentRoot = Vector3::Zero();
+		Quaternion HeadingInverse = Quaternion::Identity();
+		BOOL32 bHasHeading = FALSE;
+		if ((InBakedData) && (InQueryPose) && (InQueryPose->bValid != FALSE)
+			&& (InQuerySkeleton))
+		{
+			Vector3 RootPosition = Vector3::Zero();
+			Quaternion TurnRotation = Quaternion::Identity();
+			const BOOL32 bHasRoot = GetPoseBoneComponentPositionFromPose(*InQuerySkeleton
+				, InQueryBoneContainer, *InQueryPose, InBakedData->RootBoneName, RootPosition);
+			if (bHasRoot != FALSE)
+			{
+				CurrentRoot = RootPosition;
+			}
+			const BOOL32 bHasTurn = GetPoseBoneComponentRotationFromPose(*InQuerySkeleton
+				, InQueryBoneContainer, *InQueryPose, InBakedData->TurnBoneName, TurnRotation);
+			if (bHasTurn != FALSE)
+			{
+				HeadingInverse = Quaternion::Inverse(EAnimRootMotion::ExtractYawTwist(
+					TurnRotation, InBakedData->TurnUpAxis));
+				bHasHeading = TRUE;
+			}
+			if ((InBakedData->HistoryFeatureStart >= 0) && (InBakedData->HistoryOffsets.Num() > 0)
+				&& (bHasRoot != FALSE) && (bHasHeading != FALSE) && (InPastRootPositions))
+			{
+				// History slots are aligned with PastOffsets; missing samples stay at zero offset.
+				for (INT32 OffsetIndex = 0; OffsetIndex < InBakedData->HistoryOffsets.Num(); OffsetIndex++)
+				{
+					if (OffsetIndex >= InPastRootPositions->Num())
+					{
+						break;
+					}
+					const Vector3 PastDelta = (*InPastRootPositions)[OffsetIndex] - CurrentRoot;
+					const Vector3 PastLocal = QuaternionTransformVector(HeadingInverse, PastDelta);
+					const INT32 HistoryIndex = InBakedData->HistoryFeatureStart
+						+ OffsetIndex * MotionDatabaseHistoryChannelsPerSample;
+					OutQuery.Features[HistoryIndex + 0] = Vector3::Dot(PastLocal, AxisX);
+					OutQuery.Features[HistoryIndex + 1] = Vector3::Dot(PastLocal, AxisY);
+				}
+			}
+			if ((InBakedData->PoseFeatureStart >= 0) && (bHasHeading != FALSE))
+			{
+				for (INT32 PoseIndex = 0; PoseIndex < InBakedData->PoseBoneNames.Num(); PoseIndex++)
+				{
+					Quaternion BoneRotation = Quaternion::Identity();
+					if (GetPoseBoneComponentRotationFromPose(*InQuerySkeleton, InQueryBoneContainer
+						, *InQueryPose, InBakedData->PoseBoneNames[PoseIndex], BoneRotation) == FALSE)
+					{
+						continue;
+					}
+					const Quaternion Relative = Quaternion::Normalize(
+						Quaternion::MultiplyQuaternion(HeadingInverse, BoneRotation));
+					const Vector3 RotationVector = QuaternionToAxisAngleDegrees(Relative);
+					const INT32 PoseFeatureIndex = InBakedData->PoseFeatureStart
+						+ PoseIndex * MotionDatabasePoseChannelsPerBone;
+					OutQuery.Features[PoseFeatureIndex + 0] = RotationVector.x;
+					OutQuery.Features[PoseFeatureIndex + 1] = RotationVector.y;
+					OutQuery.Features[PoseFeatureIndex + 2] = RotationVector.z;
+				}
+			}
+		}
+		if ((InBakedData) && (InBakedData->bFeaturesNormalized != FALSE)
+			&& (InBakedData->FeatureMean.Num() == FeatureNum)
+			&& (InBakedData->FeatureInvStdDev.Num() == FeatureNum))
+		{
+			for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
 			{
 				OutQuery.Features[FeatureIndex] = (OutQuery.Features[FeatureIndex]
 					- InBakedData->FeatureMean[FeatureIndex]) * InBakedData->FeatureInvStdDev[FeatureIndex];
 			}
+		}
+	}
+	void FAnimMotionDatabaseSearch::RebuildSearchTables(FMotionDatabaseBakedData& InOutData
+		, const EAnimMotionDatabase& InDatabase)
+	{
+		const INT32 FeatureNum = InOutData.FeatureNum;
+		if ((FeatureNum < MotionDatabaseFeatureNum) || (InOutData.Frames.Num() <= 0)
+			|| (InOutData.Features.Num() < InOutData.Frames.Num() * FeatureNum))
+		{
+			return;
+		}
+		InOutData.FeatureLayoutVersion = MotionDatabaseFeatureLayoutVersion;
+		const FMotionDatabaseFeatureWeights Weights = ClampMotionWeights(InDatabase.Weights);
+		const INT32 RoleCount = static_cast<INT32>(EMotionDatabaseClipRole::Count);
+		const INT32 StanceCount = static_cast<INT32>(EMotionDatabaseStance::Count);
+		InOutData.Buckets.SetNum(RoleCount * StanceCount);
+		for (INT32 RoleIndex = 0; RoleIndex < RoleCount; RoleIndex++)
+		{
+			for (INT32 StanceIndex = 0; StanceIndex < StanceCount; StanceIndex++)
+			{
+				FMotionDatabaseBucket& Bucket = InOutData.Buckets[RoleIndex * StanceCount + StanceIndex];
+				Bucket.Role = static_cast<EMotionDatabaseClipRole>(RoleIndex);
+				Bucket.Stance = static_cast<EMotionDatabaseStance>(StanceIndex);
+				Bucket.FrameIndices.Empty();
+				Bucket.Blocks.Empty();
+				Bucket.KDNodes.Empty();
+				Bucket.KDNodeBounds.Empty();
+				Bucket.bKDTreeValid = FALSE;
+			}
+		}
+		for (INT32 FrameIndex = 0; FrameIndex < InOutData.Frames.Num(); FrameIndex++)
+		{
+			const INT32 FrameClipIndex = InOutData.Frames[FrameIndex].ClipIndex;
+			if ((FrameClipIndex < 0) || (FrameClipIndex >= InDatabase.Clips.Num()))
+			{
+				continue;
+			}
+			const EMotionDatabaseClipRole Role = InDatabase.Clips[FrameClipIndex].Role;
+			const EMotionDatabaseStance Stance = InDatabase.Clips[FrameClipIndex].Stance;
+			const INT32 RoleIndex = EMath::Clamp(static_cast<INT32>(Role), 0, RoleCount - 1);
+			const INT32 StanceIndex = EMath::Clamp(static_cast<INT32>(Stance), 0, StanceCount - 1);
+			InOutData.Buckets[RoleIndex * StanceCount + StanceIndex].FrameIndices.Add(FrameIndex);
+		}
+		for (INT32 BucketIndex = 0; BucketIndex < InOutData.Buckets.Num(); BucketIndex++)
+		{
+			FMotionDatabaseBucket& Bucket = InOutData.Buckets[BucketIndex];
+			for (INT32 Base = 0; Base < Bucket.FrameIndices.Num(); Base += MotionDatabaseFeatureBlockSize)
+			{
+				FMotionDatabaseFeatureBlock Block;
+				Block.FirstFrame = Base;
+				Block.FrameCount = EMath::Min(MotionDatabaseFeatureBlockSize
+					, Bucket.FrameIndices.Num() - Base);
+				Block.Min.SetNum(FeatureNum);
+				Block.Max.SetNum(FeatureNum);
+				for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+				{
+					Block.Min[FeatureIndex] = FLT_MAX;
+					Block.Max[FeatureIndex] = -FLT_MAX;
+				}
+				for (INT32 BlockFrame = 0; BlockFrame < Block.FrameCount; BlockFrame++)
+				{
+					const FMotionDatabaseFrame& Frame = InOutData.Frames[Bucket.FrameIndices[Base + BlockFrame]];
+					const FLOAT* Feature = InOutData.Features.GetData() + Frame.FeatureOffset;
+					for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+					{
+						Block.Min[FeatureIndex] = EMath::Min(Block.Min[FeatureIndex], Feature[FeatureIndex]);
+						Block.Max[FeatureIndex] = EMath::Max(Block.Max[FeatureIndex], Feature[FeatureIndex]);
+					}
+				}
+				Bucket.Blocks.Add(Block);
+			}
+			if (Bucket.FrameIndices.Num() <= 0)
+			{
+				continue;
+			}
+			auto BuildNode = [&](auto&& Self, INT32 InBegin, INT32 InEnd) -> INT32
+			{
+				const INT32 NodeIndex = Bucket.KDNodes.Num();
+				Bucket.KDNodes.Add(FMotionDatabaseKDNode());
+				const INT32 BoundsOffset = Bucket.KDNodeBounds.Num();
+				Bucket.KDNodeBounds.SetNum(BoundsOffset + FeatureNum * 2);
+				Bucket.KDNodes[NodeIndex].Begin = InBegin;
+				Bucket.KDNodes[NodeIndex].End = InEnd;
+				Bucket.KDNodes[NodeIndex].BoundsOffset = BoundsOffset;
+				for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+				{
+					Bucket.KDNodeBounds[BoundsOffset + FeatureIndex] = FLT_MAX;
+					Bucket.KDNodeBounds[BoundsOffset + FeatureNum + FeatureIndex] = -FLT_MAX;
+				}
+				FLOAT MinExtraCost = FLT_MAX;
+				for (INT32 Index = InBegin; Index < InEnd; Index++)
+				{
+					const INT32 FrameIndex = Bucket.FrameIndices[Index];
+					const FMotionDatabaseFrame& Frame = InOutData.Frames[FrameIndex];
+					const FLOAT* Feature = InOutData.Features.GetData() + Frame.FeatureOffset;
+					for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+					{
+						Bucket.KDNodeBounds[BoundsOffset + FeatureIndex]
+							= EMath::Min(Bucket.KDNodeBounds[BoundsOffset + FeatureIndex], Feature[FeatureIndex]);
+						Bucket.KDNodeBounds[BoundsOffset + FeatureNum + FeatureIndex]
+							= EMath::Max(Bucket.KDNodeBounds[BoundsOffset + FeatureNum + FeatureIndex], Feature[FeatureIndex]);
+					}
+					const BOOL32 bLoop = ((Frame.ClipIndex >= 0) && (Frame.ClipIndex < InDatabase.Clips.Num()))
+						? ((InDatabase.Clips[Frame.ClipIndex].bLoop != FALSE) ? TRUE : FALSE) : FALSE;
+					const FLOAT EntryCost = ((bLoop == FALSE) ? (Frame.Time * Weights.OneShotEntry) : 0.0f);
+					MinExtraCost = EMath::Min(MinExtraCost, EntryCost);
+				}
+				Bucket.KDNodes[NodeIndex].MinExtraCost = ((MinExtraCost == FLT_MAX) ? 0.0f : MinExtraCost);
+				INT32 SplitAxis = -1;
+				FLOAT BestSpread = 0.0f;
+				for (INT32 FeatureIndex = 0; FeatureIndex < FeatureNum; FeatureIndex++)
+				{
+					const FLOAT ChannelWeight = GetMotionFeatureWeight(Weights, InOutData, FeatureIndex);
+					if (ChannelWeight <= 1.0e-8f)
+					{
+						continue;
+					}
+					const FLOAT MinValue = Bucket.KDNodeBounds[BoundsOffset + FeatureIndex];
+					const FLOAT MaxValue = Bucket.KDNodeBounds[BoundsOffset + FeatureNum + FeatureIndex];
+					const FLOAT Spread = (MaxValue - MinValue) * EMath::Sqrt(ChannelWeight);
+					if (Spread > BestSpread)
+					{
+						BestSpread = Spread;
+						SplitAxis = FeatureIndex;
+					}
+				}
+				if (((InEnd - InBegin) <= MotionDatabaseKDTreeLeafSize) || (SplitAxis < 0))
+				{
+					return NodeIndex;
+				}
+				const INT32 Mid = InBegin + ((InEnd - InBegin) / 2);
+				std::nth_element(Bucket.FrameIndices.GetData() + InBegin
+					, Bucket.FrameIndices.GetData() + Mid, Bucket.FrameIndices.GetData() + InEnd
+					, [&InOutData, SplitAxis](INT32 InLeftFrame, INT32 InRightFrame) -> bool
+					{
+						const FLOAT LeftValue = InOutData.Features[
+							static_cast<INT32>(InOutData.Frames[InLeftFrame].FeatureOffset) + SplitAxis];
+						const FLOAT RightValue = InOutData.Features[
+							static_cast<INT32>(InOutData.Frames[InRightFrame].FeatureOffset) + SplitAxis];
+						if (LeftValue != RightValue)
+						{
+							return LeftValue < RightValue;
+						}
+						return InLeftFrame < InRightFrame;
+					});
+				const FLOAT SplitValue = InOutData.Features[
+					static_cast<INT32>(InOutData.Frames[Bucket.FrameIndices[Mid]].FeatureOffset) + SplitAxis];
+				Bucket.KDNodes[NodeIndex].Axis = SplitAxis;
+				Bucket.KDNodes[NodeIndex].Split = SplitValue;
+				const INT32 LeftNode = Self(Self, InBegin, Mid);
+				const INT32 RightNode = Self(Self, Mid, InEnd);
+				Bucket.KDNodes[NodeIndex].Left = LeftNode;
+				Bucket.KDNodes[NodeIndex].Right = RightNode;
+				return NodeIndex;
+			};
+			const INT32 RootNode = BuildNode(BuildNode, 0, Bucket.FrameIndices.Num());
+			Bucket.bKDTreeValid = ((RootNode >= 0) && (Bucket.KDNodes.Num() > 0)) ? TRUE : FALSE;
 		}
 	}
 
@@ -809,24 +1296,25 @@ namespace PigeonEngine
 		const UINT64 StartTicks = EBaseTimer::GetClockTicks();
 #endif
 		FMotionSearchResult Result;
-		if ((InData.FeatureNum != MotionDatabaseFeatureNum) || (InQuery.Features.Num() != InData.FeatureNum)
-			|| (InData.Frames.Num() <= 0))
+		if ((InData.FeatureLayoutVersion != MotionDatabaseFeatureLayoutVersion)
+			|| (InData.FeatureNum < MotionDatabaseFeatureNum)
+			|| (InQuery.Features.Num() != InData.FeatureNum) || (InData.Frames.Num() <= 0))
 		{
 			return Result;
 		}
 		// Every cost weight is a penalty; negative or non-finite values would silently reward
 		// bad matches, so clamp the whole set once.
-		FMotionDatabaseFeatureWeights Weights = ((InWeightsOverride != nullptr)
+		const FMotionDatabaseFeatureWeights Weights = ClampMotionWeights((InWeightsOverride != nullptr)
 			? *InWeightsOverride : InDatabase.Weights);
-		Weights.RootVelocity = EMath::Max((EMath::IsFinite(Weights.RootVelocity) ? Weights.RootVelocity : 0.0f), 0.0f);
-		Weights.Trajectory = EMath::Max((EMath::IsFinite(Weights.Trajectory) ? Weights.Trajectory : 0.0f), 0.0f);
-		Weights.FootPosition = EMath::Max((EMath::IsFinite(Weights.FootPosition) ? Weights.FootPosition : 0.0f), 0.0f);
-		Weights.FootVelocity = EMath::Max((EMath::IsFinite(Weights.FootVelocity) ? Weights.FootVelocity : 0.0f), 0.0f);
-		Weights.TurnRate = EMath::Max((EMath::IsFinite(Weights.TurnRate) ? Weights.TurnRate : 0.0f), 0.0f);
-		Weights.OneShotEntry = EMath::Max((EMath::IsFinite(Weights.OneShotEntry) ? Weights.OneShotEntry : 0.0f), 0.0f);
-		Weights.Contact = EMath::Max((EMath::IsFinite(Weights.Contact) ? Weights.Contact : 0.0f), 0.0f);
-		Weights.Continuity = EMath::Max((EMath::IsFinite(Weights.Continuity) ? Weights.Continuity : 0.0f), 0.0f);
-		auto InsertCandidate = [&Result](const FMotionSearchCandidate& InCandidate) -> void
+		const FMotionDatabaseFeatureWeights DefaultWeights = ClampMotionWeights(InDatabase.Weights);
+		const BOOL32 bWeightsMatchDefault = AreMotionWeightsEqual(Weights, DefaultWeights);
+		auto IsCandidateBefore = [](const FMotionSearchCandidate& InA
+			, const FMotionSearchCandidate& InB) -> BOOL32
+		{
+			return ((InA.Cost < InB.Cost)
+				|| ((InA.Cost == InB.Cost) && (InA.FrameIndex < InB.FrameIndex))) ? TRUE : FALSE;
+		};
+		auto InsertCandidate = [&Result, &IsCandidateBefore](const FMotionSearchCandidate& InCandidate) -> void
 		{
 			INT32 InsertIndex = -1;
 			if (Result.CandidateNum < FMotionSearchResult::MaxCandidateNum)
@@ -834,7 +1322,8 @@ namespace PigeonEngine
 				InsertIndex = Result.CandidateNum;
 				Result.CandidateNum += 1;
 			}
-			else if (InCandidate.Cost < Result.Candidates[FMotionSearchResult::MaxCandidateNum - 1].Cost)
+			else if (IsCandidateBefore(InCandidate
+				, Result.Candidates[FMotionSearchResult::MaxCandidateNum - 1]) != FALSE)
 			{
 				InsertIndex = FMotionSearchResult::MaxCandidateNum - 1;
 			}
@@ -844,7 +1333,8 @@ namespace PigeonEngine
 			}
 			Result.Candidates[InsertIndex] = InCandidate;
 			while ((InsertIndex > 0)
-				&& (Result.Candidates[InsertIndex].Cost < Result.Candidates[InsertIndex - 1].Cost))
+				&& (IsCandidateBefore(Result.Candidates[InsertIndex]
+					, Result.Candidates[InsertIndex - 1]) != FALSE))
 			{
 				const FMotionSearchCandidate Swap = Result.Candidates[InsertIndex - 1];
 				Result.Candidates[InsertIndex - 1] = Result.Candidates[InsertIndex];
@@ -972,6 +1462,47 @@ namespace PigeonEngine
 			FootVelocityCost *= Weights.FootVelocity;
 			const FLOAT TurnRateDelta = Query[20] - Feature[20];
 			const FLOAT TurnRateCost = TurnRateDelta * TurnRateDelta * Weights.TurnRate;
+			FLOAT FacingCost = 0.0f;
+			if ((InData.FacingFeatureIndex >= 0) && (InData.FacingFeatureIndex < InData.FeatureNum))
+			{
+				const FLOAT Delta = Query[InData.FacingFeatureIndex] - Feature[InData.FacingFeatureIndex];
+				FacingCost = Delta * Delta * Weights.Facing;
+			}
+			FLOAT HistoryCost = 0.0f;
+			if ((InData.HistoryFeatureStart >= 0) && (InData.HistoryOffsets.Num() > 0))
+			{
+				const INT32 HistoryFeatureEnd = EMath::Min(InData.FeatureNum, InData.HistoryFeatureStart
+					+ InData.HistoryOffsets.Num() * MotionDatabaseHistoryChannelsPerSample);
+				for (INT32 FeatureIndex = InData.HistoryFeatureStart; FeatureIndex < HistoryFeatureEnd; FeatureIndex++)
+				{
+					const FLOAT Delta = Query[FeatureIndex] - Feature[FeatureIndex];
+					HistoryCost += Delta * Delta * Weights.History;
+				}
+			}
+			FLOAT PoseCost = 0.0f;
+			if ((InData.PoseFeatureStart >= 0) && (InData.PoseBoneWeights.Num() > 0))
+			{
+				for (INT32 PoseIndex = 0; PoseIndex < InData.PoseBoneWeights.Num(); PoseIndex++)
+				{
+					const FLOAT ChannelWeight = Weights.Pose * InData.PoseBoneWeights[PoseIndex];
+					if (ChannelWeight <= 0.0f)
+					{
+						continue;
+					}
+					const INT32 PoseFeatureIndex = InData.PoseFeatureStart
+						+ PoseIndex * MotionDatabasePoseChannelsPerBone;
+					for (INT32 ComponentIndex = 0; ComponentIndex < MotionDatabasePoseChannelsPerBone; ComponentIndex++)
+					{
+						const INT32 FeatureIndex = PoseFeatureIndex + ComponentIndex;
+						if (FeatureIndex >= InData.FeatureNum)
+						{
+							break;
+						}
+						const FLOAT Delta = Query[FeatureIndex] - Feature[FeatureIndex];
+						PoseCost += Delta * Delta * ChannelWeight;
+					}
+				}
+			}
 			const FLOAT EntryCost = ((bLoopClip == FALSE)
 				? Frame.Time * Weights.OneShotEntry : 0.0f);
 			// Continuity: staying in the current clip is cheap near the next playhead; switching
@@ -998,9 +1529,11 @@ namespace PigeonEngine
 				MissingContact = static_cast<UINT8>(MissingContact & (MissingContact - 1u));
 			}
 			const FLOAT BaseCost = RootCost + TrajectoryCost + FootPositionCost + FootVelocityCost
-				+ TurnRateCost + EntryCost + ContinuityCost;
+				+ TurnRateCost + FacingCost + HistoryCost + PoseCost + EntryCost + ContinuityCost;
 			const FLOAT Cost = BaseCost + ContactCost;
-			if ((Frame.ClipIndex == InQuery.CurrentClipIndex) && (Cost < BestCurrentClipCost))
+			if ((Frame.ClipIndex == InQuery.CurrentClipIndex)
+				&& ((Cost < BestCurrentClipCost)
+					|| ((Cost == BestCurrentClipCost) && (FrameIndex < Result.CurrentClipFrameIndex))))
 			{
 				BestCurrentClipCost = Cost;
 				Result.bHasCurrentClipCandidate = TRUE;
@@ -1015,6 +1548,9 @@ namespace PigeonEngine
 			Candidate.FootPositionCost = FootPositionCost;
 			Candidate.FootVelocityCost = FootVelocityCost;
 			Candidate.TurnRateCost = TurnRateCost;
+			Candidate.FacingCost = FacingCost;
+			Candidate.HistoryCost = HistoryCost;
+			Candidate.PoseCost = PoseCost;
 			Candidate.EntryCost = EntryCost;
 			Candidate.ContactCost = ContactCost;
 			Candidate.ContinuityCost = ContinuityCost;
@@ -1033,26 +1569,137 @@ namespace PigeonEngine
 				}
 			}
 		}
-		auto GetFeatureWeight = [&Weights](INT32 FeatureIndex) -> FLOAT
+		auto GetFeatureWeight = [&Weights, &InData](INT32 FeatureIndex) -> FLOAT
 		{
-			if (FeatureIndex < 2)
-			{
-				return Weights.RootVelocity;
-			}
-			if (FeatureIndex < 8)
-			{
-				return Weights.Trajectory;
-			}
-			if (FeatureIndex < 14)
-			{
-				return Weights.FootPosition;
-			}
-			if (FeatureIndex < 20)
-			{
-				return Weights.FootVelocity;
-			}
-			return Weights.TurnRate;
+			return GetMotionFeatureWeight(Weights, InData, FeatureIndex);
 		};
+		BOOL32 bUsedKDTree = FALSE;
+		if ((InDatabase.SearchMode != EMotionDatabaseSearchMode::Linear)
+			&& (bWeightsMatchDefault != FALSE))
+		{
+			BOOL32 bAnyKDTree = FALSE;
+			for (INT32 BucketIndex = 0; BucketIndex < InData.Buckets.Num(); BucketIndex++)
+			{
+				const FMotionDatabaseBucket& Bucket = InData.Buckets[BucketIndex];
+				if ((InQuery.RoleMask & MotionDatabaseClipRoleBit(Bucket.Role)) == 0u)
+				{
+					continue;
+				}
+				if ((InQuery.bFilterStance != FALSE) && (Bucket.Stance != EMotionDatabaseStance::Any)
+					&& (Bucket.Stance != InQuery.DesiredStance))
+				{
+					continue;
+				}
+				if ((Bucket.bKDTreeValid != FALSE) && (Bucket.KDNodes.Num() > 0))
+				{
+					bAnyKDTree = TRUE;
+					break;
+				}
+			}
+			if (bAnyKDTree != FALSE)
+			{
+				bUsedKDTree = TRUE;
+				const FLOAT* Query = InQuery.Features.GetData();
+				auto EvaluateNodeBound = [&](const FMotionDatabaseBucket& InBucket
+					, const FMotionDatabaseKDNode& InNode) -> FLOAT
+				{
+					FLOAT Bound = EMath::Max(InNode.MinExtraCost, 0.0f);
+					const INT32 BoundsOffset = InNode.BoundsOffset;
+					for (INT32 FeatureIndex = 0; FeatureIndex < InData.FeatureNum; FeatureIndex++)
+					{
+						const FLOAT ChannelWeight = GetFeatureWeight(FeatureIndex);
+						if (ChannelWeight <= 1.0e-8f)
+						{
+							continue;
+						}
+						const FLOAT MinValue = InBucket.KDNodeBounds[BoundsOffset + FeatureIndex];
+						const FLOAT MaxValue = InBucket.KDNodeBounds[BoundsOffset + InData.FeatureNum + FeatureIndex];
+						const FLOAT QueryValue = Query[FeatureIndex];
+						FLOAT Delta = 0.0f;
+						if (QueryValue < MinValue)
+						{
+							Delta = MinValue - QueryValue;
+						}
+						else if (QueryValue > MaxValue)
+						{
+							Delta = QueryValue - MaxValue;
+						}
+						Bound += ChannelWeight * Delta * Delta;
+					}
+					return Bound;
+				};
+				constexpr INT32 KDStackCapacity = 512;
+				INT32 NodeStack[KDStackCapacity];
+				for (INT32 BucketIndex = 0; BucketIndex < InData.Buckets.Num(); BucketIndex++)
+				{
+					const FMotionDatabaseBucket& Bucket = InData.Buckets[BucketIndex];
+					if ((InQuery.RoleMask & MotionDatabaseClipRoleBit(Bucket.Role)) == 0u)
+					{
+						continue;
+					}
+					if ((InQuery.bFilterStance != FALSE) && (Bucket.Stance != EMotionDatabaseStance::Any)
+						&& (Bucket.Stance != InQuery.DesiredStance))
+					{
+						continue;
+					}
+					if ((Bucket.bKDTreeValid == FALSE) || (Bucket.KDNodes.Num() <= 0))
+					{
+						continue;
+					}
+					FLOAT PruneThreshold = ((Result.CandidateNum >= FMotionSearchResult::MaxCandidateNum)
+						? Result.Candidates[FMotionSearchResult::MaxCandidateNum - 1].Cost : FLT_MAX);
+					if (InQuery.CurrentClipIndex >= 0)
+					{
+						PruneThreshold = EMath::Max(PruneThreshold, BestCurrentClipCost);
+					}
+					INT32 NodeStackNum = 0;
+					NodeStack[NodeStackNum++] = 0;
+					while (NodeStackNum > 0)
+					{
+						const INT32 NodeIndex = NodeStack[--NodeStackNum];
+						const FMotionDatabaseKDNode& Node = Bucket.KDNodes[NodeIndex];
+						if (EvaluateNodeBound(Bucket, Node) > PruneThreshold)
+						{
+							continue;
+						}
+						if (Node.Axis < 0)
+						{
+							for (INT32 Index = Node.Begin; Index < Node.End; Index++)
+							{
+								const INT32 FrameIndex = Bucket.FrameIndices[Index];
+								if ((InQuery.CurrentClipIndex >= 0)
+									&& (InData.Frames[FrameIndex].ClipIndex == InQuery.CurrentClipIndex))
+								{
+									continue;
+								}
+								EvaluateFrame(FrameIndex);
+							}
+							PruneThreshold = ((Result.CandidateNum >= FMotionSearchResult::MaxCandidateNum)
+								? Result.Candidates[FMotionSearchResult::MaxCandidateNum - 1].Cost : FLT_MAX);
+							if (InQuery.CurrentClipIndex >= 0)
+							{
+								PruneThreshold = EMath::Max(PruneThreshold, BestCurrentClipCost);
+							}
+							continue;
+						}
+						const BOOL32 bGoLeft = ((Query[Node.Axis] <= Node.Split) ? TRUE : FALSE);
+						const INT32 NearChild = ((bGoLeft != FALSE) ? Node.Left : Node.Right);
+						const INT32 FarChild = ((bGoLeft != FALSE) ? Node.Right : Node.Left);
+						if ((FarChild >= 0) && (FarChild < Bucket.KDNodes.Num()) && (NodeStackNum < KDStackCapacity))
+						{
+							NodeStack[NodeStackNum++] = FarChild;
+						}
+						if ((NearChild >= 0) && (NearChild < Bucket.KDNodes.Num()) && (NodeStackNum < KDStackCapacity))
+						{
+							NodeStack[NodeStackNum++] = NearChild;
+						}
+					}
+				}
+				Result.bUsedKDTree = TRUE;
+			}
+		}
+		if (bUsedKDTree == FALSE)
+		{
 		if (InData.Buckets.Num() > 0)
 		{
 			for (INT32 BucketIndex = 0; BucketIndex < InData.Buckets.Num(); BucketIndex++)
@@ -1131,6 +1778,7 @@ namespace PigeonEngine
 				EvaluateFrame(FrameIndex);
 			}
 		}
+		}
 		if (Result.CandidateNum > 0)
 		{
 			const FMotionSearchCandidate& Best = Result.Candidates[0];
@@ -1142,6 +1790,9 @@ namespace PigeonEngine
 			Result.FootPositionCost = Best.FootPositionCost;
 			Result.FootVelocityCost = Best.FootVelocityCost;
 			Result.TurnRateCost = Best.TurnRateCost;
+			Result.FacingCost = Best.FacingCost;
+			Result.HistoryCost = Best.HistoryCost;
+			Result.PoseCost = Best.PoseCost;
 			Result.EntryCost = Best.EntryCost;
 			Result.ContactCost = Best.ContactCost;
 			Result.ContinuityCost = Best.ContinuityCost;

@@ -87,6 +87,13 @@ namespace PigeonEngine
 		*/
 		BOOL32 UpdateAnimationSource(const EString& InAssetName, const FAssetImportSource& InSource
 			, EString& OutError);
+		/*
+		* Editor: writes a new MotionDatabase recipe JSON under the project's animation database
+		* source folder and appends its MotionDatabase entry to Assets/AssetSources.json. Fails
+		* without touching the registry when an entry with that asset name already exists.
+		*/
+		BOOL32 AddMotionDatabaseSource(const EString& InAssetName, const EString& InJsonText
+			, EString& OutError);
 		// Editor: rewrites one Skeleton entry's PreviewRotation quaternion in
 		// Assets/AssetSources.json and reloads the registry.
 		BOOL32 UpdateSkeletonPreviewRotation(const EString& InSkeletonAssetName

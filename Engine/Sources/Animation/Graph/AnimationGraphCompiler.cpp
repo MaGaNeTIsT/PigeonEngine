@@ -170,6 +170,7 @@ namespace PigeonEngine
 			return FALSE;
 		}
 		Graph.SetOutputPoseIndex(OutputPoseIndex);
+		LastMotionDatabaseCatalogVersion = EMotionDatabaseManager::GetManagerSingleton()->GetCatalogVersion();
 		return TRUE;
 	}
 

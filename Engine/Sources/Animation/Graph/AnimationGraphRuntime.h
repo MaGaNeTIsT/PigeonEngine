@@ -258,6 +258,15 @@ namespace PigeonEngine
 		// pointer cannot outlive the frame that supplied it.
 		void ClearOverrides();
 		void Clear();
+		// Rebinds motion matching nodes after a MotionDatabase asset publish. Returns TRUE when
+		// at least one node switched to a newer database resource.
+		BOOL32 RefreshMotionDatabaseAssets(UINT32 InCatalogVersion);
+		// Runtime-owned asset acquisitions used by nodes during a live recipe refresh. New
+		// leases are kept by the runtime so the old graph and in-flight poses stay valid.
+		BOOL32 AcquireRefreshedMotionDatabaseAsset(const EString& InAssetName
+			, const EMotionDatabaseAsset*& OutAsset, EString& OutError);
+		BOOL32 AcquireRefreshedAnimationResource(const EString& InAssetName
+			, const ESkeletonAnimation*& OutAnimation, EString& OutError);
 		void SetBoneLODDepth(INT32 InDepth);
 		// Rebuilds the pose domain after a LOD/container change. Existing nodes keep their
 		// asset state; pose buffers and cached poses are discarded.
@@ -343,6 +352,7 @@ namespace PigeonEngine
 		TArray<const ESkeletonAsset*> SkeletonAssets;
 		TArray<const EAnimRetargetAsset*> RetargetAssets;
 		TArray<const EMotionDatabaseAsset*> MotionDatabaseAssets;
+		UINT32						LastMotionDatabaseCatalogVersion = 0u;
 		// Flattened curve bindings; ParameterIndex is already resolved in the root block.
 		TArray<EAnimGraphCurveBinding> CompiledCurveBindings;
 		mutable TMap<EString, FAnimPose> PoseCache;
