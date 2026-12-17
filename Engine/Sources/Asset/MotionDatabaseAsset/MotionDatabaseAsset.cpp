@@ -8,9 +8,7 @@
 #include <IO/FileHelper.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <type_traits>
-#if ENGINE_EDITOR_ONLY
 #include <Development/EditorLogManager.h>
-#endif
 
 namespace PigeonEngine
 {
