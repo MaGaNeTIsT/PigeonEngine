@@ -4,6 +4,7 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <AnimationAsset/AnimationAsset.h>
+#include <Animation/Retarget/AnimRetarget.h>
 #include <AnimGraphAsset/AnimGraphAsset.h>
 #include <Asset/AssetSourceRegistry.h>
 #include <Config/EngineConfig.h>
@@ -1785,6 +1786,31 @@ namespace PigeonEngine
 							, m_ReferenceBuffer.ToString(), OutError);
 					}, EString("Reference updated."));
 				}
+				const ESkeletonAnimationAsset* ReferenceAnimationAsset = nullptr;
+				const ESkeletonAnimationClip* ReferenceClip = nullptr;
+				if ((Node->AnimationAssetName.Length() > 0u) && (Node->ReferenceClipName.Length() > 0u))
+				{
+					if ((EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
+						EBaseSettings::ENGINE_ANIMATION_PATH, Node->AnimationAssetName
+						, ReferenceAnimationAsset, TRUE) != FALSE) && (ReferenceAnimationAsset)
+						&& (ReferenceAnimationAsset->GetStoragedResource()))
+					{
+						ReferenceClip = ReferenceAnimationAsset->GetStoragedResource()->GetAnimationClip(
+							Node->ReferenceClipName);
+					}
+				}
+				BOOL32 bReferenceRequiresSync = FALSE;
+				if (ReferenceClip)
+				{
+					for (INT32 TagIndex = 0; TagIndex < ReferenceClip->Tags.Num(); TagIndex++)
+					{
+						if (ReferenceClip->Tags[TagIndex] == EString(RetargetSyncReferenceTimeClipTag))
+						{
+							bReferenceRequiresSync = TRUE;
+							break;
+						}
+					}
+				}
 				bool bSyncReference = (Node->bSyncReference != FALSE);
 				if (ImGui::Checkbox("Sync Reference", &bSyncReference))
 				{
@@ -1795,7 +1821,24 @@ namespace PigeonEngine
 							, (bSyncReference ? TRUE : FALSE), OutError);
 					}, EString("Reference sync updated."));
 				}
-				ImGui::TextDisabled("On: reference clip follows the source clip time. Off: static time-0 reference.");
+				if ((bReferenceRequiresSync != FALSE) && (Node->bSyncReference == FALSE))
+				{
+					ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f)
+						, "This reference clip was baked with time-varying Sync Reference Time.");
+					if (ImGui::Button("Enable Sync Reference"))
+					{
+						EString Error;
+						RunMutation(InDocument, [&InDocument, &Node](EString& OutError) -> BOOL32
+						{
+							return InDocument.SetNodeFieldBool(Node->Name, EString("SyncReference")
+								, TRUE, OutError);
+						}, EString("Sync Reference enabled."));
+					}
+				}
+				else
+				{
+					ImGui::TextDisabled("On: reference clip follows the source clip time. Off: static time-0 reference.");
+				}
 			}
 			if (ImGui::InputText("Mask (comma separated)", m_MaskBuffer.GetData(), m_MaskBuffer.GetCapacity()
 				, ImGuiInputTextFlags_EnterReturnsTrue))
@@ -2406,7 +2449,7 @@ namespace PigeonEngine
 				}, EString("Retarget pose source skeleton updated."));
 			}
 			ImGui::TextDisabled("Consumes a full source-skeleton pose injected by the anim instance.");
-			ImGui::TextDisabled("The editor preview shows the target bind pose until a pose is injected.");
+			ImGui::TextDisabled("Use the graph preview source controls to inject a source clip pose (default bind pose).");
 			break;
 		case EAnimGraphNodeType::Retarget:
 			if (ImGui::InputText("Retarget Asset", m_RetargetBuffer.GetData()

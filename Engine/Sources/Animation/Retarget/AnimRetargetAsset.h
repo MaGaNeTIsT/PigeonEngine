@@ -7,6 +7,11 @@
 namespace PigeonEngine
 {
 
+	// Clip tag written by an additive retarget bake when Sync Reference Time generated a
+	// time-varying target reference clip. An Additive node consuming that reference must set
+	// SyncReference so the reference is sampled at the same playhead time as the output clip.
+	constexpr const CHAR* RetargetSyncReferenceTimeClipTag = "RetargetSyncReferenceTime";
+
 
 	class ESkeletonAnimation;
 	class ESkeletonBinding;

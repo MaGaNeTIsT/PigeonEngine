@@ -360,6 +360,12 @@ namespace PigeonEngine
 					, EString("Additive mode needs a source reference clip, target reference animation and target reference clip.")
 					, EString(), -1, -1, EString(), EEditorSelectionType::MACHINE);
 			}
+			else if (m_DraftRetarget->bSyncReferenceTime != FALSE)
+			{
+				Diagnostics.Add(EEditorDiagnosticSeverity::DIAGNOSTIC_INFO
+					, EString("Additive reference clip is time-varying (Sync Reference Time); enable Sync Reference on the consuming Additive node.")
+					, EString(), -1, -1, EString(), EEditorSelectionType::MACHINE);
+			}
 			else
 			{
 				Diagnostics.Add(EEditorDiagnosticSeverity::DIAGNOSTIC_INFO

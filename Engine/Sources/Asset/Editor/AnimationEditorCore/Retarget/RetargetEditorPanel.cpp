@@ -1278,6 +1278,10 @@ namespace PigeonEngine
 		{
 			PreviewStatus += EString(" (base ") + Result.ReferenceClipName + EString(")");
 		}
+		if ((Draft->bAdditive != FALSE) && (Draft->bSyncReferenceTime != FALSE))
+		{
+			PreviewStatus += EString("; enable Sync Reference on the Additive node.");
+		}
 		SetStatus(PreviewStatus, TRUE);
 		return TRUE;
 	}
@@ -1330,6 +1334,10 @@ namespace PigeonEngine
 		if (Result.ReferenceClipName.Length() > 0u)
 		{
 			BakeStatus += EString("; Additive Reference=") + Result.ReferenceClipName;
+		}
+		if ((Draft->bAdditive != FALSE) && (Draft->bSyncReferenceTime != FALSE))
+		{
+			BakeStatus += EString("; reference is time-varying, enable Sync Reference on the Additive node.");
 		}
 		SetStatus(BakeStatus, TRUE);
 		return TRUE;

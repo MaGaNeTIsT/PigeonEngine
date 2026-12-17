@@ -4727,6 +4727,14 @@ namespace PigeonEngine
 				delete BakedResource;
 				return FALSE;
 			}
+			for (INT32 TagIndex = 0; TagIndex < BakedBase->Tags.Num(); TagIndex++)
+			{
+				if (BakedBase->Tags[TagIndex] == EString(RetargetSyncReferenceTimeClipTag))
+				{
+					delete BakedResource;
+					return FALSE;
+				}
+			}
 			const EBoneAnimationCurve* MainRoot = nullptr;
 			const EBoneAnimationCurve* MainChild = nullptr;
 			for (INT32 CurveIndex = 0; CurveIndex < BakedMain->AnimationCurves.Num(); CurveIndex++)
@@ -4894,6 +4902,32 @@ namespace PigeonEngine
 			}
 			const ESkeletonAnimationClip* BakedMain = (BakedResource
 				? BakedResource->GetAnimationClip(EString(PE_TEXT("Main"))) : nullptr);
+			const ESkeletonAnimationClip* BakedBase = ((BakedResource) && (Result.ReferenceClipName.Length() > 0u))
+				? BakedResource->GetAnimationClip(Result.ReferenceClipName) : nullptr;
+			BOOL32 bSyncTagOnMain = FALSE;
+			BOOL32 bSyncTagOnBase = FALSE;
+			if (BakedMain)
+			{
+				for (INT32 TagIndex = 0; TagIndex < BakedMain->Tags.Num(); TagIndex++)
+				{
+					if (BakedMain->Tags[TagIndex] == EString(RetargetSyncReferenceTimeClipTag))
+					{
+						bSyncTagOnMain = TRUE;
+						break;
+					}
+				}
+			}
+			if (BakedBase)
+			{
+				for (INT32 TagIndex = 0; TagIndex < BakedBase->Tags.Num(); TagIndex++)
+				{
+					if (BakedBase->Tags[TagIndex] == EString(RetargetSyncReferenceTimeClipTag))
+					{
+						bSyncTagOnBase = TRUE;
+						break;
+					}
+				}
+			}
 			const EBoneAnimationCurve* ChildCurve = nullptr;
 			if (BakedMain)
 			{
@@ -4906,7 +4940,8 @@ namespace PigeonEngine
 					}
 				}
 			}
-			BOOL32 bResult = ((ChildCurve) && (ChildCurve->PositionKeys.Num() >= 2)) ? TRUE : FALSE;
+			BOOL32 bResult = ((ChildCurve) && (ChildCurve->PositionKeys.Num() >= 2)
+				&& (bSyncTagOnBase != FALSE) && (bSyncTagOnMain != FALSE)) ? TRUE : FALSE;
 			if (bResult)
 			{
 				const Vector3 First = ChildCurve->PositionKeys[0].Value;
@@ -10721,6 +10756,302 @@ namespace PigeonEngine
 			}
 			std::filesystem::remove_all(TempRoot, CleanupError);
 			return bResult;
+		}
+
+		BOOL32 CheckAdditiveSyncReferenceDiagnostics()
+		{
+			ESkeletonAnimation* AnimResource = new ESkeletonAnimation(EString(PE_TEXT("SanityAdditiveSyncDiagAnim")));
+			auto AddClip = [&AnimResource](const EString& InName, BOOL32 bSyncTag) -> BOOL32
+			{
+				ESkeletonAnimationClip Clip(InName);
+				Clip.Duration = 30.0f;
+				Clip.TicksPerSecond = 30.0f;
+				EBoneAnimationCurve Curve(EString(PE_TEXT("Root")));
+				Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+				Curve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3::Zero()));
+				Clip.AnimationCurves.Add(Curve);
+				if (bSyncTag != FALSE)
+				{
+					Clip.Tags.Add(EString(RetargetSyncReferenceTimeClipTag));
+				}
+				return AnimResource->AddAnimationClip(Clip);
+			};
+			if ((!AddClip(EString(PE_TEXT("Base")), FALSE))
+				|| (!AddClip(EString(PE_TEXT("Source")), FALSE))
+				|| (!AddClip(EString(PE_TEXT("Reference")), TRUE)))
+			{
+				delete AnimResource;
+				return FALSE;
+			}
+			const EString AnimAssetName(PE_TEXT("SanityAdditiveSyncDiagAnim"));
+			ESkeletonAnimationAsset AnimAsset(EString(EBaseSettings::ENGINE_ANIMATION_PATH)
+				, AnimAssetName, AnimAssetName);
+			if (!AnimAsset.StorageResourceInternal([AnimResource]() -> ESkeletonAnimation*
+				{
+					return AnimResource;
+				}))
+			{
+				delete AnimResource;
+				return FALSE;
+			}
+			EString Error;
+			if (!EAnimationManager::GetManagerSingleton()->SaveSkeletonAnimationAsset(&AnimAsset, Error))
+			{
+				return FALSE;
+			}
+			auto BuildGraphJson = [](const CHAR* InReference) -> EString
+			{
+				return EString(PE_TEXT("{\"Name\":\"SanityAdditiveSyncGraph\",\"Animation\":\"SanityAdditiveSyncDiagAnim\","
+					"\"Parameters\":[],\"Nodes\":["))
+					+ EString(PE_TEXT("{\"Name\":\"Base\",\"Type\":\"Sequence\",\"Clip\":\"Base\"},"))
+					+ EString(PE_TEXT("{\"Name\":\"Add\",\"Type\":\"Additive\",\"Animation\":\"SanityAdditiveSyncDiagAnim\","))
+					+ EString(PE_TEXT("\"Clip\":\"Source\",\"Reference\":\"")) + EString(InReference)
+					+ EString(PE_TEXT("\",\"Inputs\":[\"Base\"]},"))
+					+ EString(PE_TEXT("{\"Name\":\"Output\",\"Type\":\"Output\",\"Inputs\":[\"Add\"]}],\"Output\":\"Output\"}"));
+			};
+			EAnimGraph* BadGraph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(
+				BuildGraphJson("Reference"), Error);
+			if (!BadGraph)
+			{
+				return FALSE;
+			}
+			TArray<FAnimGraphDependencyIssue> Issues;
+			const BOOL32 bBadValid = EAnimGraphManager::GetManagerSingleton()->ValidateGraphDependencies(
+				BadGraph, Issues);
+			BOOL32 bFoundSyncIssue = FALSE;
+			for (INT32 IssueIndex = 0; IssueIndex < Issues.Num(); IssueIndex++)
+			{
+				const FAnimGraphDependencyIssue& Issue = Issues[IssueIndex];
+				if ((Issue.Kind == EAnimGraphDependencyIssueKind::ADDITIVE_REFERENCE)
+					&& (Issue.NodeName == EString(PE_TEXT("Add")))
+					&& (Issue.Message.Find(EString(PE_TEXT("Sync Reference"))) >= 0)
+					&& (Issue.Message.Find(EString(PE_TEXT("Reference"))) >= 0))
+				{
+					bFoundSyncIssue = TRUE;
+					break;
+				}
+			}
+			if ((bBadValid != FALSE) || (bFoundSyncIssue == FALSE))
+			{
+				delete BadGraph;
+				return FALSE;
+			}
+
+			EAnimGraph* MissingGraph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(
+				BuildGraphJson("MissingReference"), Error);
+			if (!MissingGraph)
+			{
+				delete BadGraph;
+				return FALSE;
+			}
+			TArray<FAnimGraphDependencyIssue> MissingIssues;
+			const BOOL32 bMissingValid = EAnimGraphManager::GetManagerSingleton()->ValidateGraphDependencies(
+				MissingGraph, MissingIssues);
+			BOOL32 bFoundMissingReference = FALSE;
+			for (INT32 IssueIndex = 0; IssueIndex < MissingIssues.Num(); IssueIndex++)
+			{
+				if ((MissingIssues[IssueIndex].Kind == EAnimGraphDependencyIssueKind::ADDITIVE_REFERENCE)
+					&& (MissingIssues[IssueIndex].Message.Find(EString(PE_TEXT("reference clip missing"))) >= 0))
+				{
+					bFoundMissingReference = TRUE;
+					break;
+				}
+			}
+			delete MissingGraph;
+			if ((bMissingValid != FALSE) || (bFoundMissingReference == FALSE))
+			{
+				delete BadGraph;
+				return FALSE;
+			}
+
+			// Editor quick fix: one document mutation enables SyncReference and clears the issue.
+			EAnimGraphAsset GraphAsset(EString(PE_TEXT("Sanity")), EString(PE_TEXT("SanityAdditiveSyncGraph"))
+				, EString(PE_TEXT("SanityAdditiveSyncGraph")));
+			if (!GraphAsset.StorageResourceInternal([BadGraph]() -> EAnimGraph*
+				{
+					return BadGraph;
+				}) || !GraphAsset.InitResource())
+			{
+				delete BadGraph;
+				return FALSE;
+			}
+			FAnimGraphDocument Document;
+			if (!Document.Initialize(EString(PE_TEXT("Sanity/SanityAdditiveSyncGraph.PAsset"))
+				, EString(PE_TEXT("SanityAdditiveSyncGraph")), &GraphAsset, Error))
+			{
+				return FALSE;
+			}
+			BOOL32 bResult = ((Document.CheckDependencies(Error) == FALSE) ? TRUE : FALSE);
+			if ((bResult != FALSE) && (Document.SetNodeFieldBool(EString(PE_TEXT("Add"))
+				, EString(PE_TEXT("SyncReference")), TRUE, Error) != FALSE))
+			{
+				bResult = ((Document.CheckDependencies(Error) != FALSE)
+					&& (Document.Diagnostics.HasErrors() == FALSE)) ? TRUE : FALSE;
+				const EAnimGraph* DraftGraph = Document.GetDraftGraph();
+				BOOL32 bNodeSync = FALSE;
+				if (DraftGraph)
+				{
+					for (INT32 NodeIndex = 0; NodeIndex < DraftGraph->Nodes.Num(); NodeIndex++)
+					{
+						if ((DraftGraph->Nodes[NodeIndex].Name == EString(PE_TEXT("Add")))
+							&& (DraftGraph->Nodes[NodeIndex].bSyncReference != FALSE))
+						{
+							bNodeSync = TRUE;
+							break;
+						}
+					}
+				}
+				bResult = ((bResult != FALSE) && (bNodeSync != FALSE)) ? TRUE : FALSE;
+			}
+			else
+			{
+				bResult = FALSE;
+			}
+			return bResult;
+		}
+
+		BOOL32 CheckRetargetPosePreviewSourceInjection()
+		{
+			ESkeleton SourceSkeleton(EString(PE_TEXT("SanityRetargetSourceInjectSource")));
+			TArray<SHORT> SourceRootChildren;
+			SourceRootChildren.Add(1);
+			if ((!AddSkeletonBone(SourceSkeleton, EString(PE_TEXT("Root")), Vector3::Zero(), -1, SourceRootChildren))
+				|| (!AddSkeletonBone(SourceSkeleton, EString(PE_TEXT("Child")), Vector3(0.0f, 0.0f, 10.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeleton TargetSkeleton(EString(PE_TEXT("SanityRetargetSourceInjectTarget")));
+			TArray<SHORT> TargetRootChildren;
+			TargetRootChildren.Add(1);
+			if ((!AddSkeletonBone(TargetSkeleton, EString(PE_TEXT("Root")), Vector3::Zero(), -1, TargetRootChildren))
+				|| (!AddSkeletonBone(TargetSkeleton, EString(PE_TEXT("Child")), Vector3(0.0f, 0.0f, 20.0f), 0, TArray<SHORT>())))
+			{
+				return FALSE;
+			}
+			ESkeletonAnimation SourceAnimation(EString(PE_TEXT("SanityRetargetSourceInjectAnim")));
+			ESkeletonAnimationClip WalkClip(EString(PE_TEXT("Walk")));
+			WalkClip.Duration = 30.0f;
+			WalkClip.TicksPerSecond = 30.0f;
+			EBoneAnimationCurve RootCurve(EString(PE_TEXT("Root")));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3::Zero()));
+			RootCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			WalkClip.AnimationCurves.Add(RootCurve);
+			EBoneAnimationCurve ChildCurve(EString(PE_TEXT("Child")));
+			ChildCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(0.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			ChildCurve.PositionKeys.Add(EBoneAnimationCurve::TPositionKey(30.0f, Vector3(0.0f, 0.0f, 10.0f)));
+			WalkClip.AnimationCurves.Add(ChildCurve);
+			if (!SourceAnimation.AddAnimationClip(WalkClip))
+			{
+				return FALSE;
+			}
+			ESkeletonBinding SourceBinding;
+			if (!SourceBinding.Bind(&SourceSkeleton, &SourceAnimation))
+			{
+				return FALSE;
+			}
+			EAnimationClipPlayer SourcePlayer;
+			SourcePlayer.SetClip(SourceAnimation.GetAnimationClip(0), 0);
+			SourcePlayer.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_REPEAT);
+			SourcePlayer.Play();
+
+			EAnimRetarget Definition;
+			Definition.SourceSkeletonName = SourceSkeleton.GetSkeletonName();
+			Definition.TargetSkeletonName = TargetSkeleton.GetSkeletonName();
+			AddRetargetMap(Definition, EString(PE_TEXT("Root")), EString(PE_TEXT("Root")));
+			AddRetargetMap(Definition, EString(PE_TEXT("Child")), EString(PE_TEXT("Child")));
+
+			EString Error;
+			const EString GraphJson(PE_TEXT(
+				"{\"Name\":\"SanityRetargetPoseInjectionGraph\",\"Skeleton\":\"SanityRetargetSourceInjectTarget\","
+				"\"Parameters\":[],\"Nodes\":["
+				"{\"Name\":\"Ret\",\"Type\":\"RetargetPose\",\"Retarget\":\"SanityRetargetPoseInjectAsset\","
+				"\"SourceSkeleton\":\"SanityRetargetSourceInjectSource\"},"
+				"{\"Name\":\"Output\",\"Type\":\"Output\",\"Inputs\":[\"Ret\"]}],"
+				"\"Output\":\"Output\"}"));
+			EAnimGraph* Graph = EAnimGraphManager::GetManagerSingleton()->BuildTransientAnimGraph(GraphJson, Error);
+			if (!Graph)
+			{
+				return FALSE;
+			}
+			FAnimGraphExternalContext Context;
+			FAnimGraphRuntime Runtime;
+			Runtime.SetSkeletonOverride(SourceSkeleton.GetSkeletonName(), &SourceSkeleton);
+			Runtime.SetRetargetAssetOverride(EString(PE_TEXT("SanityRetargetPoseInjectAsset")), &Definition);
+			FAnimParameterBlock Parameters;
+			Parameters.Initialize(Graph->Parameters);
+			FBoneContainer Container;
+			Container.Initialize(&TargetSkeleton);
+			ESkeletonBinding EmptyBinding;
+			BOOL32 bBuilt = Runtime.Build(Graph, &TargetSkeleton, EmptyBinding, Parameters, Error
+				, &Container, nullptr, nullptr, &Context);
+			FAnimPose SourcePose;
+			UINT32 SourcePoseVersion = 0u;
+			auto SampleAndInject = [&](FLOAT InTimeSeconds) -> void
+			{
+				SourcePlayer.SetPositionSeconds(InTimeSeconds);
+				SourcePose.ResetToDefault(SourceSkeleton);
+				SourcePose.bValid = TRUE;
+				SourcePlayer.Evaluate(SourceBinding, SourcePose, FALSE);
+				SourcePoseVersion += 1u;
+				Context.RetargetSourcePose.Skeleton = &SourceSkeleton;
+				Context.RetargetSourcePose.LocalTransforms = &SourcePose.LocalTransforms;
+				Context.RetargetSourcePose.Curves = &SourcePose.Curves;
+				Context.RetargetSourcePose.Version = SourcePoseVersion;
+				Runtime.Update(0.0f);
+			};
+			auto EvaluateRootZ = [&Runtime, &Container](FLOAT& OutZ) -> BOOL32
+			{
+				const FAnimPose* Pose = Runtime.Evaluate(&Container);
+				if ((!Pose) || (Pose->GetBoneNum() < 2))
+				{
+					return FALSE;
+				}
+				OutZ = Pose->LocalTransforms[0].Position.z;
+				return TRUE;
+			};
+			FLOAT StartZ = 0.0f;
+			FLOAT MidZ = 0.0f;
+			FLOAT EndZ = 0.0f;
+			FLOAT ClearedZ = 0.0f;
+			if ((bBuilt != FALSE) && (EvaluateRootZ(StartZ) != FALSE))
+			{
+				SampleAndInject(0.0f);
+				bBuilt = ((EvaluateRootZ(StartZ) != FALSE)
+					&& (EMath::Abs(StartZ) <= 1.0e-2f)) ? TRUE : FALSE;
+				SampleAndInject(0.5f);
+				bBuilt = ((bBuilt != FALSE) && (EvaluateRootZ(MidZ) != FALSE)
+					&& (EMath::Abs(MidZ - 10.0f) <= 2.0e-2f)) ? TRUE : FALSE;
+				SampleAndInject(0.75f);
+				bBuilt = ((bBuilt != FALSE) && (EvaluateRootZ(EndZ) != FALSE)
+					&& (EMath::Abs(EndZ - 15.0f) <= 2.0e-2f)) ? TRUE : FALSE;
+				// Editing the pose without bumping the version must not re-solve; clearing the
+				// version (ClearRetargetSourcePose) returns the node to the target bind pose.
+				SourcePose.LocalTransforms[0].Position.z = 3.0f;
+				Runtime.Update(0.0f);
+				FLOAT StaleZ = 0.0f;
+				bBuilt = ((bBuilt != FALSE) && (EvaluateRootZ(StaleZ) != FALSE)
+					&& (EMath::Abs(StaleZ - 15.0f) <= 2.0e-2f)) ? TRUE : FALSE;
+				SourcePoseVersion += 1u;
+				Context.RetargetSourcePose.Skeleton = nullptr;
+				Context.RetargetSourcePose.LocalTransforms = nullptr;
+				Context.RetargetSourcePose.Curves = nullptr;
+				Context.RetargetSourcePose.Version = SourcePoseVersion;
+				Runtime.Update(0.0f);
+				bBuilt = ((bBuilt != FALSE) && (EvaluateRootZ(ClearedZ) != FALSE)
+					&& (EMath::Abs(ClearedZ) <= 1.0e-2f)) ? TRUE : FALSE;
+				Runtime.Clear();
+			}
+			if (bBuilt == FALSE)
+			{
+				PE_LOG_ERROR(EString(PE_TEXT("RetargetPose injection detail: built=")) + ToString(bBuilt ? 1 : 0)
+					+ EString(PE_TEXT(" start=")) + EString::FromFloat(StartZ)
+					+ EString(PE_TEXT(" mid=")) + EString::FromFloat(MidZ)
+					+ EString(PE_TEXT(" end=")) + EString::FromFloat(EndZ)
+					+ EString(PE_TEXT(" cleared=")) + EString::FromFloat(ClearedZ)
+					+ EString(PE_TEXT(" err=")) + Error);
+			}
+			delete Graph;
+			return bBuilt;
 		}
 
 		BOOL32 CheckMotionDatabaseFeatureV2AndOfflinePayload()
@@ -18277,6 +18608,19 @@ namespace PigeonEngine
 			InOutFailedCount += 1u;
 		}
 
+		const BOOL32 bAdditiveSyncDiagnostics = CheckAdditiveSyncReferenceDiagnostics();
+		ReportSanityResult(EString(PE_TEXT("animation additive sync reference diagnostics")), bAdditiveSyncDiagnostics);
+		if (!bAdditiveSyncDiagnostics)
+		{
+			InOutFailedCount += 1u;
+		}
+		const BOOL32 bRetargetPoseInjection = CheckRetargetPosePreviewSourceInjection();
+		ReportSanityResult(EString(PE_TEXT("animation retarget pose preview source injection"))
+			, bRetargetPoseInjection);
+		if (!bRetargetPoseInjection)
+		{
+			InOutFailedCount += 1u;
+		}
 		const BOOL32 bMotionFeatureV2Payload = CheckMotionDatabaseFeatureV2AndOfflinePayload();
 		ReportSanityResult(EString(PE_TEXT("animation motion database feature v2 and offline payload"))
 			, bMotionFeatureV2Payload);

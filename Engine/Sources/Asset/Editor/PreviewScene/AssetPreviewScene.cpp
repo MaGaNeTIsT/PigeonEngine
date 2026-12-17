@@ -3,7 +3,10 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <Animation/Runtime/AnimInstance.h>
+#include <Animation/Runtime/AnimationClipPlayer.h>
 #include <Animation/Runtime/AnimationMontage.h>
+#include <Animation/Core/AnimationPose.h>
+#include <Animation/Core/SkeletonBinding.h>
 #include <Animation/Graph/AnimationStateMachine.h>
 #include <Animation/Core/AnimationPoseMath.h>
 
@@ -33,6 +36,21 @@
 
 namespace PigeonEngine
 {
+
+	struct EAssetPreviewScene::FPreviewRetargetSourceState
+	{
+		const ESkeleton*			Skeleton = nullptr;
+		const ESkeletonAnimation*	Animation = nullptr;
+		ESkeletonBinding		Binding;
+		EAnimationClipPlayer	Player;
+		FAnimPose				Pose;
+		const ESkeleton*		LastInjectedSkeleton = nullptr;
+		const ESkeletonAnimationClip*	LastInjectedClip = nullptr;
+		FLOAT					LastInjectedTime = -1.0f;
+		BOOL32					bInjected = FALSE;
+		BOOL32					bPlaying = TRUE;
+		FLOAT					Rate = 1.0f;
+	};
 
 	namespace
 	{
@@ -145,6 +163,12 @@ namespace PigeonEngine
 		// to be deleted. The calls run either between frames (editor closing) or after the
 		// render thread stopped (engine shutdown), so neither can race this.
 		EMainManager::GetManagerSingleton()->UnregisterFrameRenderer(this);
+		if (m_RetargetSource)
+		{
+			delete m_RetargetSource;
+			m_RetargetSource = nullptr;
+		}
+		ClearPreviewRetargetSourcePose();
 		DestroyPreviewActor();
 		if (m_CameraActor)
 		{
@@ -204,6 +228,34 @@ namespace PigeonEngine
 		if (m_PreviewWorld)
 		{
 			const FLOAT PreviousPlaybackTime = m_PlaybackTimeSeconds;
+			// Advance and sample the optional RetargetPose source clip before the world tick,
+			// so the target instance evaluates the graph against this frame's source pose.
+			if ((m_RetargetSource) && (m_SkeletalMeshComponent)
+				&& (m_RetargetSource->Skeleton) && (m_RetargetSource->Binding.IsValid())
+				&& (m_RetargetSource->Player.GetClip()))
+			{
+				FPreviewRetargetSourceState& Source = *m_RetargetSource;
+				if (Source.bPlaying != FALSE)
+				{
+					Source.Player.Advance(InDeltaSeconds);
+				}
+				const FLOAT SourceTime = Source.Player.GetPositionSeconds();
+				if ((Source.bInjected == FALSE) || (Source.LastInjectedSkeleton != Source.Skeleton)
+					|| (Source.LastInjectedClip != Source.Player.GetClip())
+					|| (Source.LastInjectedTime != SourceTime))
+				{
+					Source.Pose.ResetToDefault(*Source.Skeleton);
+					Source.Pose.bValid = TRUE;
+					if (Source.Player.Evaluate(Source.Binding, Source.Pose, FALSE) != FALSE)
+					{
+						m_SkeletalMeshComponent->SetRetargetSourcePose(Source.Skeleton, Source.Pose);
+						Source.LastInjectedSkeleton = Source.Skeleton;
+						Source.LastInjectedClip = Source.Player.GetClip();
+						Source.LastInjectedTime = SourceTime;
+						Source.bInjected = TRUE;
+					}
+				}
+			}
 			// The skeletal component ticks here and runs EAnimInstance::Update. The component
 			// marks the bone pool dirty itself, so the preview no longer samples the clip or
 			// rebuilds the pool in this function.
@@ -525,6 +577,129 @@ namespace PigeonEngine
 		{
 			m_SkeletalMeshComponent->ClearPreviewGraphOverrides();
 		}
+	}
+
+	void EAssetPreviewScene::SetPreviewRetargetSourcePose(const ESkeleton* InSkeleton, const FAnimPose& InPose)
+	{
+		if (m_SkeletalMeshComponent)
+		{
+			m_SkeletalMeshComponent->SetRetargetSourcePose(InSkeleton, InPose);
+		}
+	}
+
+	void EAssetPreviewScene::ClearPreviewRetargetSourcePose()
+	{
+		if (m_SkeletalMeshComponent)
+		{
+			m_SkeletalMeshComponent->ClearRetargetSourcePose();
+		}
+	}
+
+	void EAssetPreviewScene::SetPreviewRetargetSourceAnimation(const ESkeleton* InSourceSkeleton
+		, const ESkeletonAnimation* InSourceAnimation, const EString& InClipName, FLOAT InTimeSeconds)
+	{
+		if ((!InSourceSkeleton) || (!InSourceAnimation))
+		{
+			ClearPreviewRetargetSourceAnimation();
+			return;
+		}
+		INT32 ClipIndex = -1;
+		if (!InSourceAnimation->GetAnimationClipMapping().FindValue(InClipName, ClipIndex))
+		{
+			ClearPreviewRetargetSourceAnimation();
+			return;
+		}
+		const ESkeletonAnimationClip* Clip = InSourceAnimation->GetAnimationClip(ClipIndex);
+		if (!Clip)
+		{
+			ClearPreviewRetargetSourceAnimation();
+			return;
+		}
+		if (!m_RetargetSource)
+		{
+			m_RetargetSource = new FPreviewRetargetSourceState();
+		}
+		FPreviewRetargetSourceState& Source = *m_RetargetSource;
+		Source = FPreviewRetargetSourceState();
+		Source.Skeleton = InSourceSkeleton;
+		Source.Animation = InSourceAnimation;
+		if (!Source.Binding.Bind(InSourceSkeleton, InSourceAnimation))
+		{
+			delete m_RetargetSource;
+			m_RetargetSource = nullptr;
+			ClearPreviewRetargetSourcePose();
+			return;
+		}
+		Source.Player.SetClip(Clip, ClipIndex);
+		Source.Player.SetLoopMode(EAnimationLoopMode::ANIMATION_LOOP_REPEAT);
+		Source.Player.SetPlayRate(Source.Rate);
+		Source.Player.SetPositionSeconds(EMath::Max(InTimeSeconds, 0.0f));
+		Source.bPlaying = TRUE;
+		Source.Player.Play();
+	}
+
+	void EAssetPreviewScene::SetPreviewRetargetSourceTimeSeconds(FLOAT InTimeSeconds)
+	{
+		if (m_RetargetSource)
+		{
+			m_RetargetSource->Player.SetPositionSeconds(EMath::Max(InTimeSeconds, 0.0f));
+		}
+	}
+
+	void EAssetPreviewScene::SetPreviewRetargetSourcePlaying(BOOL32 bInPlaying)
+	{
+		if (!m_RetargetSource)
+		{
+			return;
+		}
+		m_RetargetSource->bPlaying = (bInPlaying != FALSE) ? TRUE : FALSE;
+		if (m_RetargetSource->bPlaying != FALSE)
+		{
+			m_RetargetSource->Player.Play();
+		}
+		else
+		{
+			m_RetargetSource->Player.Pause();
+		}
+	}
+
+	void EAssetPreviewScene::SetPreviewRetargetSourceRate(FLOAT InRate)
+	{
+		if (!m_RetargetSource)
+		{
+			return;
+		}
+		m_RetargetSource->Rate = EMath::Max(InRate, 0.0f);
+		m_RetargetSource->Player.SetPlayRate(m_RetargetSource->Rate);
+	}
+
+	void EAssetPreviewScene::ClearPreviewRetargetSourceAnimation()
+	{
+		const BOOL32 bHadSource = (m_RetargetSource ? TRUE : FALSE);
+		delete m_RetargetSource;
+		m_RetargetSource = nullptr;
+		if (bHadSource != FALSE)
+		{
+			ClearPreviewRetargetSourcePose();
+		}
+	}
+
+	BOOL32 EAssetPreviewScene::HasPreviewRetargetSourceAnimation() const
+	{
+		return ((m_RetargetSource) && (m_RetargetSource->Binding.IsValid())
+			&& (m_RetargetSource->Player.GetClip())) ? TRUE : FALSE;
+	}
+
+	FLOAT EAssetPreviewScene::GetPreviewRetargetSourceDurationSeconds() const
+	{
+		return ((m_RetargetSource) && (m_RetargetSource->Player.GetClip()))
+			? m_RetargetSource->Player.GetClipDurationSeconds() : 0.0f;
+	}
+
+	FLOAT EAssetPreviewScene::GetPreviewRetargetSourceTimeSeconds() const
+	{
+		return ((m_RetargetSource) && (m_RetargetSource->Player.GetClip()))
+			? m_RetargetSource->Player.GetPositionSeconds() : 0.0f;
 	}
 
 	void EAssetPreviewScene::SetPreviewTimeSeconds(FLOAT InTimeSeconds)
@@ -853,6 +1028,7 @@ namespace PigeonEngine
 
 	void EAssetPreviewScene::ClearPreview()
 	{
+		ClearPreviewRetargetSourceAnimation();
 		ClearMontage();
 		m_StaticMeshAsset = nullptr;
 		m_SkinnedMeshAsset = nullptr;
@@ -1149,6 +1325,13 @@ namespace PigeonEngine
 			BindPreviewAnimation();
 		}
 
+		if (m_RetargetSource)
+		{
+			m_RetargetSource->bInjected = FALSE;
+			m_RetargetSource->LastInjectedSkeleton = nullptr;
+			m_RetargetSource->LastInjectedClip = nullptr;
+			m_RetargetSource->LastInjectedTime = -1.0f;
+		}
 		UpdatePreviewPlacement();
 	}
 

@@ -3,6 +3,7 @@
 #if ENGINE_EDITOR_ONLY
 
 #include <IO/FileHelper.h>
+#include <AnimationAsset/AnimationAsset.h>
 #include <MeshAsset/MeshAsset.h>
 #include <SkeletonAsset/SkeletonAsset.h>
 #include <Asset/AssetSourceRegistry.h>
@@ -270,6 +271,56 @@ namespace PigeonEngine
 			}
 		}
 		return -1;
+	}
+
+	void FPreviewAssetCatalog::RefreshAnimationAssets(const EString& InSkeletonName)
+	{
+		AnimationAssetNames.Empty();
+		if (InSkeletonName.Length() <= 0u)
+		{
+			return;
+		}
+		EAssetSourceRegistry::Initialize();
+		const TArray<FAssetSourceEntry>& Entries = EAssetSourceRegistry::GetEntries();
+		for (INT32 EntryIndex = 0; EntryIndex < Entries.Num(); EntryIndex++)
+		{
+			const FAssetSourceEntry& Entry = Entries[EntryIndex];
+			if ((Entry.Family != EAssetSourceFamilyType::ANIMATION) || (Entry.AssetName.Length() <= 0u))
+			{
+				continue;
+			}
+			const ESkeletonAnimationAsset* AnimationAsset = nullptr;
+			if (!EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
+				EBaseSettings::ENGINE_ANIMATION_PATH, Entry.AssetName, AnimationAsset, TRUE)
+				|| (!AnimationAsset) || (!AnimationAsset->GetStoragedResource()))
+			{
+				continue;
+			}
+			if (AnimationAsset->GetStoragedResource()->GetSkeletonName() == InSkeletonName)
+			{
+				AnimationAssetNames.Add(Entry.AssetName);
+			}
+		}
+	}
+
+	const TArray<EString>& FPreviewAssetCatalog::GetAnimationAssetNames() const
+	{
+		return AnimationAssetNames;
+	}
+
+	const ESkeletonAnimationAsset* FPreviewAssetCatalog::LoadAnimationAsset(INT32 InIndex) const
+	{
+		if ((InIndex < 0) || (InIndex >= AnimationAssetNames.Num()))
+		{
+			return nullptr;
+		}
+		const ESkeletonAnimationAsset* AnimationAsset = nullptr;
+		if (!EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
+			EBaseSettings::ENGINE_ANIMATION_PATH, AnimationAssetNames[InIndex], AnimationAsset, TRUE))
+		{
+			return nullptr;
+		}
+		return AnimationAsset;
 	}
 
 }

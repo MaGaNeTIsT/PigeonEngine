@@ -11,6 +11,7 @@ namespace PigeonEngine
 	class ESkinnedMeshAsset;
 	class ESkeletonAsset;
 	class ESkeleton;
+	class ESkeletonAnimationAsset;
 
 	/*
 	* Shared discovery/loading for preview meshes and skeletons. Asset manager caches keep
@@ -36,8 +37,14 @@ namespace PigeonEngine
 		// Resolves the mesh -> skeleton pair from AssetSources. Empty means the mesh has no
 		// registered source pair and callers should fall back to the loaded resource.
 		PE_NODISCARD static EString ResolveSkeletonAssetForMesh(const EString& InMeshAssetName);
+		// Animation assets compatible with a source skeleton, used by the RetargetPose
+		// preview source selector. Only registered AssetSources entries are listed.
+		void RefreshAnimationAssets(const EString& InSkeletonName);
+		PE_NODISCARD const TArray<EString>& GetAnimationAssetNames() const;
+		PE_NODISCARD const ESkeletonAnimationAsset* LoadAnimationAsset(INT32 InIndex) const;
 	private:
 		TArray<EString> MeshPaths;
+		TArray<EString> AnimationAssetNames;
 		TArray<EString> SkeletonPaths;
 		INT32 PreferredMeshIndex = -1;
 	};

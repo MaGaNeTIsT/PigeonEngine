@@ -309,6 +309,22 @@ namespace PigeonEngine
 		{
 			OutClip.Tags.Empty();
 		}
+		if (bSyncReferenceTime != FALSE)
+		{
+			BOOL32 bHasSyncTag = FALSE;
+			for (INT32 TagIndex = 0; TagIndex < OutClip.Tags.Num(); TagIndex++)
+			{
+				if (OutClip.Tags[TagIndex] == EString(RetargetSyncReferenceTimeClipTag))
+				{
+					bHasSyncTag = TRUE;
+					break;
+				}
+			}
+			if (bHasSyncTag == FALSE)
+			{
+				OutClip.Tags.Add(EString(RetargetSyncReferenceTimeClipTag));
+			}
+		}
 		if (InOptions.bCopyNotifies != FALSE)
 		{
 			OutClip.Notifies = InSourceClip.Notifies;
@@ -481,6 +497,22 @@ namespace PigeonEngine
 			BaseClip.ClipId = EAnimationCompression::ComputeClipId(
 				EString(InOptions.OutputAssetName) + EString(EEngineSettings::ENGINE_ASSET_NAME_TYPE)
 				, BaseClipName);
+			if (InDefinition.bSyncReferenceTime != FALSE)
+			{
+				BOOL32 bHasSyncTag = FALSE;
+				for (INT32 TagIndex = 0; TagIndex < BaseClip.Tags.Num(); TagIndex++)
+				{
+					if (BaseClip.Tags[TagIndex] == EString(RetargetSyncReferenceTimeClipTag))
+					{
+						bHasSyncTag = TRUE;
+						break;
+					}
+				}
+				if (bHasSyncTag == FALSE)
+				{
+					BaseClip.Tags.Add(EString(RetargetSyncReferenceTimeClipTag));
+				}
+			}
 			if (!Result->AddAnimationClip(BaseClip))
 			{
 				delete Result;

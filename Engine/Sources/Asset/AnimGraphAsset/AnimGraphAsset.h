@@ -35,7 +35,8 @@ namespace PigeonEngine
 		STATE_ANIMATION,
 		RETARGET,
 		CYCLE,
-		DEPTH
+		DEPTH,
+		ADDITIVE_REFERENCE
 	};
 
 	struct FAnimGraphDependencyIssue

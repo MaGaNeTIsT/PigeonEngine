@@ -26,6 +26,7 @@ namespace PigeonEngine
 	struct EBoundAABB;
 	class ESkeletonAnimationAsset;
 	class ESkeletonAnimation;
+	class ESkeletonBinding;
 	class EAnimRetarget;
 	class EAnimStateMachine;
 	class EAnimStateMachineInstance;
@@ -34,6 +35,7 @@ namespace PigeonEngine
 	class RSceneRenderer;
 	struct ESkeletonAnimationClip;
 	struct EBoneTransform;
+	struct FAnimPose;
 
 	class EAssetPreviewScene final : public IEngineFrameRenderer
 	{
@@ -70,6 +72,23 @@ namespace PigeonEngine
 		void SetPreviewRetargetOverride(const EString& InAssetName, const EAnimRetarget* InRetarget);
 		void SetPreviewAnimationOverride(const EString& InAssetName, const ESkeletonAnimation* InAnimation);
 		void ClearPreviewGraphOverrides();
+		// RetargetPose preview input: forwards a full source-skeleton pose to the preview
+		// instance's graph external context. Used by editor preview panels and tests.
+		void SetPreviewRetargetSourcePose(const ESkeleton* InSkeleton, const FAnimPose& InPose);
+		void ClearPreviewRetargetSourcePose();
+		// Optional preview-only source clip player. Tick samples this clip on
+		// InSourceSkeleton and injects the pose before the world tick, so RetargetPose nodes
+		// solve from live source motion without editing the graph asset.
+		void SetPreviewRetargetSourceAnimation(const ESkeleton* InSourceSkeleton
+			, const ESkeletonAnimation* InSourceAnimation, const EString& InClipName
+			, FLOAT InTimeSeconds = 0.0f);
+		void SetPreviewRetargetSourceTimeSeconds(FLOAT InTimeSeconds);
+		void SetPreviewRetargetSourcePlaying(BOOL32 bInPlaying);
+		void SetPreviewRetargetSourceRate(FLOAT InRate);
+		void ClearPreviewRetargetSourceAnimation();
+		PE_NODISCARD BOOL32 HasPreviewRetargetSourceAnimation() const;
+		PE_NODISCARD FLOAT GetPreviewRetargetSourceDurationSeconds() const;
+		PE_NODISCARD FLOAT GetPreviewRetargetSourceTimeSeconds() const;
 		// Graph-aware seek for editor transports: bypasses GetClipDurationSeconds (which is 0
 		// when the preview is driven by an AnimGraph) and forwards straight to the instance.
 		void SetPreviewTimeSeconds(FLOAT InTimeSeconds);
@@ -219,6 +238,8 @@ namespace PigeonEngine
 		const ESkinnedMeshAsset*	m_SkinnedMeshAsset = nullptr;
 		const ESkeletonAsset*	m_SkeletonAsset = nullptr;
 		const ESkeletonAnimationAsset*	m_AnimationAsset = nullptr;
+		struct FPreviewRetargetSourceState;
+		FPreviewRetargetSourceState* m_RetargetSource = nullptr;
 		INT32					m_AnimationClipIndex = -1;
 		const ESkeletonAnimationClip*	m_AnimationClip = nullptr;
 		const EAnimMontage*		m_Montage = nullptr;

@@ -349,9 +349,9 @@ namespace PigeonEngine
 			if ((Node.Type == EAnimGraphNodeType::Sequence) || (Node.Type == EAnimGraphNodeType::Layer)
 				|| (Node.Type == EAnimGraphNodeType::Additive))
 			{
+				const ESkeletonAnimationAsset* AnimationAsset = nullptr;
 				if (Node.AnimationAssetName.Length() > 0u)
 				{
-					const ESkeletonAnimationAsset* AnimationAsset = nullptr;
 					if (!EAnimationManager::GetManagerSingleton()->LoadSkeletonAnimationAsset(
 						EBaseSettings::ENGINE_ANIMATION_PATH, Node.AnimationAssetName, AnimationAsset, TRUE)
 						|| (!AnimationAsset))
@@ -360,6 +360,50 @@ namespace PigeonEngine
 							, EString("AnimGraph node animation asset missing: ") + Node.AnimationAssetName
 								+ EString(" (") + InGraph->Name + EString(".") + Node.Name + EString(")")
 							, InGraph->Name, Node.Name, EString(), Node.AnimationAssetName);
+						AnimationAsset = nullptr;
+					}
+				}
+				if ((Node.Type == EAnimGraphNodeType::Additive) && (Node.ReferenceClipName.Length() > 0u))
+				{
+					if (!AnimationAsset)
+					{
+						AddDependencyIssue(OutIssues, EAnimGraphDependencyIssueKind::ADDITIVE_REFERENCE
+							, EString("AnimGraph additive node has a reference clip but no animation asset: ")
+								+ Node.ReferenceClipName + EString(" (") + InGraph->Name + EString(".") + Node.Name + EString(")")
+							, InGraph->Name, Node.Name, EString(), Node.AnimationAssetName);
+					}
+					else if (AnimationAsset->GetStoragedResource())
+					{
+						const ESkeletonAnimationClip* ReferenceClip
+							= AnimationAsset->GetStoragedResource()->GetAnimationClip(Node.ReferenceClipName);
+						if (!ReferenceClip)
+						{
+							AddDependencyIssue(OutIssues, EAnimGraphDependencyIssueKind::ADDITIVE_REFERENCE
+								, EString("AnimGraph additive reference clip missing: ") + Node.ReferenceClipName
+									+ EString(" (") + InGraph->Name + EString(".") + Node.Name + EString(")")
+								, InGraph->Name, Node.Name, EString(), Node.AnimationAssetName);
+						}
+						else
+						{
+							BOOL32 bSyncTagged = FALSE;
+							for (INT32 TagIndex = 0; TagIndex < ReferenceClip->Tags.Num(); TagIndex++)
+							{
+								if (ReferenceClip->Tags[TagIndex] == EString(RetargetSyncReferenceTimeClipTag))
+								{
+									bSyncTagged = TRUE;
+									break;
+								}
+							}
+							if ((bSyncTagged != FALSE) && (Node.bSyncReference == FALSE))
+							{
+								AddDependencyIssue(OutIssues
+									, EAnimGraphDependencyIssueKind::ADDITIVE_REFERENCE
+									, EString("AnimGraph additive reference clip '") + Node.ReferenceClipName
+										+ EString("' was baked with Sync Reference Time; enable Sync Reference on node '")
+										+ Node.Name + EString("' (graph ") + InGraph->Name + EString(").")
+									, InGraph->Name, Node.Name, EString(), Node.AnimationAssetName);
+							}
+						}
 					}
 				}
 			}
