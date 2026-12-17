@@ -1,5 +1,6 @@
 #include "AnimationImporter.h"
 #include "AnimationAsset/AnimationAsset.h"
+#include <Development/EditorLogManager.h>
 #if ENGINE_EDITOR_ONLY
 void PigeonEngine::EAnimationImporter::CreateImportEditor(TArray<EString> InPaths)
 {
@@ -59,6 +60,13 @@ void PigeonEngine::EAnimationImporter::UpdateImportEditor()
 
 	ImGui::Begin("Animation Importer", &NeedUpdate, ImGuiWindowFlags_::ImGuiWindowFlags_None);
 	{
+		if (GetLastImportStatus().Length() > 0u)
+		{
+			const ImVec4 Color = (DidLastImportSucceed() != FALSE)
+				? ImVec4(0.45f, 0.85f, 0.45f, 1.0f) : ImVec4(1.0f, 0.45f, 0.35f, 1.0f);
+			ImGui::TextColored(Color, "%s", *GetLastImportStatus());
+		}
+
 		for (UINT32 PathIndex = 0u, PathNum = Paths.Num<UINT32>(); PathIndex < PathNum; PathIndex++)
 		{
 			ImGui::Text("FileName:");
@@ -142,6 +150,8 @@ void PigeonEngine::EAnimationImporter::UpdateImportEditor()
 				}
 			}
 			BOOL32 bAnyImported = FALSE;
+			INT32 FailedCount = 0;
+			EString FailedPath;
 			for (UINT32 PathIndex = 0u, PathNum = Paths.Num<UINT32>(); PathIndex < PathNum; PathIndex++)
 			{
 				//Import Asset
@@ -153,6 +163,15 @@ void PigeonEngine::EAnimationImporter::UpdateImportEditor()
 				{
 					bAnyImported = TRUE;
 				}
+				else
+				{
+					FailedCount += 1;
+					if (FailedPath.Length() <= 0u)
+					{
+						FailedPath = Paths[PathIndex];
+					}
+					PE_LOG_WARN(EString(PE_TEXT("[Animation Importer] Import failed for: ")) + Paths[PathIndex]);
+				}
 
 				//CopyFile
 				if (/*Asset &&*/ bCopyFile)
@@ -160,13 +179,23 @@ void PigeonEngine::EAnimationImporter::UpdateImportEditor()
 					EString CopyPath = EPath::Combine(EString(EBaseSettings::ENGINE_ASSET_DIRECTORY), EString(CopyFileFolder), EPath::GetFileNameWithExtension(Paths[PathIndex]));
 					if (!EFileHelper::CopyFileToNewPath(Paths[PathIndex], CopyPath))
 					{
-						PE_CHECK((ENGINE_ASSET_ERROR), ("Animation Importer : copy file error!"), (FALSE));
+						PE_LOG_WARN(EString(PE_TEXT("[Animation Importer] Could not copy source: ")) + Paths[PathIndex]);
 					}
 				}
 			}
 			if (bAnyImported != FALSE)
 			{
 				NotifyImportFinished();
+			}
+			if (FailedCount > 0)
+			{
+				const EString Status = EString("Imported ") + ToString(Paths.Num() - FailedCount)
+					+ EString("; failed ") + ToString(FailedCount) + EString(": ") + FailedPath;
+				SetImportStatus(Status, FALSE);
+			}
+			else
+			{
+				SetImportStatus(EString("Imported ") + ToString(Paths.Num()) + EString(" file(s)."), bAnyImported);
 			}
 			NeedUpdate = FALSE;
 		}

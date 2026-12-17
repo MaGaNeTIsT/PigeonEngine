@@ -14,7 +14,7 @@ label order; the same selection is driven by the keyboard:
 |---|---|
 | `1`..`9`, `0` | select one of the first ten probes |
 | `Tab` | next probe (cycles all 17 probes) |
-| Probe combo / Prev / Next | select any probe by its full label |
+| Search box / probe groups / Prev / Next | filter by label, ProbeId or mode and select any probe |
 | `Space` | feature action (switch clip, hit, play montage, ...) |
 | Up/Down | primary value (speed/weight/blend X) |
 | Left/Right | secondary value (blend Y/aim) |
@@ -23,13 +23,20 @@ label order; the same selection is driven by the keyboard:
 | `R` | reset the selected feature |
 | `F9` | toggle the 150-character stress crowd |
 
-The window defaults to `680x820` and keeps the probe selector at the top. Stress controls and
-runtime diagnostics are collapsible below the selected probe. If a persisted ImGui layout is too
-narrow or off-screen, the panel shows `Reset window size`; an undocked panel is also clamped back
-into the main viewport. Selecting the director or a probe in the World Details panel exposes an
-`Animation Demo` section with an `Open Animation Demo` shortcut. The window remains a global
-editor review surface (not a level-owned component), because the probe collection, keyboard focus
-and docking/persistence are managed by `EEditorWindowRegistry`.
+The window defaults to `680x820` and keeps the probe selector at the top. The selector has a
+case-insensitive search box (label, ProbeId or mode name) and groups the probes into collapsible
+`Basics`, `Graph / Blend`, `Montage / Layers / IK / Curves`, `Root Motion / LOD` and `Retarget`
+sections; clicking an entry selects it through the director, and the current probe stays visible
+even when it does not match the filter. Selected-probe summary, Controls, Stress test, Motion
+Matching stress and Runtime diagnostics are collapsible, and closed sections do not build their
+controls. `Reset window size` restores `680x820`; `Reset layout` also clear the search/group
+state and re-centers an undocked window on the main work area. Narrow layouts wrap the hint text
+instead of clipping it. The panel is clamped into the main viewport only while docked or on the
+main viewport; detached platform windows follow the normal multi-monitor fit rules. Selecting the
+director or a probe in the World Details panel exposes an `Animation Demo` section with an
+`Open Animation Demo` shortcut. The window remains a global editor review surface (not a
+level-owned component), because the probe collection, keyboard focus and docking/persistence are
+managed by `EEditorWindowRegistry`.
 
 ## Actor roles and structure
 
@@ -125,7 +132,7 @@ Modes are unique per probe: `ClipSwitch=0`, `Locomotion=1`, `StateMachine=2`, `B
 | 9 | `AnimDemo_Probe_Curves` | 9. Float Curves | `Curves` | 8 | authored `Breath` curve from `MaleMannequin_RestPoseAndIdles` `Idle` drives procedural aim |
 | 10 | `AnimDemo_Probe_MoveGraph` | 10. Move (AnimGraph) | `MovingGraph` | 9 | `MaleMannequin_LocomotionAnimGraph`: Moving/Right/Forward drive the directional locomotion blend space; manual arrow movement |
 | 11 | `AnimDemo_Probe_RootMotion` | 11. Root Motion | `RootMotion` | 10 | `MaleMannequin_Movement` clips `Dodge Left Root Motion` / `Roll Root Motion`; root motion profile from clip metadata; auto alternates every 4s |
-| 12 | `AnimDemo_Probe_RootMotionAttack` | 12. Root Motion Attack | `RootMotionAttack` | 11 | `MaleMannequin_Combat` clip `Sword Attack Root Motion`; root motion profile from clip metadata; one-shot displacement, auto retriggers every 5s |
+| 12 | `AnimDemo_Probe_RootMotionAttack` | 12. Root Motion Attack | `RootMotionAttack` | 11 | `MaleMannequin_Combat` clip `Sword Upper Cut Root Motion`; root motion profile from clip metadata; one-shot displacement, auto retriggers every 5s |
 | 13 | `AnimDemo_Probe_LODSweep` | 13. LOD / Compact Sweep | `LODSweep` | 12 | `Walk` with bone LOD levels 0/3/6/9/12 every 2s and active/total bone logging |
 | 14 | `AnimDemo_Probe_Retarget` | 14. Retarget (Goblin) | `Retarget` | 13 | `Goblin_Male_Mesh/Skeleton` + `Goblin_RetargetGraph`: Male Mannequin locomotion retargeted to the Goblin rig |
 | 15 | `AnimDemo_Probe_SourceReview` | 15. Source Review | `SourceReview` | 14 | `MaleMannequin_RestPoseAndIdles` clips auto-cycle every 2s; serves as the source pose for RetargetPose |

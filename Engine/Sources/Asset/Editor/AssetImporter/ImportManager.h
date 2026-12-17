@@ -38,6 +38,7 @@ namespace PigeonEngine
 		void ShowEditor();
 	private:
 		TMap<EString, IImporter*> Importers;
+		EString ImportDialogStatus;
 		BOOL8 bShowEditor = FALSE;
 		BOOL32 bContentBrowserRefreshRequested = FALSE;
 	};

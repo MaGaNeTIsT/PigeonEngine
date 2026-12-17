@@ -99,6 +99,10 @@ namespace PigeonEngine
 		// fit in the old size inside the new one, so a resize does not detach them into
 		// platform windows of their own.
 		void                    ClampWindowsToMainViewport(UINT32 InNewWidth, UINT32 InNewHeight);
+		// Physical-pixel work-area fit used when restoring platform windows. Fits an oversized
+		// window into the work area and keeps the whole rectangle reachable, including monitors
+		// with negative coordinates. Exposed for unit checks.
+		static void             FitViewportWindowRectToWorkArea(RECT& InOutRect, const RECT& InWorkArea);
 
 		// Render thread: a shader the renderer draws with was replaced. It records a game thread command
 		// that tears the renderer down, and the lazy initialization in Update() rebuilds it from the

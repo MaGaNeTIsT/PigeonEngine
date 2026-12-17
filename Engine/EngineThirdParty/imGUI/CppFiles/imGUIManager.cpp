@@ -816,6 +816,69 @@ namespace PigeonEngine
 	// was written for a larger window. Windows creates it off-screen and it is then a window
 	// the user cannot get back to. Bringing the rectangle into the work area of the monitor
 	// it is nearest to is what makes a restored window always reachable.
+	void CImGUIManager::FitViewportWindowRectToWorkArea(RECT& InOutRect, const RECT& InWorkArea)
+	{
+		const LONG WorkWidth = InWorkArea.right - InWorkArea.left;
+		const LONG WorkHeight = InWorkArea.bottom - InWorkArea.top;
+		if ((WorkWidth <= 0) || (WorkHeight <= 0))
+		{
+			return;
+		}
+		LONG Width = InOutRect.right - InOutRect.left;
+		LONG Height = InOutRect.bottom - InOutRect.top;
+		// A window restored from a larger monitor is shrunk to the work area rather than
+		// left partly off-screen with only its top-left corner reachable.
+		if (Width > WorkWidth)
+		{
+			Width = WorkWidth;
+		}
+		if (Height > WorkHeight)
+		{
+			Height = WorkHeight;
+		}
+		if (Width < 1)
+		{
+			Width = 1;
+		}
+		if (Height < 1)
+		{
+			Height = 1;
+		}
+		LONG Left = InOutRect.left;
+		if (Left > (InWorkArea.right - Width))
+		{
+			Left = InWorkArea.right - Width;
+		}
+		if (Left < InWorkArea.left)
+		{
+			Left = InWorkArea.left;
+		}
+		LONG Top = InOutRect.top;
+		if (Top > (InWorkArea.bottom - Height))
+		{
+			Top = InWorkArea.bottom - Height;
+		}
+		if (Top < InWorkArea.top)
+		{
+			Top = InWorkArea.top;
+		}
+		InOutRect.left = Left;
+		InOutRect.top = Top;
+		InOutRect.right = Left + Width;
+		InOutRect.bottom = Top + Height;
+	}
+
+	static BOOL32 IsPlatformViewportInteractivelyMoving(const ImGuiViewport* Viewport)
+	{
+		if (Viewport && ((Viewport->Flags & ImGuiViewportFlags_NoInputs) != 0))
+		{
+			return TRUE;
+		}
+		return (((::GetKeyState(VK_LBUTTON) & 0x8000) != 0)
+			|| ((::GetKeyState(VK_RBUTTON) & 0x8000) != 0)
+			|| ((::GetKeyState(VK_MBUTTON) & 0x8000) != 0)) ? TRUE : FALSE;
+	}
+
 	static void ClampViewportWindowRectToWorkArea(RECT& InOutRect)
 	{
 		const HMONITOR Monitor = ::MonitorFromRect(&InOutRect, MONITOR_DEFAULTTONEAREST);
@@ -825,52 +888,7 @@ namespace PigeonEngine
 		{
 			return;
 		}
-
-		const RECT& WorkArea = MonitorInfo.rcWork;
-		const LONG Width = InOutRect.right - InOutRect.left;
-		const LONG Height = InOutRect.bottom - InOutRect.top;
-		const LONG WorkWidth = WorkArea.right - WorkArea.left;
-		const LONG WorkHeight = WorkArea.bottom - WorkArea.top;
-
-		// Keep the whole window inside the work area when it fits, and at least its top-left
-		// corner when it does not (a window larger than the monitor still has to be reachable).
-		LONG Left = InOutRect.left;
-		if (Width <= WorkWidth)
-		{
-			if (Left > (WorkArea.right - Width))
-			{
-				Left = WorkArea.right - Width;
-			}
-		}
-		else
-		{
-			Left = WorkArea.left;
-		}
-		if (Left < WorkArea.left)
-		{
-			Left = WorkArea.left;
-		}
-		InOutRect.left = Left;
-		InOutRect.right = Left + Width;
-
-		LONG Top = InOutRect.top;
-		if (Height <= WorkHeight)
-		{
-			if (Top > (WorkArea.bottom - Height))
-			{
-				Top = WorkArea.bottom - Height;
-			}
-		}
-		else
-		{
-			Top = WorkArea.top;
-		}
-		if (Top < WorkArea.top)
-		{
-			Top = WorkArea.top;
-		}
-		InOutRect.top = Top;
-		InOutRect.bottom = Top + Height;
+		CImGUIManager::FitViewportWindowRectToWorkArea(InOutRect, MonitorInfo.rcWork);
 	}
 
 	void CImGUIManager::InitWndViewportSupport()
@@ -1153,11 +1171,11 @@ namespace PigeonEngine
 		const FLOAT DpiScale = GetDpiScale();
 		RECT WindowRect = { (LONG)(viewport->Pos.x * DpiScale), (LONG)(viewport->Pos.y * DpiScale), (LONG)((viewport->Pos.x + viewport->Size.x) * DpiScale), (LONG)((viewport->Pos.y + viewport->Size.y) * DpiScale) };
 		AdjustViewportWindowRect(viewport, WindowRect, ViewportData->Style, ViewportData->ExStyle);
-		// Only rescue a position that no monitor contains at all (a layout entry written on a
-		// monitor that is gone). A window that is on any monitor - including a secondary one
-		// to the left of the primary, with negative coordinates - must be created exactly where
-		// it was asked to be, or dragging a panel onto another display would move it back.
-		if (::MonitorFromRect(&WindowRect, MONITOR_DEFAULTTONULL) == nullptr)
+		// Fit restored platform windows unconditionally so a layout entry written on a larger
+		// or missing monitor is shrunk/repositioned instead of staying partly unreachable.
+		// While the user is dragging a window out, keep the requested rectangle so it follows
+		// the cursor across monitor gaps; PlatformSetWindowPos does the same.
+		if (IsPlatformViewportInteractivelyMoving(viewport) == FALSE)
 		{
 			ClampViewportWindowRectToWorkArea(WindowRect);
 		}
@@ -1178,8 +1196,24 @@ namespace PigeonEngine
 		ViewportData->HwndOwned = TRUE;
 		viewport->PlatformHandle = (void*)ViewportData->Hwnd;
 		viewport->PlatformHandleRaw = (void*)ViewportData->Hwnd;
-
-		::SetPropA(ViewportData->Hwnd, "IMGUI_CONTEXT", ImGui::GetCurrentContext());
+		if (ViewportData->Hwnd)
+		{
+			::SetPropA(ViewportData->Hwnd, "IMGUI_CONTEXT", ImGui::GetCurrentContext());
+			// Re-read the real client geometry after Windows applies style/borders and push it
+			// back into ImGui so later Platform_SetWindowPos/Size calls do not overwrite the fit.
+			RECT ClientRect = {};
+			POINT ClientOrigin = { 0, 0 };
+			if ((::GetClientRect(ViewportData->Hwnd, &ClientRect) != 0)
+				&& (::ClientToScreen(ViewportData->Hwnd, &ClientOrigin) != 0))
+			{
+				const FLOAT PhysicalDpiScale = GetDpiScale();
+				viewport->Pos = ImVec2(static_cast<FLOAT>(ClientOrigin.x) / PhysicalDpiScale
+					, static_cast<FLOAT>(ClientOrigin.y) / PhysicalDpiScale);
+				viewport->Size = ImVec2(
+					static_cast<FLOAT>(ClientRect.right - ClientRect.left) / PhysicalDpiScale
+					, static_cast<FLOAT>(ClientRect.bottom - ClientRect.top) / PhysicalDpiScale);
+			}
+		}
 	}
 
 	void CImGUIManager::PlatformDestroyWindow(ImGuiViewport* viewport)
@@ -1268,11 +1302,13 @@ namespace PigeonEngine
 		const FLOAT DpiScale = GetDpiScale();
 		RECT WindowRect = { (LONG)(pos.x * DpiScale), (LONG)(pos.y * DpiScale), (LONG)((pos.x + viewport->Size.x) * DpiScale), (LONG)((pos.y + viewport->Size.y) * DpiScale) };
 		AdjustViewportWindowRect(viewport, WindowRect, ViewportData->Style, ViewportData->ExStyle);
-		// No clamp while ImGui is moving the window: a window being dragged across displays
-		// legitimately passes through positions that are on no monitor (the gap some
-		// mixed-DPI layouts leave between two outputs). Correcting the position here would
-		// snap it back every frame and the panel would stop following the cursor. The position
-		// picked at creation is the only one that is validated.
+		// No clamp while the user/ImGui is dragging the window: it legitimately passes through
+		// positions that are on no monitor (the gap some mixed-DPI layouts leave between two
+		// outputs). Outside an interactive drag, keep programmatic moves reachable too.
+		if (IsPlatformViewportInteractivelyMoving(viewport) == FALSE)
+		{
+			ClampViewportWindowRectToWorkArea(WindowRect);
+		}
 		::SetWindowPos(ViewportData->Hwnd, nullptr, WindowRect.left, WindowRect.top, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
 	}
 

@@ -2,6 +2,7 @@
 
 #include "AnimRetargetAsset/AnimRetargetAsset.h"
 
+#include <Development/EditorLogManager.h>
 #if ENGINE_EDITOR_ONLY
 
 void PigeonEngine::EAnimRetargetImporter::CreateImportEditor(TArray<EString> InPaths)
@@ -35,6 +36,8 @@ void PigeonEngine::EAnimRetargetImporter::UpdateImportEditor()
 		if (ImGui::Button("Import"))
 		{
 			BOOL32 bAnyImported = FALSE;
+			INT32 FailedCount = 0;
+			EString FailedPath;
 			for (UINT32 Index = 0; Index < Paths.Num<UINT32>(); Index++)
 			{
 				if (EAnimRetargetManager::GetManagerSingleton()->ImportRetarget(
@@ -43,10 +46,29 @@ void PigeonEngine::EAnimRetargetImporter::UpdateImportEditor()
 				{
 					bAnyImported = TRUE;
 				}
+				else
+				{
+					FailedCount += 1;
+					if (FailedPath.Length() <= 0u)
+					{
+						FailedPath = Paths[Index];
+					}
+				}
 			}
 			if (bAnyImported != FALSE)
 			{
 				NotifyImportFinished();
+			}
+			if (FailedCount > 0)
+			{
+				const EString Status = EString("Imported ") + ToString(Paths.Num() - FailedCount)
+					+ EString("; failed ") + ToString(FailedCount) + EString(": ") + FailedPath;
+				SetImportStatus(Status, FALSE);
+				PE_LOG_WARN(EString(PE_TEXT("[Retarget Importer] Import failed for: ")) + FailedPath);
+			}
+			else
+			{
+				SetImportStatus(EString("Imported ") + ToString(Paths.Num()) + EString(" file(s)."), bAnyImported);
 			}
 			NeedUpdate = FALSE;
 		}

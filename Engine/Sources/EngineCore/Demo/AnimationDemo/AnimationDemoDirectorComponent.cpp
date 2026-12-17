@@ -304,7 +304,10 @@ namespace PigeonEngine
 		}
 		if ((bAcceptanceMode != FALSE) && (bAcceptanceChecked == FALSE))
 		{
-			AcceptanceElapsed += InDeltaTime;
+			// A world loading frame can carry a multi-second delta; clamp the timer step so
+			// acceptance runs after three seconds of actual review time rather than during
+			// the first frames while probes are still binding their assets.
+			AcceptanceElapsed += EMath::Min(InDeltaTime, 0.1f);
 			if (AcceptanceElapsed >= 3.0f)
 			{
 				bAcceptanceChecked = TRUE;

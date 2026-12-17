@@ -1,4 +1,5 @@
 #include <Editor/Test/AnimationSanityCheck.h>
+#include <imGUI/Headers/imGUIManager.h>
 #include <Editor/EditorUi.h>
 
 #if ENGINE_EDITOR_ONLY
@@ -10758,6 +10759,61 @@ namespace PigeonEngine
 			return bResult;
 		}
 
+		BOOL32 CheckPlatformWindowRectFit()
+		{
+			auto CheckRect = [](const RECT& InInput, const RECT& InWork
+				, LONG InLeft, LONG InTop, LONG InRight, LONG InBottom) -> BOOL32
+			{
+				RECT Fit = InInput;
+				CImGUIManager::FitViewportWindowRectToWorkArea(Fit, InWork);
+				const BOOL32 bOk = ((Fit.left == InLeft) && (Fit.top == InTop)
+					&& (Fit.right == InRight) && (Fit.bottom == InBottom)) ? TRUE : FALSE;
+				if (bOk == FALSE)
+				{
+					PE_LOG_ERROR(EString(PE_TEXT("WindowRectFit mismatch: in=")) + ToString(InInput.left)
+						+ EString(PE_TEXT(",")) + ToString(InInput.top) + EString(PE_TEXT(","))
+						+ ToString(InInput.right) + EString(PE_TEXT(",")) + ToString(InInput.bottom)
+						+ EString(PE_TEXT(" fit=")) + ToString(Fit.left) + EString(PE_TEXT(","))
+						+ ToString(Fit.top) + EString(PE_TEXT(",")) + ToString(Fit.right)
+						+ EString(PE_TEXT(",")) + ToString(Fit.bottom));
+				}
+				return bOk;
+			};
+			// Negative-coordinate secondary monitor on the left of the primary output.
+			const RECT LeftWork = { -1920, 0, 0, 1040 };
+			if (CheckRect(RECT{ -2100, 40, -200, 840 }, LeftWork, -1920, 40, -20, 840) == FALSE)
+			{
+				return FALSE;
+			}
+			// Moving a window fully onto the negative monitor preserves its coordinates.
+			if (CheckRect(RECT{ -1500, 100, -1000, 700 }, LeftWork, -1500, 100, -1000, 700) == FALSE)
+			{
+				return FALSE;
+			}
+			// Oversized restored window shrinks to the work area instead of extending off-screen.
+			const RECT MainWork = { 0, 0, 1920, 1040 };
+			if (CheckRect(RECT{ 120, 80, 4520, 2480 }, MainWork, 0, 0, 1920, 1040) == FALSE)
+			{
+				return FALSE;
+			}
+			// Completely off the right/bottom side pulls fully reachable.
+			if (CheckRect(RECT{ 3000, 2000, 3400, 2400 }, MainWork, 1520, 640, 1920, 1040) == FALSE)
+			{
+				return FALSE;
+			}
+			// Partially out the top-left keeps its size and moves inside.
+			if (CheckRect(RECT{ -120, -90, 280, 310 }, MainWork, 0, 0, 400, 400) == FALSE)
+			{
+				return FALSE;
+			}
+			// An utterly off-screen window on a monitor that is gone is pulled nearest work area.
+			if (CheckRect(RECT{ 9000, -4000, 9600, -3200 }, LeftWork, -600, 0, 0, 800) == FALSE)
+			{
+				return FALSE;
+			}
+			return TRUE;
+		}
+
 		BOOL32 CheckAdditiveSyncReferenceDiagnostics()
 		{
 			ESkeletonAnimation* AnimResource = new ESkeletonAnimation(EString(PE_TEXT("SanityAdditiveSyncDiagAnim")));
@@ -18608,6 +18664,12 @@ namespace PigeonEngine
 			InOutFailedCount += 1u;
 		}
 
+		const BOOL32 bWindowRectFit = CheckPlatformWindowRectFit();
+		ReportSanityResult(EString(PE_TEXT("platform window rect work-area fit")), bWindowRectFit);
+		if (!bWindowRectFit)
+		{
+			InOutFailedCount += 1u;
+		}
 		const BOOL32 bAdditiveSyncDiagnostics = CheckAdditiveSyncReferenceDiagnostics();
 		ReportSanityResult(EString(PE_TEXT("animation additive sync reference diagnostics")), bAdditiveSyncDiagnostics);
 		if (!bAdditiveSyncDiagnostics)

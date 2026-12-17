@@ -992,6 +992,101 @@ namespace PigeonEngine
 
 		constexpr FLOAT AnimationDemoDefaultWindowWidth = 680.0f;
 		constexpr FLOAT AnimationDemoDefaultWindowHeight = 820.0f;
+		constexpr INT32 AnimationDemoProbeGroupNum = 5;
+		const CHAR* const AnimationDemoProbeGroupNames[AnimationDemoProbeGroupNum] =
+		{
+			"Basics", "Graph / Blend", "Montage / Layers / IK / Curves", "Root Motion / LOD", "Retarget"
+		};
+
+		struct FAnimationDemoPanelState
+		{
+			CHAR	SearchBuffer[128] = {};
+			EString	SearchText;
+			BOOL32	bSummaryOpen = TRUE;
+			BOOL32	bControlsOpen = TRUE;
+			BOOL32	bStressOpen = TRUE;
+			BOOL32	bMotionMatchingStressOpen = TRUE;
+			BOOL32	bDiagnosticsOpen = FALSE;
+			BOOL32	bGroupOpen[AnimationDemoProbeGroupNum] = { TRUE, TRUE, TRUE, TRUE, TRUE };
+		};
+
+		FAnimationDemoPanelState& GetPanelState()
+		{
+			static FAnimationDemoPanelState State;
+			return State;
+		}
+
+		INT32 GetProbeGroupIndex(EAnimationDemoMode InMode)
+		{
+			switch (InMode)
+			{
+			case EAnimationDemoMode::ClipSwitch:
+			case EAnimationDemoMode::Locomotion:
+			case EAnimationDemoMode::StateMachine:
+				return 0;
+			case EAnimationDemoMode::AnimGraph:
+			case EAnimationDemoMode::BlendSpace:
+			case EAnimationDemoMode::MovingGraph:
+			case EAnimationDemoMode::MotionMatching:
+				return 1;
+			case EAnimationDemoMode::Montage:
+			case EAnimationDemoMode::Layers:
+			case EAnimationDemoMode::IK:
+			case EAnimationDemoMode::Curves:
+				return 2;
+			case EAnimationDemoMode::RootMotion:
+			case EAnimationDemoMode::RootMotionAttack:
+			case EAnimationDemoMode::LODSweep:
+				return 3;
+			case EAnimationDemoMode::Retarget:
+			case EAnimationDemoMode::SourceReview:
+			case EAnimationDemoMode::RetargetPose:
+				return 4;
+			default:
+				return 0;
+			}
+		}
+
+		BOOL32 ProbeMatchesSearch(const PAnimationDemoComponent& InComponent
+			, const EString& InQueryLower)
+		{
+			if (InQueryLower.Length() <= 0u)
+			{
+				return TRUE;
+			}
+			const EString Label = (InComponent.GetLabel().Length() > 0u)
+				? InComponent.GetLabel() : InComponent.GetModeName();
+			return ((Label.ToLower().Contains(InQueryLower) != FALSE)
+				|| (InComponent.GetProbeId().ToLower().Contains(InQueryLower) != FALSE)
+				|| (InComponent.GetModeName().ToLower().Contains(InQueryLower) != FALSE)) ? TRUE : FALSE;
+		}
+
+		void ResetDemoWindowLayout()
+		{
+			FAnimationDemoPanelState& State = GetPanelState();
+			State.SearchBuffer[0] = '\0';
+			State.SearchText = EString();
+			State.bSummaryOpen = TRUE;
+			State.bControlsOpen = TRUE;
+			State.bGroupOpen[0] = TRUE;
+			State.bGroupOpen[1] = TRUE;
+			State.bGroupOpen[2] = TRUE;
+			State.bGroupOpen[3] = TRUE;
+			State.bGroupOpen[4] = TRUE;
+			ImGui::SetWindowSize(ImVec2(AnimationDemoDefaultWindowWidth, AnimationDemoDefaultWindowHeight));
+			if (ImGui::IsWindowDocked() == false)
+			{
+				const ImGuiViewport* MainViewport = ImGui::GetMainViewport();
+				if (MainViewport)
+				{
+					const ImVec2 WorkPos = MainViewport->WorkPos;
+					const ImVec2 WorkSize = MainViewport->WorkSize;
+					const FLOAT PosX = WorkPos.x + EMath::Max((WorkSize.x - AnimationDemoDefaultWindowWidth) * 0.5f, 0.0f);
+					const FLOAT PosY = WorkPos.y + EMath::Max((WorkSize.y - AnimationDemoDefaultWindowHeight) * 0.5f, 0.0f);
+					ImGui::SetWindowPos(ImVec2(PosX, PosY));
+				}
+			}
+		}
 
 		EString GetProbeDisplayLabel(const PAnimationDemoComponent* InComponent, INT32 InIndex)
 		{
@@ -1015,34 +1110,7 @@ namespace PigeonEngine
 			const EString SelectedLabel = GetProbeDisplayLabel(
 				InComponents[InOutSelectedIndex], InOutSelectedIndex);
 			ImGui::TextDisabled("Probe %d / %d", InOutSelectedIndex + 1, InComponents.Num());
-			ImGui::SetNextItemWidth(-FLT_MIN);
-			if (ImGui::BeginCombo("##animation_demo_probe", *SelectedLabel))
-			{
-				for (INT32 Index = 0; Index < InComponents.Num(); Index++)
-				{
-					ImGui::PushID(Index);
-					const EString Label = GetProbeDisplayLabel(InComponents[Index], Index);
-					const bool bSelected = (Index == InOutSelectedIndex);
-					if (ImGui::Selectable(*Label, bSelected))
-					{
-						if (InDirector)
-						{
-							InDirector->SelectIndex(Index);
-						}
-						InOutSelectedIndex = Index;
-					}
-					if (ImGui::IsItemHovered())
-					{
-						ImGui::BeginTooltip();
-						ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-						ImGui::TextUnformatted(*Label);
-						ImGui::PopTextWrapPos();
-						ImGui::EndTooltip();
-					}
-					ImGui::PopID();
-				}
-				ImGui::EndCombo();
-			}
+			ImGui::TextWrapped("%s", *SelectedLabel);
 			if (ImGui::Button("< Prev"))
 			{
 				const INT32 NewIndex = (InOutSelectedIndex + InComponents.Num() - 1) % InComponents.Num();
@@ -1064,6 +1132,93 @@ namespace PigeonEngine
 			}
 			ImGui::SameLine();
 			ImGui::TextDisabled("1-9/0: first ten | Tab/Next: all");
+		}
+
+		void DrawProbeBrowser(const TArray<PAnimationDemoComponent*>& InComponents
+			, PAnimationDemoDirectorComponent* InDirector, INT32& InOutSelectedIndex)
+		{
+			FAnimationDemoPanelState& State = GetPanelState();
+			ImGui::SetNextItemWidth(-FLT_MIN);
+			if (ImGui::InputTextWithHint("##animation_demo_search", "Search probes (label, ProbeId, mode)"
+				, State.SearchBuffer, IM_ARRAYSIZE(State.SearchBuffer)))
+			{
+				State.SearchText = State.SearchBuffer;
+			}
+			if (State.SearchText.Length() > 0u)
+			{
+				ImGui::SameLine();
+				if (ImGui::Button("Clear##animation_demo_search"))
+				{
+					State.SearchBuffer[0] = '\0';
+					State.SearchText = EString();
+				}
+			}
+			const EString QueryLower = State.SearchText.ToLower();
+			for (INT32 GroupIndex = 0; GroupIndex < AnimationDemoProbeGroupNum; GroupIndex++)
+			{
+				TArray<INT32> MatchingIndices;
+				BOOL32 bContainsSelected = FALSE;
+				for (INT32 Index = 0; Index < InComponents.Num(); Index++)
+				{
+					PAnimationDemoComponent* Component = InComponents[Index];
+					if ((!Component) || (GetProbeGroupIndex(Component->GetMode()) != GroupIndex))
+					{
+						continue;
+					}
+					const BOOL32 bMatches = ProbeMatchesSearch(*Component, QueryLower);
+					if ((bMatches != FALSE) || (Index == InOutSelectedIndex))
+					{
+						MatchingIndices.Add(Index);
+						if (Index == InOutSelectedIndex)
+						{
+							bContainsSelected = TRUE;
+						}
+					}
+				}
+				if (MatchingIndices.Num() <= 0)
+				{
+					continue;
+				}
+				const EString Header = EString(AnimationDemoProbeGroupNames[GroupIndex])
+					+ EString(" (") + ToString(MatchingIndices.Num()) + EString(")");
+				ImGui::PushID(GroupIndex);
+				bool bOpen = (State.bGroupOpen[GroupIndex] != FALSE);
+				const bool bHeaderOpen = ImGui::CollapsingHeader(*Header, &bOpen);
+				State.bGroupOpen[GroupIndex] = (bOpen ? TRUE : FALSE);
+				if (bHeaderOpen)
+				{
+					for (INT32 MatchIndex = 0; MatchIndex < MatchingIndices.Num(); MatchIndex++)
+					{
+						const INT32 Index = MatchingIndices[MatchIndex];
+						PAnimationDemoComponent* Component = InComponents[Index];
+						if (!Component)
+						{
+							continue;
+						}
+						ImGui::PushID(Index);
+						const EString Label = GetProbeDisplayLabel(Component, Index);
+						if (ImGui::Selectable(*Label, Index == InOutSelectedIndex))
+						{
+							if (InDirector)
+							{
+								InDirector->SelectIndex(Index);
+							}
+							InOutSelectedIndex = Index;
+						}
+						if (ImGui::IsItemHovered())
+						{
+							ImGui::BeginTooltip();
+							ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
+							ImGui::TextUnformatted(*Label);
+							ImGui::TextDisabled("%s | %s", *Component->GetProbeId(), *Component->GetModeName());
+							ImGui::PopTextWrapPos();
+							ImGui::EndTooltip();
+						}
+						ImGui::PopID();
+					}
+				}
+				ImGui::PopID();
+			}
 		}
 
 		void DrawDemoComponentSummary(PAnimationDemoComponent& InComponent)
@@ -1286,22 +1441,27 @@ namespace PigeonEngine
 				return;
 			}
 
-			ImGui::TextDisabled("Animation Demo review | arrows adjust | Space action | P pause | R reset");
+			ImGui::TextWrapped("Animation Demo review | arrows adjust | Space action | P pause | R reset");
 			if (ImGui::GetWindowWidth() < 560.0f)
 			{
 				ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f)
-					, "Window is narrow; long probe names and controls may be clipped.");
-				ImGui::SameLine();
-				if (ImGui::Button("Reset window size"))
-				{
-					ImGui::SetWindowSize(ImVec2(AnimationDemoDefaultWindowWidth
-						, AnimationDemoDefaultWindowHeight));
-				}
+					, "Window is narrow; probe lists and controls wrap below.");
+			}
+			if (ImGui::Button("Reset window size"))
+			{
+				ImGui::SetWindowSize(ImVec2(AnimationDemoDefaultWindowWidth, AnimationDemoDefaultWindowHeight));
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Reset layout"))
+			{
+				ResetDemoWindowLayout();
 			}
 			ImGui::Separator();
 
 			INT32 SelectedIndex = (Director ? Director->GetSelectedIndex() : 0);
 			DrawProbeSelector(Components, Director, SelectedIndex);
+			ImGui::Separator();
+			DrawProbeBrowser(Components, Director, SelectedIndex);
 			ImGui::Separator();
 			if ((SelectedIndex < 0) || (SelectedIndex >= Components.Num()) || (!Components[SelectedIndex]))
 			{
@@ -1309,8 +1469,19 @@ namespace PigeonEngine
 				return;
 			}
 			PAnimationDemoComponent* Component = Components[SelectedIndex];
-			DrawDemoComponentSummary(*Component);
-			DrawDemoComponentControls(*Component);
+			FAnimationDemoPanelState& State = GetPanelState();
+			bool bSummaryOpen = (State.bSummaryOpen != FALSE);
+			if (ImGui::CollapsingHeader("Selected probe", &bSummaryOpen))
+			{
+				DrawDemoComponentSummary(*Component);
+			}
+			State.bSummaryOpen = (bSummaryOpen ? TRUE : FALSE);
+			bool bControlsOpen = (State.bControlsOpen != FALSE);
+			if (ImGui::CollapsingHeader("Controls", &bControlsOpen))
+			{
+				DrawDemoComponentControls(*Component);
+			}
+			State.bControlsOpen = (bControlsOpen ? TRUE : FALSE);
 
 			if (Director)
 			{

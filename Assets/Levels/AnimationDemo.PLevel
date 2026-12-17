@@ -1853,7 +1853,7 @@
             },
             "Animation": {
               "Asset": "MaleMannequin_Combat",
-              "Clip": "Sword Attack Root Motion",
+              "Clip": "Sword Upper Cut Root Motion",
               "LoopMode": "REPEAT",
               "PlayRate": 1.0
             },
@@ -1872,7 +1872,7 @@
             "Label": "12. Root Motion Attack",
             "ProbeId": "RootMotionAttack",
             "Mode": 11,
-            "ClipA": "Sword Attack Root Motion",
+            "ClipA": "Sword Upper Cut Root Motion",
             "ClipB": "",
             "ClipC": "",
             "BlendSeconds": 0.25,
@@ -1903,7 +1903,7 @@
             "MontageSourcePath": "EngineModels/SceneModels/MaleMannequin/MaleMannequin_ActionMontage.json",
             "RootMotionWalkClip": "Dodge Left Root Motion",
             "RootMotionRunClip": "Roll Root Motion",
-            "RootMotionAttackClip": "Sword Attack Root Motion"
+            "RootMotionAttackClip": "Sword Upper Cut Root Motion"
           }
         },
         "Count": 3
