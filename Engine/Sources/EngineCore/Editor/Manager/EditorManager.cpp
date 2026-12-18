@@ -114,15 +114,24 @@ namespace PigeonEngine
 		// destroyed. The window menu items call back into the window registry by id.
 		EEditorMenuRegistry::Clear();
 		EEditorWindowRegistry::Clear();
+		// The mouse subscription captures this; drop it while the controller may still live.
+		DetachFromController();
 		if (OutputLogPanel)
 		{
 			delete OutputLogPanel;
 			OutputLogPanel = nullptr;
 		}
 		// The log service flushes after the asset/render teardown in EMainManager::ShutDown,
-		// so its shutdown is not tied to the editor lifetime.
-		AssetManager->ShutDown();
-		ImportManager->ShutDown();
+		// so its shutdown is not tied to the editor lifetime. The managers are only bound in
+		// EditorInit, which may never have run when initialization failed early.
+		if (AssetManager)
+		{
+			AssetManager->ShutDown();
+		}
+		if (ImportManager)
+		{
+			ImportManager->ShutDown();
+		}
 	}
 
 	void EEditorManager::Init()
@@ -420,25 +429,55 @@ namespace PigeonEngine
 		// new controller needs a row here.
 		PWorld* World = WorldManager ? WorldManager->GetWorld() : nullptr;
 		PController* CurrentController = World ? World->GetController() : nullptr;
-		if (!CurrentController || (CurrentController == AttachedController))
+		if (!CurrentController)
 		{
 			return;
 		}
-		AttachedController = CurrentController;
+		const FObjectHandle CurrentHandle = MakeObjectHandle(CurrentController);
+		if (CurrentHandle == AttachedControllerHandle)
+		{
+			return;
+		}
+		// The previous controller (if any) is gone or replaced; its delegate died with it.
+		AttachedControllerHandle = CurrentHandle;
 		auto func = [this](IMouse::Event::EType Type, const Vector2& MousePos)
 		{
 			this->HandleMouseEvent(Type, MousePos);
 		};
-		AttachedController->OnMouseEvent.Add(TFunction<void(IMouse::Event::EType, const Vector2&)>(func));
+		MouseEventHandle = CurrentController->OnMouseEvent.Add(TFunction<void(IMouse::Event::EType, const Vector2&)>(func));
+	}
+
+	void EEditorManager::DetachFromController()
+	{
+		if ((MouseEventHandle != 0u) && WorldManager && WorldManager->GetWorld())
+		{
+			PController* CurrentController = WorldManager->GetWorld()->GetController();
+			// Only touch the delegate when it still belongs to the controller we attached to.
+			if (CurrentController && (MakeObjectHandle(CurrentController) == AttachedControllerHandle))
+			{
+				CurrentController->OnMouseEvent.Remove(MouseEventHandle);
+			}
+		}
+		MouseEventHandle = 0u;
+		AttachedControllerHandle = FObjectHandle();
 	}
 
 	void EEditorManager::HandleMouseEvent(IMouse::Event::EType Type, const Vector2& MousePos)
 	{
-		PWorld* World = WorldManager->GetWorld();
+		PWorld* World = WorldManager ? WorldManager->GetWorld() : nullptr;
 		if (!World) { return; }
 
 		PController* PC = World->GetController();
 		if (!PC || !PC->GetCamera()) { return; }
+
+		// Mouse events arrive between frames, so the per-frame mirror can be stale and point
+		// at a destroyed component. Re-resolve from the world's handle selection every event.
+		SelectedComponent = dynamic_cast<PSceneComponent*>(EEditorWorldContext::GetSelectedComponent(World));
+		if (!SelectedComponent)
+		{
+			bDragging = FALSE;
+			DragAxis = EGizmoAxis::NONE;
+		}
 
 		const ERect ScreenRect(0, 0,
 			PigeonEngine::EEngineSettings::ENGINE_SCREEN_WIDTH,
@@ -507,38 +546,38 @@ namespace PigeonEngine
 			}
 			LastMousePos = MousePos;
 		}
-			else if (Type == IMouse::Event::EType::LRelease)
+		else if (Type == IMouse::Event::EType::LRelease)
+		{
+			// Record a gizmo move as one undoable property edit. The command stores the
+			// local transform, which is what the Transform property serializes.
+			if (bDragging && DragComponentHandle.IsValid() && SelectedComponent)
 			{
-				// Record a gizmo move as one undoable property edit. The command stores the
-				// local transform, which is what the Transform property serializes.
-				if (bDragging && DragComponentHandle.IsValid() && SelectedComponent && WorldManager->GetWorld())
+				PActorComponent* Resolved = World->ResolveComponent(DragComponentHandle);
+				if (Resolved == SelectedComponent)
 				{
-					PActorComponent* Resolved = WorldManager->GetWorld()->ResolveComponent(DragComponentHandle);
-					if (Resolved == SelectedComponent)
+					const Vector3 Moved = SelectedComponent->GetComponentWorldLocation() - ComponentOrigin;
+					if (Moved.LengthSquare() > PE_SMALL_NUMBER)
 					{
-						const Vector3 Moved = SelectedComponent->GetComponentWorldLocation() - ComponentOrigin;
-						if (Moved.LengthSquare() > PE_SMALL_NUMBER)
-						{
-							FPropertyValue Before;
-							Before.Type = EPropertyValueType::TRANSFORM;
-							Before.TransformValue = DragStartTransform;
-							FPropertyValue After;
-							After.Type = EPropertyValueType::TRANSFORM;
-							After.TransformValue = SelectedComponent->GetTransform();
-							PushSetPropertyCommand(WorldCommands, DragComponentHandle, TRUE,
-								GetClassHashCode(SelectedComponent), EString(PE_TEXT("Transform")), Before, After);
-						}
+						FPropertyValue Before;
+						Before.Type = EPropertyValueType::TRANSFORM;
+						Before.TransformValue = DragStartTransform;
+						FPropertyValue After;
+						After.Type = EPropertyValueType::TRANSFORM;
+						After.TransformValue = SelectedComponent->GetTransform();
+						PushSetPropertyCommand(WorldCommands, DragComponentHandle, TRUE,
+							GetClassHashCode(SelectedComponent), EString(PE_TEXT("Transform")), Before, After);
 					}
 				}
-				DragComponentHandle = FObjectHandle();
-				bDragging = FALSE;
-				DragAxis  = EGizmoAxis::NONE;
 			}
+			DragComponentHandle = FObjectHandle();
+			bDragging = FALSE;
+			DragAxis  = EGizmoAxis::NONE;
+		}
 	}
 
 	void EEditorManager::EditorUpdate()
 	{
-		PWorld* MenuWorld = WorldManager->GetWorld();
+		PWorld* MenuWorld = WorldManager ? WorldManager->GetWorld() : nullptr;
 		WorldCommands.GetContext().World = MenuWorld;
 		if (MenuWorld)
 		{
@@ -596,10 +635,13 @@ namespace PigeonEngine
 
 		// Any command pushed by the panels (property edits, structural edits, gizmo release)
 		// makes the current level dirty.
+		// The panels above can request a level load/reset, so the world is fetched again
+		// here instead of reusing the pointer read at the top of the frame.
+		PWorld* DrawWorld = WorldManager->GetWorld();
 		if (WorldCommands.GetHistoryRevision() != LastCommandRevision)
 		{
 			LastCommandRevision = WorldCommands.GetHistoryRevision();
-			if (WorldManager->GetWorld())
+			if (DrawWorld)
 			{
 				WorldManager->MarkLevelDirty();
 			}
@@ -608,29 +650,32 @@ namespace PigeonEngine
 		// A Details/Outline action can destroy the selected component while those panels are
 		// drawing. Re-read the world selection before the gizmo and bounds passes use the
 		// pointer; the old snapshot would be freed memory.
-		SelectedComponent = CurrentWorld ? dynamic_cast<PSceneComponent*>(EEditorWorldContext::GetSelectedComponent(CurrentWorld)) : nullptr;
+		SelectedComponent = DrawWorld ? dynamic_cast<PSceneComponent*>(EEditorWorldContext::GetSelectedComponent(DrawWorld)) : nullptr;
 		if (!SelectedComponent)
 		{
 			bDragging = FALSE;
 			DragAxis = EGizmoAxis::NONE;
 		}
 
-		// Draw bounds for all actors
-		TArray<PActor*> AllActors = WorldManager->GetWorld()->GetAllActors();
-		DrawObjectBounds(AllActors);
+		if (DrawWorld)
+		{
+			// Draw bounds for all actors
+			TArray<PActor*> AllActors = DrawWorld->GetAllActors();
+			DrawObjectBounds(AllActors);
+
+			// Draw translation gizmo for selected component
+			if (SelectedComponent)
+			{
+				PController* PC = DrawWorld->GetController();
+				if (PC && PC->GetCamera())
+				{
+					DrawTranslationGizmo(PC->GetCamera(), SelectedComponent, bDragging ? DragAxis : EGizmoAxis::NONE);
+				}
+			}
+		}
 
 		// Draw the baked navigation mesh, if any volume published one.
 		DrawNavigationDebug();
-
-		// Draw translation gizmo for selected component
-		if (SelectedComponent)
-		{
-			PController* PC = WorldManager->GetWorld()->GetController();
-			if (PC && PC->GetCamera())
-			{
-				DrawTranslationGizmo(PC->GetCamera(), SelectedComponent, bDragging ? DragAxis : EGizmoAxis::NONE);
-			}
-		}
 
 		// Level dialogs are reachable from the File menu while the Level window is hidden or
 		// collapsed, so they cannot live in that window's draw callback: ImGui popup ids are

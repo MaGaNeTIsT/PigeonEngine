@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/DataStructure/ObjectBase.h>
+#include <Base/Delegate/Delegate.h>
 #include <Editor/Manager/EditorHelper.h>
 #include <Editor/Commands/WorldEditorCommand.h>
 
@@ -57,7 +58,11 @@ namespace PigeonEngine
 		// subscription. The world can be re-initialized at runtime, which replaces the
 		// controller and its delegates; AttachToCurrentController re-subscribes whenever
 		// the pointer changes, so editor mouse handling survives a world reset.
-		class PController* AttachedController = nullptr;
+		// Identity is tracked by object handle (unique id + generation), never by pointer
+		// value: a re-initialized world can allocate its new controller at the old address.
+		FObjectHandle AttachedControllerHandle;
+		FDelegateHandle MouseEventHandle = 0u;
+		void DetachFromController();
 
 		// Gizmo drag state
 		EGizmoAxis	DragAxis          = EGizmoAxis::NONE;

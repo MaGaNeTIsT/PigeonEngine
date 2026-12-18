@@ -537,7 +537,13 @@ namespace PigeonEngine
 		UndoStack.RemoveAt(UndoStack.Num<UINT32>() - 1u);
 		if (!Command->Undo(Context))
 		{
+			// A failed step may have changed the world halfway, and the older commands were
+			// recorded against the state this one should have restored. Keep no history
+			// rather than replaying commands onto an unknown state, and say so.
+			PE_LOG_WARN(EString(PE_TEXT("Undo failed, editor history cleared: ")) + Command->GetLabel());
 			delete Command;
+			Clear();
+			HistoryRevision += 1u;
 			return FALSE;
 		}
 		RedoStack.Add(Command);
@@ -555,7 +561,10 @@ namespace PigeonEngine
 		RedoStack.RemoveAt(RedoStack.Num<UINT32>() - 1u);
 		if (!Command->Redo(Context))
 		{
+			PE_LOG_WARN(EString(PE_TEXT("Redo failed, editor history cleared: ")) + Command->GetLabel());
 			delete Command;
+			Clear();
+			HistoryRevision += 1u;
 			return FALSE;
 		}
 		UndoStack.Add(Command);
